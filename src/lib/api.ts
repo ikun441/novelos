@@ -1,0 +1,185 @@
+export type Novel = {
+  id: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  genre: string;
+  cover: string;
+  target: number;
+  status: string;
+  archived: number;
+  updated_at: string;
+  word_count: number;
+  chapter_count: number;
+  completed_chapters: number;
+  last_chapter_id: string | null;
+};
+
+export type Chapter = {
+  id: string;
+  novel_id: string;
+  title: string;
+  content: string;
+  status: string;
+  position: number;
+  revision: number;
+  updated_at: string;
+  word_count?: number;
+};
+
+export type Entity = {
+  id: string;
+  novel_id: string;
+  name: string;
+  kind: string;
+  content: string;
+  created_at: string;
+};
+export type NovelDetail = Novel & { chapters: Chapter[]; entities: Entity[] };
+export type Note = {
+  id: string;
+  novel_id: string | null;
+  title: string;
+  content: string;
+  tag: string;
+  color: string;
+  created_at: string;
+};
+export type AgentRole = "planner" | "world" | "writer" | "editor";
+export type Task = {
+  id: string;
+  role: AgentRole;
+  position: number;
+  status: string;
+  output: string;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+};
+export type Run = {
+  id: string;
+  novel_id: string;
+  prompt: string;
+  mode: "model" | "local";
+  status: string;
+  applied: number;
+  created_at: string;
+  updated_at: string;
+  tasks: Task[];
+};
+export type Settings = {
+  base_url: string;
+  model: string;
+  has_key: boolean;
+  daily_goal: number;
+};
+export type Stats = {
+  today: number;
+  goal: number;
+  week: { day: string; count: number }[];
+  total_words: number;
+  total_chapters: number;
+  streak: number;
+  completed_week: number;
+};
+export type Bootstrap = {
+  novels: Novel[];
+  notes: Note[];
+  runs: Run[];
+  stats: Stats;
+  settings: Settings;
+};
+export type Snapshot = {
+  id: string;
+  chapter_id: string;
+  title: string;
+  content: string;
+  created_at: string;
+};
+
+export async function api<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    ...options,
+    headers: { "Content-Type": "application/json", ...options.headers },
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    const message =
+      typeof error?.detail === "string"
+        ? error.detail
+        : response.status === 422
+          ? "请检查填写内容，确保所有字段有效。"
+          : "暂时无法连接服务，请稍后重试。";
+    throw new Error(message);
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json();
+}
+
+export function countWords(content: string) {
+  return (
+    content.match(/[\u3400-\u9fff]|[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g) || []
+  ).length;
+}
+
+export const formatNumber = (value: number) =>
+  new Intl.NumberFormat("zh-CN").format(value);
+export const shortNumber = (value: number) =>
+  value >= 10000 ? `${(value / 10000).toFixed(1)} 万` : formatNumber(value);
+export const utcOffset = () => -new Date().getTimezoneOffset();
+
+export const agents: {
+  role: AgentRole;
+  name: string;
+  letter: string;
+  subtitle: string;
+  description: string;
+  color: string;
+}[] = [
+  {
+    role: "planner",
+    name: "故事架构师",
+    letter: "A",
+    subtitle: "THE ARCHITECT",
+    description: "编织情节，让每一处伏笔都有回响。",
+    color: "violet",
+  },
+  {
+    role: "world",
+    name: "世界观守护者",
+    letter: "W",
+    subtitle: "THE WORLDBUILDER",
+    description: "记住每条规则，守护故事的自洽。",
+    color: "blue",
+  },
+  {
+    role: "writer",
+    name: "文字创作者",
+    letter: "P",
+    subtitle: "THE STORYTELLER",
+    description: "让人物开口，让想象跃然纸上。",
+    color: "sand",
+  },
+  {
+    role: "editor",
+    name: "文学审校师",
+    letter: "E",
+    subtitle: "THE EDITOR",
+    description: "推敲字句，让好故事更进一步。",
+    color: "green",
+  },
+];
+
+export const statusNames: Record<string, string> = {
+  queued: "等待中",
+  running: "进行中",
+  completed: "已完成",
+  failed: "未完成",
+  cancelled: "已取消",
+  skipped: "已跳过",
+  interrupted: "已中断",
+};

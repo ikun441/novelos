@@ -1,3 +1,1708 @@
+"use client";
+
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  ChevronDown,
+  CircleHelp,
+  Clock3,
+  Command,
+  Feather,
+  Globe2,
+  LayoutDashboard,
+  Library,
+  Loader2,
+  Menu,
+  MoreHorizontal,
+  Network,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Sparkles,
+  Trash2,
+  X,
+  Zap,
+} from "lucide-react";
+import { GlassActionButton } from "@/components/liquid-glass/glass-action-button";
+import { GlassButton } from "@/components/liquid-glass/glass-button";
+import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
+import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
+import { Editor } from "@/components/editor";
+import {
+  AppDialog,
+  HelpDialog,
+  NoteReader,
+  NovelManager,
+  ThemeToggle,
+  WorldView,
+} from "@/components/workspace-tools";
+import { Cover, OrbitArtwork } from "@/components/artwork";
+import {
+  AgentRole,
+  agents,
+  api,
+  Bootstrap,
+  formatNumber,
+  Note,
+  Novel,
+  Run,
+  Settings,
+  shortNumber,
+  statusNames,
+  utcOffset,
+} from "@/lib/api";
+
+type View = "dashboard" | "agent" | "library" | "editor" | "world";
+const defaultNewNovel = {
+  title: "",
+  description: "",
+  genre: "幻想",
+  cover: "moon",
+  target: 80000,
+};
+
 export default function Page() {
-  return <main>NovelOS</main>;
+  const [data, setData] = useState<Bootstrap | null>(null);
+  const [view, setView] = useState<View>("dashboard");
+  const [activeNovelId, setActiveNovelId] = useState("novel-moon");
+  const [agentNovelId, setAgentNovelId] = useState("novel-moon");
+  const [showNewNovel, setShowNewNovel] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showMobileNav, setShowMobileNav] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [showHelp, setShowHelp] = useState(false);
+  const [selectedNote, setSelectedNote] = useState<Note | null>(null);
+  const [managingNovel, setManagingNovel] = useState<Novel | null>(null);
+  const navigationGuard = useRef<(() => Promise<boolean>) | null>(null);
+  const viewTransition = useRef<ViewTransition | null>(null);
+
+  const notify = (text: string, error = false) => {
+    if (error) toast.error(text);
+    else toast.success(text);
+  };
+  const load = async () => {
+    setRefreshing(true);
+    try {
+      setData(await api<Bootstrap>(`/bootstrap?utc_offset=${utcOffset()}`));
+      setLoadError("");
+    } catch (error) {
+      setLoadError((error as Error).message);
+      notify((error as Error).message, true);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setShowSettings(true);
+      }
+    };
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+  async function navigate(next: View, nextNovelId?: string) {
+    if (
+      view === "editor" &&
+      (next !== "editor" || nextNovelId !== activeNovelId) &&
+      navigationGuard.current &&
+      !(await navigationGuard.current())
+    )
+      return;
+    if (next === view && (!nextNovelId || nextNovelId === activeNovelId))
+      return;
+    const update = () => {
+      flushSync(() => {
+        if (nextNovelId) setActiveNovelId(nextNovelId);
+        setView(next);
+        setShowMobileNav(false);
+      });
+      window.scrollTo({ top: 0, behavior: "instant" });
+    };
+    if (
+      !document.startViewTransition ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      update();
+      return;
+    }
+    viewTransition.current?.skipTransition();
+    const transition = document.startViewTransition(update);
+    viewTransition.current = transition;
+    void transition.finished
+      .catch(() => undefined)
+      .finally(() => {
+        if (viewTransition.current === transition)
+          viewTransition.current = null;
+      });
+  }
+  function openAgent(novelId: string) {
+    setAgentNovelId(novelId);
+    void navigate("agent");
+  }
+  if (!data)
+    return (
+      <div className="app-loading">
+        <div className="loading-orb">
+          <Sparkles size={23} />
+        </div>
+        <h1>NovelOS</h1>
+        <p>{loadError || "正在唤醒你的故事工作站…"}</p>
+        {loadError ? (
+          <button className="outline-button" onClick={() => void load()}>
+            重新连接
+          </button>
+        ) : (
+          <div className="loading-line" />
+        )}
+      </div>
+    );
+  return (
+    <div className="novelos-shell">
+      <aside className={`app-sidebar ${showMobileNav ? "mobile-open" : ""}`}>
+        <div className="brand-lockup">
+          <div className="brand-mark">
+            <Sparkles size={17} />
+          </div>
+          <div>
+            <strong>NovelOS</strong>
+            <span>STORY STUDIO</span>
+          </div>
+          <button
+            className="sidebar-close"
+            onClick={() => setShowMobileNav(false)}
+            aria-label="关闭导航"
+          >
+            <X size={18} />
+          </button>
+        </div>
+        <nav className="main-nav glass-sidebar-nav" aria-label="主导航">
+          <GlassTabs<View>
+            aria-label="工作区导航"
+            orientation="vertical"
+            size="lg"
+            value={view === "editor" ? null : view}
+            onValueChange={(next) => {
+              void navigate(next);
+            }}
+            className="sidebar-glass-tabs w-full rounded-2xl"
+            highlightClassName="sidebar-glass-highlight"
+            options={[
+              {
+                value: "dashboard",
+                label: <span className="sidebar-nav-label">工作台</span>,
+                icon: <LayoutDashboard />,
+              },
+              {
+                value: "library",
+                label: (
+                  <span className="sidebar-nav-label">
+                    作品书架
+                    <span className="nav-count">{data.novels.length}</span>
+                  </span>
+                ),
+                icon: <Library />,
+              },
+              {
+                value: "agent",
+                label: (
+                  <span className="sidebar-nav-label">
+                    Agent 协作
+                    <span className="nav-live" />
+                  </span>
+                ),
+                icon: <Network />,
+              },
+              {
+                value: "world",
+                label: <span className="sidebar-nav-label">世界观资料库</span>,
+                icon: <Globe2 />,
+              },
+            ]}
+          />
+        </nav>
+        <div className="sidebar-rule" />
+        <div className="sidebar-section-label">
+          <span>最近作品</span>
+          <button onClick={() => setShowNewNovel(true)} aria-label="新建作品">
+            <Plus size={15} />
+          </button>
+        </div>
+        <div className="sidebar-novels">
+          {data.novels.slice(0, 5).map((novel) => (
+            <button
+              key={novel.id}
+              className={
+                activeNovelId === novel.id && view === "editor"
+                  ? "selected"
+                  : ""
+              }
+              onClick={() => void navigate("editor", novel.id)}
+            >
+              <span className={`novel-dot ${novel.cover}`} />
+              <span>{novel.title}</span>
+              <ChevronDown size={13} className="side-chevron" />
+            </button>
+          ))}
+        </div>
+        <div className="sidebar-bottom">
+          <button onClick={() => setShowSettings(true)}>
+            <Settings2 size={17} />
+            设置
+          </button>
+          <button onClick={() => setShowHelp(true)}>
+            <CircleHelp size={17} />
+            帮助中心
+          </button>
+          <div className="profile-row">
+            <div className="avatar">林</div>
+            <div>
+              <strong>林深</strong>
+              <span>本地创作工作区</span>
+            </div>
+            <MoreHorizontal size={18} />
+          </div>
+        </div>
+      </aside>
+      <div className="app-main">
+        <header className="app-header">
+          <button
+            className="mobile-menu-button"
+            onClick={() => setShowMobileNav(true)}
+            aria-label="打开导航"
+          >
+            <Menu size={20} />
+          </button>
+          <div className="breadcrumb">
+            <span className="breadcrumb-muted">STORY STUDIO</span>
+            <span>/</span>
+            <strong>
+              {view === "dashboard"
+                ? "工作台"
+                : view === "library"
+                  ? "作品书架"
+                  : view === "agent"
+                    ? "Agent 协作"
+                    : view === "world"
+                      ? "世界观资料库"
+                      : data.novels.find((novel) => novel.id === activeNovelId)
+                          ?.title}
+            </strong>
+          </div>
+          <div className="header-actions">
+            <span className="connection-status">
+              <span />
+              {loadError ? "连接异常" : refreshing ? "同步中" : "本地已连接"}
+            </span>
+            <ThemeToggle />
+            <button
+              className="icon-button"
+              aria-label="刷新数据"
+              title="刷新数据"
+              onClick={() => void load()}
+              disabled={refreshing}
+            >
+              {refreshing ? (
+                <Loader2 size={17} className="spin" />
+              ) : (
+                <RefreshCw size={17} />
+              )}
+            </button>
+            <button
+              className="keyboard-hint"
+              onClick={() => setShowSettings(true)}
+            >
+              <Command size={13} />K
+            </button>
+            <button
+              className="avatar header-avatar"
+              onClick={() => setShowSettings(true)}
+              aria-label="工作区设置"
+            >
+              林
+            </button>
+          </div>
+        </header>
+        <main className="page-content">
+          <div
+            className="workspace-view"
+            key={view === "editor" ? `${view}:${activeNovelId}` : view}
+          >
+            {view === "dashboard" && (
+              <Dashboard
+                data={{
+                  ...data,
+                  novels: data.novels.filter((novel) => !novel.archived),
+                }}
+                onLibrary={() => void navigate("library")}
+                onReadNote={setSelectedNote}
+                onOpenNovel={(novelId) => void navigate("editor", novelId)}
+                onAgent={openAgent}
+                onNew={() => setShowNewNovel(true)}
+                onDeleteNote={async (noteId) => {
+                  try {
+                    await api(`/notes/${noteId}`, { method: "DELETE" });
+                    await load();
+                    notify("灵感卡片已收起。");
+                  } catch (error) {
+                    notify((error as Error).message, true);
+                  }
+                }}
+                onNewNote={async (payload) => {
+                  try {
+                    await api<Note>("/notes", {
+                      method: "POST",
+                      body: JSON.stringify(payload),
+                    });
+                    await load();
+                    notify("灵感已经保存到灵感库。");
+                  } catch (error) {
+                    notify((error as Error).message, true);
+                    throw error;
+                  }
+                }}
+              />
+            )}
+            {view === "library" && (
+              <LibraryView
+                data={data}
+                onAgent={openAgent}
+                onManage={setManagingNovel}
+                onOpenNovel={(novelId) => void navigate("editor", novelId)}
+                onNew={() => setShowNewNovel(true)}
+              />
+            )}
+            {view === "agent" && (
+              <AgentWorkspace
+                key={agentNovelId}
+                data={data}
+                novelId={agentNovelId}
+                onSelectNovel={setAgentNovelId}
+                notify={notify}
+                onRefresh={load}
+              />
+            )}
+            {view === "editor" && (
+              <Editor
+                key={activeNovelId}
+                novelId={activeNovelId}
+                onExit={() => void navigate("dashboard")}
+                onAgent={openAgent}
+                onSaved={() => void load()}
+                notify={notify}
+                navigationGuard={navigationGuard}
+              />
+            )}
+            {view === "world" && (
+              <WorldView novels={data.novels} notify={notify} />
+            )}
+          </div>
+        </main>
+      </div>
+      {showNewNovel && (
+        <NewNovelModal
+          onClose={() => setShowNewNovel(false)}
+          onCreated={async (novel) => {
+            setShowNewNovel(false);
+            setActiveNovelId(novel.id);
+            await load();
+            notify("新作品已建立，开始写下第一章吧。");
+            void navigate("editor", novel.id);
+          }}
+          notify={notify}
+        />
+      )}
+      {showHelp && <HelpDialog onClose={() => setShowHelp(false)} />}
+      {selectedNote && (
+        <NoteReader
+          note={selectedNote}
+          onClose={() => setSelectedNote(null)}
+          onSaved={load}
+          notify={notify}
+        />
+      )}
+      {managingNovel && (
+        <NovelManager
+          novel={managingNovel}
+          onClose={() => setManagingNovel(null)}
+          onSaved={load}
+          notify={notify}
+        />
+      )}
+      {showSettings && (
+        <SettingsModal
+          settings={data.settings}
+          onClose={() => setShowSettings(false)}
+          onSaved={async () => {
+            setShowSettings(false);
+            await load();
+            notify("模型设置已保存。");
+          }}
+          notify={notify}
+        />
+      )}
+      <GlassToaster
+        side="bottom"
+        align="end"
+        title="工作区通知"
+        labels={{ less: "收起", clear: "清空" }}
+        aria-label="通知"
+        gather={false}
+      />
+    </div>
+  );
+}
+
+function Dashboard({
+  data,
+  onOpenNovel,
+  onAgent,
+  onNew,
+  onDeleteNote,
+  onNewNote,
+  onLibrary,
+  onReadNote,
+}: {
+  data: Bootstrap;
+  onLibrary: () => void;
+  onReadNote: (note: Note) => void;
+  onOpenNovel: (id: string) => void;
+  onAgent: (id: string) => void;
+  onNew: () => void;
+  onDeleteNote: (id: string) => void;
+  onNewNote: (payload: {
+    title: string;
+    content: string;
+    tag: string;
+    color: string;
+  }) => Promise<void>;
+}) {
+  const [noteForm, setNoteForm] = useState(false);
+  const [noteTitle, setNoteTitle] = useState("");
+  const [noteContent, setNoteContent] = useState("");
+  const [noteTag, setNoteTag] = useState("随想");
+  const [noteColor, setNoteColor] = useState("violet");
+  const latestNovel = data.novels[0];
+  const dateLabel = new Intl.DateTimeFormat("zh-CN", {
+    month: "long",
+    day: "numeric",
+    weekday: "long",
+  }).format(new Date());
+  async function submitNote(event: FormEvent) {
+    event.preventDefault();
+    if (!noteTitle.trim() || !noteContent.trim()) return;
+    try {
+      await onNewNote({
+        title: noteTitle.trim(),
+        content: noteContent.trim(),
+        tag: noteTag,
+        color: noteColor,
+      });
+      setNoteTitle("");
+      setNoteContent("");
+      setNoteForm(false);
+    } catch {
+      return;
+    }
+  }
+  return (
+    <div className="dashboard-page">
+      <section className="welcome-row">
+        <div>
+          <p className="eyebrow">
+            {dateLabel} <span>·</span> 今天也写一点
+          </p>
+          <h1>
+            让故事，<em>生长。</em>
+          </h1>
+          <p className="lead-copy">
+            你好，林深。每一段文字，都是通往另一处世界的入口。
+          </p>
+        </div>
+        <div className="welcome-orbit">
+          <OrbitArtwork />
+        </div>
+      </section>
+      <section className="stats-grid">
+        <StatCard
+          icon={<Feather />}
+          label="今日创作"
+          value={formatNumber(data.stats.today)}
+          suffix="字"
+          hint={`目标 ${formatNumber(data.stats.goal)} 字`}
+          progress={Math.min(
+            100,
+            (data.stats.today / Math.max(1, data.stats.goal)) * 100,
+          )}
+          color="violet"
+        />
+        <StatCard
+          icon={<BookOpen />}
+          label="作品总字数"
+          value={shortNumber(data.stats.total_words)}
+          suffix=""
+          hint={`${data.novels.length} 部作品`}
+          color="sand"
+        />
+        <StatCard
+          icon={<Clock3 />}
+          label="连续创作"
+          value={formatNumber(data.stats.streak || 0)}
+          suffix="天"
+          hint="让灵感成为习惯"
+          color="blue"
+        />
+        <StatCard
+          icon={<Sparkles />}
+          label="本周完成"
+          value={formatNumber(data.stats.completed_week || 0)}
+          suffix="章"
+          hint="继续保持节奏"
+          color="green"
+        />
+      </section>
+      <section className="section-heading-row">
+        <div>
+          <span className="section-kicker">YOUR STORIES</span>
+          <h2>最近作品</h2>
+        </div>
+        <div className="section-actions">
+          <button className="text-button" onClick={onLibrary}>
+            管理书架 <ArrowRight size={15} />
+          </button>
+          <GlassButton
+            material="tinted"
+            className="bg-violet-500 text-white"
+            icon={<Plus size={16} />}
+            onClick={onNew}
+          >
+            新建作品
+          </GlassButton>
+        </div>
+      </section>
+      <section className="novel-grid">
+        {data.novels.slice(0, 3).map((novel, index) => (
+          <NovelCard
+            key={novel.id}
+            novel={novel}
+            featured={index === 0}
+            onOpen={() => onOpenNovel(novel.id)}
+            onAgent={() => onAgent(novel.id)}
+          />
+        ))}
+        <button className="new-novel-card" onClick={onNew}>
+          <span>
+            <Plus size={23} />
+          </span>
+          <strong>开启一段新故事</strong>
+          <small>让灵感有一个家</small>
+        </button>
+      </section>
+      <section className="lower-grid">
+        <div className="notes-section">
+          <div className="section-heading-row compact">
+            <div>
+              <span className="section-kicker">SCRATCHPAD</span>
+              <h2>灵感随手记</h2>
+            </div>
+            <button
+              className="small-add"
+              onClick={() => setNoteForm(!noteForm)}
+            >
+              {noteForm ? <X size={15} /> : <Plus size={15} />}{" "}
+              {noteForm ? "关闭" : "新建卡片"}
+            </button>
+          </div>
+          {noteForm && (
+            <form className="note-form" onSubmit={submitNote}>
+              <input
+                value={noteTitle}
+                onChange={(event) => setNoteTitle(event.target.value)}
+                placeholder="卡片标题"
+                aria-label="卡片标题"
+              />
+              <textarea
+                value={noteContent}
+                onChange={(event) => setNoteContent(event.target.value)}
+                placeholder="写下一个场景、一个人物，或一句还没找到归宿的话…"
+                aria-label="卡片内容"
+                rows={3}
+              />
+              <div className="note-form-actions">
+                <select
+                  value={noteTag}
+                  onChange={(event) => setNoteTag(event.target.value)}
+                  aria-label="卡片标签"
+                >
+                  <option>随想</option>
+                  <option>情节</option>
+                  <option>世界观</option>
+                  <option>角色</option>
+                </select>
+                <div className="color-dots">
+                  {["violet", "sand", "green", "rose"].map((color) => (
+                    <button
+                      type="button"
+                      key={color}
+                      className={`color-dot ${color} ${noteColor === color ? "active" : ""}`}
+                      onClick={() => setNoteColor(color)}
+                      aria-label={`选择${color}色`}
+                    />
+                  ))}
+                </div>
+                <GlassButton
+                  material="tinted"
+                  className="bg-violet-500 text-white"
+                  type="submit"
+                >
+                  保存卡片
+                </GlassButton>
+              </div>
+            </form>
+          )}
+          <div className="notes-grid">
+            {data.notes.map((note) => (
+              <NoteCard
+                key={note.id}
+                note={note}
+                onRead={() => onReadNote(note)}
+                onDelete={() => onDeleteNote(note.id)}
+              />
+            ))}
+            {!data.notes.length && (
+              <div className="empty-inline">
+                <Sparkles size={18} />
+                <p>把脑海里闪过的光，先放在这里。</p>
+              </div>
+            )}
+          </div>
+        </div>
+        <aside className="weekly-card">
+          <div className="weekly-card-heading">
+            <div>
+              <span className="section-kicker">CREATIVE RHYTHM</span>
+              <h2>创作节奏</h2>
+            </div>
+            <span className="weekly-pill">本周</span>
+          </div>
+          <div className="bar-chart">
+            {data.stats.week.map((day) => (
+              <div className="bar-column" key={day.day}>
+                <div
+                  className="bar-track"
+                  title={`${day.day} · ${formatNumber(day.count)} 字`}
+                >
+                  <span
+                    style={{
+                      height: `${Math.min(100, (day.count / Math.max(1, data.stats.goal)) * 100)}%`,
+                    }}
+                  />
+                </div>
+                <small>
+                  {new Date(`${day.day}T12:00:00`).toLocaleDateString("zh-CN", {
+                    weekday: "narrow",
+                  })}
+                </small>
+              </div>
+            ))}
+          </div>
+          <p className="chart-caption">
+            <span className="chart-dot" />
+            每日创作字数 <strong>{formatNumber(data.stats.today)} 字</strong>
+          </p>
+        </aside>
+      </section>
+      <section className="agents-brief">
+        <div className="agents-brief-copy">
+          <span className="section-kicker">A CREATIVE TEAM IN YOUR POCKET</span>
+          <h2>
+            一个人写作，
+            <br />
+            <em>一支队伍思考。</em>
+          </h2>
+          <p>四位专属 Agent，从大纲到成稿，陪你把灵感变成完整的故事。</p>
+          <button
+            className="text-button"
+            onClick={() => onAgent(latestNovel?.id || "novel-moon")}
+          >
+            探索 Agent 协作 <ArrowRight size={15} />
+          </button>
+        </div>
+        <div className="agent-orbs">
+          {agents.map((agent, index) => (
+            <button
+              key={agent.role}
+              className={`agent-orb agent-orb-${agent.color}`}
+              style={{ zIndex: agents.length - index }}
+              onClick={() => onAgent(latestNovel?.id || "novel-moon")}
+            >
+              <span>{agent.letter}</span>
+              <small>
+                {agent.name.replace("故事", "").replace("文字", "")}
+              </small>
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function StatCard({
+  icon,
+  label,
+  value,
+  suffix,
+  hint,
+  progress,
+  color,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  suffix: string;
+  hint: string;
+  progress?: number;
+  color: string;
+}) {
+  return (
+    <div className={`stat-card stat-${color}`}>
+      <div className="stat-top">
+        <span className="stat-icon">{icon}</span>
+        <span>{label}</span>
+        <MoreHorizontal size={16} />
+      </div>
+      <div className="stat-value">
+        {value}
+        <small>{suffix}</small>
+      </div>
+      <div className="stat-bottom">
+        {progress !== undefined ? (
+          <div className="progress-track">
+            <span style={{ width: `${progress}%` }} />
+          </div>
+        ) : (
+          <span className="stat-spark">✦</span>
+        )}
+        <small>{hint}</small>
+      </div>
+    </div>
+  );
+}
+
+function NovelCard({
+  novel,
+  featured,
+  onOpen,
+  onAgent,
+}: {
+  novel: Novel;
+  featured: boolean;
+  onOpen: () => void;
+  onAgent: () => void;
+}) {
+  const progress = Math.min(
+    100,
+    (novel.word_count / Math.max(1, novel.target)) * 100,
+  );
+  return (
+    <article className={`novel-card ${featured ? "featured" : ""}`}>
+      <button
+        className="novel-cover-button"
+        onClick={onOpen}
+        aria-label={`打开《${novel.title}》`}
+      >
+        <Cover
+          title={novel.title}
+          subtitle={novel.subtitle}
+          kind={novel.cover}
+        />
+      </button>
+      <div className="novel-card-info">
+        <div className="novel-card-meta">
+          <span>{novel.genre}</span>
+          <span
+            className={`status-pill ${novel.status === "已完结" ? "complete" : ""}`}
+          >
+            <span />
+            {novel.status}
+          </span>
+        </div>
+        <button className="novel-title" onClick={onOpen}>
+          {novel.title}
+        </button>
+        <p>{novel.description}</p>
+        <div className="novel-progress">
+          <div>
+            <span>写作进度</span>
+            <strong>{Math.round(progress)}%</strong>
+          </div>
+          <div className="progress-track">
+            <span style={{ width: `${progress}%` }} />
+          </div>
+        </div>
+        <div className="novel-card-footer">
+          <span>
+            {formatNumber(novel.word_count)} 字 <i>·</i> {novel.chapter_count}{" "}
+            章
+          </span>
+          <div>
+            <button
+              className="mini-icon-button"
+              onClick={onAgent}
+              aria-label="与 Agent 协作"
+              title="与 Agent 协作"
+            >
+              <Sparkles size={15} />
+            </button>
+            <button
+              className="mini-icon-button"
+              onClick={onOpen}
+              aria-label="继续写作"
+              title="继续写作"
+            >
+              <Pencil size={15} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function NoteCard({
+  note,
+  onDelete,
+  onRead,
+}: {
+  note: Note;
+  onDelete: () => void;
+  onRead: () => void;
+}) {
+  return (
+    <article className={`note-card note-${note.color}`}>
+      <div className="note-card-head">
+        <span className="note-tag">{note.tag}</span>
+        <button onClick={onDelete} aria-label="删除灵感卡片" title="删除">
+          <Trash2 size={14} />
+        </button>
+      </div>
+      <button className="note-open" onClick={onRead}>
+        <h3>{note.title}</h3>
+        <p>{note.content}</p>
+      </button>
+      <small>
+        {new Date(note.created_at).toLocaleDateString("zh-CN", {
+          month: "short",
+          day: "numeric",
+        })}
+      </small>
+    </article>
+  );
+}
+
+function LibraryView({
+  data,
+  onOpenNovel,
+  onNew,
+  onAgent,
+  onManage,
+}: {
+  data: Bootstrap;
+  onOpenNovel: (id: string) => void;
+  onNew: () => void;
+  onAgent: (id: string) => void;
+  onManage: (novel: Novel) => void;
+}) {
+  const [tab, setTab] = useState("全部");
+  const [query, setQuery] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const genres = [
+    "全部",
+    ...Array.from(new Set(data.novels.map((novel) => novel.genre))),
+  ];
+  const novels = data.novels.filter(
+    (novel) =>
+      Boolean(novel.archived) === showArchived &&
+      (tab === "全部" || novel.genre === tab) &&
+      (novel.title + novel.description).includes(query),
+  );
+  return (
+    <div className="library-page">
+      <div className="page-title-row">
+        <div>
+          <span className="section-kicker">YOUR LIBRARY</span>
+          <h1>作品书架</h1>
+          <p>所有故事，都值得被认真保存。</p>
+        </div>
+        <GlassButton
+          material="tinted"
+          className="bg-violet-500 text-white"
+          icon={<Plus size={16} />}
+          onClick={onNew}
+        >
+          新建作品
+        </GlassButton>
+      </div>
+      <div className="world-toolbar">
+        <GlassTabs
+          aria-label="作品类型"
+          value={tab}
+          onValueChange={setTab}
+          options={genres.map((genre) => ({ value: genre, label: genre }))}
+        />
+        <input
+          className="library-search"
+          aria-label="搜索作品"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="搜索作品…"
+        />
+        <button
+          className={
+            showArchived ? "outline-button selected" : "outline-button"
+          }
+          onClick={() => setShowArchived(!showArchived)}
+        >
+          {showArchived ? "返回活跃作品" : "已归档作品"}
+        </button>
+      </div>
+      <div className="library-grid">
+        {novels.map((novel) => (
+          <div className="managed-novel" key={novel.id}>
+            <NovelCard
+              novel={novel}
+              featured={false}
+              onOpen={() => onOpenNovel(novel.id)}
+              onAgent={() => onAgent(novel.id)}
+            />
+            <button
+              className="manage-novel-button"
+              aria-label={`管理《${novel.title}》`}
+              onClick={() => onManage(novel)}
+            >
+              <Settings2 size={14} />
+              作品设置
+            </button>
+          </div>
+        ))}
+        {!showArchived && (
+          <button className="new-novel-card large" onClick={onNew}>
+            <span>
+              <Plus size={23} />
+            </span>
+            <strong>开启一段新故事</strong>
+            <small>从一个标题开始</small>
+          </button>
+        )}
+      </div>
+      {!novels.length && showArchived && (
+        <div className="empty-state">
+          <BookOpen />
+          <p>还没有归档的作品。</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AgentWorkspace({
+  data,
+  novelId,
+  onSelectNovel,
+  notify,
+  onRefresh,
+}: {
+  data: Bootstrap;
+  novelId: string;
+  onSelectNovel: (id: string) => void;
+  notify: (text: string, error?: boolean) => void;
+  onRefresh: () => Promise<void>;
+}) {
+  const [roles, setRoles] = useState<AgentRole[]>([
+    "planner",
+    "world",
+    "writer",
+    "editor",
+  ]);
+  const [prompt, setPrompt] = useState(
+    "依据当前作品的最新章节和世界观设定，梳理下一章的冲突，检查人物与规则的一致性，并创作一段延续原文风格的正文。结尾留下一条可以回收的线索。",
+  );
+  const [run, setRun] = useState<Run | null>(null);
+  const [selectedTask, setSelectedTask] = useState<string | null>(null);
+  const timer = useRef<number | null>(null);
+  const novel =
+    data.novels.find((item) => item.id === novelId) || data.novels[0];
+  const latest = data.runs.find((item) => item.novel_id === novelId);
+  useEffect(() => {
+    setRun(latest || null);
+  }, [latest?.id, latest?.applied]);
+  useEffect(
+    () => () => {
+      if (timer.current) window.clearInterval(timer.current);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!run || !["queued", "running"].includes(run.status)) return;
+    if (timer.current) window.clearInterval(timer.current);
+    timer.current = window.setInterval(async () => {
+      try {
+        const fresh = await api<Run>(`/runs/${run.id}`);
+        setRun(fresh);
+        if (!["queued", "running"].includes(fresh.status) && timer.current) {
+          window.clearInterval(timer.current);
+          if (fresh.status === "completed") {
+            notify("Agent 协作完成，成果已经可以审阅。");
+            await onRefresh();
+          }
+        }
+      } catch {
+        if (timer.current) window.clearInterval(timer.current);
+        notify("协作状态连接中断，请刷新页面重新连接。", true);
+      }
+    }, 1200);
+    return () => {
+      if (timer.current) window.clearInterval(timer.current);
+    };
+  }, [run?.id, run?.status]);
+  const completedCount =
+    run?.tasks.filter((task) => task.status === "completed").length || 0;
+  const activeTask =
+    run?.tasks.find((task) => task.status === "running") ||
+    run?.tasks.find((task) => task.status === "queued");
+  async function start() {
+    if (!novel || !prompt.trim() || !roles.length)
+      throw new Error("请填写创作目标，并至少选择一位 Agent。");
+    try {
+      const created = await api<Run>("/runs", {
+        method: "POST",
+        body: JSON.stringify({
+          novel_id: novel.id,
+          prompt: prompt.trim(),
+          roles,
+        }),
+      });
+      setRun(created);
+      notify(
+        created.mode === "local"
+          ? "已启动本地创作分析。连接模型后可生成正文。"
+          : "Agent 团队已开始工作。",
+      );
+    } catch (error) {
+      notify((error as Error).message, true);
+      throw error;
+    }
+  }
+  async function cancel() {
+    if (!run) return;
+    try {
+      setRun(await api<Run>(`/runs/${run.id}/cancel`, { method: "POST" }));
+      notify("协作已取消。");
+    } catch (error) {
+      notify((error as Error).message, true);
+    }
+  }
+  async function apply() {
+    if (!run) return;
+    try {
+      const result = await api<{ kind: string }>(`/runs/${run.id}/apply`, {
+        method: "POST",
+      });
+      notify(
+        result.kind === "chapter"
+          ? "创作成果已保存为新章节。"
+          : "协作记录已保存到灵感库。",
+      );
+      await onRefresh();
+    } catch (error) {
+      notify((error as Error).message, true);
+    }
+  }
+  return (
+    <div className="agent-page">
+      <section className="agent-hero">
+        <div>
+          <span className="section-kicker">MULTI-AGENT WORKSPACE</span>
+          <h1>
+            让一群 Agent，
+            <br />
+            <em>一起为你写作。</em>
+          </h1>
+          <p>从灵感到完整章节，让不同视角在同一张创作桌上碰撞。</p>
+        </div>
+        <div className="agent-network">
+          <div className="network-ring ring-one" />
+          <div className="network-ring ring-two" />
+          <div className="network-core">
+            <Sparkles size={28} />
+          </div>
+          {agents.map((agent, index) => (
+            <span key={agent.role} className={`network-node node-${index}`}>
+              {agent.letter}
+            </span>
+          ))}
+        </div>
+      </section>
+      <section className="agent-console">
+        <div className="agent-console-head">
+          <div>
+            <span className="section-kicker">START A RUN</span>
+            <h2>发起一次创作协作</h2>
+          </div>
+          <label className="novel-select">
+            <BookOpen size={15} />
+            <select
+              value={novel?.id || ""}
+              onChange={(event) => onSelectNovel(event.target.value)}
+              aria-label="选择作品"
+            >
+              {data.novels.map((item) => (
+                <option value={item.id} key={item.id}>
+                  {item.title}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} />
+          </label>
+        </div>
+        <textarea
+          className="agent-prompt"
+          value={prompt}
+          onChange={(event) => setPrompt(event.target.value)}
+          aria-label="协作目标"
+          rows={4}
+          placeholder="告诉 Agent 你想推进什么…"
+        />
+        <div className="agent-role-selector">
+          <span>参与角色</span>
+          {agents.map((agent) => (
+            <button
+              key={agent.role}
+              className={
+                roles.includes(agent.role)
+                  ? `role-chip selected ${agent.color}`
+                  : "role-chip"
+              }
+              onClick={() =>
+                setRoles((current) =>
+                  current.includes(agent.role)
+                    ? current.filter((role) => role !== agent.role)
+                    : [...current, agent.role],
+                )
+              }
+            >
+              <span>{agent.letter}</span>
+              {agent.name}
+              <Check size={13} />
+            </button>
+          ))}
+        </div>
+        <div className="agent-console-footer">
+          <small>
+            <Zap size={14} />
+            {data.settings.has_key
+              ? `将使用 ${data.settings.model}`
+              : "当前使用本地分析模式"}
+          </small>
+          {run && ["queued", "running"].includes(run.status) ? (
+            <GlassButton
+              material="tinted"
+              className="bg-rose-500/20 text-rose-200"
+              onClick={() => void cancel()}
+            >
+              停止协作
+            </GlassButton>
+          ) : (
+            <GlassActionButton
+              material="tinted"
+              className="bg-violet-500 text-white"
+              pendingLabel="正在启动"
+              successLabel="已启动"
+              errorLabel="请检查后重试"
+              resetAfter={1800}
+              resetKey={novelId}
+              onActionError={(error) =>
+                notify(
+                  error instanceof Error
+                    ? error.message
+                    : "启动失败，请检查目标与模型设置。",
+                  true,
+                )
+              }
+              onAction={async () => {
+                await start();
+              }}
+              icon={<ArrowRight />}
+            >
+              启动协作
+            </GlassActionButton>
+          )}
+        </div>
+      </section>
+      <section className="run-board">
+        <div className="run-history-select">
+          <span className="section-kicker">协作记录</span>
+          <select
+            aria-label="切换协作记录"
+            value={run?.id || ""}
+            onChange={(event) => {
+              setRun(
+                data.runs.find((item) => item.id === event.target.value) ||
+                  null,
+              );
+              setSelectedTask(null);
+            }}
+          >
+            {run && !data.runs.some((item) => item.id === run.id) && (
+              <option value={run.id}>本次协作</option>
+            )}
+            {data.runs
+              .filter((item) => item.novel_id === novelId)
+              .map((item) => (
+                <option key={item.id} value={item.id}>
+                  {new Date(item.created_at).toLocaleString("zh-CN")} ·{" "}
+                  {item.prompt.slice(0, 22)}
+                </option>
+              ))}
+            {!run && <option value="">暂无协作记录</option>}
+          </select>
+        </div>
+        <div className="run-board-head">
+          <div>
+            <span className="section-kicker">RUN MONITOR</span>
+            <h2>{run ? "本次协作进度" : "还没有进行中的协作"}</h2>
+          </div>
+          {run && (
+            <div className={`run-status status-${run.status}`}>
+              <span />
+              {statusNames[run.status] || run.status}
+            </div>
+          )}
+        </div>
+        {run ? (
+          <>
+            <div className="run-progress">
+              <div className="run-progress-bar">
+                <span
+                  style={{
+                    width: `${run.tasks.length ? (completedCount / run.tasks.length) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+              <span>
+                {completedCount}/{run.tasks.length} 个 Agent 已完成
+              </span>
+            </div>
+            <div className="task-grid">
+              {run.tasks.map((task) => {
+                const agent = agents.find((item) => item.role === task.role)!;
+                return (
+                  <button
+                    className={`task-card task-${task.status} ${selectedTask === task.id ? "selected" : ""}`}
+                    key={task.id}
+                    onClick={() => setSelectedTask(task.id)}
+                  >
+                    <div className={`task-avatar ${agent.color}`}>
+                      {agent.letter}
+                      {task.status === "running" && (
+                        <Loader2 size={13} className="task-spinner spin" />
+                      )}
+                    </div>
+                    <div>
+                      <strong>{agent.name}</strong>
+                      <small>
+                        {task.status === "running"
+                          ? "正在思考…"
+                          : statusNames[task.status] || task.status}
+                      </small>
+                    </div>
+                    <span className="task-check">
+                      {task.status === "completed" ? (
+                        <Check size={15} />
+                      ) : task.status === "failed" ? (
+                        <X size={15} />
+                      ) : task.status === "running" ? (
+                        <span className="pulse-dot" />
+                      ) : (
+                        <Clock3 size={14} />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {activeTask && (
+              <div className="active-task-line">
+                <span className="pulse-dot" />
+                {
+                  agents.find((agent) => agent.role === activeTask.role)?.name
+                }{" "}
+                {activeTask.status === "running" ? "正在整理材料…" : "即将开始"}
+              </div>
+            )}
+            {selectedTask && (
+              <TaskOutput
+                run={run}
+                taskId={selectedTask}
+                onClose={() => setSelectedTask(null)}
+              />
+            )}
+            {run.status === "completed" && !run.applied && (
+              <div className="run-apply-row">
+                <p>
+                  <Sparkles size={16} />
+                  成果已经准备好，先审阅每位 Agent 的输出，再决定如何保存。
+                </p>
+                <GlassButton
+                  material="tinted"
+                  className="bg-violet-500 text-white"
+                  onClick={() => void apply()}
+                >
+                  保存协作成果
+                </GlassButton>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="no-run-state">
+            <div className="empty-orb">
+              <Network size={23} />
+            </div>
+            <p>写下一个明确的创作目标，四位 Agent 会从各自的角度开始工作。</p>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function TaskOutput({
+  run,
+  taskId,
+  onClose,
+}: {
+  run: Run;
+  taskId: string;
+  onClose: () => void;
+}) {
+  const task = run.tasks.find((item) => item.id === taskId);
+  const agent = agents.find((item) => item.role === task?.role);
+  if (!task || !agent) return null;
+  return (
+    <div className="task-output">
+      <div className="task-output-head">
+        <div className={`task-avatar ${agent.color}`}>{agent.letter}</div>
+        <div>
+          <span className="section-kicker">{agent.subtitle}</span>
+          <h3>{agent.name}</h3>
+        </div>
+        <button className="icon-button" onClick={onClose} aria-label="关闭输出">
+          <X size={17} />
+        </button>
+      </div>
+      {task.status === "completed" ? (
+        <pre>{task.output}</pre>
+      ) : (
+        <p className="muted">
+          {task.error || "这个 Agent 还没有产出可审阅的内容。"}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function NewNovelModal({
+  onClose,
+  onCreated,
+  notify,
+}: {
+  onClose: () => void;
+  onCreated: (novel: Novel) => Promise<void>;
+  notify: (text: string, error?: boolean) => void;
+}) {
+  const [form, setForm] = useState(defaultNewNovel);
+  const [saving, setSaving] = useState(false);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!form.title.trim()) return;
+    setSaving(true);
+    try {
+      const novel = await api<Novel>("/novels", {
+        method: "POST",
+        body: JSON.stringify(form),
+      });
+      await onCreated(novel);
+    } catch (error) {
+      notify((error as Error).message, true);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <AppDialog
+      title="开启一段新故事"
+      description="先给它一个名字，其他的可以慢慢长出来。"
+      onClose={onClose}
+    >
+      <form className="tools-form" onSubmit={submit}>
+        <label>
+          作品名称
+          <input
+            autoFocus
+            value={form.title}
+            onChange={(event) =>
+              setForm({ ...form, title: event.target.value })
+            }
+            required
+            maxLength={80}
+            placeholder="例如：月亮的第十三面"
+          />
+        </label>
+        <label>
+          一句话简介
+          <textarea
+            value={form.description}
+            onChange={(event) =>
+              setForm({ ...form, description: event.target.value })
+            }
+            rows={3}
+            placeholder="当全世界都遗忘了一段记忆…"
+          />
+        </label>
+        <div className="form-two-col">
+          <label>
+            类型
+            <select
+              value={form.genre}
+              onChange={(event) =>
+                setForm({ ...form, genre: event.target.value })
+              }
+            >
+              <option>幻想</option>
+              <option>科幻</option>
+              <option>治愈</option>
+              <option>悬疑</option>
+              <option>言情</option>
+            </select>
+          </label>
+          <label>
+            目标字数
+            <input
+              type="number"
+              min={100}
+              step={100}
+              value={form.target}
+              onChange={(event) =>
+                setForm({ ...form, target: Number(event.target.value) })
+              }
+            />
+          </label>
+        </div>
+        <fieldset>
+          <legend>选择封面氛围</legend>
+          <div className="cover-choice-row">
+            {["moon", "sea", "mountain", "rose"].map((cover) => (
+              <button
+                type="button"
+                key={cover}
+                className={
+                  form.cover === cover ? "cover-choice active" : "cover-choice"
+                }
+                onClick={() => setForm({ ...form, cover })}
+              >
+                <span className={`cover-choice-swatch ${cover}`} />
+                <span>
+                  {cover === "moon"
+                    ? "月光"
+                    : cover === "sea"
+                      ? "长夜"
+                      : cover === "mountain"
+                        ? "山川"
+                        : "玫瑰"}
+                </span>
+                <Check size={14} />
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        <div className="modal-actions">
+          <button type="button" className="quiet-button" onClick={onClose}>
+            取消
+          </button>
+          <GlassButton
+            material="tinted"
+            className="bg-violet-500 text-white"
+            type="submit"
+            disabled={saving}
+          >
+            {saving ? (
+              <Loader2 size={16} className="spin" />
+            ) : (
+              <Plus size={16} />
+            )}
+            创建作品
+          </GlassButton>
+        </div>
+      </form>
+    </AppDialog>
+  );
+}
+
+function SettingsModal({
+  settings,
+  onClose,
+  onSaved,
+  notify,
+}: {
+  settings: Settings;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+  notify: (text: string, error?: boolean) => void;
+}) {
+  const [form, setForm] = useState({
+    base_url: settings.base_url,
+    model: settings.model,
+    api_key: "",
+    daily_goal: settings.daily_goal,
+  });
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  async function save(event?: FormEvent) {
+    event?.preventDefault();
+    setSaving(true);
+    try {
+      await api("/settings", {
+        method: "PUT",
+        body: JSON.stringify({ ...form, api_key: form.api_key || undefined }),
+      });
+      await onSaved();
+    } catch (error) {
+      notify((error as Error).message, true);
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function test() {
+    setTesting(true);
+    try {
+      await api("/settings", {
+        method: "PUT",
+        body: JSON.stringify({ ...form, api_key: form.api_key || undefined }),
+      });
+      await api("/settings/test", { method: "POST" });
+      notify("模型连接成功，可以开始 Agent 协作。");
+    } catch (error) {
+      notify((error as Error).message, true);
+    } finally {
+      setTesting(false);
+    }
+  }
+  return (
+    <AppDialog
+      title="连接你的模型"
+      description="使用 OpenAI 兼容接口，让 Agent 直接参与创作。"
+      onClose={onClose}
+    >
+      <form className="tools-form" onSubmit={save}>
+        <div className="settings-callout">
+          <Globe2 size={17} />
+          <span>
+            API Key 只保存到本机 SQLite，不会出现在作品数据和导出文件中。
+          </span>
+        </div>
+        <div className="theme-settings-row">
+          <span>外观主题</span>
+          <ThemeToggle />
+        </div>
+        <label>
+          API Base URL
+          <input
+            required
+            type="url"
+            value={form.base_url}
+            onChange={(event) =>
+              setForm({ ...form, base_url: event.target.value })
+            }
+            placeholder="https://api.openai.com/v1"
+          />
+        </label>
+        <label>
+          模型名称
+          <input
+            required
+            value={form.model}
+            onChange={(event) =>
+              setForm({ ...form, model: event.target.value })
+            }
+            placeholder="gpt-4.1-mini"
+          />
+        </label>
+        <label>
+          API Key
+          <input
+            type="password"
+            value={form.api_key}
+            onChange={(event) =>
+              setForm({ ...form, api_key: event.target.value })
+            }
+            placeholder={settings.has_key ? "已保存，留空表示保持不变" : "sk-…"}
+            autoComplete="off"
+          />
+        </label>
+        <label>
+          每日创作目标
+          <input
+            type="number"
+            min={100}
+            step={100}
+            value={form.daily_goal}
+            onChange={(event) =>
+              setForm({ ...form, daily_goal: Number(event.target.value) })
+            }
+          />
+        </label>
+        <div className="modal-actions">
+          <button type="button" className="quiet-button" onClick={onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => void test()}
+            disabled={testing}
+          >
+            {testing ? (
+              <Loader2 size={15} className="spin" />
+            ) : (
+              <Zap size={15} />
+            )}
+            测试连接
+          </button>
+          <GlassButton
+            material="tinted"
+            className="bg-violet-500 text-white"
+            type="submit"
+            disabled={saving}
+          >
+            {saving ? (
+              <Loader2 size={16} className="spin" />
+            ) : (
+              <Check size={16} />
+            )}
+            保存设置
+          </GlassButton>
+        </div>
+      </form>
+    </AppDialog>
+  );
 }

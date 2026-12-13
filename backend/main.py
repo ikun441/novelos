@@ -81,7 +81,7 @@ def initialize():
             for name, kind, content in novel["entities"]:
                 connection.execute("INSERT INTO entities VALUES (?,?,?,?,?,?)", (identifier("entity"), novel["id"], name, kind, content, stamp))
         for title, content, tag, novel_id, color in NOTES:
-            connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?,?)", (identifier("note"), novel_id, title, content, tag, color, now()))
+            connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?)", (identifier("note"), novel_id, title, content, tag, color, now()))
         connection.execute("INSERT INTO settings VALUES ('daily_goal', '1500')")
 
 
@@ -189,7 +189,13 @@ def bootstrap(utc_offset: int = Query(default=480, ge=-720, le=840)):
         settings = config(connection)
         history = {row["day"]: row["count"] for row in connection.execute("SELECT * FROM writing_log")}
         week = [{"day": (today - timedelta(days=6-index)).isoformat(), "count": history.get((today - timedelta(days=6-index)).isoformat(), 0)} for index in range(7)]
-        return {"novels": novels, "notes": [dict(row) for row in connection.execute("SELECT * FROM notes ORDER BY created_at DESC")], "runs": [run_data(connection, row) for row in connection.execute("SELECT * FROM runs ORDER BY created_at DESC LIMIT 30")], "stats": {"today": history.get(today.isoformat(), 0), "goal": settings["daily_goal"], "week": week, "total_words": sum(novel["word_count"] for novel in novels), "total_chapters": sum(novel["chapter_count"] for novel in novels)}, "settings": {"base_url": settings["base_url"], "model": settings["model"], "has_key": bool(settings["api_key"]), "daily_goal": settings["daily_goal"]}}
+        streak = 0
+        cursor = today if history.get(today.isoformat(), 0) else today - timedelta(days=1)
+        while history.get(cursor.isoformat(), 0) > 0:
+            streak += 1
+            cursor -= timedelta(days=1)
+        completed = connection.execute("SELECT COUNT(*) FROM chapters WHERE status='已完成' AND updated_at>=?", ((today - timedelta(days=6)).isoformat(),)).fetchone()[0]
+        return {"novels": novels, "notes": [dict(row) for row in connection.execute("SELECT * FROM notes ORDER BY created_at DESC")], "runs": [run_data(connection, row) for row in connection.execute("SELECT * FROM runs ORDER BY created_at DESC LIMIT 30")], "stats": {"today": history.get(today.isoformat(), 0), "goal": settings["daily_goal"], "week": week, "streak": streak, "completed_week": completed, "total_words": sum(novel["word_count"] for novel in novels), "total_chapters": sum(novel["chapter_count"] for novel in novels)}, "settings": {"base_url": settings["base_url"], "model": settings["model"], "has_key": bool(settings["api_key"]), "daily_goal": settings["daily_goal"]}}
 
 
 @app.post("/api/novels", status_code=201)
@@ -268,7 +274,7 @@ def create_note(payload: NoteCreate):
     with database() as connection:
         if payload.novel_id:
             require(connection, "novels", payload.novel_id)
-        connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?,?)", (note_id, payload.novel_id, payload.title, payload.content, payload.tag, payload.color, now()))
+        connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?)", (note_id, payload.novel_id, payload.title, payload.content, payload.tag, payload.color, now()))
         return require(connection, "notes", note_id)
 
 
@@ -277,6 +283,16 @@ def delete_note(note_id: str):
     with database() as connection:
         require(connection, "notes", note_id)
         connection.execute("DELETE FROM notes WHERE id=?", (note_id,))
+
+
+@app.put("/api/notes/{note_id}")
+def update_note(note_id: str, payload: NoteCreate):
+    with database() as connection:
+        require(connection, "notes", note_id)
+        if payload.novel_id:
+            require(connection, "novels", payload.novel_id)
+        connection.execute("UPDATE notes SET novel_id=?,title=?,content=?,tag=?,color=? WHERE id=?", (payload.novel_id, payload.title, payload.content, payload.tag, payload.color, note_id))
+        return require(connection, "notes", note_id)
 
 
 @app.post("/api/novels/{novel_id}/entities", status_code=201)
@@ -293,6 +309,14 @@ def delete_entity(entity_id: str):
     with database() as connection:
         require(connection, "entities", entity_id)
         connection.execute("DELETE FROM entities WHERE id=?", (entity_id,))
+
+
+@app.put("/api/entities/{entity_id}")
+def update_entity(entity_id: str, payload: EntityCreate):
+    with database() as connection:
+        require(connection, "entities", entity_id)
+        connection.execute("UPDATE entities SET name=?,kind=?,content=? WHERE id=?", (payload.name, payload.kind, payload.content, entity_id))
+        return require(connection, "entities", entity_id)
 
 
 @app.put("/api/settings")
@@ -454,7 +478,7 @@ def apply_run(run_id: str):
         else:
             note_id = identifier("note")
             content = "\n\n---\n\n".join(ROLES[task["role"]]["name"] + "\n\n" + task["output"] for task in tasks)
-            connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?,?)", (note_id, run["novel_id"], "协作记录 · " + run["prompt"][:45], content, "协作", "violet", now()))
+            connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?)", (note_id, run["novel_id"], "协作记录 · " + run["prompt"][:45], content, "协作", "violet", now()))
             result["id"] = note_id
         connection.execute("UPDATE runs SET applied=1 WHERE id=?", (run_id,))
         return result
