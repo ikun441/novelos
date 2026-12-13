@@ -82,7 +82,10 @@ export type Stats = {
   streak: number;
   completed_week: number;
 };
+export type AuthorProfile = { nickname: string; avatar_url: string | null; revision: number };
+
 export type Bootstrap = {
+  profile: AuthorProfile;
   novels: Novel[];
   notes: Note[];
   runs: Run[];

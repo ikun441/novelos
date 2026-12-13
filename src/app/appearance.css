@@ -165,3 +165,20 @@ html .dialog-title-row [data-slot="dialog-title"], html.dark .dialog-title-row [
   .palette-card { padding: 12px 14px; }
   .palette-fields { margin-top: 11px; }
 }
+
+/* Author identity keeps one canonical profile across the workspace. */
+.profile-identity { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; text-align: left; color: var(--control-text); background: transparent; cursor: pointer; border-radius: 8px; }
+.profile-identity .profile-label { margin: 0; min-width: 0; }
+.profile-label strong { overflow: hidden; max-width: 125px; white-space: nowrap; text-overflow: ellipsis; color: var(--control-text); }
+.profile-label small { display: block; margin-top: 3px; font-size: 10px; color: var(--muted); }
+.profile-identity > svg { margin-left: auto; color: var(--muted); }
+html .author-avatar, html.dark .author-avatar { flex-shrink: 0; margin: 0; overflow: hidden; background: var(--control-soft); color: var(--control-text); }
+.author-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.author-header-button { display: grid; place-items: center; padding: 0; border-radius: 50%; cursor: pointer; background: transparent; }
+.author-photo-editor { display: flex; gap: 24px; align-items: center; padding: 12px 0; }
+html .author-avatar-large { width: 96px; height: 96px; font-size: 32px; }
+.author-photo-options { display: grid; justify-items: start; gap: 12px; }
+.author-photo-options p { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.7; }
+.author-preview { padding: 16px; background: var(--control-soft); border: 1px solid var(--line); border-radius: 12px; }
+.author-preview span { color: var(--muted); font-size: 10px; }
+.author-preview p { margin: 8px 0 0; font-size: 13px; }

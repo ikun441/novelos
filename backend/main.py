@@ -16,6 +16,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, HttpUrl
 
 from backend.seed import NOTES, NOVELS
+from backend.app.api.profile import profile_router
+from backend.app.services.profile import read_profile
 
 DATABASE = Path(os.environ.get("NOVELOS_DATABASE", str(Path(__file__).parent / "data" / "novelos.sqlite3")))
 WORKERS: set[asyncio.Task] = set()
@@ -95,7 +97,8 @@ async def lifespan(app):
         await asyncio.gather(*WORKERS, return_exceptions=True)
 
 
-app = FastAPI(title="NovelOS API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="NovelOS API", version="1.1.0", lifespan=lifespan)
+app.include_router(profile_router(lambda: database()))
 
 
 def require(connection, table, item_id):
@@ -178,7 +181,7 @@ class RunCreate(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "1.0.0"}
+    return {"status": "ok", "version": "1.1.0"}
 
 
 @app.get("/api/bootstrap")
@@ -195,7 +198,7 @@ def bootstrap(utc_offset: int = Query(default=480, ge=-720, le=840)):
             streak += 1
             cursor -= timedelta(days=1)
         completed = connection.execute("SELECT COUNT(*) FROM chapters WHERE status='已完成' AND updated_at>=?", ((today - timedelta(days=6)).isoformat(),)).fetchone()[0]
-        return {"novels": novels, "notes": [dict(row) for row in connection.execute("SELECT * FROM notes ORDER BY created_at DESC")], "runs": [run_data(connection, row) for row in connection.execute("SELECT * FROM runs ORDER BY created_at DESC LIMIT 30")], "stats": {"today": history.get(today.isoformat(), 0), "goal": settings["daily_goal"], "week": week, "streak": streak, "completed_week": completed, "total_words": sum(novel["word_count"] for novel in novels), "total_chapters": sum(novel["chapter_count"] for novel in novels)}, "settings": {"base_url": settings["base_url"], "model": settings["model"], "has_key": bool(settings["api_key"]), "daily_goal": settings["daily_goal"]}}
+        return {"profile": read_profile(connection), "novels": novels, "notes": [dict(row) for row in connection.execute("SELECT * FROM notes ORDER BY created_at DESC")], "runs": [run_data(connection, row) for row in connection.execute("SELECT * FROM runs ORDER BY created_at DESC LIMIT 30")], "stats": {"today": history.get(today.isoformat(), 0), "goal": settings["daily_goal"], "week": week, "streak": streak, "completed_week": completed, "total_words": sum(novel["word_count"] for novel in novels), "total_chapters": sum(novel["chapter_count"] for novel in novels)}, "settings": {"base_url": settings["base_url"], "model": settings["model"], "has_key": bool(settings["api_key"]), "daily_goal": settings["daily_goal"]}}
 
 
 @app.post("/api/novels", status_code=201)

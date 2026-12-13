@@ -33,6 +33,7 @@ import { followGlass } from "@/components/liquid-glass/glass-layer";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
+import { AuthorAvatar, AuthorProfileDialog } from "@/components/author-profile";
 import { AppearanceSettings } from "@/components/appearance-settings";
 import { applyControlColors, ControlColors, DEFAULT_CONTROL_COLORS, readControlColors } from "@/lib/appearance";
 import {
@@ -76,6 +77,7 @@ export default function Page() {
   const [agentNovelId, setAgentNovelId] = useState("novel-moon");
   const [showNewNovel, setShowNewNovel] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
   const [showMobileNav, setShowMobileNav] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -249,12 +251,11 @@ export default function Page() {
             帮助中心
           </button>
           <div className="profile-row">
-            <div className="avatar">林</div>
-            <div>
-              <strong>林深</strong>
-              <span>本地创作工作区</span>
-            </div>
-            <MoreHorizontal size={18} />
+            <button className="profile-identity" onClick={() => setShowProfile(true)} aria-label="编辑作者资料">
+              <AuthorAvatar profile={data.profile} />
+              <span className="profile-label"><strong>{data.profile.nickname}</strong><small>本地创作工作区</small></span>
+              <MoreHorizontal size={18} />
+            </button>
           </div>
         </div>
       </aside>
@@ -309,11 +310,11 @@ export default function Page() {
               <Command size={13} />K
             </button>
             <button
-              className="avatar header-avatar"
-              onClick={() => setShowSettings(true)}
-              aria-label="工作区设置"
+              className="author-header-button"
+              onClick={() => setShowProfile(true)}
+              aria-label="编辑作者资料"
             >
-              林
+              <AuthorAvatar profile={data.profile} className="header-avatar" />
             </button>
           </div>
         </header>
@@ -407,6 +408,7 @@ export default function Page() {
           notify={notify}
         />
       )}
+      {showProfile && <AuthorProfileDialog profile={data.profile} onClose={() => setShowProfile(false)} onSaved={load} notify={notify} />}
       {showHelp && <HelpDialog onClose={() => setShowHelp(false)} />}
       {selectedNote && (
         <NoteReader
@@ -427,6 +429,7 @@ export default function Page() {
       {showSettings && (
         <SettingsModal
           settings={data.settings}
+          onProfile={() => { setShowSettings(false); setShowProfile(true); }}
           onClose={() => setShowSettings(false)}
           onSaved={async () => {
             setShowSettings(false);
@@ -511,7 +514,7 @@ function Dashboard({
             让故事，<em>生长。</em>
           </h1>
           <p className="lead-copy">
-            你好，林深。每一段文字，都是通往另一处世界的入口。
+            你好，{data.profile.nickname}。每一段文字，都是通往另一处世界的入口。
           </p>
         </div>
         <div className="welcome-orbit">
@@ -1549,11 +1552,13 @@ function NewNovelModal({
 
 function SettingsModal({
   settings,
+  onProfile,
   onClose,
   onSaved,
   notify,
 }: {
   settings: Settings;
+  onProfile: () => void;
   onClose: () => void;
   onSaved: () => Promise<void>;
   notify: (text: string, error?: boolean) => void;
@@ -1657,7 +1662,7 @@ function SettingsModal({
     >
       {settingsTab === "appearance" ? (
         <div className="appearance-settings">
-          <div className="appearance-toolbar"><span>实时预览当前主题</span><ThemeToggle /></div>
+          <div className="appearance-toolbar"><button className="quiet-button" onClick={onProfile}>编辑作者资料</button><ThemeToggle /></div>
           <AppearanceSettings colors={controlColors} onChange={changeControlColors} />
         </div>
       ) : (

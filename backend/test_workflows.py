@@ -59,6 +59,36 @@ class NovelOSWorkflows(unittest.TestCase):
         self.assertEqual(stats["today"], main.words(payload["content"]))
         self.assertEqual(stats["streak"], 1)
 
+    def test_author_profile_is_validated_and_persisted(self):
+        import base64
+        from io import BytesIO
+        from PIL import Image
+        initial = self.client.get("/api/profile").json()
+        self.assertEqual(initial["nickname"], "林深")
+        image = BytesIO()
+        Image.new("RGB", (600, 320), "#657a82").save(image, format="PNG")
+        avatar = "data:image/png;base64," + base64.b64encode(image.getvalue()).decode()
+        result = self.client.put("/api/profile", json={"nickname": "  雾港作者  ", "avatar_data_url": avatar, "revision": initial["revision"]})
+        self.assertEqual(result.status_code, 200, result.text)
+        profile = result.json()
+        self.assertEqual(profile["nickname"], "雾港作者")
+        self.assertTrue(profile["avatar_url"].startswith("data:image/webp;base64,"))
+        with Image.open(BytesIO(base64.b64decode(profile["avatar_url"].split(",")[1]))) as stored:
+            self.assertEqual(stored.size, (256, 256))
+        self.assertEqual(self.client.get("/api/bootstrap").json()["profile"], profile)
+        self.assertEqual(self.client.put("/api/profile", json={"nickname": "过期更新", "revision": initial["revision"]}).status_code, 409)
+        self.assertEqual(self.client.get("/api/profile").json(), profile)
+        main.initialize()
+        self.assertEqual(self.client.get("/api/profile").json(), profile)
+        cleared = self.client.put("/api/profile", json={"nickname": "雾港作者", "avatar_data_url": None, "revision": profile["revision"]})
+        self.assertIsNone(cleared.json()["avatar_url"])
+
+    def test_author_profile_rejects_invalid_input_without_overwriting(self):
+        for nickname, avatar in [("   ", None), ("名" * 31, None), ("作者", "data:image/svg+xml;base64,PHN2Zz4="), ("作者", "data:image/png;base64,bm90LWFuLWltYWdl")]:
+            response = self.client.put("/api/profile", json={"nickname": nickname, "avatar_data_url": avatar, "revision": 1})
+            self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.client.get("/api/profile").json()["revision"], 1)
+
     def test_notes_and_world_entities(self):
         note = {"title": "一声回响", "content": "海面倒映着不属于今夜的月亮。", "tag": "情节", "color": "violet", "novel_id": "novel-moon"}
         created = self.client.post("/api/notes", json=note)

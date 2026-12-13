@@ -1,0 +1,1 @@
+"""NovelOS modular application services."""
