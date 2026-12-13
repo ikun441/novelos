@@ -33,13 +33,13 @@ export function ProjectTypeManager({ notify }: { notify: (text: string, error?: 
         method: editing?.id ? "PUT" : "POST",
         body: JSON.stringify({ name, description, fields, ...(editing?.id ? { revision: editing.revision } : {}) }),
       });
-      await load(); reset(); notify(editing?.id ? "作品类型已更新。" : "作品类型已创建。");
+      await load(); reset(); notify(editing?.id ? "作品模板已更新。" : "作品模板已创建。");
     } catch (error) { notify((error as Error).message, true); }
     finally { setBusy(false); }
   }
   async function archive(item: ProjectType) {
     setBusy(true);
-    try { await api(`/project-types/${item.id}`, { method: "PATCH", body: JSON.stringify({ archived: !item.archived, revision: item.revision }) }); await load(); notify(item.archived ? "类型已恢复。" : "类型已归档，既有作品数据仍会保留。"); }
+    try { await api(`/project-types/${item.id}`, { method: "PATCH", body: JSON.stringify({ archived: !item.archived, revision: item.revision }) }); await load(); notify(item.archived ? "模板已恢复。" : "模板已归档，既有作品数据仍会保留。"); }
     catch (error) { notify((error as Error).message, true); }
     finally { setBusy(false); }
   }
@@ -54,13 +54,13 @@ export function ProjectTypeManager({ notify }: { notify: (text: string, error?: 
 
   return <div className="project-type-manager">
     <div className="project-type-toolbar">
-      <div><strong>作品类型</strong><span>按创作形式定义必填资料与字段结构。</span></div>
-      <button type="button" className="quiet-button" onClick={() => setShowArchived(!showArchived)}><Archive size={14}/>{showArchived ? "查看启用类型" : "查看已归档"}</button>
+      <div><strong>作品模板</strong><span>定义作品资料与字段结构，创作题材在作品设置中选择。</span></div>
+      <button type="button" className="quiet-button" onClick={() => setShowArchived(!showArchived)}><Archive size={14}/>{showArchived ? "查看启用模板" : "查看已归档"}</button>
     </div>
     {editing ? <section className="project-type-editor">
-      <div className="project-type-editor-head"><strong>{editing.id ? "编辑作品类型" : "新建作品类型"}</strong><button type="button" className="icon-button" aria-label="取消编辑" onClick={reset}><X size={15}/></button></div>
-      <label>类型名称<input maxLength={60} value={name} onChange={event => setName(event.target.value)} placeholder="例如：推理小说"/></label>
-      <label>类型说明<textarea rows={2} maxLength={500} value={description} onChange={event => setDescription(event.target.value)} placeholder="描述适用的创作形式"/></label>
+      <div className="project-type-editor-head"><strong>{editing.id ? "编辑作品模板" : "新建作品模板"}</strong><button type="button" className="icon-button" aria-label="取消编辑" onClick={reset}><X size={15}/></button></div>
+      <label>模板名称<input maxLength={60} value={name} onChange={event => setName(event.target.value)} placeholder="例如：推理案件档案"/></label>
+      <label>模板说明<textarea rows={2} maxLength={500} value={description} onChange={event => setDescription(event.target.value)} placeholder="描述适用的创作形式"/></label>
       <div className="project-type-field-list"><strong>自定义字段 · {fields.length}/40</strong>
         {fields.map(item => <div className="project-type-field-row" key={item.key}><span>{item.label}<small>{item.key} · {item.type}{item.required ? " · 必填" : ""}</small></span><button type="button" className="icon-button" aria-label={`移除${item.label}`} onClick={() => setFields(fields.filter(value => value.key !== item.key))}><Trash2 size={13}/></button></div>)}
       </div>
@@ -75,13 +75,13 @@ export function ProjectTypeManager({ notify }: { notify: (text: string, error?: 
         {fieldError && <p className="form-error" role="alert">{fieldError}</p>}
         <button type="button" className="outline-button" disabled={fields.length >= 40 || !field.key || !field.label} onClick={() => void addField()}><Plus size={14}/>添加字段</button>
       </div>
-      <div className="project-type-editor-actions"><button type="button" className="quiet-button" onClick={reset}>取消</button><button type="button" className="outline-button" disabled={busy} onClick={() => void save()}>{busy ? <Loader2 size={14} className="spin"/> : <Check size={14}/>}保存类型</button></div>
+      <div className="project-type-editor-actions"><button type="button" className="quiet-button" onClick={reset}>取消</button><button type="button" className="outline-button" disabled={busy} onClick={() => void save()}>{busy ? <Loader2 size={14} className="spin"/> : <Check size={14}/>}保存模板</button></div>
     </section> : <>
       <div className="project-type-list">{types.filter(item => showArchived ? item.archived : !item.archived).map(item => <article className={`project-type-card ${item.archived ? "is-archived" : ""}`} key={item.id}>
         <div className="project-type-card-mark">{item.name.slice(0,1)}</div><div className="project-type-card-copy"><strong>{item.name}{item.builtin && <small>内置</small>}</strong><span>{item.description || "暂无说明"}</span><small>{item.fields.length} 个自定义字段{item.archived ? " · 已归档" : ""}</small></div>
         {!item.builtin && <div className="project-type-card-actions"><button type="button" className="icon-button" aria-label={`编辑${item.name}`} onClick={() => startEdit(item)}><Pencil size={14}/></button><button type="button" className="icon-button" aria-label={`${item.archived ? "恢复" : "归档"}${item.name}`} disabled={busy} onClick={() => void archive(item)}><Archive size={14}/></button></div>}
       </article>)}</div>
-      {!showArchived && <button type="button" className="outline-button project-type-add" onClick={() => { reset(); setEditing({ id: "", name: "", description: "", fields: [], revision: 0, archived: false, builtin: false }); }}><Plus size={15}/>创建自定义类型</button>}
+      {!showArchived && <button type="button" className="outline-button project-type-add" onClick={() => { reset(); setEditing({ id: "", name: "", description: "", fields: [], revision: 0, archived: false, builtin: false }); }}><Plus size={15}/>创建自定义模板</button>}
     </>}
   </div>;
 }

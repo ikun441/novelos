@@ -166,7 +166,7 @@ def build_backup(connection, novel_id):
         package_novel["custom_fields"] = {}
     if novel.get("project_type_id"):
         if not _table_exists(connection, "project_types"):
-            raise HTTPException(503, "作品类型迁移尚未完成，暂时无法备份。")
+            raise HTTPException(503, "作品模板迁移尚未完成，暂时无法备份。")
         type_row = connection.execute(
             "SELECT name,description,schema_json FROM project_types WHERE id=?",
             (novel["project_type_id"],),
@@ -179,7 +179,7 @@ def build_backup(connection, novel_id):
                 {"name": type_row["name"], "description": type_row["description"], "fields": schema}
             )
         except (TypeError, ValueError, ValidationError) as error:
-            raise HTTPException(409, "作品类型结构损坏，无法备份。") from error
+            raise HTTPException(409, "作品模板结构损坏，无法备份。") from error
         project_type = {
             "name": checked_type.name,
             "description": checked_type.description,
@@ -325,7 +325,7 @@ def restore_backup(connection, document):
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
         or not _table_exists(connection, "project_types")
     ):
-        raise HTTPException(503, "自定义作品类型迁移尚未完成，暂时无法恢复。")
+        raise HTTPException(503, "自定义作品模板迁移尚未完成，暂时无法恢复。")
     novel_id = _new_id("novel")
     id_map = {package.novel.id: novel_id}
     id_map.update({item.id: _new_id("chapter") for item in package.chapters})

@@ -35,6 +35,7 @@ import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
 import { BackupPanel } from "@/components/backup-panel";
 import { ProjectTypeManager } from "@/components/project-type-manager";
+import { GenrePicker } from "@/components/genre-picker";
 import { CustomFields, prepareCustomFields } from "@/components/custom-fields";
 import { AuthorAvatar, AuthorProfileDialog } from "@/components/author-profile";
 import { AppearanceSettings } from "@/components/appearance-settings";
@@ -69,7 +70,7 @@ type View = "dashboard" | "agent" | "library" | "editor" | "world";
 const defaultNewNovel = {
   title: "",
   description: "",
-  genre: "幻想",
+  genre: "玄幻",
   cover: "moon",
   target: 80000,
 };
@@ -917,17 +918,18 @@ function LibraryView({
   onAgent: (id: string) => void;
   onManage: (novel: Novel) => void;
 }) {
-  const [tab, setTab] = useState("全部");
+  const [tab, setTab] = useState("all");
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
-  const genres = [
-    "全部",
-    ...Array.from(new Set(data.novels.map((novel) => novel.genre))),
+  const visibleNovels = data.novels.filter(novel => Boolean(novel.archived) === showArchived);
+  const genreOptions = [
+    { value: "all", label: "全部" },
+    ...Array.from(new Set(visibleNovels.map((novel) => novel.genre))).map(genre => ({ value: `genre:${genre}`, label: genre })),
   ];
-  const novels = data.novels.filter(
+  const activeTab = genreOptions.some(option => option.value === tab) ? tab : "all";
+  const novels = visibleNovels.filter(
     (novel) =>
-      Boolean(novel.archived) === showArchived &&
-      (tab === "全部" || novel.genre === tab) &&
+      (activeTab === "all" || `genre:${novel.genre}` === activeTab) &&
       (novel.title + novel.description).includes(query),
   );
   return (
@@ -949,10 +951,10 @@ function LibraryView({
       </div>
       <div className="world-toolbar">
         <GlassTabs
-          aria-label="作品类型"
-          value={tab}
+          aria-label="创作类型"
+          value={activeTab}
           onValueChange={setTab}
-          options={genres.map((genre) => ({ value: genre, label: genre }))}
+          options={genreOptions}
         />
         <input
           className="library-search"
@@ -1477,14 +1479,7 @@ function NewNovelModal({
       }
     >
       <form id="new-novel-form" className="tools-form" onSubmit={submit}>
-        <label>
-          创作类型
-          <select value={projectTypeId} onChange={event => { setProjectTypeId(event.target.value); setCustomFields({}); }}>
-            <option value="">选择作品类型（可选）</option>
-          {projectTypes.filter(type => !type.archived).map(type => <option key={type.id} value={type.id}>{type.name}{type.builtin ? " · 内置" : ""}</option>)}
-          </select>
-          {selectedType?.description && <small className="form-hint">{selectedType.description}</small>}
-        </label>
+        <GenrePicker value={form.genre} onChange={genre => setForm({ ...form, genre })} />
         <label>
           作品名称
           <input
@@ -1498,7 +1493,6 @@ function NewNovelModal({
             placeholder="例如：月亮的第十三面"
           />
         </label>
-        {selectedType && <CustomFields fields={selectedType.fields} values={customFields} onChange={setCustomFields} />}
         <label>
           一句话简介
           <textarea
@@ -1512,18 +1506,10 @@ function NewNovelModal({
         </label>
         <div className="form-two-col">
           <label>
-            类型
-            <select
-              value={form.genre}
-              onChange={(event) =>
-                setForm({ ...form, genre: event.target.value })
-              }
-            >
-              <option>幻想</option>
-              <option>科幻</option>
-              <option>治愈</option>
-              <option>悬疑</option>
-              <option>言情</option>
+            作品模板（可选）
+            <select value={projectTypeId} onChange={event => { setProjectTypeId(event.target.value); setCustomFields({}); }}>
+              <option value="">不使用模板</option>
+              {projectTypes.filter(type => !type.archived).map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
             </select>
           </label>
           <label>
@@ -1539,6 +1525,8 @@ function NewNovelModal({
             />
           </label>
         </div>
+        {selectedType?.description && <p className="form-hint">{selectedType.description}</p>}
+        {selectedType && <CustomFields fields={selectedType.fields} values={customFields} onChange={setCustomFields} />}
         <fieldset>
           <legend>选择封面氛围</legend>
           <div className="cover-choice-row">
@@ -1637,7 +1625,7 @@ function SettingsModal({
       onClose={onClose}
       accessory={
         <GlassTabs aria-label="设置分类" value={settingsTab} onValueChange={setSettingsTab}
-          options={[{ value: "appearance", label: "外观" }, { value: "types", label: "作品类型" }, { value: "backup", label: "备份" }, { value: "model", label: "模型" }]}
+          options={[{ value: "appearance", label: "外观" }, { value: "types", label: "作品模板" }, { value: "backup", label: "备份" }, { value: "model", label: "模型" }]}
           className="settings-tabs w-full" highlightClassName="control-tab-highlight"
         />
       }

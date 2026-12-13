@@ -28,6 +28,7 @@ import {
 import { GlassTabs } from "./liquid-glass/glass-tabs";
 import { api, Entity, Note, Novel, NovelDetail, ProjectType } from "@/lib/api";
 import { CustomFields, customFieldsToDrafts, prepareCustomFields } from "./custom-fields";
+import { GenrePicker } from "./genre-picker";
 
 type Notify = (text: string, error?: boolean) => void;
 export { AppDialogClose };
@@ -165,6 +166,7 @@ export function NovelManager({
   const [form, setForm] = useState({
     title: novel.title,
     description: novel.description,
+    genre: novel.genre,
     target: novel.target,
     status: novel.status,
   });
@@ -248,7 +250,7 @@ export function NovelManager({
       }
     >
       <form id="novel-settings-form" className="tools-form" onSubmit={submit}>
-        {projectType && <div className="project-type-assignment"><BookOpen size={16}/><span>{projectType.name}{projectType.archived ? " · 已归档类型" : ""}<small>{projectType.description}</small></span></div>}
+        {projectType && <div className="project-type-assignment"><BookOpen size={16}/><span>作品模板 · {projectType.name}{projectType.archived ? " · 已归档模板" : ""}<small>{projectType.description}</small></span></div>}
         {projectType && <CustomFields fields={projectType.fields} values={customFields} onChange={setCustomFields} novelId={novel.id}/>}
         <label>
           作品名称
@@ -271,6 +273,7 @@ export function NovelManager({
             }
           />
         </label>
+        <GenrePicker value={form.genre} onChange={genre => setForm({ ...form, genre })} />
         <div className="form-two-col">
           <label>
             目标字数

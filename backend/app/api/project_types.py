@@ -26,7 +26,7 @@ def project_types_router(database_factory):
         with database_factory() as connection:
             connection.execute("BEGIN IMMEDIATE")
             if connection.execute("SELECT 1 FROM project_types WHERE name=? COLLATE NOCASE AND archived=0", (payload.name,)).fetchone():
-                raise HTTPException(409, "已有同名作品类型。")
+                raise HTTPException(409, "已有同名作品模板。")
             connection.execute("INSERT INTO project_types (id,name,description,schema_json,revision,archived,builtin,created_at,updated_at) VALUES (?,?,?,?,1,0,0,?,?)", (project_type_id, payload.name, payload.description, json.dumps([field.model_dump() for field in payload.fields], ensure_ascii=False), stamp, stamp))
             record_event(connection, "project_type.created", "project_type", project_type_id)
             row = connection.execute("SELECT * FROM project_types WHERE id=?", (project_type_id,)).fetchone()
@@ -38,19 +38,19 @@ def project_types_router(database_factory):
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT * FROM project_types WHERE id=?", (project_type_id,)).fetchone()
             if not row:
-                raise HTTPException(404, "作品类型不存在。")
+                raise HTTPException(404, "作品模板不存在。")
             if row["builtin"]:
-                raise HTTPException(409, "内置作品类型不可修改。")
+                raise HTTPException(409, "内置作品模板不可修改。")
             if row["revision"] != payload.revision:
-                raise HTTPException(409, "类型已在其他窗口修改，请重新加载。")
+                raise HTTPException(409, "模板已在其他窗口修改，请重新加载。")
             if connection.execute("SELECT 1 FROM project_types WHERE name=? COLLATE NOCASE AND id!=? AND archived=0", (payload.name, project_type_id)).fetchone():
-                raise HTTPException(409, "已有同名作品类型。")
+                raise HTTPException(409, "已有同名作品模板。")
             fields = [field.model_dump() for field in payload.fields]
             for novel in connection.execute("SELECT custom_fields FROM novels WHERE project_type_id=?", (project_type_id,)):
                 try:
                     validate_custom_fields(fields, json.loads(novel["custom_fields"]))
                 except HTTPException as error:
-                    raise HTTPException(409, "新的字段结构与既有作品不兼容，请创建一个新类型。") from error
+                    raise HTTPException(409, "新的字段结构与既有作品不兼容，请创建一个新模板。") from error
             connection.execute("UPDATE project_types SET name=?,description=?,schema_json=?,revision=revision+1,updated_at=? WHERE id=?", (payload.name, payload.description, json.dumps(fields, ensure_ascii=False), datetime.now(timezone.utc).isoformat(), project_type_id))
             record_event(connection, "project_type.updated", "project_type", project_type_id)
             return serialize_type(connection.execute("SELECT * FROM project_types WHERE id=?", (project_type_id,)).fetchone())
@@ -61,11 +61,11 @@ def project_types_router(database_factory):
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT * FROM project_types WHERE id=?", (project_type_id,)).fetchone()
             if not row:
-                raise HTTPException(404, "作品类型不存在。")
+                raise HTTPException(404, "作品模板不存在。")
             if row["builtin"]:
-                raise HTTPException(409, "内置作品类型不可归档。")
+                raise HTTPException(409, "内置作品模板不可归档。")
             if row["revision"] != revision:
-                raise HTTPException(409, "类型已在其他窗口修改，请重新加载。")
+                raise HTTPException(409, "模板已在其他窗口修改，请重新加载。")
             connection.execute("UPDATE project_types SET archived=1,revision=revision+1,updated_at=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), project_type_id))
             record_event(connection, "project_type.updated", "project_type", project_type_id)
             return {"id": project_type_id, "archived": True}
@@ -76,11 +76,11 @@ def project_types_router(database_factory):
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT * FROM project_types WHERE id=?", (project_type_id,)).fetchone()
             if not row:
-                raise HTTPException(404, "作品类型不存在。")
+                raise HTTPException(404, "作品模板不存在。")
             if row["builtin"] or row["revision"] != payload.revision:
-                raise HTTPException(409, "内置类型不可修改，或类型已在其他窗口更新。")
+                raise HTTPException(409, "内置模板不可修改，或模板已在其他窗口更新。")
             if not payload.archived and connection.execute("SELECT 1 FROM project_types WHERE name=? COLLATE NOCASE AND id!=? AND archived=0", (row["name"], project_type_id)).fetchone():
-                raise HTTPException(409, "启用类型中已有同名类型，请先调整名称。")
+                raise HTTPException(409, "启用模板中已有同名模板，请先调整名称。")
             connection.execute("UPDATE project_types SET archived=?,revision=revision+1,updated_at=? WHERE id=?", (payload.archived, datetime.now(timezone.utc).isoformat(), project_type_id))
             record_event(connection, "project_type.updated", "project_type", project_type_id)
             return serialize_type(connection.execute("SELECT * FROM project_types WHERE id=?", (project_type_id,)).fetchone())

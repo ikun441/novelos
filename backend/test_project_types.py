@@ -57,6 +57,29 @@ class ProjectTypeWorkflows(unittest.TestCase):
         update['fields'] = []
         self.assertEqual(self.client.put(f"/api/project-types/{project_type['id']}", json=update).status_code, 409)
 
+    def test_genre_is_consistent_across_library_edit_and_backup(self):
+        result = self.client.post('/api/novels', json={
+            'title': '题材与模板', 'genre': ' 都市 ', 'project_type_id': 'type-short', 'type_revision': 1,
+        })
+        self.assertEqual(result.status_code, 201, result.text)
+        novel_id = result.json()['id']
+        self.assertEqual(result.json()['genre'], '都市')
+        changed = self.client.patch(f'/api/novels/{novel_id}', json={'genre': '古代言情'})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(changed.json()['genre'], '古代言情')
+        self.assertEqual(changed.json()['project_type_id'], 'type-short')
+        detail = self.client.get(f'/api/novels/{novel_id}').json()
+        library = next(novel for novel in self.client.get('/api/bootstrap').json()['novels'] if novel['id'] == novel_id)
+        backup = self.client.get(f'/api/novels/{novel_id}/backup').json()
+        self.assertEqual(detail['genre'], library['genre'])
+        self.assertEqual(backup['novel']['genre'], library['genre'])
+        restored = self.client.post('/api/backups/restore', json=backup)
+        self.assertEqual(restored.status_code, 201, restored.text)
+        self.assertEqual(self.client.get(f"/api/novels/{restored.json()['id']}").json()['genre'], '古代言情')
+        for genre in ['', '   ', '长' * 21]:
+            self.assertEqual(self.client.patch(f'/api/novels/{novel_id}', json={'genre': genre}).status_code, 422)
+        self.assertEqual(self.client.get(f'/api/novels/{novel_id}').json()['genre'], '古代言情')
+
     def test_custom_fields_reject_wrong_types_and_unknown_references(self):
         project_type = self.create_type()
         endpoint = '/api/novels'

@@ -88,13 +88,13 @@ def validate_custom_fields(schema, values):
 def validate_project_values(connection, type_id, values, novel_id=None, expected_revision=None):
     if not type_id:
         if values:
-            raise HTTPException(422, "请先选择作品类型再填写扩展字段。")
+            raise HTTPException(422, "请先选择作品模板再填写扩展字段。")
         return {}
     row = connection.execute("SELECT * FROM project_types WHERE id=?", (type_id,)).fetchone()
     if not row or (row["archived"] and not novel_id):
-        raise HTTPException(422, "所选作品类型不可用。")
+        raise HTTPException(422, "所选作品模板不可用。")
     if expected_revision is not None and row["revision"] != expected_revision:
-        raise HTTPException(409, "作品类型已被修改，请重新选择类型后再保存。")
+        raise HTTPException(409, "作品模板已被修改，请重新选择类型后再保存。")
     fields = json.loads(row["schema_json"])
     clean = validate_custom_fields(fields, values)
     for spec in fields:

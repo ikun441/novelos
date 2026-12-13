@@ -215,6 +215,8 @@ html .author-avatar-large { width: 96px; height: 96px; font-size: 32px; }
 .project-type-editor-actions { justify-content: end; }
 .is-archived { opacity: .65; }
 .form-hint { color: var(--muted); font-size: 10px; line-height: 1.6; }
+.genre-picker { display: grid; gap: 8px; }
+.genre-picker > label { font-size: 12px; font-weight: 500; }
 .custom-fields:empty { display: none; }
 .project-type-assignment { display: flex; gap: 10px; align-items: center; padding: 13px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); font-size: 12px; background: var(--surface-panel); }
 .project-type-assignment small { display: block; margin-top: 5px; font-size: 10px; color: var(--muted); }
