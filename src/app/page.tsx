@@ -4,17 +4,22 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   BookOpen,
+  BarChart3,
+  Bot,
   Check,
+  ClipboardCheck,
   ChevronDown,
   CircleHelp,
   Clock3,
   Command,
   Feather,
   Globe2,
+  GitBranch,
   LayoutDashboard,
   Library,
   Loader2,
   Menu,
+  Map,
   MoreHorizontal,
   Network,
   Pencil,
@@ -24,6 +29,8 @@ import {
   Settings2,
   Sparkles,
   Trash2,
+  Users,
+  Wand2,
   X,
   Zap,
 } from "lucide-react";
@@ -33,6 +40,7 @@ import { followGlass } from "@/components/liquid-glass/glass-layer";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
+import { PlanningPage, PlanningView } from "@/components/planning-pages";
 import { BackupPanel } from "@/components/backup-panel";
 import { GenrePicker } from "@/components/genre-picker";
 import { MarkdownContent } from "@/components/markdown-content";
@@ -65,7 +73,34 @@ import {
   utcOffset,
 } from "@/lib/api";
 
-type View = "dashboard" | "agent" | "library" | "editor" | "world";
+type View =
+  | "dashboard"
+  | "agent"
+  | "library"
+  | "editor"
+  | "world"
+  | PlanningView;
+
+type AgentHubSection = "collaboration" | "studio";
+
+const viewLabels: Record<View, string> = {
+  dashboard: "工作台",
+  library: "作品书架",
+  agent: "Agent 协作",
+  world: "世界观资料库",
+  editor: "章节编辑器",
+  characters: "人物工作台",
+  map: "世界地图",
+  plot: "剧情与时间线",
+  studio: "Agent 工作室",
+  approvals: "提案与工作流",
+  blueprint: "整书蓝图",
+  insights: "分析与研究",
+};
+
+function isPlanningView(view: View): view is PlanningView {
+  return ["characters", "map", "plot", "studio", "approvals", "blueprint", "insights"].includes(view);
+}
 const defaultNewNovel = {
   title: "",
   description: "",
@@ -77,8 +112,9 @@ const defaultNewNovel = {
 export default function Page() {
   const [data, setData] = useState<Bootstrap | null>(null);
   const [view, setView] = useState<View>("dashboard");
-  const [activeNovelId, setActiveNovelId] = useState("novel-moon");
-  const [agentNovelId, setAgentNovelId] = useState("novel-moon");
+  const [activeNovelId, setActiveNovelId] = useState("");
+  const [agentNovelId, setAgentNovelId] = useState("");
+  const [agentHubSection, setAgentHubSection] = useState<AgentHubSection>("collaboration");
   const [showNewNovel, setShowNewNovel] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
@@ -97,7 +133,11 @@ export default function Page() {
   const load = async () => {
     setRefreshing(true);
     try {
-      setData(await api<Bootstrap>(`/bootstrap?utc_offset=${utcOffset()}`));
+      const bootstrap = await api<Bootstrap>(`/bootstrap?utc_offset=${utcOffset()}`);
+      setData(bootstrap);
+      const defaultNovelId = bootstrap.novels[0]?.id ?? "";
+      setActiveNovelId((current) => bootstrap.novels.some((novel) => novel.id === current) ? current : defaultNovelId);
+      setAgentNovelId((current) => bootstrap.novels.some((novel) => novel.id === current) ? current : defaultNovelId);
       setLoadError("");
     } catch (error) {
       setLoadError((error as Error).message);
@@ -218,6 +258,36 @@ export default function Page() {
                 label: <span className="sidebar-nav-label">世界观资料库</span>,
                 icon: <Globe2 />,
               },
+              {
+                value: "characters",
+                label: <span className="sidebar-nav-label">人物工作台</span>,
+                icon: <Users />,
+              },
+              {
+                value: "map",
+                label: <span className="sidebar-nav-label">世界地图</span>,
+                icon: <Map />,
+              },
+              {
+                value: "plot",
+                label: <span className="sidebar-nav-label">剧情与时间线</span>,
+                icon: <GitBranch />,
+              },
+              {
+                value: "approvals",
+                label: <span className="sidebar-nav-label">提案与工作流</span>,
+                icon: <ClipboardCheck />,
+              },
+              {
+                value: "blueprint",
+                label: <span className="sidebar-nav-label">整书蓝图</span>,
+                icon: <Wand2 />,
+              },
+              {
+                value: "insights",
+                label: <span className="sidebar-nav-label">分析与研究</span>,
+                icon: <BarChart3 />,
+              },
             ]}
           />
         </nav>
@@ -275,18 +345,7 @@ export default function Page() {
           <div className="breadcrumb">
             <span className="breadcrumb-muted">STORY STUDIO</span>
             <span>/</span>
-            <strong>
-              {view === "dashboard"
-                ? "工作台"
-                : view === "library"
-                  ? "作品书架"
-                  : view === "agent"
-                    ? "Agent 协作"
-                    : view === "world"
-                      ? "世界观资料库"
-                      : data.novels.find((novel) => novel.id === activeNovelId)
-                          ?.title}
-            </strong>
+            <strong>{view === "editor" ? data.novels.find((novel) => novel.id === activeNovelId)?.title : viewLabels[view]}</strong>
           </div>
           <div className="header-actions">
             <span className="connection-status">
@@ -326,7 +385,7 @@ export default function Page() {
           <div
             className="workspace-view"
             onAnimationStart={(event) => followGlass(event.currentTarget)}
-            key={view === "editor" ? `${view}:${activeNovelId}` : view}
+            key={view === "editor" || isPlanningView(view) ? `${view}:${activeNovelId}` : view}
           >
             {view === "dashboard" && (
               <Dashboard
@@ -373,14 +432,40 @@ export default function Page() {
               />
             )}
             {view === "agent" && (
-              <AgentWorkspace
-                key={agentNovelId}
-                data={data}
-                novelId={agentNovelId}
-                onSelectNovel={setAgentNovelId}
-                notify={notify}
-                onRefresh={load}
-              />
+              <div className="agent-hub-page">
+                <GlassTabs<AgentHubSection>
+                  aria-label="Agent 工作区"
+                  value={agentHubSection}
+                  onValueChange={setAgentHubSection}
+                  options={[
+                    { value: "collaboration", label: "协作运行", icon: <Network size={14} /> },
+                    { value: "studio", label: "团队工作室", icon: <Bot size={14} /> },
+                  ]}
+                  className="planning-tabs agent-hub-tabs"
+                  size="sm"
+                />
+                <div className="agent-hub-content" key={`${agentHubSection}:${agentNovelId}`}>
+                  {agentHubSection === "collaboration" ? (
+                    <AgentWorkspace
+                      key={agentNovelId}
+                      data={data}
+                      novelId={agentNovelId}
+                      onSelectNovel={setAgentNovelId}
+                      notify={notify}
+                      onRefresh={load}
+                    />
+                  ) : (
+                    <PlanningPage
+                      view="studio"
+                      novels={data.novels}
+                      novelId={agentNovelId}
+                      novelTitle={data.novels.find((novel) => novel.id === agentNovelId)?.title || "当前作品"}
+                      onSelectNovel={setAgentNovelId}
+                      onNotify={notify}
+                    />
+                  )}
+                </div>
+              </div>
             )}
             {view === "editor" && (
               <Editor
@@ -394,7 +479,22 @@ export default function Page() {
               />
             )}
             {view === "world" && (
-              <WorldView novels={data.novels} notify={notify} />
+              <WorldView
+                novels={data.novels}
+                novelId={activeNovelId}
+                onSelectNovel={setActiveNovelId}
+                notify={notify}
+              />
+            )}
+            {isPlanningView(view) && (
+              <PlanningPage
+                view={view}
+                novels={data.novels}
+                novelId={activeNovelId}
+                novelTitle={data.novels.find((novel) => novel.id === activeNovelId)?.title || "当前作品"}
+                onSelectNovel={setActiveNovelId}
+                onNotify={notify}
+              />
             )}
           </div>
         </main>
