@@ -34,6 +34,7 @@ import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
 import {
   AppDialog,
+  AppDialogClose,
   HelpDialog,
   NoteReader,
   NovelManager,
@@ -68,6 +69,9 @@ const defaultNewNovel = {
 export default function Page() {
   const [data, setData] = useState<Bootstrap | null>(null);
   const [view, setView] = useState<View>("dashboard");
+  const [nativeViewTransitions, setNativeViewTransitions] = useState<
+    boolean | null
+  >(null);
   const [activeNovelId, setActiveNovelId] = useState("novel-moon");
   const [agentNovelId, setAgentNovelId] = useState("novel-moon");
   const [showNewNovel, setShowNewNovel] = useState(false);
@@ -99,6 +103,7 @@ export default function Page() {
   };
   useEffect(() => {
     void load();
+    setNativeViewTransitions(typeof document.startViewTransition === "function");
   }, []);
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
@@ -207,7 +212,9 @@ export default function Page() {
                 label: (
                   <span className="sidebar-nav-label">
                     作品书架
-                    <span className="nav-count">{data.novels.length}</span>
+                    <span className="nav-count">
+                      {data.novels.filter((novel) => !novel.archived).length}
+                    </span>
                   </span>
                 ),
                 icon: <Library />,
@@ -238,7 +245,7 @@ export default function Page() {
           </button>
         </div>
         <div className="sidebar-novels">
-          {data.novels.slice(0, 5).map((novel) => (
+          {data.novels.filter((novel) => !novel.archived).slice(0, 5).map((novel) => (
             <button
               key={novel.id}
               className={
@@ -334,7 +341,7 @@ export default function Page() {
         </header>
         <main className="page-content">
           <div
-            className="workspace-view"
+            className={`workspace-view${nativeViewTransitions === false ? " workspace-view-fallback" : ""}`}
             key={view === "editor" ? `${view}:${activeNovelId}` : view}
           >
             {view === "dashboard" && (
@@ -1536,9 +1543,9 @@ function NewNovelModal({
           </div>
         </fieldset>
         <div className="modal-actions">
-          <button type="button" className="quiet-button" onClick={onClose}>
+          <AppDialogClose type="button" className="quiet-button">
             取消
-          </button>
+          </AppDialogClose>
           <GlassButton
             material="tinted"
             className="bg-violet-500 text-white"
@@ -1672,9 +1679,9 @@ function SettingsModal({
           />
         </label>
         <div className="modal-actions">
-          <button type="button" className="quiet-button" onClick={onClose}>
+          <AppDialogClose type="button" className="quiet-button">
             取消
-          </button>
+          </AppDialogClose>
           <button
             type="button"
             className="outline-button"

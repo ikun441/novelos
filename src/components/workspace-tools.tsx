@@ -22,11 +22,13 @@ import {
   GlassDialogContent,
   GlassDialogTitle,
   GlassDialogDescription,
+  GlassDialogClose as AppDialogClose,
 } from "./liquid-glass/glass-dialog";
 import { GlassTabs } from "./liquid-glass/glass-tabs";
 import { api, Entity, Note, Novel, NovelDetail } from "@/lib/api";
 
 type Notify = (text: string, error?: boolean) => void;
+export { AppDialogClose };
 
 export function AppDialog({
   title,
@@ -39,16 +41,19 @@ export function AppDialog({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const [open, setOpen] = useState(true);
   return (
     <GlassDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      open={open}
+      onOpenChange={setOpen}
+      onOpenChangeComplete={(visible) => {
+        if (!visible) onClose();
       }}
     >
       <GlassDialogContent
-        tint={0.88}
-        blur={18}
+        dim={0.14}
+        tint={0.58}
+        blur={22}
         className="w-[min(36rem,calc(100%-3rem))] dialog-theme"
       >
         <div className="dialog-title-row">
@@ -56,7 +61,7 @@ export function AppDialog({
           <button
             className="icon-button"
             aria-label="关闭窗口"
-            onClick={onClose}
+            onClick={() => setOpen(false)}
           >
             <X size={18} />
           </button>
@@ -360,9 +365,9 @@ export function NoteReader({
           </select>
         </label>
         <div className="modal-actions">
-          <button className="quiet-button" type="button" onClick={onClose}>
+          <AppDialogClose className="quiet-button" type="button">
             取消
-          </button>
+          </AppDialogClose>
           <GlassButton
             type="submit"
             disabled={busy}

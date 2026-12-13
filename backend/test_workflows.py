@@ -1,0 +1,160 @@
+import asyncio
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from fastapi.testclient import TestClient
+
+from backend import main
+
+
+class NovelOSWorkflows(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.database_patch = patch.object(main, "DATABASE", Path(self.directory.name) / "test.sqlite3")
+        self.environment_patch = patch.dict(os.environ, {"OPENAI_API_KEY": "", "OPENAI_BASE_URL": "", "OPENAI_MODEL": ""})
+        self.database_patch.start()
+        self.environment_patch.start()
+        self.client = TestClient(main.app)
+        self.client.__enter__()
+
+    def tearDown(self):
+        self.client.__exit__(None, None, None)
+        self.environment_patch.stop()
+        self.database_patch.stop()
+        self.directory.cleanup()
+
+    def wait_for_run(self, run_id):
+        for attempt in range(200):
+            run = self.client.get(f"/api/runs/{run_id}").json()
+            if run["status"] not in ("queued", "running"):
+                return run
+            time.sleep(0.01)
+        self.fail("Agent run did not finish")
+
+    def test_create_edit_history_and_conflict(self):
+        created = self.client.post("/api/novels", json={"title": "雨停以前", "genre": "悬疑", "cover": "rose", "target": 80000})
+        self.assertEqual(created.status_code, 201)
+        novel_id = created.json()["id"]
+        chapter = self.client.get(f"/api/novels/{novel_id}").json()["chapters"][0]
+        payload = {"title": "雾里的回声", "content": "林深推开门。\n\n信就放在窗台上。", "status": "写作中", "revision": chapter["revision"]}
+        saved = self.client.patch(f"/api/chapters/{chapter['id']}", json=payload)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json()["content"], payload["content"])
+        self.assertEqual(saved.json()["revision"], chapter["revision"] + 1)
+        stale = self.client.patch(f"/api/chapters/{chapter['id']}", json=payload)
+        self.assertEqual(stale.status_code, 409)
+        history = self.client.get(f"/api/chapters/{chapter['id']}/history").json()
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["content"], "")
+        exported = self.client.get(f"/api/novels/{novel_id}/export")
+        self.assertIn(payload["content"], exported.text)
+        self.assertIn("filename*=UTF-8", exported.headers["content-disposition"])
+        stats = self.client.get("/api/bootstrap").json()["stats"]
+        self.assertEqual(stats["today"], main.words(payload["content"]))
+        self.assertEqual(stats["streak"], 1)
+
+    def test_notes_and_world_entities(self):
+        note = {"title": "一声回响", "content": "海面倒映着不属于今夜的月亮。", "tag": "情节", "color": "violet", "novel_id": "novel-moon"}
+        created = self.client.post("/api/notes", json=note)
+        self.assertEqual(created.status_code, 201)
+        note_id = created.json()["id"]
+        updated = self.client.put(f"/api/notes/{note_id}", json=note | {"content": "改写后的灵感。"})
+        self.assertEqual(updated.json()["content"], "改写后的灵感。")
+        entity = self.client.post("/api/novels/novel-moon/entities", json={"name": "月光邮局", "kind": "地点", "content": "只接受寄给未来的信。"})
+        self.assertEqual(entity.status_code, 201)
+        entity_id = entity.json()["id"]
+        changed = self.client.put(f"/api/entities/{entity_id}", json={"name": "月光邮局", "kind": "设定", "content": "每封信必须由收信人的记忆封口。"})
+        self.assertEqual(changed.json()["kind"], "设定")
+        self.assertEqual(self.client.delete(f"/api/entities/{entity_id}").status_code, 204)
+        self.assertEqual(self.client.delete(f"/api/notes/{note_id}").status_code, 204)
+
+    def test_local_agents_produce_real_analysis_and_save_only_once(self):
+        created = self.client.post("/api/runs", json={"novel_id": "novel-moon", "prompt": "核对章节结构与设定", "roles": ["planner", "world", "writer", "editor"]})
+        self.assertEqual(created.status_code, 201)
+        run = self.wait_for_run(created.json()["id"])
+        self.assertEqual(run["status"], "completed")
+        self.assertEqual(run["mode"], "local")
+        self.assertEqual(len(run["tasks"]), 4)
+        self.assertTrue(all(task["status"] == "completed" and task["output"] for task in run["tasks"]))
+        self.assertIn("林深", run["tasks"][1]["output"])
+        self.assertIn("正文总字数", run["tasks"][3]["output"])
+        applied = self.client.post(f"/api/runs/{run['id']}/apply")
+        self.assertEqual(applied.status_code, 201)
+        self.assertEqual(applied.json()["kind"], "note")
+        self.assertEqual(self.client.post(f"/api/runs/{run['id']}/apply").status_code, 409)
+
+    def configure_model(self):
+        result = self.client.put("/api/settings", json={"base_url": "https://model.example/v1", "model": "test-model", "api_key": "test-secret", "daily_goal": 1600})
+        self.assertEqual(result.status_code, 200)
+        self.assertNotIn("test-secret", self.client.get("/api/bootstrap").text)
+
+    def test_model_pipeline_passes_prior_outputs_and_creates_draft(self):
+        self.configure_model()
+        requests = []
+
+        def response(request):
+            payload = json.loads(request.content)
+            requests.append(payload)
+            content = f"第{len(requests)}位 Agent 的产物：月光从玻璃罐里漫了出来。"
+            return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+        original_client = httpx.AsyncClient
+        with patch.object(main.httpx, "AsyncClient", side_effect=lambda **options: original_client(transport=httpx.MockTransport(response), **options)):
+            created = self.client.post("/api/runs", json={"novel_id": "novel-moon", "prompt": "写一个新的片段", "roles": ["planner", "world", "writer", "editor"]})
+            run = self.wait_for_run(created.json()["id"])
+        self.assertEqual(run["status"], "completed")
+        self.assertEqual(len(requests), 4)
+        self.assertIn("第1位 Agent", requests[2]["messages"][1]["content"])
+        self.assertIn("第3位 Agent", requests[3]["messages"][1]["content"])
+        applied = self.client.post(f"/api/runs/{run['id']}/apply")
+        self.assertEqual(applied.json()["kind"], "chapter")
+        chapters = self.client.get("/api/novels/novel-moon").json()["chapters"]
+        self.assertEqual(len(chapters), 4)
+        self.assertEqual(chapters[-1]["content"], run["tasks"][2]["output"])
+        self.assertEqual(chapters[-1]["status"], "草稿")
+
+    def test_model_errors_and_cancellation_are_recorded(self):
+        self.configure_model()
+        original_client = httpx.AsyncClient
+        with patch.object(main.httpx, "AsyncClient", side_effect=lambda **options: original_client(transport=httpx.MockTransport(lambda request: httpx.Response(401)), **options)):
+            created = self.client.post("/api/runs", json={"novel_id": "novel-moon", "prompt": "检查失败状态", "roles": ["planner", "writer"]})
+            run = self.wait_for_run(created.json()["id"])
+        self.assertEqual(run["status"], "failed")
+        self.assertEqual(run["tasks"][1]["status"], "skipped")
+        self.assertIn("401", run["tasks"][0]["error"])
+
+        async def slow_response(request):
+            await asyncio.sleep(0.1)
+            return httpx.Response(200, json={"choices": [{"message": {"content": "迟到的结果"}}]})
+
+        with patch.object(main.httpx, "AsyncClient", side_effect=lambda **options: original_client(transport=httpx.MockTransport(slow_response), **options)):
+            created = self.client.post("/api/runs", json={"novel_id": "novel-moon", "prompt": "检查取消状态", "roles": ["planner", "writer"]})
+            run_id = created.json()["id"]
+            cancelled = self.client.post(f"/api/runs/{run_id}/cancel").json()
+            self.assertEqual(cancelled["status"], "cancelled")
+            time.sleep(0.15)
+            result = self.client.get(f"/api/runs/{run_id}").json()
+            self.assertEqual(result["status"], "cancelled")
+            self.assertTrue(all(not task["output"] for task in result["tasks"]))
+
+    def test_archive_restore_validation_and_key_retention(self):
+        self.assertEqual(self.client.post("/api/novels", json={"title": "   "}).status_code, 422)
+        self.assertEqual(self.client.get("/api/novels/missing").status_code, 404)
+        archived = self.client.patch("/api/novels/novel-moon", json={"archived": True}).json()
+        self.assertEqual(archived["archived"], 1)
+        restored = self.client.patch("/api/novels/novel-moon", json={"archived": False}).json()
+        self.assertEqual(restored["chapter_count"], 3)
+        self.configure_model()
+        changed = self.client.put("/api/settings", json={"base_url": "https://model.example/v1", "model": "test-model", "daily_goal": 1700})
+        self.assertTrue(changed.json()["has_key"])
+        self.assertEqual(changed.json()["daily_goal"], 1700)
+
+
+if __name__ == "__main__":
+    unittest.main()
