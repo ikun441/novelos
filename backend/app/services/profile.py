@@ -9,6 +9,7 @@ from io import BytesIO
 from fastapi import HTTPException
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from backend.app.services.audit import record_event
 
 DEFAULT_PROFILE = {"nickname": "林深", "avatar_url": None, "revision": 1}
 MAX_AVATAR_BYTES = 2 * 1024 * 1024
@@ -68,4 +69,5 @@ def update_profile(connection, payload: ProfileUpdate) -> dict:
         raise HTTPException(409, "作者资料已在其他窗口更新，请刷新后重试。")
     result = {"nickname": payload.nickname, "avatar_url": avatar, "revision": current["revision"] + 1}
     connection.execute("INSERT INTO settings(key,value) VALUES ('author_profile',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(result, ensure_ascii=False),))
+    record_event(connection, "profile.updated", "profile", "author", {"revision": result["revision"]})
     return result

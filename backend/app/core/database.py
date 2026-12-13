@@ -1,0 +1,89 @@
+"""SQLite connection management and safe Alembic migration entry points."""
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import URL, create_engine, event
+from sqlalchemy.engine import Engine
+
+
+BACKEND_DIRECTORY = Path(__file__).resolve().parents[2]
+APPLICATION_TABLES = {
+    "novels",
+    "chapters",
+    "snapshots",
+    "entities",
+    "notes",
+    "runs",
+    "tasks",
+    "settings",
+    "writing_log",
+    "project_types",
+    "audit_events",
+}
+
+
+def _configure_sqlite(connection, _record) -> None:
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+
+
+def make_engine(database_path: str | Path) -> Engine:
+    path = Path(database_path).expanduser().resolve()
+    engine = create_engine(
+        URL.create("sqlite", database=str(path)),
+        connect_args={"timeout": 15, "check_same_thread": False},
+    )
+    event.listen(engine, "connect", _configure_sqlite)
+    return engine
+
+
+@contextmanager
+def database_connection(database_path: str | Path):
+    engine = make_engine(database_path)
+    pooled_connection = engine.raw_connection()
+    connection = pooled_connection.driver_connection
+    try:
+        yield connection
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+    finally:
+        pooled_connection.close()
+        engine.dispose()
+
+
+def create_migration_backup(database_path: str | Path) -> Path | None:
+    path = Path(database_path).expanduser().resolve()
+    if not path.is_file():
+        return None
+
+    backup_directory = path.parent / "backups"
+    backup_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    backup_path = backup_directory / f"{path.stem}.pre-migration.{timestamp}.sqlite3"
+    try:
+        with sqlite3.connect(path) as source, sqlite3.connect(backup_path) as destination:
+            source.backup(destination)
+        backup_path.chmod(0o600)
+    except BaseException:
+        backup_path.unlink(missing_ok=True)
+        raise
+    return backup_path
+
+
+def upgrade_database(database_path: str | Path) -> None:
+    path = Path(database_path).expanduser().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    engine = make_engine(path)
+    configuration = Config(str(BACKEND_DIRECTORY / "alembic.ini"))
+    try:
+        with engine.begin() as connection:
+            configuration.attributes["connection"] = connection
+            command.upgrade(configuration, "head")
+    finally:
+        engine.dispose()

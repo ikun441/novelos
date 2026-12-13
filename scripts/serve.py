@@ -28,8 +28,11 @@ def main():
         sys.exit("Run npm run build first, or start with --dev.")
     environment = dict(os.environ)
     environment.setdefault("WATCHPACK_POLLING", "true")
+    backend_command = [sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8787"]
+    if options.dev:
+        backend_command.extend(["--reload", "--reload-dir", str(ROOT / "backend")])
     commands = [
-        [sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8787"],
+        backend_command,
         ["npm.cmd" if os.name == "nt" else "npm", "run", "dev" if options.dev else "start"],
     ]
     processes = []

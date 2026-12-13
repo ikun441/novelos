@@ -1,0 +1,63 @@
+"""Request contracts for the original writing workflows."""
+from typing import Literal
+from pydantic import BaseModel, Field, HttpUrl
+
+class NovelCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=2000)
+    genre: str = Field(default="幻想", max_length=20)
+    cover: Literal["moon", "sea", "mountain", "rose"] = "moon"
+    target: int = Field(default=80000, ge=100, le=10000000)
+    project_type_id: str | None = Field(default=None, max_length=100)
+    type_revision: int | None = Field(default=None, ge=1)
+    custom_fields: dict = Field(default_factory=dict, max_length=40)
+
+
+class NovelPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=2000)
+    target: int | None = Field(default=None, ge=100, le=10000000)
+    status: Literal["写作中", "已完结"] | None = None
+    archived: bool | None = None
+    type_revision: int | None = Field(default=None, ge=1)
+    custom_fields: dict | None = Field(default=None, max_length=40)
+
+
+class ChapterCreate(BaseModel):
+    title: str = Field(default="未命名章节", min_length=1, max_length=120)
+    content: str = Field(default="", max_length=200000)
+
+
+class ChapterPatch(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    content: str = Field(max_length=200000)
+    status: Literal["草稿", "写作中", "已完成"] = "写作中"
+    revision: int = Field(ge=1)
+    utc_offset: int = Field(default=480, ge=-720, le=840)
+
+
+class NoteCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    content: str = Field(min_length=1, max_length=20000)
+    tag: str = Field(default="随想", max_length=20)
+    novel_id: str | None = None
+    color: Literal["violet", "sand", "green", "rose"] = "violet"
+
+
+class EntityCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    kind: Literal["角色", "地点", "设定"] = "角色"
+    content: str = Field(min_length=1, max_length=20000)
+
+
+class SettingsPatch(BaseModel):
+    base_url: HttpUrl
+    model: str = Field(min_length=1, max_length=100)
+    api_key: str | None = Field(default=None, max_length=500)
+    daily_goal: int = Field(ge=100, le=100000)
+
+
+class RunCreate(BaseModel):
+    novel_id: str
+    prompt: str = Field(min_length=1, max_length=6000)
+    roles: list[Literal["planner", "world", "writer", "editor"]] = Field(default=["planner", "world", "writer", "editor"], min_length=1, max_length=4)

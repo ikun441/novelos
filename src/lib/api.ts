@@ -13,6 +13,25 @@ export type Novel = {
   chapter_count: number;
   completed_chapters: number;
   last_chapter_id: string | null;
+  project_type_id?: string | null;
+  custom_fields?: Record<string, unknown>;
+};
+
+export type ProjectTypeField = {
+  key: string;
+  label: string;
+  type: "string" | "number" | "boolean" | "date" | "text" | "select" | "multi_select" | "relation" | "json";
+  required: boolean;
+  options: string[];
+};
+export type ProjectType = {
+  id: string;
+  name: string;
+  description: string;
+  fields: ProjectTypeField[];
+  revision: number;
+  archived: boolean;
+  builtin: boolean;
 };
 
 export type Chapter = {
@@ -112,7 +131,9 @@ export async function api<T>(
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     const message =
-      typeof error?.detail === "string"
+      typeof error?.error?.message === "string"
+        ? error.error.message
+        : typeof error?.detail === "string"
         ? error.detail
         : response.status === 422
           ? "请检查填写内容，确保所有字段有效。"

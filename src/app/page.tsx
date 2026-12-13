@@ -33,6 +33,9 @@ import { followGlass } from "@/components/liquid-glass/glass-layer";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
+import { BackupPanel } from "@/components/backup-panel";
+import { ProjectTypeManager } from "@/components/project-type-manager";
+import { CustomFields, prepareCustomFields } from "@/components/custom-fields";
 import { AuthorAvatar, AuthorProfileDialog } from "@/components/author-profile";
 import { AppearanceSettings } from "@/components/appearance-settings";
 import { applyControlColors, ControlColors, DEFAULT_CONTROL_COLORS, readControlColors } from "@/lib/appearance";
@@ -57,6 +60,7 @@ import {
   Run,
   Settings,
   shortNumber,
+  ProjectType,
   statusNames,
   utcOffset,
 } from "@/lib/api";
@@ -429,12 +433,13 @@ export default function Page() {
       {showSettings && (
         <SettingsModal
           settings={data.settings}
+          novels={data.novels}
           onProfile={() => { setShowSettings(false); setShowProfile(true); }}
           onClose={() => setShowSettings(false)}
           onSaved={async () => {
             setShowSettings(false);
             await load();
-            notify("模型设置已保存。");
+            notify("工作区已更新。");
           }}
           notify={notify}
         />
@@ -1420,7 +1425,14 @@ function NewNovelModal({
   notify: (text: string, error?: boolean) => void;
 }) {
   const [form, setForm] = useState(defaultNewNovel);
+  const [projectTypes, setProjectTypes] = useState<ProjectType[]>([]);
+  const [projectTypeId, setProjectTypeId] = useState("");
+  const [customFields, setCustomFields] = useState<Record<string, unknown>>({});
   const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    void api<ProjectType[]>("/project-types").then(setProjectTypes).catch(error => notify((error as Error).message, true));
+  }, []);
+  const selectedType = projectTypes.find(type => type.id === projectTypeId);
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!form.title.trim()) return;
@@ -1428,7 +1440,7 @@ function NewNovelModal({
     try {
       const novel = await api<Novel>("/novels", {
         method: "POST",
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, project_type_id: projectTypeId || null, type_revision: selectedType?.revision, custom_fields: prepareCustomFields(selectedType?.fields || [], customFields) }),
       });
       await onCreated(novel);
     } catch (error) {
@@ -1466,6 +1478,14 @@ function NewNovelModal({
     >
       <form id="new-novel-form" className="tools-form" onSubmit={submit}>
         <label>
+          创作类型
+          <select value={projectTypeId} onChange={event => { setProjectTypeId(event.target.value); setCustomFields({}); }}>
+            <option value="">选择作品类型（可选）</option>
+          {projectTypes.filter(type => !type.archived).map(type => <option key={type.id} value={type.id}>{type.name}{type.builtin ? " · 内置" : ""}</option>)}
+          </select>
+          {selectedType?.description && <small className="form-hint">{selectedType.description}</small>}
+        </label>
+        <label>
           作品名称
           <input
             autoFocus
@@ -1478,6 +1498,7 @@ function NewNovelModal({
             placeholder="例如：月亮的第十三面"
           />
         </label>
+        {selectedType && <CustomFields fields={selectedType.fields} values={customFields} onChange={setCustomFields} />}
         <label>
           一句话简介
           <textarea
@@ -1552,12 +1573,14 @@ function NewNovelModal({
 
 function SettingsModal({
   settings,
+  novels,
   onProfile,
   onClose,
   onSaved,
   notify,
 }: {
   settings: Settings;
+  novels: Novel[];
   onProfile: () => void;
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -1610,20 +1633,18 @@ function SettingsModal({
   return (
     <AppDialog
       title="工作区设置"
-      description={settingsTab === "appearance" ? "让工作台更符合你的创作习惯。" : "使用 OpenAI 兼容接口，让 Agent 直接参与创作。"}
+      description={settingsTab === "appearance" ? "让工作台更符合你的创作习惯。" : settingsTab === "types" ? "创建可复用的创作模板，并为作品添加经过校验的专属字段。" : settingsTab === "backup" ? "让每个故事都有一份安心的本地副本。" : "使用 OpenAI 兼容接口，让 Agent 直接参与创作。"}
       onClose={onClose}
       accessory={
         <GlassTabs aria-label="设置分类" value={settingsTab} onValueChange={setSettingsTab}
-          options={[{ value: "appearance", label: "外观与配色" }, { value: "model", label: "模型与目标" }]}
+          options={[{ value: "appearance", label: "外观" }, { value: "types", label: "作品类型" }, { value: "backup", label: "备份" }, { value: "model", label: "模型" }]}
           className="settings-tabs w-full" highlightClassName="control-tab-highlight"
         />
       }
       footer={
-        settingsTab === "appearance" ? (
+        settingsTab !== "model" ? (
           <>
-            <button className="quiet-button" type="button" onClick={() => changeControlColors({ ...DEFAULT_CONTROL_COLORS })}>
-              <RotateCcw size={14} /> 恢复黑白默认
-            </button>
+            {settingsTab === "appearance" && <button className="quiet-button" type="button" onClick={() => changeControlColors({ ...DEFAULT_CONTROL_COLORS })}><RotateCcw size={14} /> 恢复黑白默认</button>}
             <AppDialogClose className="glass-primary">完成</AppDialogClose>
           </>
         ) : (<>
@@ -1665,6 +1686,10 @@ function SettingsModal({
           <div className="appearance-toolbar"><button className="quiet-button" onClick={onProfile}>编辑作者资料</button><ThemeToggle /></div>
           <AppearanceSettings colors={controlColors} onChange={changeControlColors} />
         </div>
+      ) : settingsTab === "types" ? (
+        <ProjectTypeManager notify={notify} />
+      ) : settingsTab === "backup" ? (
+        <BackupPanel novels={novels} notify={notify} onRestored={onSaved} />
       ) : (
       <form id="model-settings-form" className="tools-form" onSubmit={save}>
         <div className="settings-callout">

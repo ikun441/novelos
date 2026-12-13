@@ -1,9 +1,11 @@
 node_modules/
 .next/
+.next-dev/
 .venv/
 __pycache__/
 *.sqlite3*
 .env*
+!.env.example
 *.tsbuildinfo
 output/
 .playwright-cli/

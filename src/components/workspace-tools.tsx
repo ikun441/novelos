@@ -26,7 +26,8 @@ import {
   GlassDialogClose as AppDialogClose,
 } from "./liquid-glass/glass-dialog";
 import { GlassTabs } from "./liquid-glass/glass-tabs";
-import { api, Entity, Note, Novel, NovelDetail } from "@/lib/api";
+import { api, Entity, Note, Novel, NovelDetail, ProjectType } from "@/lib/api";
+import { CustomFields, customFieldsToDrafts, prepareCustomFields } from "./custom-fields";
 
 type Notify = (text: string, error?: boolean) => void;
 export { AppDialogClose };
@@ -104,7 +105,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
   return (
     <AppDialog
       title="你的 NovelOS 使用手册"
-      description="本地优先的小说创作工作站 · v1.0.0 · MIT License"
+      description="本地优先的小说创作工作站 · v1.2.0 · MIT License"
       onClose={onClose}
     >
       <div className="help-content">
@@ -168,13 +169,22 @@ export function NovelManager({
     status: novel.status,
   });
   const [busy, setBusy] = useState(false);
+  const [customFields, setCustomFields] = useState<Record<string, unknown>>(novel.custom_fields || {});
+  const [projectType, setProjectType] = useState<ProjectType | null>(null);
+  useEffect(() => {
+    if (novel.project_type_id) void api<ProjectType[]>("/project-types?include_archived=true").then(types => {
+      const type = types.find(type => type.id === novel.project_type_id) || null;
+      setProjectType(type);
+      if (type) setCustomFields(customFieldsToDrafts(type.fields, novel.custom_fields || {}));
+    }).catch(error => notify((error as Error).message, true));
+  }, [novel.project_type_id]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     try {
       await api(`/novels/${novel.id}`, {
         method: "PATCH",
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, ...(projectType ? { custom_fields: prepareCustomFields(projectType.fields, customFields), type_revision: projectType.revision } : {}) }),
       });
       await onSaved();
       onClose();
@@ -238,6 +248,8 @@ export function NovelManager({
       }
     >
       <form id="novel-settings-form" className="tools-form" onSubmit={submit}>
+        {projectType && <div className="project-type-assignment"><BookOpen size={16}/><span>{projectType.name}{projectType.archived ? " · 已归档类型" : ""}<small>{projectType.description}</small></span></div>}
+        {projectType && <CustomFields fields={projectType.fields} values={customFields} onChange={setCustomFields} novelId={novel.id}/>}
         <label>
           作品名称
           <input

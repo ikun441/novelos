@@ -1,0 +1,47 @@
+import unittest
+
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+
+from backend.app.core.errors import install_error_handlers
+from backend.app.core.request_limits import RequestSizeLimit
+
+
+class RequestLimits(unittest.TestCase):
+    def setUp(self):
+        app = FastAPI()
+        install_error_handlers(app)
+        app.add_middleware(RequestSizeLimit)
+
+        @app.post("/api/content")
+        @app.post("/api/backups/restore")
+        async def content(request: Request):
+            return {"bytes": len(await request.body())}
+
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        self.client.close()
+
+    def test_normal_body_reaches_handler_unchanged(self):
+        content = "故事".encode() * 100
+        response = self.client.post("/api/content", content=content)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["bytes"], len(content))
+
+    def test_chunked_request_is_bounded_without_content_length(self):
+        response = self.client.post("/api/content", content=iter([b"x" * 1024 * 1024] * 4))
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json()["error"]["code"], "request_too_large")
+        self.assertEqual(response.headers["x-request-id"], response.json()["error"]["request_id"])
+
+    def test_restore_has_separate_ten_megabyte_limit(self):
+        response = self.client.post("/api/backups/restore", content=b"x" * 4 * 1024 * 1024)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["bytes"], 4 * 1024 * 1024)
+        response = self.client.post("/api/backups/restore", content=b"x" * (10 * 1024 * 1024 + 1))
+        self.assertEqual(response.status_code, 413)
+
+
+if __name__ == "__main__":
+    unittest.main()

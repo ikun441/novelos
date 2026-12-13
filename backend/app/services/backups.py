@@ -1,0 +1,418 @@
+"""Versioned, project-scoped backups with safe ID remapping on restore."""
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError, field_validator
+
+from backend.app.services.audit import record_event
+from backend.app.services.project_types import ProjectTypeCreate, validate_custom_fields
+
+BACKUP_FORMAT = "novelos-project-backup"
+BACKUP_VERSION = 1
+MAX_BACKUP_BYTES = 10 * 1024 * 1024
+PROJECT_TYPE_SUFFIX = "（恢复副本）"
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class BackupTypeField(StrictModel):
+    key: StrictStr = Field(min_length=1, max_length=40, pattern=r"^[a-z][a-z0-9_]*$")
+    label: StrictStr = Field(min_length=1, max_length=60)
+    type: StrictStr
+    required: StrictBool = False
+    options: list[StrictStr] = Field(default_factory=list, max_length=30)
+
+
+class BackupProjectType(StrictModel):
+    name: StrictStr = Field(min_length=1, max_length=60)
+    description: StrictStr = Field(max_length=500)
+    schema_: list[BackupTypeField] = Field(alias="schema", serialization_alias="schema", max_length=40)
+
+
+class BackupNovel(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    title: StrictStr = Field(min_length=1, max_length=80)
+    subtitle: StrictStr = Field(max_length=200)
+    description: StrictStr = Field(max_length=2000)
+    genre: StrictStr = Field(min_length=1, max_length=20)
+    cover: Literal["moon", "sea", "mountain", "rose"]
+    target: StrictInt = Field(ge=100, le=10_000_000)
+    status: Literal["写作中", "已完结"]
+    archived: StrictBool
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+    custom_fields: dict[str, Any] = Field(default_factory=dict, max_length=40)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value):
+        if not value.strip():
+            raise ValueError("作品名不能为空。")
+        return value
+
+
+class BackupChapter(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    title: StrictStr = Field(min_length=1, max_length=120)
+    content: StrictStr = Field(max_length=200_000)
+    status: Literal["草稿", "写作中", "已完成"]
+    position: StrictInt = Field(ge=0, le=100_000)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupSnapshot(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    chapter_id: StrictStr = Field(min_length=1, max_length=120)
+    title: StrictStr = Field(max_length=120)
+    content: StrictStr = Field(max_length=200_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupEntity(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    name: StrictStr = Field(min_length=1, max_length=80)
+    kind: Literal["角色", "地点", "设定"]
+    content: StrictStr = Field(min_length=1, max_length=20_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupNote(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    title: StrictStr = Field(min_length=1, max_length=120)
+    content: StrictStr = Field(min_length=1, max_length=20_000)
+    tag: StrictStr = Field(max_length=20)
+    color: Literal["violet", "sand", "green", "rose"]
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupPackage(StrictModel):
+    format: Literal["novelos-project-backup"]
+    version: Literal[1]
+    exported_at: StrictStr = Field(min_length=1, max_length=64)
+    project_type: BackupProjectType | None = None
+    novel: BackupNovel
+    chapters: list[BackupChapter] = Field(max_length=10_000)
+    snapshots: list[BackupSnapshot] = Field(max_length=100_000)
+    entities: list[BackupEntity] = Field(max_length=10_000)
+    notes: list[BackupNote] = Field(max_length=10_000)
+
+
+def _table_exists(connection, table_name):
+    return connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table_name,)
+    ).fetchone() is not None
+
+
+def _columns(connection, table_name):
+    return {row["name"] for row in connection.execute(f'PRAGMA table_info("{table_name}")')}
+
+
+def _audit(connection, action, target_id, details):
+    if _table_exists(connection, "audit_events"):
+        record_event(connection, action, "novel", target_id, details)
+
+
+def _json_object(value, message):
+    try:
+        parsed = json.loads(value or "{}") if isinstance(value, str) else value
+    except (TypeError, ValueError) as error:
+        raise HTTPException(409, message) from error
+    if not isinstance(parsed, dict):
+        raise HTTPException(409, message)
+    return parsed
+
+
+def build_backup(connection, novel_id):
+    """Export only restorable projects; cross-novel relations return 409.
+
+    Relation fields may target this novel or an entity owned by it. Backups do not
+    include other novels, so external targets cannot be preserved or restored.
+    """
+    if not _table_exists(connection, "novels"):
+        raise HTTPException(503, "作品数据库尚未初始化。")
+    novel_row = connection.execute("SELECT * FROM novels WHERE id=?", (novel_id,)).fetchone()
+    if novel_row is None:
+        raise HTTPException(404, "作品不存在，或已被删除。")
+    novel = dict(novel_row)
+    type_columns = _columns(connection, "novels")
+    package_novel = {
+        key: novel[key]
+        for key in (
+            "id", "title", "subtitle", "description", "genre", "cover", "target",
+            "status", "archived", "created_at", "updated_at",
+        )
+        if key in novel
+    }
+    for key, default in (("subtitle", ""), ("status", "写作中"), ("archived", 0)):
+        package_novel.setdefault(key, default)
+    package_novel["archived"] = bool(package_novel["archived"])
+    project_type = None
+    if "custom_fields" in type_columns:
+        package_novel["custom_fields"] = _json_object(
+            novel.get("custom_fields"), "作品自定义字段数据损坏，无法备份。"
+        )
+    else:
+        package_novel["custom_fields"] = {}
+    if novel.get("project_type_id"):
+        if not _table_exists(connection, "project_types"):
+            raise HTTPException(503, "作品类型迁移尚未完成，暂时无法备份。")
+        type_row = connection.execute(
+            "SELECT name,description,schema_json FROM project_types WHERE id=?",
+            (novel["project_type_id"],),
+        ).fetchone()
+        if type_row is None:
+            raise HTTPException(409, "作品关联的自定义类型不存在，无法备份。")
+        try:
+            schema = json.loads(type_row["schema_json"])
+            checked_type = ProjectTypeCreate.model_validate(
+                {"name": type_row["name"], "description": type_row["description"], "fields": schema}
+            )
+        except (TypeError, ValueError, ValidationError) as error:
+            raise HTTPException(409, "作品类型结构损坏，无法备份。") from error
+        project_type = {
+            "name": checked_type.name,
+            "description": checked_type.description,
+            "schema": [field.model_dump() for field in checked_type.fields],
+        }
+    if not _table_exists(connection, "chapters") or not _table_exists(connection, "snapshots") or not _table_exists(connection, "entities") or not _table_exists(connection, "notes"):
+        raise HTTPException(503, "作品数据迁移尚未完成，暂时无法备份。")
+    chapters = [dict(row) for row in connection.execute(
+        "SELECT id,novel_id,title,content,status,position,revision,created_at,updated_at FROM chapters WHERE novel_id=? ORDER BY position,id",
+        (novel_id,),
+    )]
+    snapshots = [dict(row) for row in connection.execute(
+        "SELECT s.id,s.chapter_id,s.title,s.content,s.created_at FROM snapshots s JOIN chapters c ON c.id=s.chapter_id WHERE c.novel_id=? ORDER BY s.created_at,s.id",
+        (novel_id,),
+    )]
+    entities = [dict(row) for row in connection.execute(
+        "SELECT id,novel_id,name,kind,content,created_at FROM entities WHERE novel_id=? ORDER BY created_at,id",
+        (novel_id,),
+    )]
+    if project_type is not None:
+        entity_ids = {entity["id"] for entity in entities}
+        for field in project_type["schema"]:
+            if field["type"] != "relation":
+                continue
+            relation = package_novel["custom_fields"].get(field["key"])
+            if relation is None or relation == "":
+                continue
+            if not isinstance(relation, str) or (relation != novel_id and relation not in entity_ids):
+                raise HTTPException(409, "包含跨作品关联，无法创建可完整恢复的备份。")
+    notes = [dict(row) for row in connection.execute(
+        "SELECT id,novel_id,title,content,tag,color,created_at FROM notes WHERE novel_id=? ORDER BY created_at,id",
+        (novel_id,),
+    )]
+    package = BackupPackage.model_validate({
+        "format": BACKUP_FORMAT,
+        "version": BACKUP_VERSION,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "project_type": project_type,
+        "novel": package_novel,
+        "chapters": chapters,
+        "snapshots": snapshots,
+        "entities": entities,
+        "notes": notes,
+    })
+    document = package.model_dump(mode="json", by_alias=True)
+    encoded = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > MAX_BACKUP_BYTES:
+        raise HTTPException(413, "备份超过 10 MB 限制。")
+    _audit(connection, "backup.exported", novel_id, {
+        "chapters": len(chapters), "snapshots": len(snapshots),
+        "entities": len(entities), "notes": len(notes),
+    })
+    return document
+
+
+def _new_id(prefix):
+    return f"{prefix}-{uuid.uuid4().hex}"
+
+
+def _restore_title(title):
+    suffix = "（恢复副本）"
+    return title[: 80 - len(suffix)].rstrip() + suffix
+
+
+def _unique_type_name(connection, name):
+    if not connection.execute(
+        "SELECT 1 FROM project_types WHERE name=? COLLATE NOCASE AND archived=0", (name,)
+    ).fetchone():
+        return name
+    suffix = PROJECT_TYPE_SUFFIX
+    candidate = name[: 60 - len(suffix)].rstrip() + suffix
+    sequence = 2
+    while connection.execute(
+        "SELECT 1 FROM project_types WHERE name=? COLLATE NOCASE AND archived=0", (candidate,)
+    ).fetchone():
+        suffix = f"（恢复副本{sequence}）"
+        candidate = name[: 60 - len(suffix)].rstrip() + suffix
+        sequence += 1
+    return candidate
+
+
+def _validated_package(document):
+    try:
+        package = BackupPackage.model_validate(document)
+        type_data = None
+        if package.project_type is not None:
+            type_data = ProjectTypeCreate.model_validate({
+                "name": package.project_type.name,
+                "description": package.project_type.description,
+                "fields": [field.model_dump() for field in package.project_type.schema_],
+            })
+        source_id = package.novel.id
+        for chapter in package.chapters:
+            if chapter.novel_id != source_id:
+                raise ValueError("chapter ownership mismatch")
+        for entity in package.entities:
+            if entity.novel_id != source_id:
+                raise ValueError("entity ownership mismatch")
+        for note in package.notes:
+            if note.novel_id != source_id:
+                raise ValueError("note ownership mismatch")
+        chapter_ids = {chapter.id for chapter in package.chapters}
+        if len(chapter_ids) != len(package.chapters):
+            raise ValueError("duplicate chapter id")
+        if any(snapshot.chapter_id not in chapter_ids for snapshot in package.snapshots):
+            raise ValueError("snapshot ownership mismatch")
+        ids = [source_id]
+        ids.extend(chapter.id for chapter in package.chapters)
+        ids.extend(snapshot.id for snapshot in package.snapshots)
+        ids.extend(entity.id for entity in package.entities)
+        ids.extend(note.id for note in package.notes)
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate record id")
+        if package.novel.custom_fields and type_data is None:
+            raise ValueError("missing project type schema")
+        clean_custom_fields = {}
+        relation_fields = set()
+        if type_data is not None:
+            schema = [field.model_dump() for field in type_data.fields]
+            clean_custom_fields = validate_custom_fields(schema, package.novel.custom_fields)
+            relation_fields = {field.key for field in type_data.fields if field.type == "relation"}
+            valid_relations = {source_id, *(entity.id for entity in package.entities)}
+            for field_name in relation_fields:
+                value = clean_custom_fields.get(field_name)
+                if value is not None and value not in valid_relations:
+                    raise ValueError("relation points outside this project")
+        return package, type_data, clean_custom_fields, relation_fields
+    except HTTPException as error:
+        raise HTTPException(422, "备份包中的自定义字段无效或关联目标不属于本作品。") from error
+    except (TypeError, ValueError, ValidationError) as error:
+        raise HTTPException(422, "备份包格式无效，或包含跨作品关联。") from error
+
+
+def restore_backup(connection, document):
+    package, type_data, custom_fields, relation_fields = _validated_package(document)
+    required_tables = {"novels", "chapters", "snapshots", "entities", "notes"}
+    if not required_tables.issubset({
+        row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }):
+        raise HTTPException(503, "作品数据迁移尚未完成，暂时无法恢复。")
+    novel_columns = _columns(connection, "novels")
+    if type_data is not None and (
+        not {"project_type_id", "custom_fields"}.issubset(novel_columns)
+        or not _table_exists(connection, "project_types")
+    ):
+        raise HTTPException(503, "自定义作品类型迁移尚未完成，暂时无法恢复。")
+    novel_id = _new_id("novel")
+    id_map = {package.novel.id: novel_id}
+    id_map.update({item.id: _new_id("chapter") for item in package.chapters})
+    id_map.update({item.id: _new_id("snapshot") for item in package.snapshots})
+    id_map.update({item.id: _new_id("entity") for item in package.entities})
+    id_map.update({item.id: _new_id("note") for item in package.notes})
+    for field_name in relation_fields:
+        if field_name in custom_fields:
+            custom_fields[field_name] = id_map[custom_fields[field_name]]
+    stamp = datetime.now(timezone.utc).isoformat()
+    type_id = None
+    connection.execute("SAVEPOINT restore_project_backup")
+    try:
+        if type_data is not None:
+            type_id = _new_id("type")
+            type_name = _unique_type_name(connection, type_data.name)
+            connection.execute(
+                "INSERT INTO project_types (id,name,description,schema_json,revision,archived,builtin,created_at,updated_at) VALUES (?,?,?,?,1,0,0,?,?)",
+                (type_id, type_name, type_data.description,
+                 json.dumps([field.model_dump() for field in type_data.fields], ensure_ascii=False), stamp, stamp),
+            )
+        novel_values = {
+            "id": novel_id,
+            "title": _restore_title(package.novel.title),
+            "subtitle": package.novel.subtitle,
+            "description": package.novel.description,
+            "genre": package.novel.genre,
+            "cover": package.novel.cover,
+            "target": package.novel.target,
+            "status": package.novel.status,
+            "archived": 0,
+            "created_at": stamp,
+            "updated_at": stamp,
+        }
+        if "project_type_id" in novel_columns:
+            novel_values["project_type_id"] = type_id
+        if "custom_fields" in novel_columns:
+            novel_values["custom_fields"] = json.dumps(custom_fields, ensure_ascii=False, allow_nan=False)
+        insert_columns = [key for key in novel_values if key in novel_columns]
+        connection.execute(
+            f"INSERT INTO novels ({','.join(insert_columns)}) VALUES ({','.join('?' for _ in insert_columns)})",
+            tuple(novel_values[key] for key in insert_columns),
+        )
+        for chapter in package.chapters:
+            connection.execute(
+                "INSERT INTO chapters (id,novel_id,title,content,status,position,revision,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (id_map[chapter.id], novel_id, chapter.title, chapter.content, chapter.status,
+                 chapter.position, chapter.revision, chapter.created_at, chapter.updated_at),
+            )
+        for snapshot in package.snapshots:
+            connection.execute(
+                "INSERT INTO snapshots (id,chapter_id,title,content,created_at) VALUES (?,?,?,?,?)",
+                (id_map[snapshot.id], id_map[snapshot.chapter_id], snapshot.title,
+                 snapshot.content, snapshot.created_at),
+            )
+        for entity in package.entities:
+            connection.execute(
+                "INSERT INTO entities (id,novel_id,name,kind,content,created_at) VALUES (?,?,?,?,?,?)",
+                (id_map[entity.id], novel_id, entity.name, entity.kind, entity.content, entity.created_at),
+            )
+        for note in package.notes:
+            connection.execute(
+                "INSERT INTO notes (id,novel_id,title,content,tag,color,created_at) VALUES (?,?,?,?,?,?,?)",
+                (id_map[note.id], novel_id, note.title, note.content, note.tag, note.color, note.created_at),
+            )
+        _audit(connection, "backup.restored", novel_id, {
+            "source_novel_id": package.novel.id,
+            "project_type_id": type_id,
+            "chapters": len(package.chapters), "snapshots": len(package.snapshots),
+            "entities": len(package.entities), "notes": len(package.notes),
+        })
+        connection.execute("RELEASE SAVEPOINT restore_project_backup")
+    except Exception:
+        connection.execute("ROLLBACK TO SAVEPOINT restore_project_backup")
+        connection.execute("RELEASE SAVEPOINT restore_project_backup")
+        raise
+    return {"id": novel_id, "title": _restore_title(package.novel.title)}
+
+
+def parse_backup_document(raw_body):
+    if len(raw_body) > MAX_BACKUP_BYTES:
+        raise HTTPException(413, "备份包不能超过 10 MB。")
+    try:
+        document = json.loads(
+            raw_body,
+            parse_constant=lambda _: (_ for _ in ()).throw(ValueError("invalid constant")),
+        )
+    except (UnicodeDecodeError, ValueError, TypeError) as error:
+        raise HTTPException(422, "请求必须是有效的 JSON 备份包。") from error
+    return document

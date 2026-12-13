@@ -1,0 +1,177 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from alembic import command
+from alembic.config import Config
+
+from backend import main
+from backend.app.core.database import BACKEND_DIRECTORY, upgrade_database
+
+
+LEGACY_SCHEMA = """
+CREATE TABLE novels (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, subtitle TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '', genre TEXT NOT NULL, cover TEXT NOT NULL,
+    target INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '写作中',
+    archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE chapters (
+    id TEXT PRIMARY KEY, novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+    title TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '草稿',
+    position INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE snapshots (
+    id TEXT PRIMARY KEY, chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+    title TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE entities (
+    id TEXT PRIMARY KEY, novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE notes (
+    id TEXT PRIMARY KEY, novel_id TEXT REFERENCES novels(id) ON DELETE SET NULL,
+    title TEXT NOT NULL, content TEXT NOT NULL, tag TEXT NOT NULL, color TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE runs (
+    id TEXT PRIMARY KEY, novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+    prompt TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL,
+    applied INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE tasks (
+    id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    role TEXT NOT NULL, position INTEGER NOT NULL, status TEXT NOT NULL,
+    output TEXT NOT NULL DEFAULT '', error TEXT, started_at TEXT, finished_at TEXT
+);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE writing_log (day TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0);
+INSERT INTO novels(id,title,genre,cover,target,created_at,updated_at)
+VALUES ('legacy-novel','旧作','幻想','moon',80000,'created','updated');
+INSERT INTO chapters(id,novel_id,title,content,position,created_at,updated_at)
+VALUES ('legacy-chapter','legacy-novel','旧章','保留这段正文。',0,'created','updated');
+INSERT INTO settings(key,value) VALUES ('author_profile','{"nickname":"作者","avatar_url":null,"revision":3}');
+INSERT INTO writing_log(day,count) VALUES ('2026-12-13',127);
+"""
+
+
+class DatabaseMigrations(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.database_path = Path(self.directory.name) / "novelos.sqlite3"
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def create_legacy_database(self):
+        with sqlite3.connect(self.database_path) as connection:
+            connection.executescript(LEGACY_SCHEMA)
+
+    def test_legacy_database_is_backed_up_and_data_is_preserved(self):
+        self.create_legacy_database()
+
+        upgrade_database(self.database_path)
+
+        with sqlite3.connect(self.database_path) as connection:
+            novel = connection.execute(
+                "SELECT id,title,project_type_id,custom_fields FROM novels WHERE id='legacy-novel'"
+            ).fetchone()
+            self.assertEqual(novel, ("legacy-novel", "旧作", None, "{}"))
+            self.assertEqual(
+                connection.execute("SELECT content FROM chapters WHERE id='legacy-chapter'").fetchone()[0],
+                "保留这段正文。",
+            )
+            self.assertEqual(
+                connection.execute("SELECT value FROM settings WHERE key='author_profile'").fetchone()[0],
+                '{"nickname":"作者","avatar_url":null,"revision":3}',
+            )
+            self.assertEqual(connection.execute("SELECT count FROM writing_log").fetchone()[0], 127)
+            self.assertEqual(
+                connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
+                "0001_initial_schema",
+            )
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertIn("project_types", tables)
+            self.assertIn("audit_events", tables)
+            novel_foreign_keys = {row[2] for row in connection.execute("PRAGMA foreign_key_list(novels)")}
+            self.assertIn("project_types", novel_foreign_keys)
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+        backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
+        self.assertEqual(len(backups), 1)
+        with sqlite3.connect(backups[0]) as backup:
+            self.assertEqual(backup.execute("SELECT content FROM chapters WHERE id='legacy-chapter'").fetchone()[0], "保留这段正文。")
+            self.assertIsNone(backup.execute("SELECT name FROM sqlite_master WHERE name='alembic_version'").fetchone())
+
+    def test_repeated_upgrade_is_idempotent_and_does_not_make_another_backup(self):
+        self.create_legacy_database()
+
+        upgrade_database(self.database_path)
+        upgrade_database(self.database_path)
+
+        backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
+        self.assertEqual(len(backups), 1)
+        with sqlite3.connect(self.database_path) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM project_types").fetchone()[0], 0)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM alembic_version").fetchone()[0], 1)
+
+    def test_alembic_cli_entrypoint_commits_revision_and_repeats_safely(self):
+        self.create_legacy_database()
+        configuration = Config(str(BACKEND_DIRECTORY / "alembic.ini"))
+        configuration.set_main_option("sqlalchemy.url", f"sqlite:///{self.database_path}")
+
+        command.upgrade(configuration, "head")
+        command.upgrade(configuration, "head")
+
+        with sqlite3.connect(self.database_path) as connection:
+            self.assertEqual(
+                connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
+                "0001_initial_schema",
+            )
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
+        backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
+        self.assertEqual(len(backups), 1)
+
+    def test_new_database_receives_complete_versioned_schema(self):
+        upgrade_database(self.database_path)
+
+        with sqlite3.connect(self.database_path) as connection:
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            expected_tables = {
+                "alembic_version", "project_types", "novels", "chapters", "snapshots",
+                "entities", "notes", "runs", "tasks", "settings", "writing_log", "audit_events",
+            }
+            self.assertTrue(expected_tables.issubset(tables))
+            novel_columns = {row[1]: row for row in connection.execute("PRAGMA table_info(novels)")}
+            self.assertEqual(novel_columns["project_type_id"][3], 0)
+            self.assertEqual(novel_columns["custom_fields"][3], 1)
+            self.assertEqual(novel_columns["custom_fields"][4], "'{}'")
+            project_type_columns = {row[1]: row for row in connection.execute("PRAGMA table_info(project_types)")}
+            self.assertEqual(
+                project_type_columns["schema_json"][4],
+                "'[]'",
+            )
+        self.assertFalse((self.database_path.parent / "backups").exists())
+
+    def test_initialize_seeds_builtin_types_and_preserves_sqlite_row_access(self):
+        with patch.object(main, "DATABASE", self.database_path):
+            main.initialize()
+            main.initialize()
+            with main.database() as connection:
+                row = connection.execute("SELECT id,title,custom_fields FROM novels LIMIT 1").fetchone()
+                self.assertIsInstance(row, sqlite3.Row)
+                self.assertEqual(row["custom_fields"], "{}")
+                types = connection.execute("SELECT id,name FROM project_types ORDER BY id").fetchall()
+                self.assertEqual(len(types), 7)
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], len(main.NOVELS))
+                self.assertTrue(
+                    all(type_row["builtin"] == 1 for type_row in connection.execute("SELECT builtin FROM project_types"))
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
