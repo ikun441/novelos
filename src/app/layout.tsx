@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { appearanceInitScript } from "@/lib/appearance";
 import "./globals.css";
+import "./appearance.css";
 
 export const metadata: Metadata = {
   title: "NovelOS · 让故事生长",
@@ -15,8 +17,7 @@ export default function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html:
-              "try{document.documentElement.classList.toggle('dark',localStorage.getItem('novelos-theme')!=='light')}catch{}",
+            __html: appearanceInitScript,
           }}
         />
       </head>

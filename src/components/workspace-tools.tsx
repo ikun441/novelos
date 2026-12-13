@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useState, useSyncExternalStore } from "react";
+import { getDarkTheme, setDarkTheme, subscribeAppearance } from "@/lib/appearance";
 import {
   Archive,
   BookOpen,
@@ -35,11 +36,15 @@ export function AppDialog({
   description,
   onClose,
   children,
+  footer,
+  accessory,
 }: {
   title: string;
   description?: string;
   onClose: () => void;
   children: ReactNode;
+  footer?: ReactNode;
+  accessory?: ReactNode;
 }) {
   const [open, setOpen] = useState(true);
   return (
@@ -67,29 +72,27 @@ export function AppDialog({
           </button>
         </div>
         {description && (
-          <GlassDialogDescription>{description}</GlassDialogDescription>
+          <GlassDialogDescription className="dialog-description">
+            {description}
+          </GlassDialogDescription>
         )}
+        {accessory && <div className="dialog-accessory">{accessory}</div>}
         <div className="dialog-scroll">{children}</div>
+        {footer && <div className="dialog-footer modal-actions">{footer}</div>}
       </GlassDialogContent>
     </GlassDialog>
   );
 }
 
 export function ThemeToggle() {
-  const [dark, setDark] = useState(true);
-  useEffect(
-    () => setDark(document.documentElement.classList.contains("dark")),
-    [],
-  );
+  const dark = useSyncExternalStore(subscribeAppearance, getDarkTheme, () => true);
   return (
     <button
       className="icon-button"
       aria-label={dark ? "切换浅色主题" : "切换深色主题"}
       title={dark ? "切换浅色主题" : "切换深色主题"}
       onClick={() => {
-        document.documentElement.classList.toggle("dark", !dark);
-        localStorage.setItem("novelos-theme", dark ? "light" : "dark");
-        setDark(!dark);
+        setDarkTheme(!dark);
       }}
     >
       {dark ? <Sun size={17} /> : <Moon size={17} />}
@@ -207,8 +210,34 @@ export function NovelManager({
       title="作品设置"
       description="修改作品信息、创作目标与完结状态。"
       onClose={onClose}
+      footer={
+        <>
+          <button
+            className="quiet-button"
+            type="button"
+            onClick={() => void archive()}
+            disabled={busy}
+          >
+            <Archive size={15} />
+            {novel.archived ? "恢复作品" : "归档作品"}
+          </button>
+          <a className="outline-button" href={`/api/novels/${novel.id}/export`}>
+            <Download size={15} />
+            导出
+          </a>
+          <GlassButton
+            type="submit"
+            form="novel-settings-form"
+            disabled={busy}
+            material="tinted"
+            className="glass-primary"
+          >
+            保存
+          </GlassButton>
+        </>
+      }
     >
-      <form className="tools-form" onSubmit={submit}>
+      <form id="novel-settings-form" className="tools-form" onSubmit={submit}>
         <label>
           作品名称
           <input
@@ -257,29 +286,6 @@ export function NovelManager({
             </select>
           </label>
         </div>
-        <div className="modal-actions">
-          <button
-            className="quiet-button"
-            type="button"
-            onClick={() => void archive()}
-            disabled={busy}
-          >
-            <Archive size={15} />
-            {novel.archived ? "恢复作品" : "归档作品"}
-          </button>
-          <a className="outline-button" href={`/api/novels/${novel.id}/export`}>
-            <Download size={15} />
-            导出
-          </a>
-          <GlassButton
-            type="submit"
-            disabled={busy}
-            material="tinted"
-            className="bg-violet-500 text-white"
-          >
-            保存
-          </GlassButton>
-        </div>
       </form>
     </AppDialog>
   );
@@ -326,8 +332,24 @@ export function NoteReader({
       title="灵感卡片"
       description="记录细节，给每一个想法继续生长的空间。"
       onClose={onClose}
+      footer={
+        <>
+          <AppDialogClose className="quiet-button" type="button">
+            取消
+          </AppDialogClose>
+          <GlassButton
+            type="submit"
+            form="note-editor-form"
+            disabled={busy}
+            material="tinted"
+            className="glass-primary"
+          >
+            保存卡片
+          </GlassButton>
+        </>
+      }
     >
-      <form className="tools-form" onSubmit={submit}>
+      <form id="note-editor-form" className="tools-form" onSubmit={submit}>
         <label>
           标题
           <input
@@ -364,19 +386,6 @@ export function NoteReader({
             ))}
           </select>
         </label>
-        <div className="modal-actions">
-          <AppDialogClose className="quiet-button" type="button">
-            取消
-          </AppDialogClose>
-          <GlassButton
-            type="submit"
-            disabled={busy}
-            material="tinted"
-            className="bg-violet-500 text-white"
-          >
-            保存卡片
-          </GlassButton>
-        </div>
       </form>
     </AppDialog>
   );
@@ -472,7 +481,7 @@ export function WorldView({
         </div>
         <GlassButton
           material="tinted"
-          className="bg-violet-500 text-white"
+          className="glass-primary"
           icon={<Plus />}
           onClick={() => edit("new")}
         >
@@ -563,8 +572,25 @@ export function WorldView({
         <AppDialog
           title={editing === "new" ? "为世界添加一笔" : "编辑设定"}
           onClose={() => setEditing(null)}
+          footer={
+            <>
+              <AppDialogClose type="button" className="quiet-button">
+                取消
+              </AppDialogClose>
+              <GlassButton
+                type="submit"
+                form="world-entity-form"
+                disabled={busy}
+                material="tinted"
+                className="glass-primary"
+                icon={<Check />}
+              >
+                保存设定
+              </GlassButton>
+            </>
+          }
         >
-          <form className="tools-form" onSubmit={save}>
+          <form id="world-entity-form" className="tools-form" onSubmit={save}>
             <label>
               名称
               <input
@@ -601,24 +627,6 @@ export function WorldView({
                 }
               />
             </label>
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="quiet-button"
-                onClick={() => setEditing(null)}
-              >
-                取消
-              </button>
-              <GlassButton
-                type="submit"
-                disabled={busy}
-                material="tinted"
-                className="bg-violet-500 text-white"
-                icon={<Check />}
-              >
-                保存设定
-              </GlassButton>
-            </div>
           </form>
         </AppDialog>
       )}

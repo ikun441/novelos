@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import {
   ArrowRight,
   BookOpen,
@@ -21,6 +20,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Settings2,
   Sparkles,
   Trash2,
@@ -29,9 +29,12 @@ import {
 } from "lucide-react";
 import { GlassActionButton } from "@/components/liquid-glass/glass-action-button";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
+import { followGlass } from "@/components/liquid-glass/glass-layer";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
+import { AppearanceSettings } from "@/components/appearance-settings";
+import { applyControlColors, ControlColors, DEFAULT_CONTROL_COLORS, readControlColors } from "@/lib/appearance";
 import {
   AppDialog,
   AppDialogClose,
@@ -69,9 +72,6 @@ const defaultNewNovel = {
 export default function Page() {
   const [data, setData] = useState<Bootstrap | null>(null);
   const [view, setView] = useState<View>("dashboard");
-  const [nativeViewTransitions, setNativeViewTransitions] = useState<
-    boolean | null
-  >(null);
   const [activeNovelId, setActiveNovelId] = useState("novel-moon");
   const [agentNovelId, setAgentNovelId] = useState("novel-moon");
   const [showNewNovel, setShowNewNovel] = useState(false);
@@ -83,7 +83,6 @@ export default function Page() {
   const [selectedNote, setSelectedNote] = useState<Note | null>(null);
   const [managingNovel, setManagingNovel] = useState<Novel | null>(null);
   const navigationGuard = useRef<(() => Promise<boolean>) | null>(null);
-  const viewTransition = useRef<ViewTransition | null>(null);
 
   const notify = (text: string, error = false) => {
     if (error) toast.error(text);
@@ -103,7 +102,6 @@ export default function Page() {
   };
   useEffect(() => {
     void load();
-    setNativeViewTransitions(typeof document.startViewTransition === "function");
   }, []);
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
@@ -125,30 +123,10 @@ export default function Page() {
       return;
     if (next === view && (!nextNovelId || nextNovelId === activeNovelId))
       return;
-    const update = () => {
-      flushSync(() => {
-        if (nextNovelId) setActiveNovelId(nextNovelId);
-        setView(next);
-        setShowMobileNav(false);
-      });
-      window.scrollTo({ top: 0, behavior: "instant" });
-    };
-    if (
-      !document.startViewTransition ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      update();
-      return;
-    }
-    viewTransition.current?.skipTransition();
-    const transition = document.startViewTransition(update);
-    viewTransition.current = transition;
-    void transition.finished
-      .catch(() => undefined)
-      .finally(() => {
-        if (viewTransition.current === transition)
-          viewTransition.current = null;
-      });
+    if (nextNovelId) setActiveNovelId(nextNovelId);
+    setView(next);
+    setShowMobileNav(false);
+    window.scrollTo({ top: 0, behavior: "instant" });
   }
   function openAgent(novelId: string) {
     setAgentNovelId(novelId);
@@ -341,7 +319,8 @@ export default function Page() {
         </header>
         <main className="page-content">
           <div
-            className={`workspace-view${nativeViewTransitions === false ? " workspace-view-fallback" : ""}`}
+            className="workspace-view"
+            onAnimationStart={(event) => followGlass(event.currentTarget)}
             key={view === "editor" ? `${view}:${activeNovelId}` : view}
           >
             {view === "dashboard" && (
@@ -588,7 +567,7 @@ function Dashboard({
           </button>
           <GlassButton
             material="tinted"
-            className="bg-violet-500 text-white"
+            className="glass-primary"
             icon={<Plus size={16} />}
             onClick={onNew}
           >
@@ -668,7 +647,7 @@ function Dashboard({
                 </div>
                 <GlassButton
                   material="tinted"
-                  className="bg-violet-500 text-white"
+                  className="glass-primary"
                   type="submit"
                 >
                   保存卡片
@@ -953,7 +932,7 @@ function LibraryView({
         </div>
         <GlassButton
           material="tinted"
-          className="bg-violet-500 text-white"
+          className="glass-primary"
           icon={<Plus size={16} />}
           onClick={onNew}
         >
@@ -1232,7 +1211,7 @@ function AgentWorkspace({
           ) : (
             <GlassActionButton
               material="tinted"
-              className="bg-violet-500 text-white"
+              className="glass-primary"
               pendingLabel="正在启动"
               successLabel="已启动"
               errorLabel="请检查后重试"
@@ -1372,7 +1351,7 @@ function AgentWorkspace({
                 </p>
                 <GlassButton
                   material="tinted"
-                  className="bg-violet-500 text-white"
+                  className="glass-primary"
                   onClick={() => void apply()}
                 >
                   保存协作成果
@@ -1460,8 +1439,29 @@ function NewNovelModal({
       title="开启一段新故事"
       description="先给它一个名字，其他的可以慢慢长出来。"
       onClose={onClose}
+      footer={
+        <>
+          <AppDialogClose type="button" className="quiet-button">
+            取消
+          </AppDialogClose>
+          <GlassButton
+            material="tinted"
+            className="glass-primary"
+            type="submit"
+            form="new-novel-form"
+            disabled={saving}
+          >
+            {saving ? (
+              <Loader2 size={16} className="spin" />
+            ) : (
+              <Plus size={16} />
+            )}
+            创建作品
+          </GlassButton>
+        </>
+      }
     >
-      <form className="tools-form" onSubmit={submit}>
+      <form id="new-novel-form" className="tools-form" onSubmit={submit}>
         <label>
           作品名称
           <input
@@ -1542,24 +1542,6 @@ function NewNovelModal({
             ))}
           </div>
         </fieldset>
-        <div className="modal-actions">
-          <AppDialogClose type="button" className="quiet-button">
-            取消
-          </AppDialogClose>
-          <GlassButton
-            material="tinted"
-            className="bg-violet-500 text-white"
-            type="submit"
-            disabled={saving}
-          >
-            {saving ? (
-              <Loader2 size={16} className="spin" />
-            ) : (
-              <Plus size={16} />
-            )}
-            创建作品
-          </GlassButton>
-        </div>
       </form>
     </AppDialog>
   );
@@ -1576,6 +1558,12 @@ function SettingsModal({
   onSaved: () => Promise<void>;
   notify: (text: string, error?: boolean) => void;
 }) {
+  const [settingsTab, setSettingsTab] = useState("appearance");
+  const [controlColors, setControlColors] = useState(readControlColors);
+  function changeControlColors(colors: ControlColors) {
+    setControlColors(colors);
+    applyControlColors(colors, true);
+  }
   const [form, setForm] = useState({
     base_url: settings.base_url,
     model: settings.model,
@@ -1616,11 +1604,64 @@ function SettingsModal({
   }
   return (
     <AppDialog
-      title="连接你的模型"
-      description="使用 OpenAI 兼容接口，让 Agent 直接参与创作。"
+      title="工作区设置"
+      description={settingsTab === "appearance" ? "让工作台更符合你的创作习惯。" : "使用 OpenAI 兼容接口，让 Agent 直接参与创作。"}
       onClose={onClose}
+      accessory={
+        <GlassTabs aria-label="设置分类" value={settingsTab} onValueChange={setSettingsTab}
+          options={[{ value: "appearance", label: "外观与配色" }, { value: "model", label: "模型与目标" }]}
+          className="settings-tabs w-full" highlightClassName="control-tab-highlight"
+        />
+      }
+      footer={
+        settingsTab === "appearance" ? (
+          <>
+            <button className="quiet-button" type="button" onClick={() => changeControlColors({ ...DEFAULT_CONTROL_COLORS })}>
+              <RotateCcw size={14} /> 恢复黑白默认
+            </button>
+            <AppDialogClose className="glass-primary">完成</AppDialogClose>
+          </>
+        ) : (<>
+          <AppDialogClose type="button" className="quiet-button">
+            取消
+          </AppDialogClose>
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => void test()}
+            disabled={testing}
+          >
+            {testing ? (
+              <Loader2 size={15} className="spin" />
+            ) : (
+              <Zap size={15} />
+            )}
+            测试连接
+          </button>
+          <GlassButton
+            material="tinted"
+            className="glass-primary"
+            type="submit"
+            form="model-settings-form"
+            disabled={saving}
+          >
+            {saving ? (
+              <Loader2 size={16} className="spin" />
+            ) : (
+              <Check size={16} />
+            )}
+            保存设置
+          </GlassButton>
+        </>)
+      }
     >
-      <form className="tools-form" onSubmit={save}>
+      {settingsTab === "appearance" ? (
+        <div className="appearance-settings">
+          <div className="appearance-toolbar"><span>实时预览当前主题</span><ThemeToggle /></div>
+          <AppearanceSettings colors={controlColors} onChange={changeControlColors} />
+        </div>
+      ) : (
+      <form id="model-settings-form" className="tools-form" onSubmit={save}>
         <div className="settings-callout">
           <Globe2 size={17} />
           <span>
@@ -1678,38 +1719,8 @@ function SettingsModal({
             }
           />
         </label>
-        <div className="modal-actions">
-          <AppDialogClose type="button" className="quiet-button">
-            取消
-          </AppDialogClose>
-          <button
-            type="button"
-            className="outline-button"
-            onClick={() => void test()}
-            disabled={testing}
-          >
-            {testing ? (
-              <Loader2 size={15} className="spin" />
-            ) : (
-              <Zap size={15} />
-            )}
-            测试连接
-          </button>
-          <GlassButton
-            material="tinted"
-            className="bg-violet-500 text-white"
-            type="submit"
-            disabled={saving}
-          >
-            {saving ? (
-              <Loader2 size={16} className="spin" />
-            ) : (
-              <Check size={16} />
-            )}
-            保存设置
-          </GlassButton>
-        </div>
       </form>
+      )}
     </AppDialog>
   );
 }

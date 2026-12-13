@@ -606,7 +606,7 @@ export function Editor({
             <p>让 Agent 帮你梳理思路、照看伏笔，把精力留给最重要的创作。</p>
             <GlassButton
               material="tinted"
-              className="bg-violet-500/20 text-violet-200"
+              className="glass-secondary"
               icon={<ArrowRight />}
               onClick={() => onAgent(novelId)}
             >
@@ -695,7 +695,7 @@ export function Editor({
                       <pre>{selectedSnapshot.content || "（空白版本）"}</pre>
                       <GlassButton
                         material="tinted"
-                        className="bg-violet-500 text-white"
+                        className="glass-primary"
                         onClick={() => {
                           edit({
                             title: selectedSnapshot.title,
