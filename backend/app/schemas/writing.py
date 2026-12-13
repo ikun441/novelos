@@ -1,16 +1,15 @@
 """Request contracts for the original writing workflows."""
 from typing import Literal
-from pydantic import BaseModel, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 class NovelCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=2000)
     genre: str = Field(default="玄幻", min_length=1, max_length=20)
     cover: Literal["moon", "sea", "mountain", "rose"] = "moon"
     target: int = Field(default=80000, ge=100, le=10000000)
-    project_type_id: str | None = Field(default=None, max_length=100)
-    type_revision: int | None = Field(default=None, ge=1)
-    custom_fields: dict = Field(default_factory=dict, max_length=40)
 
     @field_validator("genre")
     @classmethod
@@ -22,14 +21,14 @@ class NovelCreate(BaseModel):
 
 
 class NovelPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str | None = Field(default=None, min_length=1, max_length=80)
     description: str | None = Field(default=None, max_length=2000)
     genre: str | None = Field(default=None, min_length=1, max_length=20)
     target: int | None = Field(default=None, ge=100, le=10000000)
     status: Literal["写作中", "已完结"] | None = None
     archived: bool | None = None
-    type_revision: int | None = Field(default=None, ge=1)
-    custom_fields: dict | None = Field(default=None, max_length=40)
 
     @field_validator("genre")
     @classmethod

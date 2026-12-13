@@ -1,5 +1,4 @@
 import asyncio
-import json
 import os
 import re
 import uuid
@@ -16,13 +15,11 @@ from backend.app.api.backups import backups_router
 from backend.app.core.errors import install_error_handlers
 from backend.app.core.request_limits import RequestSizeLimit
 from backend.app.api.audit import audit_router
-from backend.app.api.project_types import project_types_router
 from backend.app.services.agent_runtime import execute_run
 from backend.app.api.writing import writing_router
 from backend.app.schemas.writing import SettingsPatch, RunCreate
 from backend.app.api.profile import profile_router
 from backend.app.services.profile import read_profile
-from backend.app.services.project_types import seed_project_types
 
 DATABASE = Path(os.environ.get("NOVELOS_DATABASE", str(Path(__file__).parent / "data" / "novelos.sqlite3")))
 WORKERS: set[asyncio.Task] = set()
@@ -59,7 +56,6 @@ def initialize():
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("UPDATE runs SET status='interrupted', updated_at=? WHERE status IN ('running','queued')", (now(),))
         connection.execute("UPDATE tasks SET status='interrupted', error='服务重新启动，请重新创建任务。' WHERE status IN ('running','queued')")
-        seed_project_types(connection)
         if connection.execute("SELECT count(*) FROM novels").fetchone()[0]:
             return
         for index, novel in enumerate(NOVELS):
@@ -84,9 +80,8 @@ async def lifespan(app):
         await asyncio.gather(*WORKERS, return_exceptions=True)
 
 
-app = FastAPI(title="NovelOS API", version="1.2.0", lifespan=lifespan)
+app = FastAPI(title="NovelOS API", version="1.3.0", lifespan=lifespan)
 app.include_router(profile_router(lambda: database()))
-app.include_router(project_types_router(lambda: database()))
 app.include_router(audit_router(lambda: database()))
 app.include_router(backups_router(lambda: database()))
 install_error_handlers(app)
@@ -107,7 +102,8 @@ def config(connection):
 
 def novel_data(connection, novel):
     result = dict(novel)
-    result["custom_fields"] = json.loads(result.get("custom_fields", "{}"))
+    result.pop("project_type_id", None)
+    result.pop("custom_fields", None)
     chapters = [dict(row) for row in connection.execute("SELECT * FROM chapters WHERE novel_id=? ORDER BY position", (result["id"],))]
     result["word_count"] = sum(words(chapter["content"]) for chapter in chapters)
     result["chapter_count"] = len(chapters)
@@ -118,7 +114,7 @@ def novel_data(connection, novel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "1.2.0"}
+    return {"status": "ok", "version": "1.3.0"}
 
 
 @app.get("/api/bootstrap")

@@ -1,11 +1,9 @@
 """Writing workspace routes, independent from app lifecycle and Agent runtime."""
-import json
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from backend.app.schemas.writing import NovelCreate, NovelPatch, ChapterCreate, ChapterPatch, NoteCreate, EntityCreate
-from backend.app.services.project_types import validate_project_values
 from backend.app.services.audit import record_event
 
 
@@ -19,8 +17,7 @@ def writing_router(database_factory, require, novel_data, now, identifier, words
         novel_id = identifier("novel")
         with database_factory() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            fields = validate_project_values(connection, payload.project_type_id, payload.custom_fields, expected_revision=payload.type_revision)
-            connection.execute("INSERT INTO novels (id,title,description,genre,cover,target,created_at,updated_at,project_type_id,custom_fields) VALUES (?,?,?,?,?,?,?,?,?,?)", (novel_id, title, payload.description, payload.genre, payload.cover, payload.target, now(), now(), payload.project_type_id, json.dumps(fields, ensure_ascii=False)))
+            connection.execute("INSERT INTO novels (id,title,description,genre,cover,target,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)", (novel_id, title, payload.description, payload.genre, payload.cover, payload.target, now(), now()))
             connection.execute("INSERT INTO chapters (id,novel_id,title,position,created_at,updated_at) VALUES (?,?,?,?,?,?)", (identifier("chapter"), novel_id, "第一章 · 故事的开始", 0, now(), now()))
             record_event(connection, "novel.saved", "novel", novel_id)
             return novel_data(connection, require(connection, "novels", novel_id))
@@ -30,11 +27,8 @@ def writing_router(database_factory, require, novel_data, now, identifier, words
     def update_novel(novel_id: str, payload: NovelPatch):
         with database_factory() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            current = require(connection, "novels", novel_id)
-            if payload.custom_fields is not None:
-                fields = validate_project_values(connection, current.get("project_type_id"), payload.custom_fields, novel_id, payload.type_revision)
-                connection.execute("UPDATE novels SET custom_fields=?,updated_at=? WHERE id=?", (json.dumps(fields, ensure_ascii=False), now(), novel_id))
-            for key, value in payload.model_dump(exclude_none=True, exclude={"custom_fields", "type_revision"}).items():
+            require(connection, "novels", novel_id)
+            for key, value in payload.model_dump(exclude_none=True).items():
                 if key == "title" and not value.strip():
                     raise HTTPException(422, "作品名不能为空。")
                 connection.execute(f"UPDATE novels SET {key}=?,updated_at=? WHERE id=?", (value, now(), novel_id))

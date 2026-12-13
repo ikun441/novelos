@@ -1,4 +1,4 @@
-"""Versioned, project-scoped backups with safe ID remapping on restore."""
+"""Project-scoped backups, including retired template metadata for legacy files."""
 import json
 import sqlite3
 import uuid
@@ -9,12 +9,13 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError, field_validator
 
 from backend.app.services.audit import record_event
-from backend.app.services.project_types import ProjectTypeCreate, validate_custom_fields
+from backend.app.schemas.legacy_project_types import LegacyProjectType
+from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
 BACKUP_VERSION = 1
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
-PROJECT_TYPE_SUFFIX = "（恢复副本）"
+LEGACY_PROJECT_TYPE_SUFFIX = "（恢复副本）"
 
 
 class StrictModel(BaseModel):
@@ -175,7 +176,7 @@ def build_backup(connection, novel_id):
             raise HTTPException(409, "作品关联的自定义类型不存在，无法备份。")
         try:
             schema = json.loads(type_row["schema_json"])
-            checked_type = ProjectTypeCreate.model_validate(
+            checked_type = LegacyProjectType.model_validate(
                 {"name": type_row["name"], "description": type_row["description"], "fields": schema}
             )
         except (TypeError, ValueError, ValidationError) as error:
@@ -244,12 +245,12 @@ def _restore_title(title):
     return title[: 80 - len(suffix)].rstrip() + suffix
 
 
-def _unique_type_name(connection, name):
+def _unique_legacy_type_name(connection, name):
     if not connection.execute(
         "SELECT 1 FROM project_types WHERE name=? COLLATE NOCASE AND archived=0", (name,)
     ).fetchone():
         return name
-    suffix = PROJECT_TYPE_SUFFIX
+    suffix = LEGACY_PROJECT_TYPE_SUFFIX
     candidate = name[: 60 - len(suffix)].rstrip() + suffix
     sequence = 2
     while connection.execute(
@@ -266,7 +267,7 @@ def _validated_package(document):
         package = BackupPackage.model_validate(document)
         type_data = None
         if package.project_type is not None:
-            type_data = ProjectTypeCreate.model_validate({
+            type_data = LegacyProjectType.model_validate({
                 "name": package.project_type.name,
                 "description": package.project_type.description,
                 "fields": [field.model_dump() for field in package.project_type.schema_],
@@ -299,7 +300,7 @@ def _validated_package(document):
         relation_fields = set()
         if type_data is not None:
             schema = [field.model_dump() for field in type_data.fields]
-            clean_custom_fields = validate_custom_fields(schema, package.novel.custom_fields)
+            clean_custom_fields = validate_legacy_custom_fields(schema, package.novel.custom_fields)
             relation_fields = {field.key for field in type_data.fields if field.type == "relation"}
             valid_relations = {source_id, *(entity.id for entity in package.entities)}
             for field_name in relation_fields:
@@ -341,7 +342,7 @@ def restore_backup(connection, document):
     try:
         if type_data is not None:
             type_id = _new_id("type")
-            type_name = _unique_type_name(connection, type_data.name)
+            type_name = _unique_legacy_type_name(connection, type_data.name)
             connection.execute(
                 "INSERT INTO project_types (id,name,description,schema_json,revision,archived,builtin,created_at,updated_at) VALUES (?,?,?,?,1,0,0,?,?)",
                 (type_id, type_name, type_data.description,

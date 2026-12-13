@@ -171,6 +171,63 @@ class BackupApiTests(unittest.TestCase):
         self.assertEqual(json.loads(audit["details"])["chapters"], 1)
         self.assertNotIn("正文片段", audit["details"])
 
+        exported = self.client.get(f"/api/novels/{restored['id']}/backup")
+        self.assertEqual(exported.status_code, 200, exported.text)
+        reexported = exported.json()
+        self.assertEqual(reexported["project_type"]["schema"], package["project_type"]["schema"])
+        self.assertEqual(reexported["novel"]["custom_fields"], fields)
+        self.assertEqual(reexported["chapters"][0]["content"], package["chapters"][0]["content"])
+        self.assertEqual(reexported["snapshots"][0]["content"], package["snapshots"][0]["content"])
+        self.assertEqual(reexported["notes"][0]["content"], package["notes"][0]["content"])
+
+    def test_template_free_backup_restores_without_creating_legacy_metadata(self):
+        package = self.export_package()
+        package.pop("project_type")
+        package["novel"].pop("custom_fields")
+        response = self.client.post("/api/backups/restore", json=package)
+        self.assertEqual(response.status_code, 201, response.text)
+        novel_id = response.json()["id"]
+        with self.database_factory() as connection:
+            novel = connection.execute("SELECT project_type_id,custom_fields FROM novels WHERE id=?", (novel_id,)).fetchone()
+            self.assertEqual(tuple(novel), (None, "{}"))
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM project_types").fetchone()[0], 1)
+        exported = self.client.get(f"/api/novels/{novel_id}/backup")
+        self.assertEqual(exported.status_code, 200, exported.text)
+        self.assertIsNone(exported.json()["project_type"])
+        self.assertEqual(exported.json()["novel"]["custom_fields"], {})
+
+    def test_legacy_typed_fields_roundtrip_and_keep_validation(self):
+        schema = [
+            {"key": "case_name", "label": "案件名称", "type": "string", "required": True},
+            {"key": "solved", "label": "已解决", "type": "boolean"},
+            {"key": "clue_count", "label": "证据数", "type": "number"},
+            {"key": "tags", "label": "分类", "type": "multi_select", "options": ["本格", "社会派"]},
+            {"key": "date", "label": "案发日期", "type": "date"},
+            {"key": "details", "label": "旧资料", "type": "json"},
+        ]
+        values = {
+            "case_name": "雾港失踪案", "solved": False, "clue_count": 2.5,
+            "tags": ["本格"], "date": "2026-12-13", "details": {"线索": [1, "旧码头"]},
+        }
+        with self.database_factory() as connection:
+            connection.execute("UPDATE project_types SET schema_json=? WHERE id='type-source'", (json.dumps(schema),))
+            connection.execute("UPDATE novels SET custom_fields=? WHERE id='novel-source'", (json.dumps(values),))
+        package = self.export_package()
+        self.assertEqual(package["novel"]["custom_fields"], values)
+        response = self.client.post("/api/backups/restore", json=package)
+        self.assertEqual(response.status_code, 201, response.text)
+        exported = self.client.get(f"/api/novels/{response.json()['id']}/backup")
+        self.assertEqual(exported.status_code, 200, exported.text)
+        self.assertEqual(exported.json()["novel"]["custom_fields"], values)
+        self.assertEqual(exported.json()["project_type"]["schema"], package["project_type"]["schema"])
+        for field, value in (("case_name", ""), ("solved", 1), ("clue_count", True), ("tags", [{}]), ("date", "2026-02-30"), ("unknown", "invalid")):
+            with self.subTest(field=field):
+                package["novel"]["custom_fields"] = values | {field: value}
+                self.assertEqual(self.client.post("/api/backups/restore", json=package).status_code, 422)
+        with self.database_factory() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 2)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM project_types").fetchone()[0], 2)
+
     def test_restore_rejects_cross_project_relation_without_writes(self):
         package = self.export_package()
         package["novel"]["custom_fields"]["related_entity"] = "entity-from-another-novel"

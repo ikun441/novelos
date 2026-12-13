@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Bold,
   Check,
   ChevronDown,
   Clock3,
@@ -13,6 +14,11 @@ import {
   FileText,
   Focus,
   History,
+  Heading2,
+  Italic,
+  Link,
+  Code,
+  Quote,
   List,
   Loader2,
   Maximize2,
@@ -25,6 +31,9 @@ import {
 } from "lucide-react";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
+import { MarkdownContent } from "@/components/markdown-content";
+import { MarkdownEditor, type MarkdownEditorHandle } from "@/components/markdown-editor";
+import { formatMarkdown, type MarkdownAction } from "@/lib/markdown-edit";
 import {
   api,
   Chapter,
@@ -60,6 +69,7 @@ export function Editor({
   const [focus, setFocus] = useState(false);
   const [mobileChapters, setMobileChapters] = useState(false);
   const [tab, setTab] = useState("write");
+  const previewContent = useDeferredValue(chapter?.content || "");
   const [fontSize, setFontSize] = useState(18);
   const [history, setHistory] = useState<Snapshot[] | null>(null);
   const [selectedSnapshot, setSelectedSnapshot] = useState<Snapshot | null>(
@@ -72,6 +82,8 @@ export function Editor({
   const redoRef = useRef<string[]>([]);
   const [historyTick, setHistoryTick] = useState(0);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const richRef = useRef<MarkdownEditorHandle>(null);
+  const [richHistory, setRichHistory] = useState({ undo: false, redo: false });
   const notifyRef = useRef(notify);
   const onSavedRef = useRef(onSaved);
   notifyRef.current = notify;
@@ -250,6 +262,21 @@ export function Editor({
     setChapter(chapterRef.current);
   }
 
+  function applyFormat(action: MarkdownAction) {
+    if (tab === "write") {
+      richRef.current?.format(action);
+      return;
+    }
+    const textarea = textRef.current;
+    if (!textarea || !chapterRef.current) return;
+    const result = formatMarkdown(chapterRef.current.content, textarea.selectionStart, textarea.selectionEnd, action);
+    edit({ content: result.value });
+    requestAnimationFrame(() => {
+      textarea.focus({ preventScroll: true });
+      textarea.setSelectionRange(result.start, result.end);
+    });
+  }
+
   async function switchChapter(next: Chapter) {
     if (!(await save())) return;
     const fresh = await api<NovelDetail>(`/novels/${novelId}`).catch(
@@ -340,7 +367,7 @@ export function Editor({
   void historyTick;
 
   return (
-    <div className={`editor-workspace ${focus ? "focus-mode" : ""}`}>
+    <div className={`editor-workspace ${focus ? "focus-mode" : ""} ${tab === "split" ? "editor-split" : ""}`}>
       <div className="editor-topbar">
         <button className="quiet-button" onClick={onExit}>
           <ArrowLeft size={16} />
@@ -353,6 +380,8 @@ export function Editor({
             onValueChange={setTab}
             options={[
               { value: "write", label: "写作" },
+              { value: "source", label: "源码" },
+              { value: "split", label: "分栏" },
               { value: "preview", label: "阅读" },
             ]}
           />
@@ -486,8 +515,8 @@ export function Editor({
                 className="icon-button"
                 aria-label="撤销"
                 title="撤销"
-                onClick={undo}
-                disabled={!undoRef.current.length}
+                onClick={() => tab === "write" ? richRef.current?.undo() : undo()}
+                disabled={tab === "write" ? !richHistory.undo : !undoRef.current.length}
               >
                 <Undo2 size={16} />
               </button>
@@ -495,8 +524,8 @@ export function Editor({
                 className="icon-button"
                 aria-label="重做"
                 title="重做"
-                onClick={redo}
-                disabled={!redoRef.current.length}
+                onClick={() => tab === "write" ? richRef.current?.redo() : redo()}
+                disabled={tab === "write" ? !richHistory.redo : !redoRef.current.length}
               >
                 <Redo2 size={16} />
               </button>
@@ -525,9 +554,21 @@ export function Editor({
               </button>
             </div>
           </div>
-          <div className="manuscript-scroll">
+          {tab !== "preview" && <div className="markdown-toolbar" role="toolbar" aria-label="Markdown 格式">
+            {([
+              ["bold", Bold, "粗体 · ⌘B / Ctrl+B"],
+              ["italic", Italic, "斜体 · ⌘I / Ctrl+I"],
+              ["heading", Heading2, "二级标题"],
+              ["quote", Quote, "引用"],
+              ["list", List, "无序列表"],
+              ["link", Link, "插入链接"],
+              ["code", Code, "代码"],
+            ] as const).map(([action, Icon, label]) => <button key={action} type="button" className="icon-button" title={label} aria-label={label} onMouseDown={event => event.preventDefault()} onClick={() => applyFormat(action)}><Icon size={15} /></button>)}
+            <span>{tab === "write" ? "Markdown · 即时排版" : "Markdown 源码"}</span>
+          </div>}
+          <div className={`manuscript-scroll ${tab !== "preview" ? "with-markdown-toolbar" : ""}`}>
             <article
-              className="manuscript"
+              className={`manuscript ${tab === "split" ? "manuscript-split" : ""}`}
               style={
                 { "--editor-font-size": `${fontSize}px` } as React.CSSProperties
               }
@@ -537,7 +578,7 @@ export function Editor({
                 <span>·</span>
                 {novel.genre}
               </div>
-              {tab === "write" ? (
+              {tab !== "preview" ? (
                 <>
                   <input
                     className="chapter-title-input"
@@ -546,26 +587,37 @@ export function Editor({
                     maxLength={120}
                     onChange={(event) => edit({ title: event.target.value })}
                   />
-                  <textarea
+                  {tab === "write" ? <MarkdownEditor key={chapter.id} ref={richRef} content={chapter.content} onChange={content => edit({ content })} onHistoryChange={setRichHistory} /> : <div className={tab === "split" ? "markdown-split-columns" : "markdown-source-column"}>
+                    <div className="markdown-source-column">
+                      {tab === "split" && <span className="markdown-pane-label">MARKDOWN 原文</span>}
+                      <textarea
                     ref={textRef}
                     className="manuscript-input"
                     aria-label="小说正文"
                     value={chapter.content}
                     placeholder="在这里，写下故事的第一句话…"
                     onChange={(event) => edit({ content: event.target.value })}
+                    onKeyDown={event => {
+                      if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey) || event.altKey) return;
+                      const key = event.key.toLowerCase();
+                      if (key === "b" || key === "i") {
+                        event.preventDefault();
+                        applyFormat(key === "b" ? "bold" : "italic");
+                      }
+                    }}
                     spellCheck={false}
                   />
+                    </div>
+                    {tab === "split" && <section className="markdown-live-preview" aria-label="Markdown 实时预览" aria-busy={previewContent !== chapter.content}>
+                      <span className="markdown-pane-label">实时预览</span>
+                      <MarkdownContent content={previewContent || "*在左侧开始写作，这里会实时呈现排版。*"} className="manuscript-preview" />
+                    </section>}
+                  </div>}
                 </>
               ) : (
                 <>
                   <h1 className="chapter-title-preview">{chapter.title}</h1>
-                  <div className="manuscript-preview">
-                    {chapter.content
-                      .split(/\n\s*\n/)
-                      .map((paragraph, index) => (
-                        <p key={index}>{paragraph || "\u00a0"}</p>
-                      ))}
-                  </div>
+                  <MarkdownContent content={chapter.content} className="manuscript-preview" />
                 </>
               )}
               <div className="chapter-end-mark">✦</div>
@@ -631,7 +683,7 @@ export function Editor({
                   <span>{entity.name}</span>
                   <ChevronDown size={13} />
                 </summary>
-                <p>{entity.content}</p>
+                <MarkdownContent content={entity.content} className="inspector-markdown" />
               </details>
             ))}
           </div>
@@ -692,7 +744,7 @@ export function Editor({
                   {selectedSnapshot ? (
                     <>
                       <h3>{selectedSnapshot.title}</h3>
-                      <pre>{selectedSnapshot.content || "（空白版本）"}</pre>
+                      <MarkdownContent content={selectedSnapshot.content || "（空白版本）"} className="snapshot-markdown" />
                       <GlassButton
                         material="tinted"
                         className="glass-primary"

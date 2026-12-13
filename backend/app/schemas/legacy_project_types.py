@@ -1,9 +1,9 @@
-"""Validated author-defined project type contracts."""
+"""Retired template metadata contracts retained only for version-one backups."""
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 FIELD_TYPES = {"string", "number", "boolean", "date", "text", "select", "multi_select", "relation", "json"}
 
-class TypeField(BaseModel):
+class LegacyTypeField(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_default=True)
     key: str = Field(min_length=1, max_length=40, pattern=r"^[a-z][a-z0-9_]*$")
     label: str = Field(min_length=1, max_length=60)
@@ -31,11 +31,11 @@ class TypeField(BaseModel):
         return [option.strip() for option in value]
 
 
-class ProjectTypeCreate(BaseModel):
+class LegacyProjectType(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=60)
     description: str = Field(default="", max_length=500)
-    fields: list[TypeField] = Field(default_factory=list, max_length=40)
+    fields: list[LegacyTypeField] = Field(default_factory=list, max_length=40)
 
     @field_validator("name")
     @classmethod
@@ -52,13 +52,3 @@ class ProjectTypeCreate(BaseModel):
         if len(set(keys)) != len(keys):
             raise ValueError("字段标识不能重复。")
         return value
-
-
-class ProjectTypeUpdate(ProjectTypeCreate):
-    revision: int = Field(ge=1)
-
-
-class ProjectTypeState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    revision: int = Field(ge=1)
-    archived: bool

@@ -26,8 +26,9 @@ import {
   GlassDialogClose as AppDialogClose,
 } from "./liquid-glass/glass-dialog";
 import { GlassTabs } from "./liquid-glass/glass-tabs";
-import { api, Entity, Note, Novel, NovelDetail, ProjectType } from "@/lib/api";
-import { CustomFields, customFieldsToDrafts, prepareCustomFields } from "./custom-fields";
+import { api, Entity, Note, Novel, NovelDetail } from "@/lib/api";
+import { MarkdownField } from "./markdown-field";
+import { MarkdownContent } from "./markdown-content";
 import { GenrePicker } from "./genre-picker";
 
 type Notify = (text: string, error?: boolean) => void;
@@ -106,14 +107,14 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
   return (
     <AppDialog
       title="你的 NovelOS 使用手册"
-      description="本地优先的小说创作工作站 · v1.2.0 · MIT License"
+      description="本地优先的小说创作工作站 · v1.3.0 · MIT License"
       onClose={onClose}
     >
       <div className="help-content">
         <h3>写下一个故事</h3>
         <p>
           从书架创建作品。章节标题、正文和状态会在停止输入约一秒后自动保存。⌘S /
-          Ctrl+S 可立即保存，版本历史保留最近 25 次变更。
+          Ctrl+S 可立即保存，版本历史保留最近 25 次变更。正文支持 Markdown，可切换写作、分栏和阅读视图；选中文本后使用工具栏或 ⌘B / Ctrl+B 添加粗体。
         </p>
         <h3>让世界保持自洽</h3>
         <p>
@@ -171,22 +172,13 @@ export function NovelManager({
     status: novel.status,
   });
   const [busy, setBusy] = useState(false);
-  const [customFields, setCustomFields] = useState<Record<string, unknown>>(novel.custom_fields || {});
-  const [projectType, setProjectType] = useState<ProjectType | null>(null);
-  useEffect(() => {
-    if (novel.project_type_id) void api<ProjectType[]>("/project-types?include_archived=true").then(types => {
-      const type = types.find(type => type.id === novel.project_type_id) || null;
-      setProjectType(type);
-      if (type) setCustomFields(customFieldsToDrafts(type.fields, novel.custom_fields || {}));
-    }).catch(error => notify((error as Error).message, true));
-  }, [novel.project_type_id]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     try {
       await api(`/novels/${novel.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ ...form, ...(projectType ? { custom_fields: prepareCustomFields(projectType.fields, customFields), type_revision: projectType.revision } : {}) }),
+        body: JSON.stringify(form),
       });
       await onSaved();
       onClose();
@@ -250,8 +242,6 @@ export function NovelManager({
       }
     >
       <form id="novel-settings-form" className="tools-form" onSubmit={submit}>
-        {projectType && <div className="project-type-assignment"><BookOpen size={16}/><span>作品模板 · {projectType.name}{projectType.archived ? " · 已归档模板" : ""}<small>{projectType.description}</small></span></div>}
-        {projectType && <CustomFields fields={projectType.fields} values={customFields} onChange={setCustomFields} novelId={novel.id}/>}
         <label>
           作品名称
           <input
@@ -376,18 +366,7 @@ export function NoteReader({
             }
           />
         </label>
-        <label>
-          内容
-          <textarea
-            required
-            rows={12}
-            maxLength={20000}
-            value={form.content}
-            onChange={(event) =>
-              setForm({ ...form, content: event.target.value })
-            }
-          />
-        </label>
+        <MarkdownField label="内容" required rows={10} maxLength={20000} value={form.content} onChange={content => setForm({ ...form, content })} />
         <label>
           标签
           <select
@@ -556,7 +535,7 @@ export function WorldView({
                 </button>
               </div>
               <h3>{entity.name}</h3>
-              <p>{entity.content}</p>
+              <MarkdownContent content={entity.content} className="world-markdown" />
               <footer>
                 <span>{detail.title}</span>
                 <button
@@ -631,17 +610,7 @@ export function WorldView({
                 <option>设定</option>
               </select>
             </label>
-            <label>
-              描述
-              <textarea
-                required
-                rows={6}
-                value={form.content}
-                onChange={(event) =>
-                  setForm({ ...form, content: event.target.value })
-                }
-              />
-            </label>
+            <MarkdownField label="描述" required rows={8} value={form.content} onChange={content => setForm({ ...form, content })} />
           </form>
         </AppDialog>
       )}

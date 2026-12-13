@@ -183,43 +183,16 @@ html .author-avatar-large { width: 96px; height: 96px; font-size: 32px; }
 .author-preview span { color: var(--muted); font-size: 10px; }
 .author-preview p { margin: 8px 0 0; font-size: 13px; }
 
-/* Typed writing formats: quiet surfaces and compact controls. */
-.project-type-manager { display: grid; gap: 16px; color: var(--ink); }
-.project-type-toolbar, .project-type-editor-head, .project-type-field-row, .project-type-editor-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.project-type-toolbar > div { display: grid; gap: 4px; }
-.project-type-toolbar strong, .project-type-editor-head strong { font-size: 13px; font-weight: 600; }
-.project-type-toolbar span { color: var(--muted); font-size: 11px; }
-.project-type-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.project-type-card { display: flex; align-items: start; gap: 10px; border: 1px solid var(--line); border-radius: 14px; padding: 14px 12px; background: var(--surface-panel); }
-.project-type-card-mark { flex-shrink: 0; width: 30px; height: 30px; display: grid; place-items: center; background: var(--surface-hover); border: 1px solid var(--line); border-radius: 9px; font-size: 12px; }
-.project-type-card-copy { display: grid; gap: 6px; flex: 1; min-width: 0; }
-.project-type-card-copy strong { font-size: 12px; font-weight: 600; }
-.project-type-card-copy span { color: var(--muted); font-size: 10px; line-height: 1.7; }
-.project-type-card-copy small { color: var(--muted); font-size: 10px; }
-.project-type-card-copy strong small { margin-left: 6px; font-size: 9px; font-weight: 400; }
-.project-type-card-actions { display: grid; gap: 3px; }
-.project-type-add { justify-content: center; min-height: 40px; width: 100%; }
-.project-type-editor, .project-type-new-field, .custom-fields { display: grid; gap: 14px; }
-.project-type-editor label, .custom-fields > label { display: grid; gap: 7px; font-size: 12px; color: var(--muted); }
-.project-type-editor :is(input:not([type="checkbox"]),textarea,select), .custom-fields :is(input:not([type="checkbox"]),textarea,select) { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-panel); color: var(--ink); font: inherit; font-size: 12px; outline: none; }
-.project-type-editor input:focus, .project-type-editor textarea:focus, .project-type-editor select:focus { border-color: var(--control-color); box-shadow: 0 0 0 2px color-mix(in srgb,var(--control-color) 10%,transparent); }
-.project-type-field-list { display: grid; gap: 6px; }
-.project-type-field-list > strong { font-size: 11px; color: var(--muted); font-weight: 500; }
-.project-type-field-row { padding: 9px 11px; background: var(--surface-panel); border: 1px solid var(--line); border-radius: 9px; font-size: 12px; }
-.project-type-field-row small { display: block; font-size: 10px; color: var(--muted); margin-top: 4px; }
-.project-type-new-field { padding: 14px; border: 1px dashed var(--line); border-radius: 12px; }
-.project-type-required, .project-type-boolean, .project-type-options > label { display: flex !important; align-items: center; gap: 8px !important; }
-.project-type-required input, .project-type-boolean input, .project-type-options input { width: 15px !important; height: 15px; accent-color: var(--control-color); }
-.project-type-options { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; }
-.project-type-options > label { background: var(--surface-panel); border: 1px solid var(--line); padding: 8px 10px; border-radius: 8px; }
-.project-type-editor-actions { justify-content: end; }
-.is-archived { opacity: .65; }
-.form-hint { color: var(--muted); font-size: 10px; line-height: 1.6; }
 .genre-picker { display: grid; gap: 8px; }
 .genre-picker > label { font-size: 12px; font-weight: 500; }
-.custom-fields:empty { display: none; }
-.project-type-assignment { display: flex; gap: 10px; align-items: center; padding: 13px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); font-size: 12px; background: var(--surface-panel); }
-.project-type-assignment small { display: block; margin-top: 5px; font-size: 10px; color: var(--muted); }
+/* The official action button owns its label width and droplet space. */
+html .agent-start-action { flex: 0 0 auto; min-width: 174px; min-height: 40px; overflow: visible; padding-left: 20px; }
+html .agent-start-action > span:first-of-type { flex-shrink: 0; }
+.agent-console-footer { gap: 20px; flex-wrap: wrap; }
+.agent-console-footer > small { min-width: 0; overflow-wrap: anywhere; flex: 1 1 220px; }
+.agent-role-selector { flex-wrap: wrap; }
+.agent-role-selector .role-chip { flex-shrink: 0; }
+.agent-console, .run-board { min-width: 0; }
 .backup-panel { display: grid; gap: 16px; }
 .backup-section { display: grid; gap: 14px; padding: 18px; background: var(--surface-panel); border: 1px solid var(--line); border-radius: 15px; }
 .backup-section-heading { display: flex; gap: 12px; align-items: start; }

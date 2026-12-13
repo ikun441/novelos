@@ -1,14 +1,14 @@
 # NovelOS Agent 权限模型
 
-## 当前状态（v1.2.0）
+## 当前边界（v1.3.0 计划中）
 
 Phase 1 进行中。固定四角色顺序 run 与模型设置仍非可配置 Agent/团队；尚无用户认证、成员 ACL、RBAC/capability 授权执行器、逐工具身份检查或提案审批系统。writing router 与 agent_runtime 拆分不等于权限系统。
 
-已有统一错误/request ID（包括 500 header）、3 MiB 常规请求及 10 MiB restore 边界、类型 revision/值兼容性校验、项目 JSON 副本备份和有限操作审计。上述能力不能替代身份/授权、全局限流、密钥加密或完整审计归因。API key 不返回客户端，但如保存在 settings 中仍无静态加密；仅适合受信任账户 loopback 本机运行。
+v1.2.0 基线已有统一错误/request ID（包括 500 header）、3 MiB 常规请求及 10 MiB restore 边界、项目 JSON 副本备份和有限操作审计。v1.3.0 撤销作品模板 UI、新建/修改处理及活动端点，旧元数据仅为旧备份兼容保留，不做破坏性迁移；genre 仍为题材。上述能力不能替代身份/授权、全局限流、密钥加密或完整审计归因。API key 不返回客户端，但如保存在 settings 中仍无静态加密；仅适合受信任账户 loopback 本机运行。
 
-项目 JSON 排除 key、profile、全局笔记和 run/task；迁移整库快照则含原库完整数据，须限制访问。普通 relation 可引用现有作品或本作品实体；单项目备份拒绝包外 relation，不代表跨用户项目授权已实现。
+项目 JSON 排除 key、profile、全局笔记和 run/task；迁移整库快照含原库完整数据，须限制访问。旧包 relation 的映射及包外引用校验仅为兼容，不代表跨用户项目授权已实现。
 
-主代理本轮实际执行 33 tests、TS/build 均通过；未浏览器复验，新 API/UI 待用户验收。以下权限策略是后续必须实现的目标，不是当前安全能力声明。见 REQUIREMENTS_TRACEABILITY.md。
+历史 v1.2.0 记载 33 tests、TS/build 通过；本轮未重跑。默认 Tiptap 实时写作与源码/分栏/阅读往返、共享 Markdown 安全展示、按钮裁切修复和模板退役/兼容均待主代理补证。阅读层 `react-markdown` + `remark-gfm` 不执行原始 HTML、过滤危险链接，但不构成 Agent 工具授权或防提示注入完成。以下权限策略仍是后续目标，不是当前安全能力声明。见 REQUIREMENTS_TRACEABILITY.md。
 
 ## 授权主体与检查边界
 

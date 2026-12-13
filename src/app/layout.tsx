@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { appearanceInitScript } from "@/lib/appearance";
 import "./globals.css";
 import "./appearance.css";
+import "./markdown.css";
 
 export const metadata: Metadata = {
   title: "NovelOS · 让故事生长",

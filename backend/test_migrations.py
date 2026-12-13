@@ -106,6 +106,40 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertEqual(backup.execute("SELECT content FROM chapters WHERE id='legacy-chapter'").fetchone()[0], "保留这段正文。")
             self.assertIsNone(backup.execute("SELECT name FROM sqlite_master WHERE name='alembic_version'").fetchone())
 
+    def test_existing_template_metadata_survives_non_destructive_upgrade(self):
+        self.create_legacy_database()
+        with sqlite3.connect(self.database_path) as connection:
+            connection.executescript("""
+                CREATE TABLE project_types (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
+                    schema_json TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+                    archived INTEGER NOT NULL DEFAULT 0, builtin INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                INSERT INTO project_types VALUES (
+                    'legacy-type', '旧模板', '保留旧模板',
+                    '[{"key":"case_name","label":"案件","type":"string","required":false,"options":[]}]',
+                    2, 0, 0, 'created', 'updated'
+                );
+                ALTER TABLE novels ADD COLUMN project_type_id TEXT REFERENCES project_types(id);
+                ALTER TABLE novels ADD COLUMN custom_fields TEXT NOT NULL DEFAULT '{}';
+                UPDATE novels SET project_type_id='legacy-type', custom_fields='{"case_name":"旧案件"}'
+                WHERE id='legacy-novel';
+            """)
+
+        upgrade_database(self.database_path)
+
+        with sqlite3.connect(self.database_path) as connection:
+            self.assertEqual(
+                connection.execute("SELECT project_type_id,custom_fields FROM novels WHERE id='legacy-novel'").fetchone(),
+                ("legacy-type", '{"case_name":"旧案件"}'),
+            )
+            self.assertEqual(
+                connection.execute("SELECT name,schema_json,revision FROM project_types WHERE id='legacy-type'").fetchone(),
+                ("旧模板", '[{"key":"case_name","label":"案件","type":"string","required":false,"options":[]}]', 2),
+            )
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_repeated_upgrade_is_idempotent_and_does_not_make_another_backup(self):
         self.create_legacy_database()
 
@@ -157,20 +191,17 @@ class DatabaseMigrations(unittest.TestCase):
             )
         self.assertFalse((self.database_path.parent / "backups").exists())
 
-    def test_initialize_seeds_builtin_types_and_preserves_sqlite_row_access(self):
+    def test_initialize_does_not_seed_templates_and_preserves_sqlite_row_access(self):
         with patch.object(main, "DATABASE", self.database_path):
             main.initialize()
             main.initialize()
             with main.database() as connection:
-                row = connection.execute("SELECT id,title,custom_fields FROM novels LIMIT 1").fetchone()
+                row = connection.execute("SELECT id,title,project_type_id,custom_fields FROM novels LIMIT 1").fetchone()
                 self.assertIsInstance(row, sqlite3.Row)
+                self.assertIsNone(row["project_type_id"])
                 self.assertEqual(row["custom_fields"], "{}")
-                types = connection.execute("SELECT id,name FROM project_types ORDER BY id").fetchall()
-                self.assertEqual(len(types), 7)
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM project_types").fetchone()[0], 0)
                 self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], len(main.NOVELS))
-                self.assertTrue(
-                    all(type_row["builtin"] == 1 for type_row in connection.execute("SELECT builtin FROM project_types"))
-                )
 
 
 if __name__ == "__main__":

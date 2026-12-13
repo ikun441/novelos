@@ -34,9 +34,9 @@ import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
 import { BackupPanel } from "@/components/backup-panel";
-import { ProjectTypeManager } from "@/components/project-type-manager";
 import { GenrePicker } from "@/components/genre-picker";
-import { CustomFields, prepareCustomFields } from "@/components/custom-fields";
+import { MarkdownContent } from "@/components/markdown-content";
+import { MarkdownField } from "@/components/markdown-field";
 import { AuthorAvatar, AuthorProfileDialog } from "@/components/author-profile";
 import { AppearanceSettings } from "@/components/appearance-settings";
 import { applyControlColors, ControlColors, DEFAULT_CONTROL_COLORS, readControlColors } from "@/lib/appearance";
@@ -61,7 +61,6 @@ import {
   Run,
   Settings,
   shortNumber,
-  ProjectType,
   statusNames,
   utcOffset,
 } from "@/lib/api";
@@ -625,13 +624,7 @@ function Dashboard({
                 placeholder="卡片标题"
                 aria-label="卡片标题"
               />
-              <textarea
-                value={noteContent}
-                onChange={(event) => setNoteContent(event.target.value)}
-                placeholder="写下一个场景、一个人物，或一句还没找到归宿的话…"
-                aria-label="卡片内容"
-                rows={3}
-              />
+              <MarkdownField label="卡片内容" value={noteContent} onChange={setNoteContent} rows={3} required maxLength={20000} />
               <div className="note-form-actions">
                 <select
                   value={noteTag}
@@ -893,7 +886,7 @@ function NoteCard({
       </div>
       <button className="note-open" onClick={onRead}>
         <h3>{note.title}</h3>
-        <p>{note.content}</p>
+        <MarkdownContent content={note.content} compact interactive={false} className="note-markdown" />
       </button>
       <small>
         {new Date(note.created_at).toLocaleDateString("zh-CN", {
@@ -1221,7 +1214,7 @@ function AgentWorkspace({
           ) : (
             <GlassActionButton
               material="tinted"
-              className="glass-primary"
+              className="glass-primary agent-start-action"
               pendingLabel="正在启动"
               successLabel="已启动"
               errorLabel="请检查后重试"
@@ -1407,7 +1400,7 @@ function TaskOutput({
         </button>
       </div>
       {task.status === "completed" ? (
-        <pre>{task.output}</pre>
+        <MarkdownContent content={task.output} className="task-markdown" />
       ) : (
         <p className="muted">
           {task.error || "这个 Agent 还没有产出可审阅的内容。"}
@@ -1427,14 +1420,7 @@ function NewNovelModal({
   notify: (text: string, error?: boolean) => void;
 }) {
   const [form, setForm] = useState(defaultNewNovel);
-  const [projectTypes, setProjectTypes] = useState<ProjectType[]>([]);
-  const [projectTypeId, setProjectTypeId] = useState("");
-  const [customFields, setCustomFields] = useState<Record<string, unknown>>({});
   const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    void api<ProjectType[]>("/project-types").then(setProjectTypes).catch(error => notify((error as Error).message, true));
-  }, []);
-  const selectedType = projectTypes.find(type => type.id === projectTypeId);
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!form.title.trim()) return;
@@ -1442,7 +1428,7 @@ function NewNovelModal({
     try {
       const novel = await api<Novel>("/novels", {
         method: "POST",
-        body: JSON.stringify({ ...form, project_type_id: projectTypeId || null, type_revision: selectedType?.revision, custom_fields: prepareCustomFields(selectedType?.fields || [], customFields) }),
+        body: JSON.stringify(form),
       });
       await onCreated(novel);
     } catch (error) {
@@ -1504,29 +1490,10 @@ function NewNovelModal({
             placeholder="当全世界都遗忘了一段记忆…"
           />
         </label>
-        <div className="form-two-col">
-          <label>
-            作品模板（可选）
-            <select value={projectTypeId} onChange={event => { setProjectTypeId(event.target.value); setCustomFields({}); }}>
-              <option value="">不使用模板</option>
-              {projectTypes.filter(type => !type.archived).map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
-            </select>
-          </label>
-          <label>
-            目标字数
-            <input
-              type="number"
-              min={100}
-              step={100}
-              value={form.target}
-              onChange={(event) =>
-                setForm({ ...form, target: Number(event.target.value) })
-              }
-            />
-          </label>
-        </div>
-        {selectedType?.description && <p className="form-hint">{selectedType.description}</p>}
-        {selectedType && <CustomFields fields={selectedType.fields} values={customFields} onChange={setCustomFields} />}
+        <label>
+          目标字数
+          <input type="number" min={100} max={10000000} step={100} required value={form.target} onChange={event => setForm({ ...form, target: Number(event.target.value) })} />
+        </label>
         <fieldset>
           <legend>选择封面氛围</legend>
           <div className="cover-choice-row">
@@ -1621,11 +1588,11 @@ function SettingsModal({
   return (
     <AppDialog
       title="工作区设置"
-      description={settingsTab === "appearance" ? "让工作台更符合你的创作习惯。" : settingsTab === "types" ? "创建可复用的创作模板，并为作品添加经过校验的专属字段。" : settingsTab === "backup" ? "让每个故事都有一份安心的本地副本。" : "使用 OpenAI 兼容接口，让 Agent 直接参与创作。"}
+      description={settingsTab === "appearance" ? "让工作台更符合你的创作习惯。" : settingsTab === "backup" ? "让每个故事都有一份安心的本地副本。" : "使用 OpenAI 兼容接口，让 Agent 直接参与创作。"}
       onClose={onClose}
       accessory={
         <GlassTabs aria-label="设置分类" value={settingsTab} onValueChange={setSettingsTab}
-          options={[{ value: "appearance", label: "外观" }, { value: "types", label: "作品模板" }, { value: "backup", label: "备份" }, { value: "model", label: "模型" }]}
+          options={[{ value: "appearance", label: "外观" }, { value: "backup", label: "备份" }, { value: "model", label: "模型" }]}
           className="settings-tabs w-full" highlightClassName="control-tab-highlight"
         />
       }
@@ -1674,8 +1641,6 @@ function SettingsModal({
           <div className="appearance-toolbar"><button className="quiet-button" onClick={onProfile}>编辑作者资料</button><ThemeToggle /></div>
           <AppearanceSettings colors={controlColors} onChange={changeControlColors} />
         </div>
-      ) : settingsTab === "types" ? (
-        <ProjectTypeManager notify={notify} />
       ) : settingsTab === "backup" ? (
         <BackupPanel novels={novels} notify={notify} onRestored={onSaved} />
       ) : (

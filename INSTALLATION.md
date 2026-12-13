@@ -2,11 +2,11 @@
 
 ## 适用范围
 
-v1.2.0 是运行在本机浏览器中的桌面优先创作工作台，不是原生 macOS/Windows 安装包。服务绑定 loopback：Next.js 2525、FastAPI 8787。请从仓库根目录操作。
+目标版本 v1.3.0（计划中），基线为 v1.2.0。NovelOS 仅支持本机桌面浏览器，不是原生 macOS/Windows 安装包。服务绑定 loopback：Next.js 2525、FastAPI 8787。以下是安装参考，不代表本轮已验证；现有实例保持在线，不为本次文档更新停服/重启。请从仓库根目录操作。
 
 ## 依赖
 
-- Node.js/npm，使用 npm lockfile。
+- Node.js 20.9+/npm，使用 npm lockfile；Tiptap 与共享 Markdown 渲染依赖由主代理处理，本文档不改包文件。
 - Python 3.12 与 venv/pip。
 - Python requirements 含 FastAPI、Uvicorn、httpx、Pillow、SQLAlchemy 2.x 与 Alembic 1.x。
 
@@ -34,9 +34,11 @@ Windows venv 解释器为 .venv/Scripts/python.exe；上述 shell 命令需替�
 
 ## 数据和排错
 
-- 启动失败提示端口占用：先停止既有 NovelOS 进程。
+- 端口已占用时沿用既有 NovelOS 实例；仅首次安装或用户授权的维护窗口才按上述步骤启动，本轮文档更新不停止运行中的服务。
 - 缺少 .next/BUILD_ID：执行 npm run build；开发模式不需要生产 build。
 - 迁移备份在数据库旁的 backups 目录；确保目录可写并妥善保护，备份含旧数据库完整数据。
-- 项目备份面板导出单作品 JSON；restore 选择 JSON 文件并创建副本，单包限制 10 MiB。整库迁移备份与作品包用途不同。
+- 项目备份面板导出单作品 JSON；restore 创建副本，单包限制 10 MiB。旧包模板元数据仅兼容保留；v1.3.0 不再有模板 UI、新建/修改处理或活动端点，不删旧表/列。整库迁移备份与作品包用途不同。
 - UI/API 无法连接时检查 2525、8787 两个 loopback 服务及端口占用；Provider 连通性失败时检查 endpoint、model、key 和网络。
 - 当前没有多用户认证或原生打包；生产公网部署不受支持，见 DEPLOYMENT.md。
+
+v1.3.0 验证待主代理补证：默认 Tiptap 实时写作、Markdown 源码/分栏/阅读切换及源文本往返，共享阅读组件安全，Agent“启动协作”按钮裁切修复，模板退役/题材/旧备份兼容及 TS/build。历史测试不代表本轮通过；完整 DOCX 来源需求仍未完成。
