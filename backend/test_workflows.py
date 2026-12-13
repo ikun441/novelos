@@ -19,6 +19,8 @@ class NovelOSWorkflows(unittest.TestCase):
         self.database_patch = patch.object(main, "DATABASE", Path(self.directory.name) / "test.sqlite3")
         self.environment_patch = patch.dict(os.environ, {"OPENAI_API_KEY": "", "OPENAI_BASE_URL": "", "OPENAI_MODEL": ""})
         self.database_patch.start()
+        self.secret_path_patch = patch("backend.app.core.secrets.LOCAL_ENV_FILE", Path(self.directory.name) / ".env.local")
+        self.secret_path_patch.start()
         self.environment_patch.start()
         self.client = TestClient(main.app)
         self.client.__enter__()
@@ -26,6 +28,7 @@ class NovelOSWorkflows(unittest.TestCase):
     def tearDown(self):
         self.client.__exit__(None, None, None)
         self.environment_patch.stop()
+        self.secret_path_patch.stop()
         self.database_patch.stop()
         self.directory.cleanup()
 
@@ -120,9 +123,46 @@ class NovelOSWorkflows(unittest.TestCase):
         self.assertEqual(self.client.post(f"/api/runs/{run['id']}/apply").status_code, 409)
 
     def configure_model(self):
-        result = self.client.put("/api/settings", json={"base_url": "https://model.example/v1", "model": "test-model", "api_key": "test-secret", "daily_goal": 1600})
+        result = self.client.put("/api/settings", json={"base_url": "https://model.example/v1", "model": "test-model", "api_key": "test-secret", "api_format": "chat_completions", "streaming": True, "daily_goal": 1600})
         self.assertEqual(result.status_code, 200)
         self.assertNotIn("test-secret", self.client.get("/api/bootstrap").text)
+        self.assertTrue(result.json()["streaming"])
+        self.assertEqual(result.json()["api_format"], "chat_completions")
+        with main.database() as connection:
+            stored_keys = connection.execute("SELECT value FROM settings WHERE key='api_key'").fetchone()
+        self.assertIsNone(stored_keys)
+
+    def test_settings_persist_protocol_and_streaming_options_without_returning_key(self):
+        result = self.client.put(
+            "/api/settings",
+            json={
+                "base_url": "https://model.example/v1",
+                "model": "test-model",
+                "api_key": "private-test-key",
+                "api_format": "responses",
+                "streaming": False,
+                "daily_goal": 1600,
+            },
+        )
+
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["api_format"], "responses")
+        self.assertFalse(result.json()["streaming"])
+        self.assertNotIn("private-test-key", result.text)
+        self.assertEqual(self.client.get("/api/bootstrap").json()["settings"]["api_format"], "responses")
+        self.assertFalse(self.client.get("/api/bootstrap").json()["settings"]["streaming"])
+
+    def test_legacy_database_key_migrates_without_overwriting_local_key(self):
+        with main.database() as connection:
+            connection.execute("INSERT INTO settings(key,value) VALUES ('api_key','legacy-key')")
+        main.SECRET_STORE.set("preferred-local-key")
+
+        main.initialize()
+
+        self.assertEqual(main.SECRET_STORE.get(), "preferred-local-key")
+        with main.database() as connection:
+            stored_key = connection.execute("SELECT value FROM settings WHERE key='api_key'").fetchone()
+        self.assertIsNone(stored_key)
 
     def test_model_pipeline_passes_prior_outputs_and_creates_draft(self):
         self.configure_model()
@@ -132,7 +172,12 @@ class NovelOSWorkflows(unittest.TestCase):
             payload = json.loads(request.content)
             requests.append(payload)
             content = f"第{len(requests)}位 Agent 的产物：月光从玻璃罐里漫了出来。"
-            return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+            events = [
+                f'data: {json.dumps({"choices": [{"delta": {"content": content}}]}, ensure_ascii=False)}',
+                "data: [DONE]",
+                "",
+            ]
+            return httpx.Response(200, text="\n".join(events), headers={"content-type": "text/event-stream"})
 
         original_client = httpx.AsyncClient
         with patch.object(main.httpx, "AsyncClient", side_effect=lambda **options: original_client(transport=httpx.MockTransport(response), **options)):
@@ -140,6 +185,7 @@ class NovelOSWorkflows(unittest.TestCase):
             run = self.wait_for_run(created.json()["id"])
         self.assertEqual(run["status"], "completed")
         self.assertEqual(len(requests), 4)
+        self.assertTrue(all(request["stream"] for request in requests))
         self.assertIn("第1位 Agent", requests[2]["messages"][1]["content"])
         self.assertIn("第3位 Agent", requests[3]["messages"][1]["content"])
         applied = self.client.post(f"/api/runs/{run['id']}/apply")
@@ -161,7 +207,7 @@ class NovelOSWorkflows(unittest.TestCase):
 
         async def slow_response(request):
             await asyncio.sleep(0.1)
-            return httpx.Response(200, json={"choices": [{"message": {"content": "迟到的结果"}}]})
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"迟到的结果"}}]}\ndata: [DONE]\n', headers={"content-type": "text/event-stream"})
 
         with patch.object(main.httpx, "AsyncClient", side_effect=lambda **options: original_client(transport=httpx.MockTransport(slow_response), **options)):
             created = self.client.post("/api/runs", json={"novel_id": "novel-moon", "prompt": "检查取消状态", "roles": ["planner", "writer"]})

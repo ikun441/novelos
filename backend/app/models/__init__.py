@@ -1,0 +1,25 @@
+"""SQLAlchemy mappings for the NovelOS local application schema."""
+from sqlalchemy.orm import DeclarativeBase
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+from backend.app.models.content import Chapter, Entity, Note, Novel, ProjectType, Snapshot
+from backend.app.models.system import AuditEvent, Run, Setting, Task, WritingLog
+
+__all__ = [
+    "AuditEvent",
+    "Base",
+    "Chapter",
+    "Entity",
+    "Note",
+    "Novel",
+    "ProjectType",
+    "Run",
+    "Setting",
+    "Snapshot",
+    "Task",
+    "WritingLog",
+]

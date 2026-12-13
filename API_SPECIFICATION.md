@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-目标版本 v1.3.0（计划中）；既有接口基线为 v1.2.0。FastAPI 通过 Next.js 同源 /api rewrite 提供本机 API（Next 2525，FastAPI 8787）。以下退役与请求契约由后端代理落实，交接验证待主代理补证，不表示运行中服务已切换版本。
+当前版本 v1.3.2。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2525，FastAPI 8787）。完整需求仍按阶段推进；本规范只描述当前已实现接口，不代表完整 DOCX 需求已完成。
 
 ## 通用错误与请求限制
 
@@ -12,7 +12,7 @@
 
 ## 作品模板端点退役
 
-v1.3.0 撤下整个 `/api/project-types` 活动接口族：集合 GET/POST、资源 PUT/PATCH/DELETE，以及 `/references` 查询。它们不再作为支持接口或后续计划；此处保留路径仅说明退役范围。具体退役响应与 OpenAPI 移除结果待后端实现后验证，不预设状态码。
+v1.3.0 撤下整个 `/api/project-types` 活动接口族：集合 GET/POST、资源 PUT/PATCH/DELETE，以及 `/references` 查询。它们不再作为支持接口或后续计划；后端测试确认这些路由不在活动路由/OpenAPI 中。
 
 新建和 PATCH 作品不再处理模板绑定、`type_revision` 或 `custom_fields`，前端不再提交这些字段。遗留表/列仅用于旧备份兼容，不提供新的模板管理能力，不做破坏性迁移。见 DATABASE_SCHEMA.md。
 
@@ -37,7 +37,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 
 | 方法/路径 | 用途 |
 | --- | --- |
-| GET /api/health | 状态及实际运行版本；v1.3.0 版本同步待主代理确认 |
+| GET /api/health | 状态及实际运行版本 |
 | GET /api/bootstrap?utc_offset=… | 工作台初始化数据 |
 | GET/PUT /api/profile | 作者资料；PUT revision 冲突保护 |
 | POST /api/novels | 创建作品，支持 genre；v1.3.0 移除模板绑定与字段处理 |
@@ -46,8 +46,14 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | GET /api/chapters/{id}/history | 有限历史快照 |
 | POST /api/notes；PUT/DELETE /api/notes/{id} | 笔记 CRUD |
 | POST /api/novels/{id}/entities；PUT/DELETE /api/entities/{id} | 受限类型自由文本实体 CRUD |
-| PUT /api/settings；POST /api/settings/test | 模型设置及连通性测试 |
+| PUT /api/settings；POST /api/settings/test | 模型设置及连通性测试；设置包括 `base_url`、`model`、`api_format`、`streaming`、`daily_goal`，API Key 单独保存 |
 | POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply | 固定角色 run 管理；非可配置 Agent、Proposal 审批或恢复 DAG |
 | GET /api/novels/{id}/export | Markdown 正文导出，不是备份 |
 
-FastAPI /docs 和 /openapi.json 提供接口发现，本轮应移除模板活动接口与创建/修改请求中的模板字段。人物/心理/关系、地图/规则、剧情图/时间线/伏笔、研究检索、Proposal、可恢复工作流及完整 ZIP/JSON 导入导出 API 仍缺。v1.3.0 的端点退役、题材、旧包兼容和 UI 验证待主代理补证；未声明本轮测试通过。
+## 模型设置
+
+`PUT /api/settings` 接受 `api_format`=`responses` 或 `chat_completions`，以及布尔 `streaming`。Responses 格式请求 `/responses` 并读取 `output_text` 或消息输出；Chat Completions 格式请求 `/chat/completions` 并读取首个 choice。两种格式都支持 SSE 流式与 JSON 非流式响应。省略新字段时分别默认为 `responses` 和 `true`。
+
+连接测试和 Agent 生成共用当前保存的 Provider 设置。`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT` 环境变量可覆盖对应保存值；未通过 API 返回密钥。界面提交的新密钥以 0600 权限保存在仓库根 `.env.local`，不写入 SQLite 或作品备份；旧 SQLite 密钥会在初始化时迁移。
+
+FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。人物/心理/关系、地图/规则、剧情图/时间线/伏笔、研究检索、Proposal、可恢复工作流及完整 ZIP/JSON 导入导出 API 仍缺；Phase 1 及其余阶段按计划逐项验收。

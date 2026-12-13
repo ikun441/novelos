@@ -2,7 +2,7 @@
 
 ## 支持形态
 
-目标 v1.3.0（计划中），沿用 v1.2.0 单用户本机桌面浏览器形态，desktop only。scripts/serve.py 分别监听 127.0.0.1:2525（Next.js）和 127.0.0.1:8787（FastAPI），同源 /api 由 Next rewrite 转发。默认 SQLite 为 backend/data/novelos.sqlite3，可用 NOVELOS_DATABASE 覆盖。不是原生桌面安装包，也不是多用户服务器；本轮文档更新保持现有实例运行，不进行发布重启。
+当前版本 v1.3.2，沿用单用户本机桌面浏览器形态，desktop only。scripts/serve.py 分别监听 127.0.0.1:2525（Next.js）和 127.0.0.1:8787（FastAPI），同源 `/api` 由 Next rewrite 转发；`NOVELOS_API_URL` 可调整 Next rewrite 目标。默认 SQLite 为 backend/data/novelos.sqlite3，可用 NOVELOS_DATABASE 覆盖。不是原生桌面安装包，也不是多用户服务器。
 
 **不要**将服务绑定公网、开放端口、配置外部反向代理或作为共享服务运行。当前缺少登录、成员 ACL、CSRF/session、完整 Agent 授权与生产 hardened deployment；loopback 是重要边界。
 
@@ -14,7 +14,7 @@ v1.3.0 撤下作品模板 UI、新建/修改处理及活动 `/api/project-types`
 
 应用内作品备份导出单作品 JSON，限 10 MiB；包含作品、章节、快照、实体与作品笔记，旧包模板元数据仅兼容保留。恢复创建新副本，不覆盖源作品。包排除 key、profile、全局笔记、runs/tasks；包外 relation 受完整性边界校验。它不是整库备份或总需求中的全域 ZIP 导出。没有原生安装包、云同步或数据库备份加密。
 
-当前 Provider key 可从环境变量注入，也可经设置保存于 SQLite；数据库静态密钥加密未实现。限制本机账户和数据库/迁移备份的文件权限，不要公开上传数据库、.env、日志或备份。
+Provider Key 可通过 `OPENAI_API_KEY` 注入，也可经设置以 0600 权限保存到 Git 忽略的仓库根 `.env.local`；不写入 SQLite。启动时会迁移并删除旧数据库中的 Key。保护本机账户及数据库/迁移备份文件权限，不要公开上传数据库、`.env*`、日志或备份。
 
 ## 进程和开发构建
 
@@ -22,7 +22,7 @@ v1.3.0 撤下作品模板 UI、新建/修改处理及活动 `/api/project-types`
 
 服务重启会把活跃 runs/tasks 标记 interrupted；没有 DAG 恢复能力。SQLite 是唯一支持后端；PostgreSQL、Docker、云托管均非当前交付。
 
-默认 Tiptap 实时写作保留 Markdown 源码/分栏/阅读；共享 `react-markdown` + `remark-gfm` 用于阅读/预览，存储与导出仍用 Markdown。往返与安全、Agent“启动协作”按钮裁切修复、模板退役/旧包恢复、题材、桌面 UI 及 TS/build 均待主代理确认，不以 v1.2.0 历史测试作为 v1.3.0 上线证据。
+默认 Tiptap 实时写作保留 Markdown 源码/分栏/阅读；共享 `react-markdown` + `remark-gfm` 用于阅读/预览，存储与导出仍用 Markdown。v1.3.2 后端 47 项测试、TypeScript 检查和生产构建通过；全量 UI 与 DOCX 需求验收仍未完成。
 
 ## 后续上线门槛
 

@@ -7,6 +7,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from sqlalchemy.exc import IntegrityError as SQLAlchemyIntegrityError
+from sqlalchemy.exc import SQLAlchemyError
 
 logger = logging.getLogger("novelos.errors")
 
@@ -58,6 +60,7 @@ def install_error_handlers(app: FastAPI):
         )
 
     @app.exception_handler(sqlite3.IntegrityError)
+    @app.exception_handler(SQLAlchemyIntegrityError)
     async def handle_integrity_error(request: Request, error: sqlite3.IntegrityError):
         return _error(
             "database_conflict", "数据冲突，操作未完成。", _request_id(request),
@@ -65,6 +68,7 @@ def install_error_handlers(app: FastAPI):
         )
 
     @app.exception_handler(sqlite3.Error)
+    @app.exception_handler(SQLAlchemyError)
     async def handle_database_error(request: Request, error: sqlite3.Error):
         return _error(
             "database_unavailable", "数据库暂时无法处理请求。", _request_id(request),

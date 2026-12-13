@@ -20,11 +20,12 @@ from backend.app.core.database import (  # noqa: E402
     create_migration_backup,
     make_engine,
 )
+from backend.app.models import Base  # noqa: E402
 
 if CONFIG.config_file_name is not None:
     fileConfig(CONFIG.config_file_name, disable_existing_loggers=False)
 
-target_metadata = None
+target_metadata = Base.metadata
 
 
 def run_connection(connection) -> None:

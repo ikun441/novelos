@@ -2,7 +2,7 @@
 
 ## 适用范围
 
-目标版本 v1.3.0（计划中），基线为 v1.2.0。NovelOS 仅支持本机桌面浏览器，不是原生 macOS/Windows 安装包。服务绑定 loopback：Next.js 2525、FastAPI 8787。以下是安装参考，不代表本轮已验证；现有实例保持在线，不为本次文档更新停服/重启。请从仓库根目录操作。
+当前版本 v1.3.2，基线为 v1.2.0。NovelOS 仅支持本机桌面浏览器，不是原生 macOS/Windows 安装包。服务绑定 loopback：Next.js 2525、FastAPI 8787。请从仓库根目录操作。
 
 ## 依赖
 
@@ -28,9 +28,9 @@
 
 Windows venv 解释器为 .venv/Scripts/python.exe；上述 shell 命令需替换为 Windows 对应路径。
 
-## 环境变量和数据
+## 模型与数据
 
-仓库根目录 .env.example 是参考模板，scripts/serve.py 不会自动读取 .env。通过当前 shell、IDE 或进程管理器显式注入变量后再启动：NOVELOS_DATABASE 默认 backend/data/novelos.sqlite3；OPENAI_API_KEY、OPENAI_BASE_URL、OPENAI_MODEL 为可选 Provider 配置。避免在共享 shell 历史或公开文件中暴露密钥。空 key 时的 local analysis 是本地逻辑，不是真实模型响应。
+设置页可选择 Responses/Chat Completions 请求格式和流式开关。API Key 保存到仓库根目录 `.env.local`，程序将文件限制为当前用户可读写（0600）；不要提交或分享此文件。也可从 shell、IDE 或进程管理器注入 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT`，环境变量优先。`.env.example` 只提供默认项参考，scripts/serve.py 不会加载它。`NOVELOS_DATABASE` 默认 backend/data/novelos.sqlite3。空 Key 时的 local analysis 是本地逻辑，不是真实模型响应。
 
 ## 数据和排错
 
@@ -41,4 +41,4 @@ Windows venv 解释器为 .venv/Scripts/python.exe；上述 shell 命令需替�
 - UI/API 无法连接时检查 2525、8787 两个 loopback 服务及端口占用；Provider 连通性失败时检查 endpoint、model、key 和网络。
 - 当前没有多用户认证或原生打包；生产公网部署不受支持，见 DEPLOYMENT.md。
 
-v1.3.0 验证待主代理补证：默认 Tiptap 实时写作、Markdown 源码/分栏/阅读切换及源文本往返，共享阅读组件安全，Agent“启动协作”按钮裁切修复，模板退役/题材/旧备份兼容及 TS/build。历史测试不代表本轮通过；完整 DOCX 来源需求仍未完成。
+v1.3.2 后端 47 项测试、TypeScript 检查和生产构建通过。完整 DOCX 来源需求、跨领域交互及整体验收仍未完成；详细状态见 REQUIREMENTS_TRACEABILITY.md。

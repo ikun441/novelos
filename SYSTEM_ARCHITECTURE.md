@@ -1,6 +1,6 @@
 # NovelOS 系统架构
 
-目标版本：v1.3.0（计划中）；更新日期：2026-12-13。基线为 v1.2.0，Phase 1 进行中；本轮实现与验证仍待交接补证。
+当前版本：v1.3.2；更新日期：2026-12-14。Phase 1 仍进行中；本版只交付部分 ORM/仓储迁移及模型 Provider 配置。
 
 ## 本轮目标请求与数据路径
 
@@ -10,10 +10,10 @@ Next.js 桌面工作台 / 编辑器 / 备份与模型设置
      │ src/lib/api.ts，同源 /api
 Next.js rewrite → FastAPI 127.0.0.1:8787
      │ main + api/{writing,profile,backups,audit}（模板活动路由退役）
-     │ schemas / services（含 agent_runtime）
+     │ repositories / UnitOfWork / services（agent_runtime、model_provider）
      ▼
-core/database.py → SQLAlchemy Engine.raw_connection()
-     │ driver_connection + sqlite3.Row + 原始 SQL
+core/database.py → SQLAlchemy Engine / Session（写作 CRUD）
+     │ ORM 映射 / repositories / UnitOfWork
      ▼
 SQLite：novels / chapters / snapshots / entities / notes
         runs / tasks / settings / writing_log / audit_events
@@ -21,9 +21,9 @@ SQLite：novels / chapters / snapshots / entities / notes
         Alembic 0001_initial_schema / alembic_version
 ~~~
 
-SQLAlchemy 提供连接配置、生命周期和提交/回滚；业务 SQL 仍由 SQLite driver 执行。当前没有 declarative ORM models、Session、完整 repository/unit-of-work；Alembic target_metadata 为 None，不能声称 ORM 或自动生成迁移已就绪。SQLite 是唯一实现的数据后端。
+写作 CRUD 已经 ORM 化并使用 repository/unit-of-work；其他 API 路由仍有 raw SQL，数据库 schema 仍由 Alembic 管理，迁移不是自动生成。SQLite 是唯一实现的数据后端。
 
-main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆到 writing router，执行逻辑在 agent_runtime，备份/审计/资料各有模块。模板 UI、新建/修改处理和整个 `/api/project-types` 活动路由族在本轮撤下；遗留模板数据仅供旧备份兼容。这是增量拆分，尚未达到所有领域均完整分层。
+main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆到 writing router 与 SQLAlchemy 仓储，执行逻辑在 agent_runtime，备份/审计/资料各有模块。`model_provider` 同时服务 Agent 生成与连接测试，按保存设置选择 Responses 或 Chat Completions，并处理流式与非流式响应。API Key 保存于被 Git 忽略且权限为 0600 的 `.env.local`，兼容迁移旧 SQLite Key。模板 UI、新建/修改处理和整个 `/api/project-types` 活动路由族已撤下；遗留模板数据仅供旧备份兼容。这是增量拆分，尚未达到所有领域均完整分层。
 
 ## Markdown 展示边界（本轮待验收）
 
@@ -50,9 +50,9 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 | projects | novels/genre、归档、JSON 副本；遗留模板数据仅为兼容 | 作品复制、全量导入导出与项目隔离；不再扩展模板 |
 | editor | revision、最多 25 快照、自动/手动保存；共享 Markdown 阅读/分栏与基础工具栏待验收 | 完整来源/摘要/diff/恢复版本链、上下文 allowlist/token、选区 AI 提案 |
 | characters/world/plot | 通用文本 entities | 心理/认知/非对称关系、知识规则、SVG 图层区域、剧情图/条件/事件/时间线/伏笔 |
-| agents/collaboration | 四角色顺序执行、run/task 查询取消采用 | Provider adapter、可配置团队、工具授权、提案审批、持久化 DAG/恢复、Blueprint |
+| agents/collaboration | 四角色顺序执行、双协议 Provider、流式/非流式请求、run/task 查询取消采用 | 可配置团队、工具授权、提案审批、持久化 DAG/恢复、Blueprint |
 | research/analysis | 灵感及写作字数统计 | 研究文件、FTS5/向量接口、证据报告、决策、Branch/Fork/Merge |
-| storage/security | SQLite 迁移备份、项目 JSON 新副本、请求边界 | ORM/完整权限/密钥保护、恢复演练、完整资产包和安全验收 |
+| storage/security | SQLite 迁移备份、项目 JSON 新副本、请求边界、写作域 ORM/事务仓储、本机密钥文件 | 其余路由 ORM 迁移、完整权限/密钥治理、恢复演练、完整资产包和安全验收 |
 
 目标写入流为：资源归属/身份/capability/revision 验证 → 草稿或提案 → 作者逐项审批 → 事务写入正式数据及版本/审计。此流的大部分仍未实现，现有 run apply 不能当作审批系统。
 
@@ -60,4 +60,4 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 
 scripts/serve.py 启动 loopback Next.js 2525 与 Uvicorn 8787。--dev 开启 Uvicorn --reload；Next 开发使用 .next-dev，生产 build/start 使用 .next，因此开发运行时可以构建生产产物。脚本拒绝复用已占用端口；这不表示两个完整服务实例能共享这两个端口同时启动。
 
-文档更新期间保持现有服务运行，不停止或重启。v1.2.0 历史记录为 33 tests、TS/build 通过，另有题材一致性检查；它们不是 v1.3.0 验证。交接时渲染/安全、原文一致性、模板退役与旧包兼容、桌面 UI、类型检查/构建均待主代理补证；完整 Phase 1 和 DOCX 来源需求仍未完成。详见 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。
+v1.3.2 验证：后端 47 项测试、TypeScript 检查及生产构建通过；此前已完成 Markdown/世界观页面浏览器检查与真实 OpenMinds 流式调用。完整浏览器、Phase 1 和 DOCX 来源需求仍未完成。详见 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。

@@ -1,0 +1,121 @@
+"""Writing workspace and compatibility mappings."""
+from sqlalchemy import ForeignKey, Integer, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from backend.app.models import Base
+
+
+class ProjectType(Base):
+    __tablename__ = "project_types"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text, default="")
+    schema_json: Mapped[str] = mapped_column(Text, default="[]")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    archived: Mapped[int] = mapped_column(Integer, default=0)
+    builtin: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[str] = mapped_column(Text)
+
+    novels: Mapped[list["Novel"]] = relationship(back_populates="legacy_project_type")
+
+
+class Novel(Base):
+    __tablename__ = "novels"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    title: Mapped[str] = mapped_column(Text)
+    subtitle: Mapped[str] = mapped_column(Text, default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    genre: Mapped[str] = mapped_column(Text)
+    cover: Mapped[str] = mapped_column(Text)
+    target: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(Text, default="写作中")
+    archived: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[str] = mapped_column(Text)
+    project_type_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("project_types.id")
+    )
+    custom_fields: Mapped[str] = mapped_column(Text, default="{}")
+
+    legacy_project_type: Mapped[ProjectType | None] = relationship(
+        back_populates="novels"
+    )
+    chapters: Mapped[list["Chapter"]] = relationship(
+        back_populates="novel", cascade="all, delete-orphan", passive_deletes=True
+    )
+    entities: Mapped[list["Entity"]] = relationship(
+        back_populates="novel", cascade="all, delete-orphan", passive_deletes=True
+    )
+    notes: Mapped[list["Note"]] = relationship(back_populates="novel")
+    runs: Mapped[list["Run"]] = relationship(
+        back_populates="novel", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class Chapter(Base):
+    __tablename__ = "chapters"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    novel_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("novels.id", ondelete="CASCADE")
+    )
+    title: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(Text, default="草稿")
+    position: Mapped[int] = mapped_column(Integer)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[str] = mapped_column(Text)
+
+    novel: Mapped[Novel] = relationship(back_populates="chapters")
+    snapshots: Mapped[list["Snapshot"]] = relationship(
+        back_populates="chapter", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class Snapshot(Base):
+    __tablename__ = "snapshots"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    chapter_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("chapters.id", ondelete="CASCADE")
+    )
+    title: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text)
+
+    chapter: Mapped[Chapter] = relationship(back_populates="snapshots")
+
+
+class Entity(Base):
+    __tablename__ = "entities"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    novel_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("novels.id", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text)
+
+    novel: Mapped[Novel] = relationship(back_populates="entities")
+
+
+class Note(Base):
+    __tablename__ = "notes"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    novel_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("novels.id", ondelete="SET NULL")
+    )
+    title: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text)
+    tag: Mapped[str] = mapped_column(Text)
+    color: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text)
+
+    novel: Mapped[Novel | None] = relationship(back_populates="notes")

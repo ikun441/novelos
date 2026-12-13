@@ -3079,6 +3079,17 @@ html.dark .dialog-theme .cover-choice.active svg {
   border-color: #9886c0;
   box-shadow: 0 0 0 3px rgba(141, 119, 187, 0.12);
 }
+.tools-form .model-stream-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tools-form .model-stream-setting input {
+  width: 16px;
+  min-height: 16px;
+  margin: 0;
+  accent-color: #8770aa;
+}
 .theme-settings-row {
   display: flex;
   align-items: center;

@@ -6,6 +6,13 @@
 - 前端验证记录：TypeScript 检查、Next.js 生产构建通过；本地浏览器检查世界知识库、规则、影响分析三视图，未见控制台错误。
 - 下一阶段继续完成后端基础与结构化世界观模型/API，再按 Phase 3–10 的依赖顺序逐阶段提交、推送并发布版本。每个版本只记录已实现和实际验证的功能。
 
+## v1.3.2 后端进展
+
+- 已增加 Responses/Chat Completions 双协议与可持久化流式开关；Agent 生成和连接测试共用 Provider 适配器。
+- API Key 存入 Git 忽略的本机 `.env.local`（0600），并在启动时从旧 SQLite 设置迁移。
+- 写作 API 已切换到 SQLAlchemy ORM 映射、仓储及事务工作单元；此项仅覆盖现有写作域，不表示所有数据域或 Phase 1 已完成。
+- 完整 Phase 1、领域 API 与 UI 持久化仍需后续分阶段实现和验收。
+
 Phase 0 文档基线已建立；**Phase 1 进行中，完整 DOCX 来源需求未完成**。2026-12-13 最新用户指示覆盖原 DOCX 的作品模板要求：撤下全部模板 UI、新建/修改处理与活动 `/api/project-types` 端点；保留既有数据库元数据仅供旧备份兼容，不做破坏性迁移。genre 继续为玄幻、言情、都市等题材，支持自定义。
 
 - 主代理：统一 `react-markdown` + `remark-gfm` 安全渲染，覆盖章节阅读、编辑器分栏预览、笔记/设定阅读和 Agent 输出；保留 Markdown 原文及基础格式工具栏，处理前端与依赖。
@@ -23,7 +30,8 @@ Phase 0 文档基线已建立；**Phase 1 进行中，完整 DOCX 来源需求�
 
 已落地增量：
 
-- SQLAlchemy Engine 连接管理、raw SQLite Row/SQL，Alembic 0001 自动迁移，旧库在线快照及幂等升级；没有 ORM models。
+- Alembic 0001 自动迁移、旧库在线快照及幂等升级；作品、章节、快照、实体、笔记、设置、Agent 运行、写作日志和审计表已有 SQLAlchemy 映射。写作 CRUD 使用仓储和事务工作单元；其余路由仍有 raw SQL。
+- Provider 适配器支持 Responses/Chat Completions 与流式/非流式；模型设置保存格式和流式选项。Key 使用受限权限的本机文件，并兼容迁移旧 SQLite 值。
 - writing router 与 Agent runtime 拆分，统一 error/request ID，包括 500 响应头；常规请求 3 MiB、restore 10 MiB。
 - genre 在新建/作品设置、书架及编辑器共用；作品模板不再是 Phase 1 交付目标，历史表/列仅保留旧备份兼容。
 - JSON 项目备份含章节、快照、实体及作品笔记；全新 ID 副本恢复。遗留模板数据只为兼容，外部 relation 受完整性校验；排除 key/profile/global note/run。
@@ -32,9 +40,9 @@ Phase 0 文档基线已建立；**Phase 1 进行中，完整 DOCX 来源需求�
 
 未完成与验收门槛：
 
-- ORM models、完整分层及仓储/事务工作单元、剩余领域模型不能记为完成；当前仅实现 SQLite 迁移。
+- 仓储/事务工作单元目前只覆盖写作 CRUD，需继续迁移其他路由并覆盖完整领域模型。
 - 用户认证/ACL、完整 Agent 权限、密钥加密、限流、完整上传与安全日志、全面可归因审计等仍是总需求缺口；不得因为本轮请求限制与备份已通过而宣称安全完成。
-- v1.3.1 后端基础/API 与兼容行为仍待验收。完整 Phase 1 关闭需逐项核对缺口，不能沿用历史 33 项测试宣称本轮通过。
+- 完整 Phase 1 关闭仍需逐项核对缺口，不能沿用历史测试宣称本轮通过。
 
 ## Phase 2 — 作品结构与编辑器
 

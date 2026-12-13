@@ -69,10 +69,22 @@ class EntityCreate(BaseModel):
 
 
 class SettingsPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     base_url: HttpUrl
     model: str = Field(min_length=1, max_length=100)
     api_key: str | None = Field(default=None, max_length=500)
+    api_format: Literal["responses", "chat_completions"] = "responses"
+    streaming: bool = True
     daily_goal: int = Field(ge=100, le=100000)
+
+    @field_validator("model")
+    @classmethod
+    def normalize_model(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("模型名称不能为空。")
+        return value
 
 
 class RunCreate(BaseModel):

@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.3.2] - 2026-12-14
+
+### Added
+- 模型设置支持 Responses API / Chat Completions API 选择，以及流式请求开关；选项持久化并用于 Agent 生成和连接测试。
+- 统一 Provider 适配器解析两种协议的流式与非流式返回；默认配置使用 OpenMinds `gpt-6.1-sol`。
+- API Key 改为原子写入本机 `.env.local`（0600），旧 SQLite Key 在启动时迁移并删除。
+- 写作接口接入 SQLAlchemy ORM 映射、仓储与事务工作单元。
+
+### Validation
+- 后端 47 项测试通过；`npm run typecheck` 与 `npm run build` 通过。
+- 本机 Provider 已通过 OpenMinds 流式 Responses API 调用；完整浏览器人工验收仍待后续 UI 阶段执行。
+- Phase 1 仍未关闭；未实现的完整领域模型、权限治理与用户需求继续列入实施计划和追踪矩阵。
+
 ## [1.3.1] - 2026-12-14
 
 ### Added

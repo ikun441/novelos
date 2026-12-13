@@ -11,11 +11,14 @@ from fastapi import FastAPI, HTTPException, Query
 
 from backend.seed import NOTES, NOVELS
 from backend.app.core.database import database_connection, upgrade_database
+from backend.app.core.secrets import LocalSecretStore
+from backend.app.core.unit_of_work import UnitOfWork
 from backend.app.api.backups import backups_router
 from backend.app.core.errors import install_error_handlers
 from backend.app.core.request_limits import RequestSizeLimit
 from backend.app.api.audit import audit_router
 from backend.app.services.agent_runtime import execute_run
+from backend.app.services.model_provider import generate_text
 from backend.app.api.writing import writing_router
 from backend.app.schemas.writing import SettingsPatch, RunCreate
 from backend.app.api.profile import profile_router
@@ -23,6 +26,7 @@ from backend.app.services.profile import read_profile
 
 DATABASE = Path(os.environ.get("NOVELOS_DATABASE", str(Path(__file__).parent / "data" / "novelos.sqlite3")))
 WORKERS: set[asyncio.Task] = set()
+SECRET_STORE = LocalSecretStore()
 ROLES = {
     "planner": {"name": "故事架构师", "job": "负责故事结构、冲突设计和章节大纲。输出具体可执行的大纲。"},
     "world": {"name": "世界观守护者", "job": "核对人物、地点和世界规则，指出矛盾并提供修正建议。"},
@@ -53,21 +57,27 @@ def initialize():
     DATABASE.parent.mkdir(parents=True, exist_ok=True)
     upgrade_database(DATABASE)
     with database() as connection:
+        legacy_key = connection.execute("SELECT value FROM settings WHERE key='api_key'").fetchone()
+        if legacy_key and legacy_key[0]:
+            if not SECRET_STORE.get():
+                SECRET_STORE.set(legacy_key[0])
+            connection.execute("DELETE FROM settings WHERE key='api_key'")
+    with database() as connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("UPDATE runs SET status='interrupted', updated_at=? WHERE status IN ('running','queued')", (now(),))
         connection.execute("UPDATE tasks SET status='interrupted', error='服务重新启动，请重新创建任务。' WHERE status IN ('running','queued')")
-        if connection.execute("SELECT count(*) FROM novels").fetchone()[0]:
-            return
-        for index, novel in enumerate(NOVELS):
-            stamp = (datetime.now(timezone.utc) - timedelta(days=index)).isoformat()
-            connection.execute("INSERT INTO novels (id,title,subtitle,description,genre,cover,target,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)", (novel["id"], novel["title"], novel["subtitle"], novel["description"], novel["genre"], novel["cover"], novel["target"], stamp, stamp))
-            for position, (title, status, content) in enumerate(novel["chapters"]):
-                connection.execute("INSERT INTO chapters (id,novel_id,title,status,content,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)", (f"{novel['id']}-chapter-{position}", novel["id"], title, status, content, position, stamp, stamp))
-            for name, kind, content in novel["entities"]:
-                connection.execute("INSERT INTO entities VALUES (?,?,?,?,?,?)", (identifier("entity"), novel["id"], name, kind, content, stamp))
-        for title, content, tag, novel_id, color in NOTES:
-            connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?)", (identifier("note"), novel_id, title, content, tag, color, now()))
-        connection.execute("INSERT INTO settings VALUES ('daily_goal', '1500')")
+        if not connection.execute("SELECT count(*) FROM novels").fetchone()[0]:
+            for index, novel in enumerate(NOVELS):
+                stamp = (datetime.now(timezone.utc) - timedelta(days=index)).isoformat()
+                connection.execute("INSERT INTO novels (id,title,subtitle,description,genre,cover,target,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)", (novel["id"], novel["title"], novel["subtitle"], novel["description"], novel["genre"], novel["cover"], novel["target"], stamp, stamp))
+                for position, (title, status, content) in enumerate(novel["chapters"]):
+                    connection.execute("INSERT INTO chapters (id,novel_id,title,status,content,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)", (f"{novel['id']}-chapter-{position}", novel["id"], title, status, content, position, stamp, stamp))
+                for name, kind, content in novel["entities"]:
+                    connection.execute("INSERT INTO entities VALUES (?,?,?,?,?,?)", (identifier("entity"), novel["id"], name, kind, content, stamp))
+            for title, content, tag, novel_id, color in NOTES:
+                connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?)", (identifier("note"), novel_id, title, content, tag, color, now()))
+            if not connection.execute("SELECT 1 FROM settings WHERE key='daily_goal'").fetchone():
+                connection.execute("INSERT INTO settings VALUES ('daily_goal', '1500')")
 
 
 @asynccontextmanager
@@ -80,7 +90,7 @@ async def lifespan(app):
         await asyncio.gather(*WORKERS, return_exceptions=True)
 
 
-app = FastAPI(title="NovelOS API", version="1.3.0", lifespan=lifespan)
+app = FastAPI(title="NovelOS API", version="1.3.2", lifespan=lifespan)
 app.include_router(profile_router(lambda: database()))
 app.include_router(audit_router(lambda: database()))
 app.include_router(backups_router(lambda: database()))
@@ -97,7 +107,14 @@ def require(connection, table, item_id):
 
 def config(connection):
     values = {row["key"]: row["value"] for row in connection.execute("SELECT * FROM settings")}
-    return {"api_key": os.getenv("OPENAI_API_KEY") or values.get("api_key", ""), "base_url": os.getenv("OPENAI_BASE_URL") or values.get("base_url", "https://api.openai.com/v1"), "model": os.getenv("OPENAI_MODEL") or values.get("model", "gpt-4.1-mini"), "daily_goal": int(values.get("daily_goal", 1500))}
+    return {
+        "api_key": SECRET_STORE.get(),
+        "base_url": os.getenv("OPENAI_BASE_URL") or values.get("base_url", "https://openminds.one/v1"),
+        "model": os.getenv("OPENAI_MODEL") or values.get("model", "gpt-6.1-sol"),
+        "api_format": os.getenv("OPENAI_API_FORMAT") or values.get("api_format", "responses"),
+        "streaming": values.get("streaming", "true").lower() == "true",
+        "daily_goal": int(values.get("daily_goal", 1500)),
+    }
 
 
 def novel_data(connection, novel):
@@ -114,7 +131,7 @@ def novel_data(connection, novel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "1.3.0"}
+    return {"status": "ok", "version": "1.3.2"}
 
 
 @app.get("/api/bootstrap")
@@ -131,16 +148,23 @@ def bootstrap(utc_offset: int = Query(default=480, ge=-720, le=840)):
             streak += 1
             cursor -= timedelta(days=1)
         completed = connection.execute("SELECT COUNT(*) FROM chapters WHERE status='已完成' AND updated_at>=?", ((today - timedelta(days=6)).isoformat(),)).fetchone()[0]
-        return {"profile": read_profile(connection), "novels": novels, "notes": [dict(row) for row in connection.execute("SELECT * FROM notes ORDER BY created_at DESC")], "runs": [run_data(connection, row) for row in connection.execute("SELECT * FROM runs ORDER BY created_at DESC LIMIT 30")], "stats": {"today": history.get(today.isoformat(), 0), "goal": settings["daily_goal"], "week": week, "streak": streak, "completed_week": completed, "total_words": sum(novel["word_count"] for novel in novels), "total_chapters": sum(novel["chapter_count"] for novel in novels)}, "settings": {"base_url": settings["base_url"], "model": settings["model"], "has_key": bool(settings["api_key"]), "daily_goal": settings["daily_goal"]}}
+        return {"profile": read_profile(connection), "novels": novels, "notes": [dict(row) for row in connection.execute("SELECT * FROM notes ORDER BY created_at DESC")], "runs": [run_data(connection, row) for row in connection.execute("SELECT * FROM runs ORDER BY created_at DESC LIMIT 30")], "stats": {"today": history.get(today.isoformat(), 0), "goal": settings["daily_goal"], "week": week, "streak": streak, "completed_week": completed, "total_words": sum(novel["word_count"] for novel in novels), "total_chapters": sum(novel["chapter_count"] for novel in novels)}, "settings": {"base_url": settings["base_url"], "model": settings["model"], "api_format": settings["api_format"], "streaming": settings["streaming"], "has_key": bool(settings["api_key"]), "daily_goal": settings["daily_goal"]}}
 
 
 @app.put("/api/settings")
 def update_settings(payload: SettingsPatch):
     with database() as connection:
+        if payload.api_key and not os.getenv("OPENAI_API_KEY"):
+            SECRET_STORE.set(payload.api_key)
         for key, value in payload.model_dump(exclude_none=True).items():
-            connection.execute("INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value).rstrip("/") if key == "base_url" else str(value)))
+            if key == "api_key" and not value:
+                continue
+            if key == "api_key":
+                continue
+            stored_value = str(value).rstrip("/") if key == "base_url" else str(value)
+            connection.execute("INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, stored_value))
         settings = config(connection)
-        return {"has_key": bool(settings["api_key"]), "model": settings["model"], "daily_goal": settings["daily_goal"], "base_url": settings["base_url"]}
+        return {"has_key": bool(settings["api_key"]), "model": settings["model"], "daily_goal": settings["daily_goal"], "base_url": settings["base_url"], "api_format": settings["api_format"], "streaming": settings["streaming"]}
 
 
 @app.post("/api/settings/test")
@@ -151,11 +175,15 @@ async def test_connection():
         raise HTTPException(400, "请先保存 API Key。当前使用本地分析模式。")
     try:
         async with httpx.AsyncClient(timeout=25) as client:
-            response = await client.post(settings["base_url"].rstrip("/") + "/chat/completions", headers={"Authorization": f"Bearer {settings['api_key']}"}, json={"model": settings["model"], "messages": [{"role": "user", "content": "Reply with OK."}], "max_tokens": 8})
-            response.raise_for_status()
-            data = response.json()
-            if not data.get("choices"):
-                raise ValueError("missing choices")
+            output = await generate_text(
+                client,
+                settings,
+                "Respond with a concise connection confirmation.",
+                "Reply with OK.",
+                24,
+            )
+            if not output:
+                raise ValueError("empty completion")
         return {"ok": True, "message": "模型连接成功，可以开始协作。"}
     except httpx.HTTPStatusError as error:
         raise HTTPException(502, f"模型服务返回 HTTP {error.response.status_code}，请检查地址、模型和密钥。") from error
@@ -208,7 +236,7 @@ async def create_run(payload: RunCreate):
         for position, role in enumerate(roles):
             connection.execute("INSERT INTO tasks (id,run_id,role,position,status) VALUES (?,?,?,?,?)", (identifier("task"), run_id, role, position, "queued"))
         result = run_data(connection, require(connection, "runs", run_id))
-    worker = asyncio.create_task(execute_run(run_id, database, require, config, ROLES, now, local_analysis))
+    worker = asyncio.create_task(execute_run(run_id, database, require, config, ROLES, now, local_analysis, generate_text))
     WORKERS.add(worker)
     worker.add_done_callback(WORKERS.discard)
     return result
@@ -255,4 +283,8 @@ def apply_run(run_id: str):
 
 
 
-app.include_router(writing_router(lambda: database(), require, novel_data, now, identifier, words))
+def unit_of_work():
+    return UnitOfWork(DATABASE, now, identifier, words)
+
+
+app.include_router(writing_router(unit_of_work))

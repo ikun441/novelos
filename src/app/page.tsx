@@ -1650,6 +1650,8 @@ function SettingsModal({
   const [form, setForm] = useState({
     base_url: settings.base_url,
     model: settings.model,
+    api_format: settings.api_format,
+    streaming: settings.streaming,
     api_key: "",
     daily_goal: settings.daily_goal,
   });
@@ -1748,7 +1750,7 @@ function SettingsModal({
         <div className="settings-callout">
           <Globe2 size={17} />
           <span>
-            API Key 只保存到本机 SQLite，不会出现在作品数据和导出文件中。
+            API Key 保存在权限受限的本机配置文件中，不会出现在作品备份里。
           </span>
         </div>
         <div className="theme-settings-row">
@@ -1764,7 +1766,7 @@ function SettingsModal({
             onChange={(event) =>
               setForm({ ...form, base_url: event.target.value })
             }
-            placeholder="https://api.openai.com/v1"
+            placeholder="https://openminds.one/v1"
           />
         </label>
         <label>
@@ -1775,7 +1777,27 @@ function SettingsModal({
             onChange={(event) =>
               setForm({ ...form, model: event.target.value })
             }
-            placeholder="gpt-4.1-mini"
+            placeholder="gpt-6.1-sol"
+          />
+        </label>
+        <label>
+          请求格式
+          <select
+            value={form.api_format}
+            onChange={(event) =>
+              setForm({ ...form, api_format: event.target.value as Settings["api_format"] })
+            }
+          >
+            <option value="responses">Responses API</option>
+            <option value="chat_completions">Chat Completions API</option>
+          </select>
+        </label>
+        <label className="model-stream-setting">
+          <span>启用流式请求</span>
+          <input
+            type="checkbox"
+            checked={form.streaming}
+            onChange={(event) => setForm({ ...form, streaming: event.target.checked })}
           />
         </label>
         <label>

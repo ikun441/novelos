@@ -2,7 +2,7 @@
 
 一个面向桌面端的小说创作工作站。React 19、Next.js 15、Tailwind CSS 4、FastAPI 和 SQLite。项目采用 MIT 协议。
 
-**当前版本：v1.3.1（2026-12-14）。** 本版本增加人物工作台和世界观资料库前端，并统一 Markdown 阅读与预览；结构化人物、规则、地图及跨域关联仍在后端路线图中，前端原型不代表持久化功能已经实现。按用户指示撤销作品模板功能，完整 DOCX 需求逐项状态见需求追踪矩阵。
+**当前版本：v1.3.2（2026-12-14）。** 本版本为模型设置增加 Responses/Chat Completions 格式与流式开关，接入统一 Provider 请求适配器，并将 API Key 移出 SQLite，保存至权限受限的本机配置文件。人物、规则、地图及跨域关联仍按后端路线图推进；按用户指示撤销作品模板功能，完整 DOCX 需求逐项状态见需求追踪矩阵。
 
 ## 运行
 
@@ -34,6 +34,7 @@ npm run build
 - 深色默认、浅色可切换，主题保存在本机浏览器。遵循系统减少动态效果设置。
 - 作者资料支持修改昵称、上传/移除头像；侧栏、顶部头像与首页问候同步。图片校验后转换为 256px WebP，保存到本机数据库，支持刷新恢复与多窗口版本冲突检测。
 - 设置包含外观、备份与模型。控件默认采用黑白配色，可分别设置深浅模式的颜色，支持色盘、HEX 输入、预设色和一键恢复。配色即时应用，自动选择按钮文字颜色并保存在本机浏览器。
+- 模型设置支持 Responses API 与 Chat Completions API，并可启用或关闭流式请求；Agent 生成和连接测试共用同一请求适配器。
 - 创作类型统一为作品题材：玄幻、言情、都市、仙侠等，并支持自定义；新建、作品设置、书架分类/卡片与编辑器共用 genre 字段，保存后同步。
 - 作品 JSON 备份携带作品资料、章节、现存快照、设定和本作品灵感；选择文件可预览并恢复为新副本。最多 10 MiB；恢复重建 ID 与作品内关联。旧模板元数据仅作历史备份兼容，包外关联仍受备份完整性校验。备份不包含模型密钥、作者资料、全局灵感或 Agent 运行记录。
 - SQLAlchemy 管理连接，Alembic 管理数据库升级；旧库升级前自动创建 SQLite 一致性备份。统一错误信息、请求 ID 与有限操作审计已接入后端。
@@ -45,9 +46,17 @@ npm run build
 - 撤下全部作品模板 UI、新建/修改作品中的模板处理及活动 `/api/project-types` 端点；genre 仍为玄幻、言情、都市等题材，支持自定义。旧数据库模板表和列仅供历史备份兼容，不做破坏性迁移，也不规划模板扩展。
 - `npm run typecheck` 与 `npm run build` 通过；在本地桌面浏览器检查世界知识库、世界规则、影响分析三个视图及浏览器错误。其他原型页面和未实现的完整需求仍须按阶段验收。
 
+## v1.3.2 本轮范围
+
+- 增加 Responses/Chat Completions 双协议及流式/非流式请求解析；设置页保存并显示协议和流式选项。
+- Agent 生成与连接测试统一使用 Provider 适配器；OpenAI 兼容服务默认值为 OpenMinds 与 `gpt-6.1-sol`。
+- API Key 从 SQLite 迁至 Git 忽略的 `.env.local`，以 0600 权限原子写入；启动时兼容迁移旧数据库中的 Key。
+- 写作 API 接入 SQLAlchemy 映射、仓储和事务工作单元；全领域模型与 Phase 1 尚未完成。
+- 后端、TypeScript 与生产构建的本轮结果见 v1.3.2 发布记录；未完成领域继续保留在计划和需求矩阵中。
+
 ## 模型
 
-在设置中填写 OpenAI 兼容 API Base URL、模型名称与 Key，保存后测试连接。后端也支持 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL` 环境变量；环境变量优先于界面设置。Base URL 填到 `/v1`，服务会调用 `/chat/completions`。
+在设置中填写 OpenAI 兼容 API Base URL、模型名称与 Key，并选择 Responses 或 Chat Completions 格式及是否流式，再测试连接。默认使用 `https://openminds.one/v1`、`gpt-6.1-sol`、Responses API 和流式请求。可通过 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT` 设置后端默认值；环境变量优先于界面设置。Base URL 填到 `/v1`，请求格式决定调用 `/responses` 或 `/chat/completions`。
 
 未设置 Key 时使用明确标记的本地分析模式：结构分析、设定提及次数、创作接续卡、实际文本统计。本地模式不冒充大模型生成。接入模型后，每位 Agent 会读取当前作品、章节、世界观和之前 Agent 的产物。
 
@@ -71,7 +80,7 @@ Liquid Glass UI 从官方 shadcn 注册表安装，固定使用 `shadcn@4.24.1`�
 
 默认数据库：`backend/data/novelos.sqlite3`。可用 `NOVELOS_DATABASE` 指定其他路径。首次运行会加载三部可编辑的示例作品；启动不会覆盖已有数据。
 
-API Key 仅保存在后端环境变量或本机 SQLite 中，不返回到前端、不进入作品导出文件和 Git。SQLite 中保存的 Key 尚未加密。当前为单人本地应用，服务默认只监听回环地址。
+API Key 保存到仓库根目录被 Git 忽略的 `.env.local`，写入权限为当前用户读写（0600）；旧 SQLite Key 会在服务启动时迁移并从设置表删除。Key 不返回前端，也不进入作品导出文件或 Git。也可通过 `OPENAI_API_KEY` 注入。当前为单人本地应用，服务默认只监听回环地址。
 
 启动会自动升级数据库到 Alembic `0001_initial_schema`，保留已有作品和作者资料。迁移前备份位于数据库同级 `backups/*.pre-migration.*.sqlite3`；完整数据库备份会包含本机设置，请按私人数据保管。作品日常备份使用设置中的 JSON 下载/恢复入口。迁移备份恢复及安装说明见 [INSTALLATION.md](INSTALLATION.md)。
 
@@ -85,9 +94,9 @@ npm run build
 .venv/bin/python -m unittest discover -s backend -p 'test_*.py' -v
 ```
 
-后端测试应使用临时数据库，不改动实际作品。v1.3.1 已运行 TypeScript 检查与生产构建，并浏览器检查世界观三个视图；Markdown 安全输入、后端接口、题材一致性、模板入口与端点退役、旧备份兼容仍需按追踪矩阵补齐验收。历史测试数量不计作本轮通过。
+后端测试使用临时数据库，不改动实际作品。v1.3.2 后端 47 项测试、TypeScript 检查和生产构建通过，涵盖协议选择、流式/非流式解析、密钥本地保存、写作仓储与旧备份兼容。完整浏览器与 DOCX 全需求验收仍按追踪矩阵进行。
 
-当前版本为 **v1.3.1**。Phase 1 后端基础仍在进行；完整 ORM、权限/密钥管理与持久化人物、世界观、地图、剧情、提案和可恢复工作流仍在路线图中。除用户明确撤销的作品模板与移动端范围外，完整 DOCX 来源需求持续保留。进度见 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) 和 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。
+当前版本为 **v1.3.2**。Phase 1 后端基础仍在进行；认证/权限、完整安全治理与持久化人物、世界观、地图、剧情、提案和可恢复工作流仍在路线图中。除用户明确撤销的作品模板与移动端范围外，完整 DOCX 来源需求持续保留。进度见 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) 和 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。
 
 ## 协议
 

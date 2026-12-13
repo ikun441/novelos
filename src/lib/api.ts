@@ -70,6 +70,8 @@ export type Run = {
 export type Settings = {
   base_url: string;
   model: string;
+  api_format: "responses" | "chat_completions";
+  streaming: boolean;
   has_key: boolean;
   daily_goal: number;
 };

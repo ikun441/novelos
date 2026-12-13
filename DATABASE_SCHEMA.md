@@ -2,11 +2,11 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-目标版本 v1.3.0（计划中），数据库基线沿用 v1.2.0；Phase 1 仍进行中。退役与兼容实现由后端代理处理，交接验证待主代理补证。
+当前版本 v1.3.2，数据库基线沿用 v1.2.0；Phase 1 仍进行中。当前写作 CRUD 已采用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
 
 ## 当前连接和迁移
 
-SQLAlchemy 2.x Engine 管理 SQLite 连接，连接配置 sqlite3.Row、外键和事务；业务访问通过 raw driver connection 与原始 SQL，当前没有 ORM models、Session、完整 repository/unit-of-work。Alembic 0001_initial_schema 是唯一迁移；应用启动自动执行至 head。旧库迁移前通过 SQLite online backup 保存副本到数据库同目录 backups 子目录，目录权限 0700、备份文件 0600。已有业务表的无版本库先 stamp base，再原地补列/缺表并记录 alembic_version。downgrade 被禁用以防数据丢失；当前迁移仅支持 SQLite，不支持 offline SQL。
+SQLAlchemy 2.x Engine 管理 SQLite 连接；写作 CRUD 使用 declarative ORM、Session、repositories 与 UnitOfWork。其他端点仍有 raw SQL。Alembic `0001_initial_schema` 是唯一迁移；应用启动自动执行至 head。旧库迁移前通过 SQLite online backup 保存副本到数据库同目录 backups 子目录，目录权限 0700、备份文件 0600。已有业务表的无版本库先 stamp base，再原地补列/缺表并记录 alembic_version。downgrade 被禁用以防数据丢失；当前迁移仅支持 SQLite，不支持 offline SQL 或自动生成迁移。
 
 v1.2.0 历史记录包含 migration 5 项测试通过：旧库备份与数据保留、迁移幂等、CLI revision 提交、全表/seed、SQLite Row 兼容；本轮未重新验证。该记录不代表 ORM、后续迁移、PostgreSQL 或整个 Phase 1 完成。
 
@@ -21,7 +21,7 @@ v1.2.0 历史记录包含 migration 5 项测试通过：旧库备份与数据保
 | entities | 作品内角色/地点/设定源文本 | 阅读层渲染 Markdown，不是结构化人物、地图、世界知识模型 |
 | notes | 灵感/协作源文本，可关联作品或全局 | 阅读层渲染 Markdown；全局笔记不进入项目备份 |
 | runs/tasks | 固定角色执行记录及原始输出 | 输出展示渲染 Markdown；进程内执行，重启标记 interrupted，不会恢复 |
-| settings | Provider 设置、目标、作者资料等 | API key 可存于其中，静态加密未实现 |
+| settings | Provider 地址、模型、请求格式、流式选项、目标、作者资料等 | API Key 不在此表持久化；旧库遗留值会于启动迁移到本机配置文件 |
 | writing_log | 每日字数 | 非审计日志 |
 | audit_events | 有限操作 action、target、details、时间 | 无 actor 身份列、防篡改或全量覆盖 |
 | alembic_version | 当前迁移版本 | 仅 0001 初始迁移 |
@@ -40,7 +40,7 @@ v1.2.0 的 7 种内置模板、自定义 typed schema 及字段值属于历史�
 
 ## 项目 JSON 备份
 
-novelos-project-backup version 1 包含作品资料、章节、快照、本作品实体和本作品笔记；旧包的模板 schema/值仅作兼容数据保留。restore 限制 10 MiB；验证结构、重复 ID、归属及包内关系，再以新 ID 重建副本；事务失败回滚，源作品不被覆盖。旧字段中的外部 relation 仍须遵守完整性边界，不能借兼容恢复重新启用模板功能。v1.3.0 round-trip 待验证。
+novelos-project-backup version 1 包含作品资料、章节、快照、本作品实体和本作品笔记；旧包的模板 schema/值仅作兼容数据保留。restore 限制 10 MiB；验证结构、重复 ID、归属及包内关系，再以新 ID 重建副本；事务失败回滚，源作品不被覆盖。旧字段中的外部 relation 仍须遵守完整性边界，不能借兼容恢复重新启用模板功能。v1.3.2 后端测试覆盖新副本恢复、旧字段兼容及错误回滚；完整跨领域 round-trip 仍未实现。
 
 项目包不包含 API key/settings、作者 profile、全局笔记、runs/tasks，也不包含完整 DOCX/ZIP 产品需求中的人物、地图、剧情、研究域和附件。它不是整库迁移备份；迁移备份可能含全部原库敏感数据。
 
