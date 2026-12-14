@@ -282,7 +282,10 @@ class EntityRepository:
         result["tags"] = self._decode(entity.tags_json, [])
         result["relationships"] = self._decode(entity.relationships_json, [])
         result["rule"] = self._decode(entity.rule_json, None) if entity.rule_json else None
-        for key in ("tags_json", "relationships_json", "rule_json"):
+        result["character_profile"] = self._decode(entity.character_profile_json, None) if entity.character_profile_json else None
+        result["jung"] = self._decode(entity.jung_json, None) if entity.jung_json else None
+        result["bazi"] = self._decode(entity.bazi_json, None) if entity.bazi_json else None
+        for key in ("tags_json", "relationships_json", "rule_json", "character_profile_json", "jung_json", "bazi_json"):
             result.pop(key, None)
         return result
 
@@ -328,6 +331,9 @@ class EntityRepository:
             "relationships": data.get("relationships", self._decode(entity.relationships_json, []) if entity else []),
             "notes": data.get("notes", entity.notes if entity else "") or "",
             "rule": data.get("rule", current_rule),
+            "character_profile": data.get("character_profile", self._decode(entity.character_profile_json, None) if entity and entity.character_profile_json else None),
+            "jung": data.get("jung", self._decode(entity.jung_json, None) if entity and entity.jung_json else None),
+            "bazi": data.get("bazi", self._decode(entity.bazi_json, None) if entity and entity.bazi_json else None),
         }
         if values["kind"] == "世界规则" and values["rule"] is None:
             values["rule"] = {
@@ -339,6 +345,12 @@ class EntityRepository:
             }
         if values["kind"] != "世界规则":
             values["rule"] = None
+        if values["kind"] != "角色":
+            if any(data.get(key) is not None for key in ("character_profile", "jung", "bazi")):
+                raise HTTPException(422, "人物档案、荣格八维和生辰八字仅适用于角色。")
+            values["character_profile"] = None
+            values["jung"] = None
+            values["bazi"] = None
         return values
 
     def _validate_values(self, novel_id: str, values: dict, entity_id: str | None = None) -> None:
@@ -403,6 +415,9 @@ class EntityRepository:
             relationships_json=json.dumps(values["relationships"], ensure_ascii=False),
             notes=values["notes"],
             rule_json=json.dumps(values["rule"], ensure_ascii=False) if values["rule"] else None,
+            character_profile_json=json.dumps(values["character_profile"], ensure_ascii=False) if values["character_profile"] else None,
+            jung_json=json.dumps(values["jung"], ensure_ascii=False) if values["jung"] else None,
+            bazi_json=json.dumps(values["bazi"], ensure_ascii=False) if values["bazi"] else None,
         )
         self.session.add(entity)
         self.session.flush()
@@ -419,7 +434,7 @@ class EntityRepository:
         self._validate_values(entity.novel_id, values, entity.id)
         changed = any(
             values[key] != self.view(entity)[key]
-            for key in ("name", "kind", "content", "status", "tags", "scope", "relationships", "notes", "rule")
+            for key in ("name", "kind", "content", "status", "tags", "scope", "relationships", "notes", "rule", "character_profile", "jung", "bazi")
         )
         if changed:
             current_revision = entity.revision
@@ -438,6 +453,9 @@ class EntityRepository:
                     relationships_json=json.dumps(values["relationships"], ensure_ascii=False),
                     notes=values["notes"],
                     rule_json=json.dumps(values["rule"], ensure_ascii=False) if values["rule"] else None,
+                    character_profile_json=json.dumps(values["character_profile"], ensure_ascii=False) if values["character_profile"] else None,
+                    jung_json=json.dumps(values["jung"], ensure_ascii=False) if values["jung"] else None,
+                    bazi_json=json.dumps(values["bazi"], ensure_ascii=False) if values["bazi"] else None,
                     revision=current_revision + 1,
                     updated_at=self.now(),
                 )
@@ -479,6 +497,8 @@ class EntityRepository:
         if version is None:
             raise HTTPException(404, "设定版本不存在，或已被清理。")
         snapshot = json.loads(version.snapshot_json)
+        for key in ("character_profile", "jung", "bazi"):
+            snapshot.setdefault(key, None)
         values = self._values(snapshot, entity)
         self._validate_values(entity.novel_id, values, entity.id)
         current_revision = entity.revision
@@ -497,6 +517,9 @@ class EntityRepository:
                 relationships_json=json.dumps(values["relationships"], ensure_ascii=False),
                 notes=values["notes"],
                 rule_json=json.dumps(values["rule"], ensure_ascii=False) if values["rule"] else None,
+                character_profile_json=json.dumps(values["character_profile"], ensure_ascii=False) if values["character_profile"] else None,
+                jung_json=json.dumps(values["jung"], ensure_ascii=False) if values["jung"] else None,
+                bazi_json=json.dumps(values["bazi"], ensure_ascii=False) if values["bazi"] else None,
                 revision=current_revision + 1,
                 updated_at=self.now(),
             )

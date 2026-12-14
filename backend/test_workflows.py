@@ -206,6 +206,82 @@ class NovelOSWorkflows(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(events, 3)
 
+    def character_payload(self):
+        return {
+            "name": "守夜人", "kind": "角色", "content": "保管旧信的邮差。",
+            "character_profile": {"role": "主角", "arc": "从保守秘密到主动坦白", "known": "邮局的开放时间", "unknown": "寄件人的身份"},
+            "jung": {"functions": {"Ni": {"strength": 72, "evidence": "从邮戳推断来信时间"}}, "preference": "先观察再行动"},
+            "bazi": {"birthDate": "2000-02-29", "birthTime": "23:15", "calendar": "公历", "timeZone": "Asia/Shanghai", "pillars": {"year": {"stem": "庚", "branch": "辰"}}, "elements": {"金": 2}, "notes": "作者手动录入"},
+        }
+
+    def test_character_profiles_persist_and_survive_worldbuilding_edits(self):
+        created = self.client.post("/api/novels/novel-moon/entities", json=self.character_payload())
+        self.assertEqual(created.status_code, 201, created.text)
+        character = created.json()
+        self.assertEqual(character["jung"]["functions"]["Ni"]["strength"], 72)
+        self.assertIsNone(character["jung"]["functions"]["Ne"]["strength"])
+        self.assertEqual(character["bazi"]["elements"]["金"], 2)
+        changed = self.client.put(
+            f"/api/entities/{character['id']}",
+            json={"name": character["name"], "kind": "角色", "content": "来自世界观资料库的编辑", "revision": 1},
+        )
+        self.assertEqual(changed.status_code, 200, changed.text)
+        for field in ("character_profile", "jung", "bazi"):
+            self.assertEqual(changed.json()[field], character[field])
+        main.initialize()
+        persisted = next(entity for entity in self.client.get("/api/novels/novel-moon").json()["entities"] if entity["id"] == character["id"])
+        self.assertEqual(persisted, changed.json())
+        other_id = self.client.post("/api/novels", json={"title": "独立作品"}).json()["id"]
+        other = self.client.get(f"/api/novels/{other_id}")
+        self.assertEqual(other.status_code, 200, other.text)
+        self.assertNotIn(character["id"], [entity["id"] for entity in other.json()["entities"]])
+
+    def test_character_profiles_conflicts_history_and_backup_roundtrip(self):
+        payload = self.character_payload()
+        original = self.client.post("/api/novels/novel-moon/entities", json=payload).json()
+        changed_payload = self.character_payload()
+        changed_payload["jung"]["functions"]["Ni"]["strength"] = 81
+        changed_payload["bazi"]["notes"] = "校正后的记录"
+        changed_payload["revision"] = 1
+        changed = self.client.put(f"/api/entities/{original['id']}", json=changed_payload)
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(self.client.put(f"/api/entities/{original['id']}", json=changed_payload).status_code, 409)
+        versions = self.client.get(f"/api/entities/{original['id']}/versions").json()
+        self.assertEqual(versions[0]["snapshot"]["jung"], original["jung"])
+        restored = self.client.post(f"/api/entities/{original['id']}/versions/{versions[0]['id']}/restore", json={"revision": 2})
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertEqual(restored.json()["revision"], 3)
+        backup = self.client.get("/api/novels/novel-moon/backup")
+        self.assertEqual(backup.status_code, 200, backup.text)
+        self.assertEqual(backup.json()["version"], 3)
+        imported = self.client.post("/api/backups/restore", json=backup.json())
+        self.assertEqual(imported.status_code, 201, imported.text)
+        duplicate = next(entity for entity in self.client.get(f"/api/novels/{imported.json()['id']}").json()["entities"] if entity["name"] == original["name"])
+        self.assertNotEqual(duplicate["id"], original["id"])
+        for field in ("character_profile", "jung", "bazi"):
+            self.assertEqual(restored.json()[field], original[field])
+            self.assertEqual(duplicate[field], original[field])
+        imported_versions = self.client.get(f"/api/entities/{duplicate['id']}/versions").json()
+        self.assertEqual(len(imported_versions), 2)
+
+    def test_character_profiles_validate_domains_and_calendar(self):
+        invalid_values = [{"kind": "地点"}, {"character_profile": {"role": "   "}}]
+        invalid_values += [{"jung": {"functions": {"Ni": {"strength": strength}}}} for strength in (-1, 101, True, 2.5)]
+        invalid_values += [
+            {"bazi": {"calendar": "公历", "birthDate": "2001-02-29"}},
+            {"bazi": {"birthTime": "24:00"}},
+            {"bazi": {"elements": {"金": -1}}},
+            {"jung": {"functions": {"invalid": {"strength": 50}}}},
+        ]
+        for invalid in invalid_values:
+            with self.subTest(invalid=invalid):
+                rejected = self.client.post("/api/novels/novel-moon/entities", json=self.character_payload() | invalid)
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+        lunar = self.character_payload() | {"bazi": {"calendar": "农历", "birthDate": "2001-02-30"}}
+        accepted = self.client.post("/api/novels/novel-moon/entities", json=lunar)
+        self.assertEqual(accepted.status_code, 201, accepted.text)
+        self.assertEqual(accepted.json()["bazi"]["birthTime"], "")
+
     def test_local_agents_produce_real_analysis_and_save_only_once(self):
         created = self.client.post("/api/runs", json={"novel_id": "novel-moon", "prompt": "核对章节结构与设定", "roles": ["planner", "world", "writer", "editor"]})
         self.assertEqual(created.status_code, 201)

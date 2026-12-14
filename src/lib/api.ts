@@ -54,9 +54,38 @@ export type Entity = {
   relationships: EntityRelationship[];
   notes: string;
   rule: WorldRuleDefinition | null;
+  character_profile: CharacterProfile | null;
+  jung: JungProfile | null;
+  bazi: BaziProfile | null;
   revision: number;
   created_at: string;
   updated_at: string;
+};
+export type CharacterProfile = {
+  role: string;
+  tone: "violet" | "green" | "sand" | "rose";
+  arc: string;
+  external_goal: string;
+  inner_conflict: string;
+  core_contradiction: string;
+  representative_voice: string;
+  known: string;
+  unknown: string;
+};
+export type JungFunctionRecord = { strength: number | null; evidence: string };
+export type JungProfile = {
+  functions: Record<"Ni" | "Ne" | "Si" | "Se" | "Ti" | "Te" | "Fi" | "Fe", JungFunctionRecord>;
+  preference: string;
+  notes: string;
+};
+export type BaziProfile = {
+  birthDate: string;
+  birthTime: string;
+  calendar: "公历" | "农历" | "未注明";
+  timeZone: string;
+  pillars: Record<"year" | "month" | "day" | "hour", { stem: string; branch: string; tenGod: string }>;
+  elements: Record<"木" | "火" | "土" | "金" | "水", number | null>;
+  notes: string;
 };
 export type EntityImpact = {
   entry: Entity;

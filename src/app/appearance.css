@@ -1,10 +1,11 @@
 /* Application tokens only; the official Liquid Glass renderer stays unchanged. */
-html {
+:root {
   --control-color: var(--control-light-color, #242424);
   --control-ink: var(--control-light-ink, #ffffff);
   --control-soft: color-mix(in srgb, var(--control-color) 12%, transparent);
   --control-edge: color-mix(in srgb, var(--control-color) 38%, transparent);
   --control-text: #202020;
+  --control-accent: color-mix(in srgb, var(--control-color) 45%, var(--control-text));
   /* GlassLens consumes RGB: composite alpha before handing it to the lens. */
   --control-highlight: color-mix(in srgb, var(--control-color) 12%, var(--surface-panel));
   --surface-panel: #f7f7f7;
@@ -54,6 +55,7 @@ html.dark :is(.brand-mark, .loading-orb, .avatar, .stat-icon) {
 html .brand-lockup strong, html.dark .brand-lockup strong { color: var(--control-text); }
 html :is(.welcome-row h1 em, .agent-hero h1 em),
 html.dark :is(.welcome-row h1 em, .agent-hero h1 em) { color: var(--control-color); }
+html .page-title-row h1 em, html.dark .page-title-row h1 em { color: var(--control-color); }
 
 html .glass-primary, html.dark .glass-primary {
   background-color: var(--control-color);
@@ -130,7 +132,7 @@ html :is(.world-search:focus-within, .library-search:focus, .agent-prompt:focus)
   box-shadow: 0 0 0 3px var(--control-soft);
   outline-color: var(--control-color);
 }
-html :is([data-glass-host], [role="radio"]):focus-visible {
+html :focus-visible {
   --tw-ring-color: var(--control-color);
   outline-color: var(--control-color);
 }
@@ -209,3 +211,295 @@ html .agent-start-action > span:first-of-type { flex-shrink: 0; }
 .backup-upload span { font-size: 10px; }
 .backup-preview { display: grid; gap: 9px; color: var(--ink); font-size: 12px; }
 .backup-preview span { color: var(--muted); font-size: 11px; }
+
+html :is(.planning-page, .world-page) :is(.planning-primary, .planning-secondary, .world-quiet-action, .world-impact-run) {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: color-mix(in srgb, var(--control-color) 14%, transparent);
+}
+html :is(.planning-page, .world-page) :is(.planning-primary, .planning-secondary, .world-quiet-action, .world-impact-run):hover:not(:disabled) {
+  color: var(--control-text);
+  border-color: color-mix(in srgb, var(--control-color) 62%, transparent);
+  background: color-mix(in srgb, var(--control-color) 25%, transparent);
+}
+html :is(.planning-page, .world-page) .planning-primary {
+  color: var(--control-ink);
+  background: var(--control-color);
+}
+html :is(.planning-page, .world-page) .planning-primary:hover:not(:disabled) {
+  color: var(--control-ink);
+  background: var(--control-color);
+  box-shadow: inset 0 0 0 1px var(--control-ink), 0 4px 12px var(--control-soft);
+}
+html :is(.planning-page, .world-page) :is(.planning-eyebrow, .planning-text-button, .planning-icon-button:hover, .world-inline-empty > svg, .world-subsection-title svg, .world-detail-meta svg) {
+  color: var(--control-accent);
+}
+html :is(.planning-page, .world-page) :is(.planning-chip, .planning-prototype-tag, .world-detail-category, .world-tag-list span) {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: var(--control-soft);
+}
+html :is(.planning-page, .world-page) :is(.world-inline-empty > svg, .world-subsection-title svg, .world-detail-meta svg) {
+  color: var(--control-accent);
+}
+html :is(.planning-page, .world-page) :is(.planning-progress, .jung-strength-bar) {
+  background: color-mix(in srgb, var(--control-color) 12%, transparent);
+}
+html :is(.planning-page, .world-page) :is(.planning-progress > span, .jung-strength-bar span) {
+  background: var(--control-color);
+}
+html :is(.planning-page, .world-page) :is(.planning-search, .planning-book-select-wrap, .world-search, .world-multi-select, .world-impact-select select):focus-within,
+html :is(.planning-page, .world-page) :is(input, textarea, select):focus {
+  border-color: var(--control-edge);
+  box-shadow: 0 0 0 3px var(--control-soft);
+  outline-color: var(--control-color);
+}
+html :is(.planning-page, .world-page) :is(.character-list-item:hover, .character-list-item.is-selected, .agent-studio-card:hover, .agent-studio-card.selected, .proposal-list-item:hover, .proposal-list-item.selected, .world-entry-row:hover, .world-entry-row.selected, .world-rule-row:hover, .world-rule-row.selected, .map-place-list > button:hover, .map-place-list > button.selected, .world-map-tabs button.active, .timeline-mode-select button.active, .provider-card.provider-active, .blueprint-stepper button.active > span) {
+  border-color: var(--control-edge);
+  background: var(--control-soft);
+}
+html .world-impact-types input { accent-color: var(--control-color); }
+html :is(.planning-page, .world-page) :is(.context-chip-row button, .map-board-footer button, .plot-board-footer button) {
+  color: var(--control-accent);
+}
+html :is(.planning-page, .world-page) :is(.world-taxonomy > button.active, .world-taxonomy > button:hover) {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--control-color) 22%, transparent), color-mix(in srgb, var(--control-color) 8%, transparent));
+}
+html :is(.planning-page, .world-page) :is(.planning-switch.on, .planning-checkbox.checked) {
+  color: var(--control-ink);
+  border-color: var(--control-edge);
+  background: var(--control-color);
+}
+html .planning-switch.on::after { background: var(--control-ink); }
+html :is(.planning-page, .world-page) :is(.map-route, .relationship-canvas path) {
+  stroke: color-mix(in srgb, var(--control-color) 72%, transparent);
+}
+html :is(.planning-page, .world-page) :is(.map-marker > span, .relationship-node > span) {
+  color: var(--control-ink);
+  border-color: var(--control-edge);
+  background: var(--control-color);
+}
+html :is(.planning-page, .world-page) :is(.node-main, .plot-node.active, .plot-node:hover) {
+  border-color: var(--control-edge);
+  box-shadow: 0 0 0 3px var(--control-soft), 0 14px 26px rgba(0, 0, 0, 0.25);
+}
+html :is(.planning-page, .world-page) :is(.timeline-marker:not(.marker-sand):not(.marker-green), .timeline-dot:not(.dot-1):not(.dot-2):not(.dot-3)) {
+  background: var(--control-color);
+  box-shadow: 0 0 0 3px var(--control-soft);
+}
+html :is(.planning-page, .world-page) :is(.planning-surface, .planning-metric, .world-mainbar, .world-taxonomy, .world-entry-list-panel, .world-entry-detail, .world-rule-list-panel, .world-rule-inspector, .world-impact-config, .world-impact-results, .workflow-node, .plot-node, .relationship-node, .blueprint-progress-card) {
+  color: var(--control-text);
+  border-color: var(--line);
+  background: linear-gradient(145deg, var(--surface-raised), var(--surface-panel));
+}
+html :is(.planning-page, .world-page) :is(.planning-book-select-wrap, .planning-search, .planning-input-like, .planning-textarea-like, .world-impact-select select, .character-form-field input, .character-form-field select, .character-form-field textarea, .bazi-pillar-row input, .bazi-element-field input) {
+  color: var(--control-text);
+  border-color: var(--line);
+  background: var(--surface-panel);
+  caret-color: var(--control-color);
+}
+html :is(.planning-page, .world-page) :is(.planning-book-select-wrap select, .planning-search input, .planning-title-input) { color: var(--control-text); }
+html :is(.planning-page, .world-page) :is(.planning-book-select-wrap > svg, .character-form-field, .planning-icon-button) { color: var(--muted); }
+html :is(.planning-page, .world-page) :is(.planning-search, .planning-book-select-wrap, .character-form-field, .bazi-pillar-row, .bazi-element-field) :is(input, textarea, select):focus,
+html :is(.planning-page, .world-page) :is(.planning-search, .planning-book-select-wrap):focus-within {
+  border-color: var(--control-edge);
+  box-shadow: 0 0 0 3px var(--control-soft);
+}
+html .planning-search input:focus { box-shadow: none; }
+html :is(.planning-page, .world-page) :is(.planning-metric-icon, .world-entry-glyph, .world-rule-mark, .map-place-symbol, .audit-avatar, .tone-violet, .research-file-icon:not(.icon-sand), .analysis-report-list button > span:first-child, .workflow-node:not(.node-trigger):not(.node-approval) > span, .plot-node > span, .jung-function-code:not(.code-ne):not(.code-se):not(.code-ti):not(.code-te):not(.code-fi):not(.code-fe)) {
+  color: var(--control-accent);
+  border-color: var(--control-edge);
+  background: var(--control-soft);
+}
+html :is(.planning-page, .world-page) :is(.character-avatar.avatar-violet, .agent-studio-avatar.avatar-violet, .proposal-agent-icon, .provider-mark) {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: var(--control-highlight);
+}
+html :is(.planning-page, .world-page) :is(.planning-text-button:hover, .agent-policy-card > svg, .world-module-note svg, .world-impact-empty > svg, .bazi-notice svg, .blueprint-draft-type, .blueprint-stepper button.active small, .trait-label span, .proposal-evidence button, .planning-prototype-note svg) { color: var(--control-accent); }
+html :is(.planning-page, .world-page) :is(.agent-add-card, .bazi-notice, .proposal-evidence, .world-structure-notice, .world-impact-source, .foreshadow-status:not(.status-已呼应):not(.status-待回收), .relationship-edge-label) {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: var(--control-soft);
+}
+html :is(.planning-page, .world-page) :is(.agent-add-card:hover, .provider-card:hover) { border-color: var(--control-edge); }
+html :is(.planning-page, .world-page) :is(.character-list-item.is-selected, .agent-studio-card.selected, .proposal-list-item.selected, .map-place-list > button.selected, .world-map-tabs button.active, .timeline-mode-select button.active, .blueprint-stepper button.active > span) { color: var(--control-text); }
+html .world-taxonomy > button.active { box-shadow: inset 2px 0 var(--control-color); }
+html:is(.dark, :not(.dark)) :is(.world-entry-row:hover, .world-entry-row.selected, .world-rule-row:hover, .world-rule-row.selected) {
+  border-color: var(--control-edge);
+  background: var(--control-soft);
+}
+html:is(.dark, :not(.dark)) .world-taxonomy > button:is(.active, :hover) {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--control-color) 22%, transparent), color-mix(in srgb, var(--control-color) 8%, transparent));
+}
+html .blueprint-stepper button.active > span { box-shadow: 0 0 0 4px var(--control-soft); }
+html :is(.planning-page, .world-page) :is(.plot-node.active, .plot-node:hover, .node-main) { border-color: var(--control-edge); }
+html .node-转折 { border-left-color: var(--control-color); }
+html .plot-canvas > svg path { stroke: var(--control-edge); }
+html .plot-canvas marker path { fill: var(--control-color); stroke: none; }
+html .workflow-connector { background: linear-gradient(90deg, var(--control-soft), var(--control-edge), var(--control-soft)); }
+html .blueprint-progress-ring {
+  border-color: var(--control-edge);
+  background: conic-gradient(from -90deg, var(--control-color) 0 14.2%, var(--control-soft) 14.2% 100%);
+  box-shadow: inset 0 0 0 7px var(--surface-panel);
+}
+html .map-marker:is(:hover, .active) > span { box-shadow: 0 0 0 5px var(--control-soft), 0 7px 18px rgba(0, 0, 0, 0.35); }
+html :is(.planning-page, .world-page) :is(.planning-prototype-tag span, .legend-violet) { background: var(--control-color); box-shadow: 0 0 0 3px var(--control-soft); }
+html .world-impact-empty { background: radial-gradient(ellipse at 50% 48%, var(--control-soft), transparent 63%); }
+html .evidence-quote { border-left-color: var(--control-edge); }
+html .world-multi-select, html .world-multi-select option { color: var(--control-text); background: var(--surface-panel); border-color: var(--line); }
+html .world-multi-select:focus { border-color: var(--control-edge); box-shadow: 0 0 0 3px var(--control-soft); }
+
+html :is(.main-nav:not(.glass-sidebar-nav) button:hover, .sidebar-bottom > button:hover, .sidebar-section-label button:hover) { color: var(--control-text); background: var(--control-soft); }
+html :is(.main-nav:not(.glass-sidebar-nav) button.active, .sidebar-novels button.selected) { color: var(--control-text); border-color: var(--control-edge); background: var(--control-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--control-color) 8%, transparent); }
+html :is(.main-nav:not(.glass-sidebar-nav) button.active svg, .sidebar-section-label button:hover svg) { color: var(--control-accent); }
+html.dark :is(.main-nav:not(.glass-sidebar-nav) button.active, .sidebar-novels button.selected) { color: var(--control-text); border-color: var(--control-edge); background: var(--control-soft); }
+html.dark :is(.main-nav:not(.glass-sidebar-nav) button.active svg, .sidebar-section-label button:hover svg) { color: var(--control-accent); }
+html :is(.chapter-item.active, .role-chip.selected, .snapshot-list button.active, .outline-button.selected, .world-nav.active, .cover-choice.active),
+html.dark :is(.chapter-item.active, .role-chip.selected, .snapshot-list button.active, .outline-button.selected, .world-nav.active, .cover-choice.active, .dialog-theme .cover-choice.active) { color: var(--control-text); border-color: var(--control-edge); background: var(--control-soft); }
+html :is(.role-chip.selected > span, .cover-choice.active svg, .chapter-item.active .chapter-number),
+html.dark :is(.role-chip.selected > span, .cover-choice.active svg, .chapter-item.active .chapter-number, .dialog-theme .cover-choice.active svg) { color: var(--control-accent); border-color: var(--control-edge); background: var(--control-soft); }
+html :is(.tools-form, .note-form, .modal-panel, .character-form-field, .bazi-pillar-row, .bazi-element-field) :is(input, textarea, select):focus,
+html :is(.agent-prompt, .library-search, .world-search):focus-within { border-color: var(--control-edge); box-shadow: 0 0 0 3px var(--control-soft); outline-color: var(--control-color); }
+html :is(input[type=checkbox], input[type=radio], .model-stream-setting input) { accent-color: var(--control-color); }
+html :is(.progress-track > span, .novel-progress .progress-track > span, .run-progress-bar > span) { background: var(--control-color); }
+html .small-add { color: var(--control-accent); background: var(--control-soft); }
+html .small-add:hover { background: color-mix(in srgb, var(--control-color) 20%, transparent); }
+html .run-history-select select { color: var(--control-text); border-color: var(--line); background: var(--surface-panel); }
+html .run-history-select select:focus { border-color: var(--control-edge); outline-color: var(--control-color); box-shadow: 0 0 0 3px var(--control-soft); }
+html .analysis-report-list button { border-color: var(--line); }
+
+html :is(.planning-book-context, .planning-book-context > label) {
+  color: var(--muted);
+}
+html .planning-book-select-wrap {
+  color: var(--control-text);
+  border-color: var(--line);
+  background: var(--surface-panel);
+}
+html .planning-book-select-wrap:focus-within {
+  border-color: var(--control-edge);
+  background: var(--surface-raised);
+  box-shadow: 0 0 0 3px var(--control-soft);
+}
+html .planning-book-select-wrap select { color: var(--control-text); }
+html .planning-book-select-wrap select:disabled { color: var(--muted); }
+html .planning-book-select-wrap > svg { color: var(--control-accent); }
+html .planning-book-context-note { color: var(--muted); }
+
+html :is(.icon-button, .mini-icon-button, .keyboard-hint, .sidebar-section-label button) {
+  color: var(--muted);
+}
+html .keyboard-hint {
+  border-color: var(--line);
+  background: var(--control-soft);
+}
+html :is(.icon-button:hover, .mini-icon-button:hover, .sidebar-section-label button:hover) {
+  color: var(--control-text);
+  background: var(--control-soft);
+}
+html .sidebar-section-label button:hover svg { color: var(--control-accent); }
+
+html :is(.planning-primary, .planning-secondary, .planning-icon-button) {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: var(--control-soft);
+}
+html .planning-primary {
+  color: var(--control-ink);
+  background: var(--control-color);
+}
+html :is(.planning-primary, .planning-secondary):hover:not(:disabled),
+html .planning-icon-button:hover {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: color-mix(in srgb, var(--control-color) 22%, transparent);
+}
+html .planning-primary:hover:not(:disabled) {
+  color: var(--control-ink);
+  background: var(--control-color);
+}
+html :is(.planning-switch, .planning-switch.on) {
+  border-color: var(--control-edge);
+}
+html .planning-switch { background: var(--control-soft); }
+html .planning-switch::after { background: var(--muted); }
+html .planning-switch.on { background: var(--control-color); }
+html .planning-switch.on::after { background: var(--control-ink); }
+html .planning-page .planning-surface:hover {
+  border-color: var(--control-edge);
+}
+
+html:is(.dark, :not(.dark)) .analysis-report-list button {
+  color: var(--control-text);
+  border-top-color: var(--line);
+}
+html .analysis-report-list button > span:first-child {
+  color: var(--control-accent);
+  background: var(--control-soft);
+}
+html:is(.dark, :not(.dark)) .analysis-report-list strong { color: var(--control-text); }
+html:is(.dark, :not(.dark)) .analysis-report-list small,
+html:is(.dark, :not(.dark)) .analysis-report-list button > svg { color: var(--muted); }
+html .analysis-report-list button:hover { background: var(--control-soft); }
+html :is(.planning-page, .world-page) .planning-icon-button:hover {
+  color: var(--control-accent);
+  border-color: var(--control-edge);
+  background: var(--control-soft);
+}
+html:is(.dark, :not(.dark)) :is(.context-chip-row span, .context-chip-row button, .provider-card, .blueprint-stepper button > span) {
+  color: var(--control-text);
+  border-color: var(--line);
+  background: var(--surface-panel);
+}
+html:is(.dark, :not(.dark)) .provider-card.provider-active,
+html:is(.dark, :not(.dark)) .blueprint-stepper button.active > span {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: var(--control-soft);
+}
+html:is(.dark, :not(.dark)) .blueprint-stepper button.done > span {
+  color: #5b8464;
+  border-color: rgba(102, 150, 112, 0.3);
+  background: rgba(104, 148, 113, 0.11);
+}
+html.dark .blueprint-stepper button.done > span { color: #b2d0b6; }
+html:is(.dark, :not(.dark)) :is(.world-map-tabs, .timeline-mode-select) { background: var(--surface-panel); }
+html:is(.dark, :not(.dark)) :is(.world-map-tabs button, .timeline-mode-select button, .blueprint-stepper button) { color: var(--muted); }
+html :is(.world-map-tabs button.active, .timeline-mode-select button.active) { color: var(--control-text); }
+html .planning-checkbox { color: var(--control-text); border-color: var(--control-edge); background: var(--surface-panel); }
+html:is(.dark, :not(.dark)) :is(.voice-sample, .evidence-quote, .policy-preview, .memory-preview, .proposal-diff, .blueprint-draft:not(.accepted), .character-tags span) {
+  color: var(--control-text);
+  border-color: var(--line);
+  background: var(--surface-panel);
+}
+html:is(.dark, :not(.dark)) :is(.planning-panel-title h2, .planning-panel-title h3, .planning-heading h1, .planning-metric strong, .character-list-copy strong, .character-hero-copy h2, .planning-definition-list dd, .voice-sample p, .knowledge-row p, .evidence-quote p, .agent-studio-card-copy strong, .studio-workspace-select strong, .permission-row strong, .provider-card strong, .proposal-detail-head h2, .proposal-summary, .proposal-evidence strong, .diff-heading, .workflow-node strong, .workflow-setting strong, .audit-row strong, .audit-row small, .blueprint-progress-copy h2, .blueprint-progress-ring strong, .blueprint-draft h4, .blueprint-context h3, .context-summary strong, .chart-summary > strong, .research-item strong, .research-tools h3, .research-index-number, .decision-row strong) { color: var(--control-text); }
+html:is(.dark, :not(.dark)) :is(.planning-heading p, .planning-panel-title > svg, .planning-metric small, .planning-definition-list dt, .character-list-copy small, .character-hero-copy p, .character-field-hint, .agent-studio-card-copy small, .permission-row small, .provider-card small, .workflow-node small, .workflow-node em, .workflow-setting span, .workflow-status-row > span, .audit-row > time, .audit-detail, .audit-row > svg, .blueprint-progress-copy p, .blueprint-progress-ring small, .blueprint-draft p, .context-summary span, .blueprint-footer > span, .chart-summary > strong small, .chart-axis, .research-item small, .research-item em, .research-empty-hint, .research-index-number small, .research-tools > p, .decision-date, .decision-row small, .planning-empty, .planning-footnote, .planning-prototype-note) { color: var(--muted); }
+html:is(.dark, :not(.dark)) :is(.planning-search input, .character-form-field input, .character-form-field textarea)::placeholder { color: var(--muted); }
+html:is(.dark, :not(.dark)) .insights-chart {
+  border-color: var(--line);
+  background: repeating-linear-gradient(to bottom, transparent 0, transparent 24px, var(--line) 25px);
+}
+html .insights-chart > span { background: linear-gradient(180deg, color-mix(in srgb, var(--control-color) 78%, transparent), color-mix(in srgb, var(--control-color) 38%, transparent)); }
+html .insights-chart > span.highlight { background: linear-gradient(180deg, var(--control-color), var(--control-accent)); box-shadow: 0 0 14px var(--control-soft); }
+html:is(.dark, :not(.dark)) .plot-canvas { border-color: var(--line); background-color: var(--surface-panel); background-image: radial-gradient(var(--control-edge) 1px, transparent 1px); background-size: 21px 21px; }
+html:is(.dark, :not(.dark)) .plot-canvas > svg path { stroke: var(--control-edge); }
+html:is(.dark, :not(.dark)) .plot-canvas > svg marker path { fill: var(--control-color); stroke: none; }
+html .relationship-canvas { border-color: var(--line); background: radial-gradient(ellipse at 50% 50%, var(--control-soft), transparent 58%), var(--surface-panel); }
+html :is(.planning-dot, .marker-violet) { background: var(--control-color); box-shadow: 0 0 0 4px var(--control-soft); }
+html .sidebar-nav-label .nav-count { color: var(--muted); background: var(--control-soft); }
+html .character-roster-foot > span:last-child { color: var(--control-accent); }
+html .blueprint-footer > span svg { color: var(--control-accent); }
+html:is(.dark, :not(.dark)) :is(.character-list-item, .proposal-list-item, .map-place-list > button, .map-layer-control button, .map-marker, .character-profile-fields p) { color: var(--control-text); }
+html:is(.dark, :not(.dark)) :is(.character-list-item > svg, .map-place-list > button > svg, .map-place-list small, .map-layer-control button small, .map-compass, .map-scale, .plot-node > i) { color: var(--muted); }
+html :is(.planning-page, .world-page) .proposal-list-item.active { color: var(--control-text); border-color: var(--control-edge); background: var(--control-soft); }
+html:is(.dark, :not(.dark)) .world-page :is(.novel-select select, .world-search input) { color: var(--control-text); }
+html:is(.dark, :not(.dark)) .world-taxonomy > button { color: var(--muted); }
+html:is(.dark, :not(.dark)) .world-taxonomy > button:is(.active, :hover) { color: var(--control-text); }
+html:is(.dark, :not(.dark)) .world-taxonomy > button small { color: var(--muted); }
+html:is(.dark, :not(.dark)) .map-marker small { color: var(--control-text); border-color: var(--line); background: var(--surface-raised); }
+html:is(.dark, :not(.dark)) .analysis-report-list button { border-color: var(--line); }

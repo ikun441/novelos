@@ -1,5 +1,7 @@
 """Request contracts for the original writing workflows."""
 from typing import Literal
+from datetime import date
+import re
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
 class NovelCreate(BaseModel):
@@ -89,6 +91,118 @@ class WorldRuleDefinition(BaseModel):
         return normalized
 
 
+class CharacterProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: str = Field(default="人物", min_length=1, max_length=80)
+    tone: Literal["violet", "green", "sand", "rose"] = "violet"
+    arc: str = Field(default="", max_length=2000)
+    external_goal: str = Field(default="", max_length=1000)
+    inner_conflict: str = Field(default="", max_length=1000)
+    core_contradiction: str = Field(default="", max_length=1000)
+    representative_voice: str = Field(default="", max_length=1000)
+    known: str = Field(default="", max_length=2000)
+    unknown: str = Field(default="", max_length=2000)
+
+    @field_validator("role")
+    @classmethod
+    def normalize_character_role(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("人物身份不能为空。")
+        return value
+
+
+class JungFunction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    strength: int | None = Field(default=None, ge=0, le=100, strict=True)
+    evidence: str = Field(default="", max_length=2000)
+
+
+class JungFunctions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    Ni: JungFunction = Field(default_factory=JungFunction)
+    Ne: JungFunction = Field(default_factory=JungFunction)
+    Si: JungFunction = Field(default_factory=JungFunction)
+    Se: JungFunction = Field(default_factory=JungFunction)
+    Ti: JungFunction = Field(default_factory=JungFunction)
+    Te: JungFunction = Field(default_factory=JungFunction)
+    Fi: JungFunction = Field(default_factory=JungFunction)
+    Fe: JungFunction = Field(default_factory=JungFunction)
+
+
+class JungProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    functions: JungFunctions = Field(default_factory=JungFunctions)
+    preference: str = Field(default="", max_length=2000)
+    notes: str = Field(default="", max_length=6000)
+
+
+class BaziPillar(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    stem: str = Field(default="", max_length=4)
+    branch: str = Field(default="", max_length=4)
+    tenGod: str = Field(default="", max_length=20)
+
+
+class BaziPillars(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    year: BaziPillar = Field(default_factory=BaziPillar)
+    month: BaziPillar = Field(default_factory=BaziPillar)
+    day: BaziPillar = Field(default_factory=BaziPillar)
+    hour: BaziPillar = Field(default_factory=BaziPillar)
+
+
+class BaziElements(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    木: int | None = Field(default=None, ge=0, le=1000, strict=True)
+    火: int | None = Field(default=None, ge=0, le=1000, strict=True)
+    土: int | None = Field(default=None, ge=0, le=1000, strict=True)
+    金: int | None = Field(default=None, ge=0, le=1000, strict=True)
+    水: int | None = Field(default=None, ge=0, le=1000, strict=True)
+
+
+class BaziProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    birthDate: str = Field(default="", max_length=10)
+    birthTime: str = Field(default="", max_length=5)
+    calendar: Literal["公历", "农历", "未注明"] = "未注明"
+    timeZone: str = Field(default="", max_length=80)
+    pillars: BaziPillars = Field(default_factory=BaziPillars)
+    elements: BaziElements = Field(default_factory=BaziElements)
+    notes: str = Field(default="", max_length=6000)
+
+    @field_validator("birthDate")
+    @classmethod
+    def validate_birth_date(cls, value: str) -> str:
+        if value:
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+                raise ValueError("出生日期格式应为 YYYY-MM-DD。")
+            if int(value[:4]) < 1 or not 1 <= int(value[5:7]) <= 12 or not 1 <= int(value[8:]) <= 31:
+                raise ValueError("出生日期的年月日超出范围。")
+        return value
+
+    @field_validator("birthTime")
+    @classmethod
+    def validate_birth_time(cls, value: str) -> str:
+        if value and not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value):
+            raise ValueError("出生时间格式应为 HH:MM。")
+        return value
+
+    @model_validator(mode="after")
+    def validate_calendar_date(self):
+        if self.birthDate and self.calendar == "公历":
+            date.fromisoformat(self.birthDate)
+        return self
+
+
 class EntityCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -101,6 +215,9 @@ class EntityCreate(BaseModel):
     relationships: list[EntityRelationship] = Field(default_factory=list, max_length=100)
     notes: str = Field(default="", max_length=6000)
     rule: WorldRuleDefinition | None = None
+    character_profile: CharacterProfile | None = None
+    jung: JungProfile | None = None
+    bazi: BaziProfile | None = None
 
     @field_validator("name", "kind")
     @classmethod
@@ -124,6 +241,8 @@ class EntityCreate(BaseModel):
             self.rule = WorldRuleDefinition()
         if self.kind != "世界规则" and self.rule is not None:
             raise ValueError("只有世界规则条目可以包含规则字段。")
+        if self.kind != "角色" and any((self.character_profile, self.jung, self.bazi)):
+            raise ValueError("人物档案、荣格八维和生辰八字仅适用于角色。")
         return self
 
 
@@ -139,6 +258,9 @@ class EntityUpdate(BaseModel):
     relationships: list[EntityRelationship] | None = Field(default=None, max_length=100)
     notes: str | None = Field(default=None, max_length=6000)
     rule: WorldRuleDefinition | None = None
+    character_profile: CharacterProfile | None = None
+    jung: JungProfile | None = None
+    bazi: BaziProfile | None = None
     revision: int | None = Field(default=None, ge=1)
 
     @field_validator("name", "kind")
@@ -153,6 +275,8 @@ class EntityUpdate(BaseModel):
     def validate_rule_payload(self):
         if self.kind != "世界规则" and self.rule is not None:
             raise ValueError("只有世界规则条目可以包含规则字段。")
+        if self.kind != "角色" and any((self.character_profile, self.jung, self.bazi)):
+            raise ValueError("人物档案、荣格八维和生辰八字仅适用于角色。")
         return self
 
 

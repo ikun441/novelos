@@ -10,10 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 
 from backend.app.services.audit import record_event
 from backend.app.schemas.legacy_project_types import LegacyProjectType
+from backend.app.schemas.writing import BaziProfile, CharacterProfile, JungProfile
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 2
+BACKUP_VERSION = 3
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 LEGACY_PROJECT_TYPE_SUFFIX = "（恢复副本）"
 
@@ -106,6 +107,9 @@ class BackupEntity(StrictModel):
     relationships: list[BackupEntityRelationship] = Field(default_factory=list, max_length=100)
     notes: StrictStr = Field(default="", max_length=6000)
     rule: BackupWorldRule | None = None
+    character_profile: CharacterProfile | None = None
+    jung: JungProfile | None = None
+    bazi: BaziProfile | None = None
     revision: StrictInt = Field(default=1, ge=1, le=10_000_000)
     updated_at: StrictStr | None = Field(default=None, max_length=64)
 
@@ -130,7 +134,7 @@ class BackupNote(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2]
+    version: Literal[1, 2, 3]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -232,7 +236,8 @@ def build_backup(connection, novel_id):
     entity_select = [
         column for column in (
             "id", "novel_id", "name", "kind", "content", "created_at", "status",
-            "tags_json", "scope", "relationships_json", "notes", "rule_json", "revision", "updated_at",
+            "tags_json", "scope", "relationships_json", "notes", "rule_json", "character_profile_json",
+            "jung_json", "bazi_json", "revision", "updated_at",
         ) if column in entity_columns
     ]
     entities = []
@@ -245,6 +250,9 @@ def build_backup(connection, novel_id):
             ("tags_json", "tags", []),
             ("relationships_json", "relationships", []),
             ("rule_json", "rule", None),
+            ("character_profile_json", "character_profile", None),
+            ("jung_json", "jung", None),
+            ("bazi_json", "bazi", None),
         ):
             raw = entity.pop(source, None)
             try:
@@ -366,6 +374,8 @@ def _validated_package(document):
             raise ValueError("snapshot ownership mismatch")
         entity_by_id = {entity.id: entity for entity in package.entities}
         for entity in package.entities:
+            if entity.kind != "角色" and any((entity.character_profile, entity.jung, entity.bazi)):
+                raise ValueError("character data on non-character entity")
             for relationship in entity.relationships:
                 targets = entity_ids if relationship.target_type == "entity" else chapter_ids
                 if relationship.target_id not in targets:
@@ -510,6 +520,9 @@ def restore_backup(connection, document):
                 "relationships_json": json.dumps(relationships, ensure_ascii=False),
                 "notes": entity.notes,
                 "rule_json": json.dumps(rule, ensure_ascii=False) if rule else None,
+                "character_profile_json": json.dumps(entity.character_profile.model_dump(mode="json"), ensure_ascii=False) if entity.character_profile else None,
+                "jung_json": json.dumps(entity.jung.model_dump(mode="json"), ensure_ascii=False) if entity.jung else None,
+                "bazi_json": json.dumps(entity.bazi.model_dump(mode="json"), ensure_ascii=False) if entity.bazi else None,
                 "revision": entity.revision,
                 "updated_at": entity.updated_at or entity.created_at,
             }

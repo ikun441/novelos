@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-当前版本 v1.3.3。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2525，FastAPI 8787）。完整需求仍按阶段推进；本规范只描述当前已实现接口，不代表完整 DOCX 需求已完成。
+当前版本 v1.3.4。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2525，FastAPI 8787）。完整需求仍按阶段推进；本规范只描述当前已实现接口，不代表完整 DOCX 需求已完成。
 
 ## 通用错误与请求限制
 
@@ -23,7 +23,7 @@ v1.3.0 撤下整个 `/api/project-types` 活动接口族：集合 GET/POST、资
 | GET /api/novels/{novel_id}/backup | application/json attachment；filename novel-backup-{id}.json；最大 10 MiB；存在包外 relation 返回 409 |
 | POST /api/backups/restore | application/json raw body，最大 10 MiB；成功 201 返回新副本 id/title；不覆盖已有作品。媒体类型错误 415，结构/关联错误 422，超限 413 |
 
-包格式 novelos-project-backup v2，包含作品、章节、快照、本作品实体、世界设定结构字段与设定历史版本及笔记；仍兼容 v1 并为新字段补默认值。恢复重新映射当前关联目标 ID；排除 API key/settings、author profile、全局笔记、runs/tasks。不是完整作品导入导出。
+包格式 novelos-project-backup v3，包含作品、章节、快照、本作品实体、世界设定结构字段、人物档案/荣格八维/八字、设定历史版本及笔记；仍兼容 v1/v2 并为新字段补默认值。恢复重新映射当前关联目标 ID；排除 API key/settings、author profile、全局笔记、runs/tasks。不是完整作品导入导出。
 
 ## Markdown 内容契约
 
@@ -52,6 +52,10 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | PUT /api/settings；POST /api/settings/test | 模型设置及连通性测试；设置包括 `base_url`、`model`、`api_format`、`streaming`、`daily_goal`，API Key 单独保存 |
 | POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply | 固定角色 run 管理；非可配置 Agent、Proposal 审批或恢复 DAG |
 | GET /api/novels/{id}/export | Markdown 正文导出，不是备份 |
+
+## 人物档案
+
+人物档案使用既有实体创建/更新和历史 API，kind 必须为“角色”。新增可空对象 character_profile（身份、弧光、目标、冲突、声音、已知/未知）、jung（八功能强度 0–100 或 null、证据、偏好、备注）和 bazi（日期、时间、历法、时区、四柱、五行、备注）。省略这些对象的世界观更新保留已存人物数据；改为其他分类时清除人物专属字段。旧实体返回 null，前端显示未填写状态。公历日期及 HH:MM 时间格式须有效；农历记录不自动换算。更新可传 revision，冲突返回 409。
 
 ## 模型设置
 

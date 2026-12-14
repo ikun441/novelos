@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowRight,
@@ -34,7 +34,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
-import type { Novel } from "@/lib/api";
+import { api, type Entity, type Novel, type NovelDetail } from "@/lib/api";
 
 export type PlanningView =
   | "characters"
@@ -61,12 +61,27 @@ type BaziPillarKey = "year" | "month" | "day" | "hour";
 type ElementKey = "木" | "火" | "土" | "金" | "水";
 
 type Character = {
-  id: number;
+  id: string;
+  persisted: boolean;
+  revision: number;
+  updatedAt: string;
+  relationshipCount: number;
   name: string;
   role: string;
   tone: string;
   detail: string;
   initials: string;
+  profile: {
+    role: string;
+    tone: "violet" | "green" | "sand" | "rose";
+    arc: string;
+    external_goal: string;
+    inner_conflict: string;
+    core_contradiction: string;
+    representative_voice: string;
+    known: string;
+    unknown: string;
+  };
   bazi: {
     birthDate: string;
     birthTime: string;
@@ -102,7 +117,7 @@ const baziPillars: { key: BaziPillarKey; label: string }[] = [
 ];
 
 function createCharacter(
-  id: number,
+  id: string,
   name: string,
   role: string,
   tone: string,
@@ -111,11 +126,16 @@ function createCharacter(
 ): Character {
   return {
     id,
+    persisted: false,
+    revision: 1,
+    updatedAt: "",
+    relationshipCount: 0,
     name,
     role,
     tone,
     detail,
     initials,
+    profile: { role, tone: tone as "violet" | "green" | "sand" | "rose", arc: "", external_goal: "", inner_conflict: "", core_contradiction: "", representative_voice: "", known: "", unknown: "" },
     bazi: {
       birthDate: "",
       birthTime: "",
@@ -147,12 +167,58 @@ function createCharacter(
   };
 }
 
+function characterFromEntity(entity: Entity): Character {
+  const profile = entity.character_profile ?? {
+    role: "人物", tone: "violet" as const, arc: "", external_goal: "",
+    inner_conflict: "", core_contradiction: "", representative_voice: "", known: "", unknown: "",
+  };
+  const jung = entity.jung ?? {
+    functions: Object.fromEntries(jungFunctions.map(({ key }) => [key, { strength: null, evidence: "" }])) as unknown as Character["jung"]["functions"],
+    preference: "", notes: "",
+  };
+  return {
+    id: entity.id, persisted: true, revision: entity.revision, updatedAt: entity.updated_at, relationshipCount: (entity.relationships ?? []).length, name: entity.name, role: profile.role, tone: profile.tone, profile,
+    detail: entity.content, initials: entity.name.slice(0, 1) || "人",
+    bazi: entity.bazi ? {
+      birthDate: entity.bazi.birthDate, birthTime: entity.bazi.birthTime, calendar: entity.bazi.calendar, timeZone: entity.bazi.timeZone,
+      pillars: entity.bazi.pillars, elements: Object.fromEntries((Object.keys(entity.bazi.elements) as ElementKey[]).map((key) => [key, entity.bazi!.elements[key] == null ? "" : String(entity.bazi!.elements[key])])) as Character["bazi"]["elements"], notes: entity.bazi.notes,
+    } : createCharacter("default", "", "", "violet", "", "").bazi,
+    jung: {
+      functions: Object.fromEntries(jungFunctions.map(({ key }) => [key, {
+        strength: jung.functions[key]?.strength == null ? "" : String(jung.functions[key].strength),
+        evidence: jung.functions[key]?.evidence ?? "",
+      }])) as Character["jung"]["functions"],
+      preference: jung.preference, notes: jung.notes,
+    },
+  };
+}
+
+function characterPayload(character: Character) {
+  return {
+    name: character.name, kind: "角色", content: character.detail,
+    character_profile: {
+      ...character.profile, role: character.role, tone: character.tone,
+    },
+    jung: {
+      functions: Object.fromEntries(jungFunctions.map(({ key }) => [key, {
+        strength: character.jung.functions[key].strength === "" ? null : Number(character.jung.functions[key].strength),
+        evidence: character.jung.functions[key].evidence,
+      }])),
+      preference: character.jung.preference, notes: character.jung.notes,
+    },
+    bazi: {
+      ...character.bazi,
+      elements: Object.fromEntries((Object.keys(character.bazi.elements) as ElementKey[]).map((key) => [key, character.bazi.elements[key].trim() === "" ? null : Number(character.bazi.elements[key])])),
+    },
+  };
+}
+
 export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel, onNotify }: PlanningPageProps) {
   const common = { novelTitle, onNotify };
   let page: React.ReactNode;
   switch (view) {
     case "characters":
-      page = <CharactersPage {...common} />;
+      page = <CharactersPage {...common} novels={novels} novelId={novelId} />;
       break;
     case "map":
       page = <WorldMapPage {...common} />;
@@ -242,21 +308,51 @@ function Surface({ children, className = "" }: { children: React.ReactNode; clas
   return <section className={`planning-surface ${className}`}>{children}</section>;
 }
 
-function CharactersPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify">) {
-  const [characters, setCharacters] = useState<Character[]>([
-    createCharacter(1, "林深", "主角 · 邮局守夜人", "violet", "习惯把没说出口的话写进信里。越是重要的决定，越会先绕开它。", "深"),
-    createCharacter(2, "沈知遥", "关键人物 · 旧信来客", "green", "总带着一把旧伞。她记得所有人寄出的信，却从不记自己的地址。", "遥"),
-    createCharacter(3, "顾闻舟", "配角 · 修表匠", "sand", "相信时间可以被修好，但每次修表都会少记住一件往事。", "舟"),
-  ]);
-  const [selectedId, setSelectedId] = useState(1);
+function CharactersPage({ novelTitle, novels, novelId, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify" | "novels" | "novelId">) {
+  const [characters, setCharacters] = useState<Character[]>([]);
+  const [selectedId, setSelectedId] = useState("");
   const [tab, setTab] = useState("档案");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const notifyRef = useRef(onNotify);
   const selected = characters.find((character) => character.id === selectedId) ?? characters[0];
   const visible = characters.filter((character) => `${character.name} ${character.role}`.includes(query));
+  const missingProfileFields = selected ? [selected.profile.arc, selected.profile.external_goal, selected.profile.inner_conflict, selected.profile.known, selected.profile.unknown].filter((value) => !value.trim()).length : 0;
+  const lastUpdated = selected?.updatedAt ? new Date(selected.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "尚无保存记录";
+
+  useEffect(() => { notifyRef.current = onNotify; }, [onNotify]);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError("");
+    setCharacters([]);
+    setSelectedId("");
+    void api<NovelDetail>(`/novels/${novelId}`).then((detail) => {
+      if (!active) return;
+      const loaded = detail.entities.filter((entity) => entity.kind === "角色").map(characterFromEntity);
+      setCharacters(loaded);
+      setSelectedId(loaded[0]?.id ?? "");
+    }).catch(() => {
+      if (active) {
+        setLoadError("人物档案加载失败，请检查连接后重试。");
+        notifyRef.current("人物档案加载失败，请稍后重试。");
+      }
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [novelId]);
 
   function updateCharacter(key: "name" | "detail", value: string) {
     setCharacters((items) => items.map((item) => item.id === selectedId ? { ...item, [key]: value } : item));
+  }
+
+  function updateProfile<Field extends keyof Character["profile"]>(field: Field, value: Character["profile"][Field]) {
+    setCharacters((items) => items.map((item) => item.id === selectedId
+      ? { ...item, profile: { ...item.profile, [field]: value }, ...(field === "role" || field === "tone" ? { [field]: value } : {}) }
+      : item));
   }
 
   function updateBazi<Field extends keyof Character["bazi"]>(field: Field, value: Character["bazi"][Field]) {
@@ -290,10 +386,27 @@ function CharactersPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novel
   }
 
   function addCharacter() {
-    const id = Date.now();
+    const id = `draft-${Date.now()}`;
     setCharacters((items) => [...items, createCharacter(id, "未命名人物", "待补充身份", "violet", "为这个人物写下第一条设定。", "新")]);
     setSelectedId(id);
     setEditing(true);
+  }
+
+  async function saveCharacter() {
+    if (!selected) return;
+    setSaving(true);
+    try {
+      const saved = selected.persisted
+        ? await api<Entity>(`/entities/${selected.id}`, { method: "PUT", body: JSON.stringify({ ...characterPayload(selected), revision: selected.revision }) })
+        : await api<Entity>(`/novels/${novelId}/entities`, { method: "POST", body: JSON.stringify(characterPayload(selected)) });
+      const next = characterFromEntity(saved);
+      setCharacters((items) => items.map((item) => item.id === selected.id ? next : item));
+      setSelectedId(next.id);
+      setEditing(false);
+      onNotify("人物档案已保存。");
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "人物档案保存失败。");
+    } finally { setSaving(false); }
   }
 
   return (
@@ -306,16 +419,16 @@ function CharactersPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novel
       />
       <div className="planning-metrics">
         <Metric label="人物档案" value={`${characters.length} 位`} icon={<Users size={16} />} />
-        <Metric label="关系连线" value="6 条" icon={<Network size={16} />} />
-        <Metric label="待补状态" value="2 项" icon={<Activity size={16} />} />
-        <Metric label="最近更新" value="今天 10:42" icon={<Clock3 size={16} />} />
+        <Metric label="已记录关系" value={`${characters.reduce((count, character) => count + character.relationshipCount, 0)} 条`} icon={<Network size={16} />} />
+        <Metric label="待补档案" value={`${missingProfileFields} 项`} icon={<Activity size={16} />} />
+        <Metric label="最近更新" value={lastUpdated} icon={<Clock3 size={16} />} />
       </div>
       <div className="character-layout">
         <Surface className="character-roster">
           <div className="planning-panel-title"><div><span className="planning-eyebrow">CAST</span><h2>人物名册</h2></div><button className="planning-icon-button" aria-label="更多名册选项"><MoreHorizontal size={17} /></button></div>
           <label className="planning-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索人物或身份" /></label>
           <div className="character-list">
-            {visible.map((character) => (
+            {loading ? <div className="planning-empty">正在加载《{novelTitle}》的人物档案…</div> : loadError ? <div className="planning-empty">{loadError}</div> : visible.length === 0 ? <div className="planning-empty">{characters.length ? "没有匹配的人物。" : "这本书还没有人物，新增人物即可开始记录。"}</div> : visible.map((character) => (
               <button key={character.id} className={`character-list-item ${selectedId === character.id ? "is-selected" : ""}`} onClick={() => { setSelectedId(character.id); setEditing(false); }}>
                 <span className={`character-avatar avatar-${character.tone}`}>{character.initials}</span>
                 <span className="character-list-copy"><strong>{character.name}</strong><small>{character.role}</small></span>
@@ -325,22 +438,32 @@ function CharactersPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novel
           </div>
           <div className="character-roster-foot"><span className="planning-dot" />人物关系网已就绪 <span>预览</span></div>
         </Surface>
-        <div className="character-detail-column">
+        {selected ? <div className="character-detail-column">
           <Surface key={selected.id} className="character-hero-card">
             <div className={`character-avatar character-avatar-large avatar-${selected.tone}`}>{selected.initials}</div>
             <div className="character-hero-copy">
               <span className="planning-eyebrow">{selected.role}</span>
               {editing ? <input className="planning-title-input" value={selected.name} onChange={(event) => updateCharacter("name", event.target.value)} aria-label="人物姓名" /> : <h2>{selected.name}</h2>}
-              <p>{selected.detail}</p>
-              <div className="character-tags"><span>月光邮局</span><span>第一卷</span><span>视角人物</span></div>
+              {editing ? <label className="character-form-field"><span>人物简介</span><textarea rows={3} value={selected.detail} onChange={(event) => updateCharacter("detail", event.target.value)} placeholder="记录人物的核心描述" /></label> : <p>{selected.detail || "尚未填写人物简介。"}</p>}
+              <div className="character-tags"><span>《{novelTitle}》</span><span>{selected.persisted ? `版本 ${selected.revision}` : "未保存草稿"}</span></div>
             </div>
-            <button className="planning-secondary" onClick={() => setEditing(!editing)}>{editing ? <><Check size={14} />完成预览</> : <><UserRound size={14} />编辑档案</>}</button>
+            <button className="planning-secondary" disabled={saving} onClick={() => editing ? void saveCharacter() : setEditing(true)}>{editing ? <><Check size={14} />{saving ? "保存中…" : "保存档案"}</> : <><UserRound size={14} />编辑档案</>}</button>
           </Surface>
           <GlassTabs<string> aria-label="人物档案分区" value={tab} onValueChange={setTab} options={[{ value: "档案", label: "档案" }, { value: "荣格八维", label: "荣格八维" }, { value: "大五人格", label: "大五人格" }, { value: "生辰八字", label: "生辰八字" }, { value: "状态", label: "状态时间线" }, { value: "关系", label: "关系网络" }]} className="planning-tabs" size="sm" />
           {tab === "档案" && (
             <div className="character-info-grid">
-              <Surface><div className="planning-panel-title"><div><span className="planning-eyebrow">PROFILE</span><h3>人物底色</h3></div><BookOpen size={17} /></div><dl className="planning-definition-list"><div><dt>人物弧光</dt><dd>从替别人保管秘密，到愿意说出自己的愿望。</dd></div><div><dt>外在目标</dt><dd>找到寄件人不详的那封信。</dd></div><div><dt>内在冲突</dt><dd>害怕记忆改变后，自己也会变成陌生人。</dd></div><div><dt>核心矛盾</dt><dd>守护每个人的故事，却回避自己的过去。</dd></div></dl></Surface>
-              <Surface><div className="planning-panel-title"><div><span className="planning-eyebrow">VOICE & KNOWLEDGE</span><h3>声音与认知边界</h3></div><Brain size={17} /></div><div className="voice-sample"><span>代表性语气</span><p>“如果这封信没有寄出，它还算一句承诺吗？”</p></div><div className="knowledge-row"><span>已知</span><p>旧邮局每天会收到一封来自未来的信。</p></div><div className="knowledge-row is-limited"><span>未知</span><p>自己也曾经寄出过一封信。</p></div></Surface>
+              <Surface><div className="planning-panel-title"><div><span className="planning-eyebrow">PROFILE</span><h3>人物底色</h3></div><BookOpen size={17} /></div><div className="character-profile-fields">
+                <label className="character-form-field"><span>身份</span>{editing ? <input maxLength={80} value={selected.profile.role} onChange={(event) => updateProfile("role", event.target.value)} placeholder="人物身份" /> : <p>{selected.profile.role || "尚未填写"}</p>}</label>
+                <label className="character-form-field"><span>人物弧光</span>{editing ? <textarea rows={3} value={selected.profile.arc} onChange={(event) => updateProfile("arc", event.target.value)} placeholder="人物从故事开始到结局的变化" /> : <p>{selected.profile.arc || "尚未填写"}</p>}</label>
+                <label className="character-form-field"><span>外在目标</span>{editing ? <textarea rows={2} value={selected.profile.external_goal} onChange={(event) => updateProfile("external_goal", event.target.value)} placeholder="人物当前努力实现的目标" /> : <p>{selected.profile.external_goal || "尚未填写"}</p>}</label>
+                <label className="character-form-field"><span>内在冲突</span>{editing ? <textarea rows={2} value={selected.profile.inner_conflict} onChange={(event) => updateProfile("inner_conflict", event.target.value)} placeholder="人物面对的内在矛盾" /> : <p>{selected.profile.inner_conflict || "尚未填写"}</p>}</label>
+                <label className="character-form-field"><span>核心矛盾</span>{editing ? <textarea rows={2} value={selected.profile.core_contradiction} onChange={(event) => updateProfile("core_contradiction", event.target.value)} placeholder="人物信念与行动之间的张力" /> : <p>{selected.profile.core_contradiction || "尚未填写"}</p>}</label>
+              </div></Surface>
+              <Surface><div className="planning-panel-title"><div><span className="planning-eyebrow">VOICE & KNOWLEDGE</span><h3>声音与认知边界</h3></div><Brain size={17} /></div><div className="character-profile-fields">
+                <label className="character-form-field"><span>代表性语气</span>{editing ? <textarea rows={2} value={selected.profile.representative_voice} onChange={(event) => updateProfile("representative_voice", event.target.value)} placeholder="记录人物有代表性的表达方式" /> : <p>{selected.profile.representative_voice || "尚未填写"}</p>}</label>
+                <label className="character-form-field"><span>已知信息</span>{editing ? <textarea rows={3} value={selected.profile.known} onChange={(event) => updateProfile("known", event.target.value)} placeholder="记录人物知道的线索与事实" /> : <p>{selected.profile.known || "尚未填写"}</p>}</label>
+                <label className="character-form-field"><span>未知信息</span>{editing ? <textarea rows={3} value={selected.profile.unknown} onChange={(event) => updateProfile("unknown", event.target.value)} placeholder="记录人物尚不知道的事实" /> : <p>{selected.profile.unknown || "尚未填写"}</p>}</label>
+              </div></Surface>
             </div>
           )}
           {tab === "荣格八维" && (
@@ -362,9 +485,8 @@ function CharactersPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novel
           )}
           {tab === "状态" && <CharacterTimeline />}
           {tab === "关系" && <RelationshipPanel selected={selected.name} />}
-        </div>
+        </div> : <Surface className="planning-empty character-empty-state">{loading ? "正在载入人物工作台…" : loadError || "还没有人物档案。新增人物后即可填写档案、荣格八维与生辰八字。"}</Surface>}
       </div>
-      <PrototypeNote />
     </div>
   );
 }

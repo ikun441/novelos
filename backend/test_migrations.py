@@ -91,7 +91,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count FROM writing_log").fetchone()[0], 127)
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0002_worldbuilding",
+                "0003_character_profiles",
             )
             tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("project_types", tables)
@@ -164,7 +164,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0002_worldbuilding",
+                "0003_character_profiles",
             )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
         backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
@@ -203,11 +203,11 @@ class DatabaseMigrations(unittest.TestCase):
         configuration = Config(str(BACKEND_DIRECTORY / "alembic.ini"))
         configuration.set_main_option("sqlalchemy.url", f"sqlite:///{self.database_path}")
 
-        with self.assertRaisesRegex(RuntimeError, "Worldbuilding downgrade is disabled"):
+        with self.assertRaisesRegex(RuntimeError, "Character profile downgrade is disabled"):
             command.downgrade(configuration, "0001_initial_schema")
 
         with sqlite3.connect(self.database_path) as connection:
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0002_worldbuilding")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0003_character_profiles")
             columns = {row[1] for row in connection.execute("PRAGMA table_info(entities)")}
             self.assertIn("tags_json", columns)
             self.assertTrue(connection.execute("SELECT 1 FROM sqlite_master WHERE name='entity_versions'").fetchone())

@@ -43,6 +43,30 @@ const worldCategories = [
   "技术", "魔法体系", "经济", "社会制度", "自定义设定",
 ];
 
+function normalizeEntity(entity: Entity): Entity {
+  const rule = entity.rule;
+  return {
+    ...entity,
+    tags: Array.isArray(entity.tags) ? entity.tags : [],
+    relationships: Array.isArray(entity.relationships) ? entity.relationships : [],
+    notes: entity.notes ?? "",
+    scope: entity.scope ?? "",
+    rule: rule
+      ? {
+          ...rule,
+          conditions: Array.isArray(rule.conditions) ? rule.conditions : [],
+          exceptions: Array.isArray(rule.exceptions) ? rule.exceptions : [],
+          related_rule_ids: Array.isArray(rule.related_rule_ids) ? rule.related_rule_ids : [],
+          applicability: rule.applicability ?? "",
+          first_chapter_id: rule.first_chapter_id ?? null,
+        }
+      : null,
+    character_profile: entity.character_profile ?? null,
+    jung: entity.jung ?? null,
+    bazi: entity.bazi ?? null,
+  };
+}
+
 export function AppDialog({
   title,
   description,
@@ -495,7 +519,8 @@ export function WorldView({
       return;
     }
     try {
-      setDetail(await api<NovelDetail>(`/novels/${novelId}`));
+      const result = await api<NovelDetail>(`/novels/${novelId}`);
+      setDetail({ ...result, entities: (result.entities ?? []).map(normalizeEntity) });
     } catch (error) {
       notify((error as Error).message, true);
     }
@@ -507,7 +532,9 @@ export function WorldView({
     if (!novelId) return () => { active = false; };
     api<NovelDetail>(`/novels/${novelId}`)
       .then((result) => {
-        if (active) setDetail(result);
+        if (active) {
+          setDetail({ ...result, entities: (result.entities ?? []).map(normalizeEntity) });
+        }
       })
       .catch((error) => {
         if (active) notify((error as Error).message, true);
@@ -780,8 +807,8 @@ export function WorldView({
                 <div className="world-detail-content"><MarkdownContent content={selectedEntity.content} className="world-markdown" /></div>
                 <div className="world-detail-sections">
                   <section className="world-detail-section">
-                    <div className="world-subsection-title"><span><Tag size={13} />标签</span><small>{selectedEntity.tags.length}</small></div>
-                    {selectedEntity.tags.length ? <div className="world-tag-list">{selectedEntity.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : <p className="world-muted-empty">尚无标签</p>}
+                    <div className="world-subsection-title"><span><Tag size={13} />标签</span><small>{(selectedEntity.tags ?? []).length}</small></div>
+                    {(selectedEntity.tags ?? []).length ? <div className="world-tag-list">{(selectedEntity.tags ?? []).map((tag) => <span key={tag}>{tag}</span>)}</div> : <p className="world-muted-empty">尚无标签</p>}
                   </section>
                   <section className="world-detail-section">
                     <div className="world-subsection-title"><span><Layers size={13} />适用范围</span></div>

@@ -3103,7 +3103,7 @@ html.dark .dialog-theme .cover-choice.active svg {
   width: 16px;
   min-height: 16px;
   margin: 0;
-  accent-color: #8770aa;
+  accent-color: var(--control-color);
 }
 .theme-settings-row {
   display: flex;
@@ -4079,6 +4079,10 @@ html:not(.dark) .bazi-notice { color: #6f5b7e; background: rgba(130, 101, 159, 0
 .planning-title-input { width: min(360px, 100%); margin: 5px 0 7px; padding: 4px 7px; color: #f1eaf7; border: 1px solid rgba(197, 169, 226, 0.22); border-radius: 8px; outline: 0; background: rgba(20, 18, 24, 0.4); font-size: 22px; }
 .character-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
 .character-info-grid .planning-surface { min-height: 256px; }
+.character-profile-fields { display: grid; gap: 15px; }
+.character-profile-fields p { margin: 0; color: #c9c1d0; font-size: 11px; line-height: 1.8; white-space: pre-wrap; }
+.character-empty-state { display: grid; min-height: 270px; place-content: center; }
+html:not(.dark) .character-profile-fields p { color: #63596d; }
 .voice-sample { padding: 12px; border: 1px solid rgba(231, 214, 248, 0.06); border-radius: 12px; background: rgba(13, 12, 18, 0.22); }
 .voice-sample span { color: #938a9c; font-size: 9px; }
 .voice-sample p { margin: 9px 0 0; color: #d4c8de; font-family: Georgia, "Songti SC", serif; font-size: 12px; line-height: 1.8; }
