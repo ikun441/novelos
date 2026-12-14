@@ -19,7 +19,7 @@ class UnitOfWork:
         self.novels = NovelRepository(self.session, identifier, now, words, self.audit)
         self.chapters = ChapterRepository(self.session, identifier, now, words, self.audit)
         self.notes = NoteRepository(self.session, identifier, now)
-        self.entities = EntityRepository(self.session, identifier, now)
+        self.entities = EntityRepository(self.session, identifier, now, self.audit)
 
     def __enter__(self):
         return self

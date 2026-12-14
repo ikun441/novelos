@@ -9,6 +9,8 @@ from backend.app.schemas.writing import (
     ChapterCreate,
     ChapterPatch,
     EntityCreate,
+    EntityRestoreRequest,
+    EntityUpdate,
     NoteCreate,
     NovelCreate,
     NovelPatch,
@@ -51,7 +53,7 @@ def writing_router(unit_of_work_factory):
                 for chapter in unit_of_work.chapters.list_for_novel(novel_id)
             ]
             result["entities"] = [
-                record_values(entity)
+                unit_of_work.entities.view(entity)
                 for entity in unit_of_work.entities.list_for_novel(novel_id)
             ]
             return result
@@ -92,7 +94,24 @@ def writing_router(unit_of_work_factory):
     @router.post("/api/novels/{novel_id}/entities", status_code=201)
     def create_entity(novel_id: str, payload: EntityCreate):
         with unit_of_work_factory() as unit_of_work:
-            return record_values(unit_of_work.entities.create(novel_id, payload))
+            entity = unit_of_work.entities.create(novel_id, payload)
+            return unit_of_work.entities.view(entity)
+
+    @router.get("/api/entities/{entity_id}/versions")
+    def entity_versions(entity_id: str):
+        with unit_of_work_factory() as unit_of_work:
+            return unit_of_work.entities.versions(entity_id)
+
+    @router.post("/api/entities/{entity_id}/versions/{version_id}/restore")
+    def restore_entity_version(entity_id: str, version_id: str, payload: EntityRestoreRequest):
+        with unit_of_work_factory() as unit_of_work:
+            entity = unit_of_work.entities.restore(entity_id, version_id, payload.revision)
+            return unit_of_work.entities.view(entity)
+
+    @router.get("/api/entities/{entity_id}/impact")
+    def entity_impact(entity_id: str):
+        with unit_of_work_factory() as unit_of_work:
+            return unit_of_work.entities.impact(entity_id)
 
     @router.delete("/api/entities/{entity_id}", status_code=204)
     def delete_entity(entity_id: str):
@@ -100,9 +119,10 @@ def writing_router(unit_of_work_factory):
             unit_of_work.entities.delete(entity_id)
 
     @router.put("/api/entities/{entity_id}")
-    def update_entity(entity_id: str, payload: EntityCreate):
+    def update_entity(entity_id: str, payload: EntityUpdate):
         with unit_of_work_factory() as unit_of_work:
-            return record_values(unit_of_work.entities.update(entity_id, payload))
+            entity = unit_of_work.entities.update(entity_id, payload)
+            return unit_of_work.entities.view(entity)
 
     @router.get("/api/novels/{novel_id}/export")
     def export_novel(novel_id: str):

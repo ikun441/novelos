@@ -107,6 +107,105 @@ class NovelOSWorkflows(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/api/entities/{entity_id}").status_code, 204)
         self.assertEqual(self.client.delete(f"/api/notes/{note_id}").status_code, 204)
 
+    def test_worldbuilding_rules_relations_impact_and_version_restore(self):
+        novel_id = "novel-moon"
+        chapter = self.client.get(f"/api/novels/{novel_id}").json()["chapters"][0]
+        place = self.client.post(
+            f"/api/novels/{novel_id}/entities",
+            json={"name": "旧邮局", "kind": "地点", "content": "位于潮汐街。", "tags": ["地理"]},
+        )
+        self.assertEqual(place.status_code, 201, place.text)
+        place_id = place.json()["id"]
+        related_rule = self.client.post(
+            f"/api/novels/{novel_id}/entities",
+            json={"name": "寄信规则", "kind": "世界规则", "content": "信件需被记忆封口。"},
+        )
+        self.assertEqual(related_rule.status_code, 201, related_rule.text)
+        related_rule_id = related_rule.json()["id"]
+        rule = self.client.post(
+            f"/api/novels/{novel_id}/entities",
+            json={
+                "name": "潮汐规则",
+                "kind": "世界规则",
+                "content": "月潮开始时，邮局灯会亮起。",
+                "status": "已确认",
+                "tags": ["潮汐", "主线"],
+                "scope": "潮汐街",
+                "relationships": [
+                    {"target_type": "entity", "target_id": place_id, "relation": "发生地点", "evidence": "第一章"},
+                    {"target_type": "chapter", "target_id": chapter["id"], "relation": "首次出现", "evidence": "灯光亮起"},
+                ],
+                "notes": "作者确认过。",
+                "rule": {
+                    "conditions": ["月潮开始"],
+                    "applicability": "潮汐街的邮局",
+                    "exceptions": ["停电时不适用"],
+                    "related_rule_ids": [related_rule_id],
+                    "first_chapter_id": chapter["id"],
+                },
+            },
+        )
+        self.assertEqual(rule.status_code, 201, rule.text)
+        original = rule.json()
+        self.assertEqual(original["revision"], 1)
+        self.assertEqual(original["rule"]["conditions"], ["月潮开始"])
+
+        incoming = self.client.post(
+            f"/api/novels/{novel_id}/entities",
+            json={
+                "name": "守夜人的观察",
+                "kind": "设定",
+                "content": "守夜人见过灯光。",
+                "relationships": [{"target_type": "entity", "target_id": original["id"], "relation": "观察"}],
+            },
+        )
+        self.assertEqual(incoming.status_code, 201, incoming.text)
+        impact = self.client.get(f"/api/entities/{original['id']}/impact")
+        self.assertEqual(impact.status_code, 200, impact.text)
+        self.assertFalse(impact.json()["mutates_data"])
+        self.assertEqual(impact.json()["count"], 5)
+
+        changed_payload = {
+            key: original[key]
+            for key in ("name", "kind", "content", "status", "tags", "scope", "relationships", "notes", "rule", "revision")
+        } | {"content": "调整后的规则。", "revision": original["revision"]}
+        changed = self.client.put(f"/api/entities/{original['id']}", json=changed_payload)
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(changed.json()["revision"], 2)
+        self.assertEqual(self.client.put(f"/api/entities/{original['id']}", json=changed_payload).status_code, 409)
+        versions = self.client.get(f"/api/entities/{original['id']}/versions")
+        self.assertEqual(versions.status_code, 200, versions.text)
+        self.assertEqual(versions.json()[0]["snapshot"]["content"], original["content"])
+
+        restored = self.client.post(
+            f"/api/entities/{original['id']}/versions/{versions.json()[0]['id']}/restore",
+            json={"revision": 2},
+        )
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertEqual(restored.json()["content"], original["content"])
+        self.assertEqual(restored.json()["revision"], 3)
+
+        other_novel = self.client.post("/api/novels", json={"title": "另一部作品"}).json()
+        other_chapter = self.client.get(f"/api/novels/{other_novel['id']}").json()["chapters"][0]
+        cross_project = self.client.post(
+            f"/api/novels/{novel_id}/entities",
+            json={
+                "name": "越界引用",
+                "kind": "设定",
+                "content": "不允许引用其他作品。",
+                "relationships": [{"target_type": "chapter", "target_id": other_chapter["id"]}],
+            },
+        )
+        self.assertEqual(cross_project.status_code, 422, cross_project.text)
+        self.assertEqual(self.client.delete(f"/api/entities/{place_id}").status_code, 409)
+
+        with main.database() as connection:
+            events = connection.execute(
+                "SELECT COUNT(*) FROM audit_events WHERE target_id=? AND action IN ('worldbuilding.created','worldbuilding.updated','worldbuilding.restored')",
+                (original["id"],),
+            ).fetchone()[0]
+        self.assertEqual(events, 3)
+
     def test_local_agents_produce_real_analysis_and_save_only_once(self):
         created = self.client.post("/api/runs", json={"novel_id": "novel-moon", "prompt": "核对章节结构与设定", "roles": ["planner", "world", "writer", "editor"]})
         self.assertEqual(created.status_code, 201)

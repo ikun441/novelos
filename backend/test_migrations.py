@@ -91,7 +91,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count FROM writing_log").fetchone()[0], 127)
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0001_initial_schema",
+                "0002_worldbuilding",
             )
             tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("project_types", tables)
@@ -164,7 +164,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0001_initial_schema",
+                "0002_worldbuilding",
             )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
         backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
@@ -177,7 +177,7 @@ class DatabaseMigrations(unittest.TestCase):
             tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             expected_tables = {
                 "alembic_version", "project_types", "novels", "chapters", "snapshots",
-                "entities", "notes", "runs", "tasks", "settings", "writing_log", "audit_events",
+                "entities", "entity_versions", "notes", "runs", "tasks", "settings", "writing_log", "audit_events",
             }
             self.assertTrue(expected_tables.issubset(tables))
             novel_columns = {row[1]: row for row in connection.execute("PRAGMA table_info(novels)")}
@@ -189,7 +189,28 @@ class DatabaseMigrations(unittest.TestCase):
                 project_type_columns["schema_json"][4],
                 "'[]'",
             )
+            entity_columns = {row[1]: row for row in connection.execute("PRAGMA table_info(entities)")}
+            self.assertEqual(entity_columns["status"][4], "'待整理'")
+            self.assertEqual(entity_columns["tags_json"][4], "'[]'")
+            self.assertEqual(entity_columns["revision"][4], "'1'")
+            self.assertIn("updated_at", entity_columns)
+            self.assertTrue(connection.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='ix_entity_versions_entity_revision'").fetchone())
         self.assertFalse((self.database_path.parent / "backups").exists())
+
+    def test_worldbuilding_downgrade_is_blocked_without_dropping_structured_data(self):
+        self.create_legacy_database()
+        upgrade_database(self.database_path)
+        configuration = Config(str(BACKEND_DIRECTORY / "alembic.ini"))
+        configuration.set_main_option("sqlalchemy.url", f"sqlite:///{self.database_path}")
+
+        with self.assertRaisesRegex(RuntimeError, "Worldbuilding downgrade is disabled"):
+            command.downgrade(configuration, "0001_initial_schema")
+
+        with sqlite3.connect(self.database_path) as connection:
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0002_worldbuilding")
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(entities)")}
+            self.assertIn("tags_json", columns)
+            self.assertTrue(connection.execute("SELECT 1 FROM sqlite_master WHERE name='entity_versions'").fetchone())
 
     def test_initialize_does_not_seed_templates_and_preserves_sqlite_row_access(self):
         with patch.object(main, "DATABASE", self.database_path):

@@ -30,7 +30,7 @@ import {
   GlassDialogClose as AppDialogClose,
 } from "./liquid-glass/glass-dialog";
 import { GlassTabs } from "./liquid-glass/glass-tabs";
-import { api, Entity, Note, Novel, NovelDetail } from "@/lib/api";
+import { api, Entity, EntityImpact, EntityVersion, Note, Novel, NovelDetail } from "@/lib/api";
 import { MarkdownField } from "./markdown-field";
 import { MarkdownContent } from "./markdown-content";
 import { GenrePicker } from "./genre-picker";
@@ -468,11 +468,30 @@ export function WorldView({
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [editing, setEditing] = useState<Entity | "new" | null>(null);
-  const [form, setForm] = useState({ name: "", kind: "地理", content: "" });
+  const [form, setForm] = useState({
+    name: "",
+    kind: "地理",
+    content: "",
+    status: "草稿" as Entity["status"],
+    tagsText: "",
+    scope: "",
+    notes: "",
+    relationships: [] as Entity["relationships"],
+    conditionsText: "",
+    applicability: "",
+    exceptionsText: "",
+    relatedRuleIds: [] as string[],
+    firstChapterId: "",
+  });
   const [busy, setBusy] = useState(false);
+  const [impact, setImpact] = useState<EntityImpact | null>(null);
+  const [impactBusy, setImpactBusy] = useState(false);
+  const [history, setHistory] = useState<EntityVersion[]>([]);
+  const [historyEntry, setHistoryEntry] = useState<Entity | null>(null);
   async function load() {
     if (!novelId) {
       setDetail(null);
+      setImpact(null);
       return;
     }
     try {
@@ -484,6 +503,7 @@ export function WorldView({
   useEffect(() => {
     let active = true;
     setDetail(null);
+    setImpact(null);
     if (!novelId) return () => { active = false; };
     api<NovelDetail>(`/novels/${novelId}`)
       .then((result) => {
@@ -515,34 +535,115 @@ export function WorldView({
   const impactSource = (detail?.entities ?? []).find((entity) => entity.id === selectedId) ?? detail?.entities[0];
   function edit(entity: Entity | "new", newKind = "地理") {
     setEditing(entity);
-    setForm(
-      entity === "new"
-        ? { name: "", kind: newKind, content: "" }
-        : { name: entity.name, kind: entity.kind, content: entity.content },
-    );
+    const rule = entity === "new" ? null : entity.rule;
+    setForm({
+      name: entity === "new" ? "" : entity.name,
+      kind: entity === "new" ? newKind : entity.kind,
+      content: entity === "new" ? "" : entity.content,
+      status: entity === "new" ? "草稿" : entity.status,
+      tagsText: entity === "new" ? "" : entity.tags.join("，"),
+      scope: entity === "new" ? "" : entity.scope,
+      notes: entity === "new" ? "" : entity.notes,
+      relationships: entity === "new" ? [] : entity.relationships,
+      conditionsText: rule?.conditions.join("\n") ?? "",
+      applicability: rule?.applicability ?? "",
+      exceptionsText: rule?.exceptions.join("\n") ?? "",
+      relatedRuleIds: rule?.related_rule_ids ?? [],
+      firstChapterId: rule?.first_chapter_id ?? "",
+    });
   }
+
+  function setRelationshipTargets(targetType: "entity" | "chapter", targetIds: string[]) {
+    const existing = form.relationships.filter((item) => item.target_type === targetType);
+    const next = targetIds.map((targetId) =>
+      existing.find((item) => item.target_id === targetId) ?? {
+        target_type: targetType,
+        target_id: targetId,
+        relation: "关联",
+        evidence: "",
+      },
+    );
+    setForm({ ...form, relationships: [...form.relationships.filter((item) => item.target_type !== targetType), ...next] });
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!novelId) return;
     setBusy(true);
     try {
+      const payload = {
+        name: form.name,
+        kind: form.kind,
+        content: form.content,
+        status: form.status,
+        tags: form.tagsText.split(/[，,]/).map((tag) => tag.trim()).filter(Boolean),
+        scope: form.scope,
+        notes: form.notes,
+        relationships: form.relationships,
+        rule: form.kind === "世界规则" ? {
+          conditions: form.conditionsText.split("\n").map((line) => line.trim()).filter(Boolean),
+          applicability: form.applicability,
+          exceptions: form.exceptionsText.split("\n").map((line) => line.trim()).filter(Boolean),
+          related_rule_ids: form.relatedRuleIds,
+          first_chapter_id: form.firstChapterId || null,
+        } : null,
+        ...(editing !== "new" && editing ? { revision: editing.revision } : {}),
+      };
       const saved = await api<Entity>(
         editing === "new"
           ? `/novels/${novelId}/entities`
           : `/entities/${(editing as Entity).id}`,
         {
           method: editing === "new" ? "POST" : "PUT",
-          body: JSON.stringify(form),
+          body: JSON.stringify(payload),
         },
       );
       await load();
       setSelectedId(saved.id);
+      setImpact(null);
       setEditing(null);
       notify("设定已保存。");
     } catch (error) {
       notify((error as Error).message, true);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function openHistory(entity: Entity) {
+    try {
+      setHistory(await api<EntityVersion[]>(`/entities/${entity.id}/versions`));
+      setHistoryEntry(entity);
+    } catch (error) {
+      notify((error as Error).message, true);
+    }
+  }
+
+  async function restoreVersion(version: EntityVersion) {
+    if (!historyEntry) return;
+    try {
+      const restored = await api<Entity>(`/entities/${historyEntry.id}/versions/${version.id}/restore`, {
+        method: "POST",
+        body: JSON.stringify({ revision: historyEntry.revision }),
+      });
+      setHistoryEntry(null);
+      await load();
+      setSelectedId(restored.id);
+      notify(`已恢复到第 ${version.revision} 版，并创建新版本。`);
+    } catch (error) {
+      notify((error as Error).message, true);
+    }
+  }
+
+  async function runImpact() {
+    if (!impactSource) return;
+    setImpactBusy(true);
+    try {
+      setImpact(await api<EntityImpact>(`/entities/${impactSource.id}/impact`));
+    } catch (error) {
+      notify((error as Error).message, true);
+    } finally {
+      setImpactBusy(false);
     }
   }
   async function remove(entity: Entity) {
@@ -593,6 +694,7 @@ export function WorldView({
             disabled={novels.length === 0 || busy}
             onChange={(event) => {
               setEditing(null);
+              setHistoryEntry(null);
               setKind("全部");
               setQuery("");
               setSelectedId("");
@@ -666,8 +768,9 @@ export function WorldView({
             {selectedEntity ? (
               <>
                 <div className="world-detail-head">
-                  <div className="world-detail-badges"><span className="world-detail-category">{selectedEntity.kind}</span><span className="world-status-pill">自由文本</span></div>
+                  <div className="world-detail-badges"><span className="world-detail-category">{selectedEntity.kind}</span><span className="world-status-pill">{selectedEntity.status}</span></div>
                   <div className="world-detail-actions">
+                    <button className="world-quiet-action" onClick={() => void openHistory(selectedEntity)}>历史 · v{selectedEntity.revision}</button>
                     <button className="icon-button" aria-label={`编辑${selectedEntity.name}`} onClick={() => edit(selectedEntity)}><Pencil size={14} /></button>
                     <button className="icon-button" aria-label={`删除${selectedEntity.name}`} onClick={() => void remove(selectedEntity)}><Trash2 size={14} /></button>
                   </div>
@@ -677,29 +780,29 @@ export function WorldView({
                 <div className="world-detail-content"><MarkdownContent content={selectedEntity.content} className="world-markdown" /></div>
                 <div className="world-detail-sections">
                   <section className="world-detail-section">
-                    <div className="world-subsection-title"><span><Tag size={13} />标签</span><small>0</small></div>
-                    <p className="world-muted-empty">尚无标签</p>
+                    <div className="world-subsection-title"><span><Tag size={13} />标签</span><small>{selectedEntity.tags.length}</small></div>
+                    {selectedEntity.tags.length ? <div className="world-tag-list">{selectedEntity.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : <p className="world-muted-empty">尚无标签</p>}
                   </section>
                   <section className="world-detail-section">
                     <div className="world-subsection-title"><span><Layers size={13} />适用范围</span></div>
-                    <p className="world-muted-empty">尚未指定范围</p>
+                    <p className={selectedEntity.scope ? "world-detail-value" : "world-muted-empty"}>{selectedEntity.scope || "尚未指定范围"}</p>
                   </section>
                   <section className="world-detail-section">
-                    <div className="world-subsection-title"><span><Globe2 size={13} />关联对象</span><small>0</small></div>
-                    <p className="world-muted-empty">人物、地点、组织与剧情节点尚未建立引用。</p>
+                    <div className="world-subsection-title"><span><Globe2 size={13} />关联对象</span><small>{selectedEntity.relationships.filter((item) => item.target_type === "entity").length}</small></div>
+                    {selectedEntity.relationships.some((item) => item.target_type === "entity") ? <div className="world-reference-list">{selectedEntity.relationships.filter((item) => item.target_type === "entity").map((item) => <span key={`${item.target_type}:${item.target_id}`}>{detail?.entities.find((target) => target.id === item.target_id)?.name ?? "已删除设定"}<small>{item.relation}</small></span>)}</div> : <p className="world-muted-empty">尚未建立设定关联。</p>}
                   </section>
                   <section className="world-detail-section">
-                    <div className="world-subsection-title"><span><BookOpen size={13} />关联章节</span><small>0</small></div>
-                    <p className="world-muted-empty">尚未关联章节。</p>
+                    <div className="world-subsection-title"><span><BookOpen size={13} />关联章节</span><small>{selectedEntity.relationships.filter((item) => item.target_type === "chapter").length}</small></div>
+                    {selectedEntity.relationships.some((item) => item.target_type === "chapter") ? <div className="world-reference-list">{selectedEntity.relationships.filter((item) => item.target_type === "chapter").map((item) => <span key={`${item.target_type}:${item.target_id}`}>{detail?.chapters.find((chapter) => chapter.id === item.target_id)?.title ?? "已删除章节"}<small>{item.relation}</small></span>)}</div> : <p className="world-muted-empty">尚未关联章节。</p>}
                   </section>
                   <section className="world-detail-section world-author-note">
                     <div className="world-subsection-title"><span><Pencil size={13} />作者备注</span></div>
-                    <p className="world-muted-empty">暂无备注</p>
+                    <p className={selectedEntity.notes ? "world-detail-value" : "world-muted-empty"}>{selectedEntity.notes || "暂无备注"}</p>
                   </section>
                 </div>
                 <div className="world-structure-notice">
-                  <strong>当前记录状态：自由文本</strong>
-                  <p>目前可保存名称、分类与 Markdown 描述。标签、正式状态、适用范围、关联对象、关联章节、作者备注和历史版本将在结构化后端接入后开放。</p>
+                  <strong>记录版本 · {selectedEntity.revision}</strong>
+                  <p>条目变更会保留最近 50 个版本；关联分析只列出当前作品内可验证的设定与章节引用。</p>
                 </div>
               </>
             ) : (
@@ -720,19 +823,26 @@ export function WorldView({
             ) : !detail ? (
               <div className="world-inline-empty"><Loader2 className="spin" size={18} /><span>正在载入规则…</span></div>
             ) : rules.length ? (
-              <div className="world-rule-list">{rules.map((rule) => <button key={rule.id} className={`world-rule-row ${selectedRule?.id === rule.id ? "selected" : ""}`} onClick={() => setSelectedId(rule.id)}><span className="world-rule-mark"><Globe2 size={15} /></span><span><strong>{rule.name}</strong><small>{rule.content.replace(/[#*_`>\n]/g, " ").slice(0, 72) || "暂无描述"}</small></span><span className="world-status-pill">自由文本</span></button>)}</div>
+              <div className="world-rule-list">{rules.map((rule) => <button key={rule.id} className={`world-rule-row ${selectedRule?.id === rule.id ? "selected" : ""}`} onClick={() => setSelectedId(rule.id)}><span className="world-rule-mark"><Globe2 size={15} /></span><span><strong>{rule.name}</strong><small>{rule.content.replace(/[#*_`>\n]/g, " ").slice(0, 72) || "暂无描述"}</small></span><span className="world-status-pill">{rule.status}</span></button>)}</div>
             ) : (
               <div className="world-inline-empty world-rules-empty"><Shield size={22} /><strong>还没有世界规则</strong><span>规则条目会与普通设定分开展示，便于后续检索和一致性检查。</span><button className="world-quiet-action" onClick={() => edit("new", "世界规则")}><Plus size={14} />创建第一条规则</button></div>
             )}
           </section>
           <section className="world-rule-inspector">
             {selectedRule ? <>
-              <div className="world-inspector-kicker"><span className="world-detail-category">世界规则</span><span className="world-status-pill">自由文本 · 未验证</span></div>
+              <div className="world-inspector-kicker"><span className="world-detail-category">世界规则</span><span className="world-status-pill">{selectedRule.status}</span></div>
               <h2>{selectedRule.name}</h2>
               <p className="world-detail-meta"><BookOpen size={13} />《{detail?.title}》<span>·</span><span>创建于 {new Date(selectedRule.created_at).toLocaleDateString("zh-CN")}</span></p>
               <div className="world-rule-description"><MarkdownContent content={selectedRule.content} className="world-markdown" /></div>
-              <div className="world-rule-attributes">{["生效条件", "适用范围", "例外情况", "关联规则", "首次出现章节", "正式状态"].map((field) => <div key={field}><span>{field}</span><small>待结构化</small></div>)}</div>
-              <div className="world-module-note"><Shield size={15} /><span>当前规则描述作为知识条目保存，尚未进入规则引擎，也不会被标记为已验证。</span></div>
+              <div className="world-rule-attributes">
+                <div><span>生效条件</span><small>{selectedRule.rule?.conditions.join("；") || "未填写"}</small></div>
+                <div><span>适用范围</span><small>{selectedRule.rule?.applicability || selectedRule.scope || "未填写"}</small></div>
+                <div><span>例外情况</span><small>{selectedRule.rule?.exceptions.join("；") || "未填写"}</small></div>
+                <div><span>关联规则</span><small>{selectedRule.rule?.related_rule_ids.map((id) => rules.find((rule) => rule.id === id)?.name ?? "已删除规则").join("、") || "未关联"}</small></div>
+                <div><span>首次出现章节</span><small>{detail?.chapters.find((chapter) => chapter.id === selectedRule.rule?.first_chapter_id)?.title || "未指定"}</small></div>
+                <div><span>正式状态</span><small>{selectedRule.status}</small></div>
+              </div>
+              <div className="world-module-note"><Shield size={15} /><span>规则内容可检索并用于一致性分析；系统不会自动修改其他条目或章节。</span></div>
             </> : <div className="world-inline-empty world-rule-empty-detail"><Shield size={22} /><strong>规则详情</strong><span>选择一条规则查看说明，或创建新的世界规则。</span></div>}
           </section>
         </div>
@@ -741,15 +851,15 @@ export function WorldView({
         <div className="world-impact-layout">
           <section className="world-impact-config">
             <div className="world-module-heading"><span className="planning-eyebrow">CHANGE IMPACT</span><h2>检查设定影响范围</h2><p>选择一项世界设定，查看引用它的人物、地点、剧情节点、章节、事件与其他设定。</p></div>
-            <label className="world-impact-select"><span>分析对象</span><select aria-label="选择要分析的世界设定" value={impactSource?.id ?? ""} disabled={!detail?.entities.length} onChange={(event) => setSelectedId(event.target.value)}>{!detail?.entities.length ? <option value="">暂无设定</option> : detail.entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name} · {entity.kind}</option>)}</select></label>
+            <label className="world-impact-select"><span>分析对象</span><select aria-label="选择要分析的世界设定" value={impactSource?.id ?? ""} disabled={!detail?.entities.length} onChange={(event) => { setSelectedId(event.target.value); setImpact(null); }}>{!detail?.entities.length ? <option value="">暂无设定</option> : detail.entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name} · {entity.kind}</option>)}</select></label>
             <div className="world-impact-scope"><div className="world-subsection-title"><span>影响范围</span><small>6 类对象</small></div><div className="world-impact-types">{["人物", "地点", "剧情节点", "章节", "事件", "其他设定"].map((target) => <label key={target}><input type="checkbox" defaultChecked disabled /><span>{target}</span></label>)}</div></div>
-            <button className="world-impact-run" disabled><Search size={15} />分析引用关系</button>
-            <p className="world-impact-help">引用关系模型尚未连接。接入后，系统会先列出影响结果，再由作者决定是否修改关联内容。</p>
+            <button className="world-impact-run" disabled={!impactSource || impactBusy} onClick={() => void runImpact()}><Search size={15} />{impactBusy ? "正在分析…" : "分析引用关系"}</button>
+            <p className="world-impact-help">分析只读展示显式关联的设定和章节，不会自动改写内容。</p>
           </section>
           <section className="world-impact-results">
-            <div className="world-entry-list-head"><div><span className="planning-eyebrow">REFERENCE ANALYSIS</span><strong>影响结果</strong></div><span className="world-status-pill">等待结构化关系</span></div>
+            <div className="world-entry-list-head"><div><span className="planning-eyebrow">REFERENCE ANALYSIS</span><strong>影响结果</strong></div><span className="world-status-pill">{impact ? `${impact.count} 项关联` : "尚未分析"}</span></div>
             {impactSource ? <div className="world-impact-source"><span className="world-entry-glyph">{impactSource.name.slice(0, 1)}</span><span><small>当前分析对象</small><strong>{impactSource.name}</strong></span><span className="world-detail-category">{impactSource.kind}</span></div> : null}
-            <div className="world-impact-empty"><Globe2 size={23} /><strong>暂时没有可展示的影响关系</strong><span>{impactSource ? `「${impactSource.name}」尚未有结构化引用。` : "先在世界知识库中创建设定条目。"}</span><small>接入结构化关系后，这里会按对象类型分组展示引用位置与变更风险。</small>{impactSource && <button className="world-quiet-action" onClick={() => { setSection("knowledge"); setKind("全部"); setSelectedId(impactSource.id); }}>打开设定详情 <ArrowRight size={13} /></button>}</div>
+            {!impact ? <div className="world-impact-empty"><Globe2 size={23} /><strong>查看显式引用关系</strong><span>{impactSource ? `分析「${impactSource.name}」被哪些设定或章节引用。` : "先在世界知识库中创建设定条目。"}</span></div> : impact.references.length ? <div className="world-impact-reference-list">{impact.references.map((reference, index) => <div key={`${reference.direction}:${reference.target_type}:${reference.target_id}:${index}`}><span className="world-detail-category">{reference.kind}</span><strong>{reference.target_name}</strong><small>{reference.direction === "incoming" ? "引用当前设定" : reference.relation}{reference.evidence ? ` · ${reference.evidence}` : ""}</small></div>)}</div> : <div className="world-impact-empty"><Globe2 size={23} /><strong>暂时没有可展示的影响关系</strong><span>可以在条目编辑窗口中关联同一作品的设定或章节。</span><button className="world-quiet-action" onClick={() => { setSection("knowledge"); setKind("全部"); setSelectedId(impactSource?.id ?? ""); }}>打开设定详情 <ArrowRight size={13} /></button></div>}
           </section>
         </div>
       )}
@@ -799,9 +909,78 @@ export function WorldView({
                 {[...worldCategories, ...legacyKinds].map((category) => <option key={category}>{category}</option>)}
               </select>
             </label>
+            <label>
+              正式状态
+              <select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as Entity["status"] })}>
+                {["草稿", "待整理", "待确认", "已确认", "已归档"].map((status) => <option key={status}>{status}</option>)}
+              </select>
+            </label>
             <MarkdownField label="描述" required rows={8} value={form.content} onChange={content => setForm({ ...form, content })} />
-            <p className="world-form-footnote">当前保存名称、分类与 Markdown 描述。标签、状态、适用范围、对象/章节关联及版本历史将在结构化后端阶段启用。</p>
+            <label>
+              标签 · 使用逗号分隔
+              <input maxLength={500} value={form.tagsText} onChange={(event) => setForm({ ...form, tagsText: event.target.value })} placeholder="例如：主线、旧城区、待核实" />
+            </label>
+            <label>
+              适用范围
+              <textarea rows={2} maxLength={2000} value={form.scope} onChange={(event) => setForm({ ...form, scope: event.target.value })} placeholder="说明生效作品、区域、群体或时间范围" />
+            </label>
+            <label>
+              关联设定
+              <select className="world-multi-select" multiple size={4} value={form.relationships.filter((item) => item.target_type === "entity").map((item) => item.target_id)} onChange={(event) => setRelationshipTargets("entity", Array.from(event.target.selectedOptions, (option) => option.value))}>
+                {(detail?.entities ?? []).filter((entity) => entity.id !== (editing === "new" ? "" : editing?.id)).map((entity) => <option key={entity.id} value={entity.id}>{entity.name} · {entity.kind}</option>)}
+              </select>
+            </label>
+            <label>
+              关联章节
+              <select className="world-multi-select" multiple size={4} value={form.relationships.filter((item) => item.target_type === "chapter").map((item) => item.target_id)} onChange={(event) => setRelationshipTargets("chapter", Array.from(event.target.selectedOptions, (option) => option.value))}>
+                {(detail?.chapters ?? []).map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}
+              </select>
+            </label>
+            {form.kind === "世界规则" && <>
+              <label>
+                生效条件 · 每行一条
+                <textarea rows={3} maxLength={4000} value={form.conditionsText} onChange={(event) => setForm({ ...form, conditionsText: event.target.value })} placeholder="例如：月潮开始后" />
+              </label>
+              <label>
+                规则适用范围
+                <textarea rows={2} maxLength={2000} value={form.applicability} onChange={(event) => setForm({ ...form, applicability: event.target.value })} />
+              </label>
+              <label>
+                例外情况 · 每行一条
+                <textarea rows={3} maxLength={4000} value={form.exceptionsText} onChange={(event) => setForm({ ...form, exceptionsText: event.target.value })} />
+              </label>
+              <label>
+                关联规则
+                <select className="world-multi-select" multiple size={3} value={form.relatedRuleIds} onChange={(event) => setForm({ ...form, relatedRuleIds: Array.from(event.target.selectedOptions, (option) => option.value) })}>
+                  {rules.filter((rule) => rule.id !== (editing === "new" ? "" : editing?.id)).map((rule) => <option key={rule.id} value={rule.id}>{rule.name}</option>)}
+                </select>
+              </label>
+              <label>
+                首次出现章节
+                <select value={form.firstChapterId} onChange={(event) => setForm({ ...form, firstChapterId: event.target.value })}>
+                  <option value="">未指定</option>
+                  {(detail?.chapters ?? []).map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}
+                </select>
+              </label>
+            </>}
+            <label>
+              作者备注
+              <textarea rows={3} maxLength={6000} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="只供作者整理与后续核对" />
+            </label>
+            <p className="world-form-footnote">设定、关系和规则字段会随条目版本保存。保存时会检查所有关联对象属于当前作品。</p>
           </form>
+        </AppDialog>
+      )}
+      {historyEntry && (
+        <AppDialog title={`${historyEntry.name} · 版本历史`} description={`当前版本 v${historyEntry.revision}；恢复历史版本会新增一个版本。`} onClose={() => setHistoryEntry(null)}>
+          <div className="world-history-list">
+            {history.length ? history.map((version) => (
+              <div key={version.id} className="world-history-row">
+                <span><strong>v{version.revision} · {version.snapshot.name}</strong><small>{new Date(version.created_at).toLocaleString("zh-CN")} · {version.snapshot.status}</small></span>
+                <button className="world-quiet-action" disabled={busy} onClick={() => void restoreVersion(version)}>恢复此版本</button>
+              </div>
+            )) : <div className="world-inline-empty"><Archive size={18} /><span>保存修改后，历史版本会显示在这里。</span></div>}
+          </div>
         </AppDialog>
       )}
     </div>

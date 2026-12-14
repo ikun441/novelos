@@ -27,13 +27,52 @@ export type Chapter = {
   word_count?: number;
 };
 
+export type EntityRelationship = {
+  target_type: "entity" | "chapter";
+  target_id: string;
+  relation: string;
+  evidence: string;
+};
+
+export type WorldRuleDefinition = {
+  conditions: string[];
+  applicability: string;
+  exceptions: string[];
+  related_rule_ids: string[];
+  first_chapter_id: string | null;
+};
+
 export type Entity = {
   id: string;
   novel_id: string;
   name: string;
   kind: string;
   content: string;
+  status: "草稿" | "待整理" | "待确认" | "已确认" | "已归档";
+  tags: string[];
+  scope: string;
+  relationships: EntityRelationship[];
+  notes: string;
+  rule: WorldRuleDefinition | null;
+  revision: number;
   created_at: string;
+  updated_at: string;
+};
+export type EntityImpact = {
+  entry: Entity;
+  references: (EntityRelationship & {
+    direction: "incoming" | "outgoing";
+    target_name: string;
+    kind: string;
+  })[];
+  count: number;
+  mutates_data: false;
+};
+export type EntityVersion = {
+  id: string;
+  revision: number;
+  created_at: string;
+  snapshot: Entity;
 };
 export type NovelDetail = Novel & { chapters: Chapter[]; entities: Entity[] };
 export type Note = {

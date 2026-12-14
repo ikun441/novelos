@@ -56,8 +56,8 @@ class TemplateRetirementTests(unittest.TestCase):
             self.assert_no_template_fields(properties)
             self.assertIn("genre", properties)
             self.assertFalse(specification["components"]["schemas"][model]["additionalProperties"])
-        self.assertEqual(specification["info"]["version"], "1.3.2")
-        self.assertEqual(self.client.get("/api/health").json(), {"status": "ok", "version": "1.3.2"})
+        self.assertEqual(specification["info"]["version"], "1.3.3")
+        self.assertEqual(self.client.get("/api/health").json(), {"status": "ok", "version": "1.3.3"})
         with main.database() as connection:
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM project_types").fetchone()[0], 0)
 

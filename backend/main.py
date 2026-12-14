@@ -73,7 +73,10 @@ def initialize():
                 for position, (title, status, content) in enumerate(novel["chapters"]):
                     connection.execute("INSERT INTO chapters (id,novel_id,title,status,content,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)", (f"{novel['id']}-chapter-{position}", novel["id"], title, status, content, position, stamp, stamp))
                 for name, kind, content in novel["entities"]:
-                    connection.execute("INSERT INTO entities VALUES (?,?,?,?,?,?)", (identifier("entity"), novel["id"], name, kind, content, stamp))
+                    connection.execute(
+                        "INSERT INTO entities (id,novel_id,name,kind,content,created_at) VALUES (?,?,?,?,?,?)",
+                        (identifier("entity"), novel["id"], name, kind, content, stamp),
+                    )
             for title, content, tag, novel_id, color in NOTES:
                 connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?)", (identifier("note"), novel_id, title, content, tag, color, now()))
             if not connection.execute("SELECT 1 FROM settings WHERE key='daily_goal'").fetchone():
@@ -90,7 +93,7 @@ async def lifespan(app):
         await asyncio.gather(*WORKERS, return_exceptions=True)
 
 
-app = FastAPI(title="NovelOS API", version="1.3.2", lifespan=lifespan)
+app = FastAPI(title="NovelOS API", version="1.3.3", lifespan=lifespan)
 app.include_router(profile_router(lambda: database()))
 app.include_router(audit_router(lambda: database()))
 app.include_router(backups_router(lambda: database()))
@@ -131,7 +134,7 @@ def novel_data(connection, novel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "1.3.2"}
+    return {"status": "ok", "version": "1.3.3"}
 
 
 @app.get("/api/bootstrap")

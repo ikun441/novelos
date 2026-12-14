@@ -32,7 +32,14 @@ CREATE TABLE snapshots (
 );
 CREATE TABLE entities (
  id TEXT PRIMARY KEY, novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
- name TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
+ name TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT '待整理', tags_json TEXT NOT NULL DEFAULT '[]', scope TEXT NOT NULL DEFAULT '',
+ relationships_json TEXT NOT NULL DEFAULT '[]', notes TEXT NOT NULL DEFAULT '', rule_json TEXT,
+ revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE entity_versions (
+ id TEXT PRIMARY KEY, entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL, snapshot_json TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE notes (
  id TEXT PRIMARY KEY, novel_id TEXT REFERENCES novels(id) ON DELETE SET NULL,
@@ -95,8 +102,8 @@ class BackupApiTests(unittest.TestCase):
                 ("snapshot-source", "chapter-source", "旧标题", "旧正文", "2026-01-01"),
             )
             connection.execute(
-                "INSERT INTO entities VALUES (?,?,?,?,?,?)",
-                ("entity-source", "novel-source", "林雾", "角色", "人物资料", "2026-01-01"),
+                "INSERT INTO entities (id,novel_id,name,kind,content,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                ("entity-source", "novel-source", "林雾", "角色", "人物资料", "2026-01-01", "2026-01-01"),
             )
             connection.execute(
                 "INSERT INTO notes VALUES (?,?,?,?,?,?,?)",
@@ -125,7 +132,7 @@ class BackupApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         package = response.json()
         self.assertEqual(package["format"], "novelos-project-backup")
-        self.assertEqual(package["version"], 1)
+        self.assertEqual(package["version"], 2)
         self.assertEqual(package["novel"]["title"], "雾港")
         self.assertEqual(package["chapters"][0]["content"], "正文片段")
         self.assertEqual(package["snapshots"][0]["content"], "旧正文")
@@ -136,6 +143,107 @@ class BackupApiTests(unittest.TestCase):
         self.assertNotIn("profile-private", response.text)
         self.assertNotIn("settings", package)
         self.assertNotIn("api_key", package)
+
+    def test_v1_backup_remains_restorable_with_structured_defaults(self):
+        package = self.export_package()
+        package["version"] = 1
+        package.pop("entity_versions")
+        for entity in package["entities"]:
+            for key in ("status", "tags", "scope", "relationships", "notes", "rule", "revision", "updated_at"):
+                entity.pop(key, None)
+
+        response = self.client.post("/api/backups/restore", json=package)
+
+        self.assertEqual(response.status_code, 201, response.text)
+        with self.database_factory() as connection:
+            restored = connection.execute(
+                "SELECT status,tags_json,scope,relationships_json,notes,rule_json,revision,updated_at "
+                "FROM entities WHERE novel_id=?",
+                (response.json()["id"],),
+            ).fetchone()
+        self.assertEqual(tuple(restored), ("待整理", "[]", "", "[]", "", None, 1, "2026-01-01"))
+
+    def test_v2_roundtrip_remaps_active_relations_and_preserves_dangling_history(self):
+        legacy_snapshot = {
+            "id": "entity-source",
+            "novel_id": "novel-source",
+            "name": "林雾",
+            "kind": "角色",
+            "content": "旧人物资料",
+            "created_at": "2026-01-01",
+            "status": "草稿",
+            "tags": ["旧城区"],
+            "scope": "雾港",
+            "relationships": [{"target_type": "entity", "target_id": "deleted-entity", "relation": "旧关联", "evidence": "旧版本证据"}],
+            "notes": "旧备注",
+            "rule": None,
+            "revision": 1,
+            "updated_at": "2026-01-01",
+        }
+        with self.database_factory() as connection:
+            connection.execute(
+                "UPDATE entities SET status=?,tags_json=?,scope=?,relationships_json=?,notes=?,revision=?,updated_at=? WHERE id=?",
+                ("已确认", '["主线"]', "雾港", '[{"target_type":"chapter","target_id":"chapter-source","relation":"首次出现","evidence":"第1章"}]', "作者备注", 2, "2026-01-02", "entity-source"),
+            )
+            connection.execute(
+                "INSERT INTO entities (id,novel_id,name,kind,content,created_at,updated_at,rule_json) VALUES (?,?,?,?,?,?,?,?)",
+                ("entity-rule", "novel-source", "潮汐规则", "世界规则", "月潮时灯亮", "2026-01-01", "2026-01-01", json.dumps({"conditions": ["月潮时"], "applicability": "邮局", "exceptions": [], "related_rule_ids": [], "first_chapter_id": "chapter-source"}, ensure_ascii=False)),
+            )
+            connection.execute(
+                "INSERT INTO entity_versions VALUES (?,?,?,?,?)",
+                ("version-source", "entity-source", 1, json.dumps(legacy_snapshot, ensure_ascii=False), "2026-01-01"),
+            )
+
+        package = self.export_package()
+        self.assertEqual(len(package["entity_versions"]), 1)
+        response = self.client.post("/api/backups/restore", json=package)
+        self.assertEqual(response.status_code, 201, response.text)
+        restored_novel_id = response.json()["id"]
+
+        with self.database_factory() as connection:
+            restored_entities = {
+                row["name"]: dict(row)
+                for row in connection.execute("SELECT * FROM entities WHERE novel_id=?", (restored_novel_id,))
+            }
+            restored_chapter = dict(connection.execute("SELECT * FROM chapters WHERE novel_id=?", (restored_novel_id,)).fetchone())
+            restored_version = dict(connection.execute("SELECT * FROM entity_versions WHERE entity_id=?", (restored_entities["林雾"]["id"],)).fetchone())
+
+        relationships = json.loads(restored_entities["林雾"]["relationships_json"])
+        self.assertEqual(relationships[0]["target_id"], restored_chapter["id"])
+        self.assertEqual(json.loads(restored_entities["潮汐规则"]["rule_json"])["first_chapter_id"], restored_chapter["id"])
+        self.assertNotEqual(restored_version["id"], "version-source")
+        historical_snapshot = json.loads(restored_version["snapshot_json"])
+        self.assertEqual(historical_snapshot["novel_id"], restored_novel_id)
+        self.assertEqual(historical_snapshot["relationships"][0]["target_id"], "deleted-entity")
+
+    def test_v2_backup_rejects_duplicate_and_malformed_entity_history(self):
+        package = self.export_package()
+        package["entity_versions"] = [{
+            "id": "history-id",
+            "entity_id": package["entities"][0]["id"],
+            "revision": 1,
+            "created_at": "2026-01-01",
+            "snapshot": {"id": package["entities"][0]["id"], "novel_id": package["novel"]["id"], "unexpected": True},
+        }]
+        self.assertEqual(self.client.post("/api/backups/restore", json=package).status_code, 422)
+
+        package = self.export_package()
+        package["entity_versions"] = [{
+            "id": package["entities"][0]["id"],
+            "entity_id": package["entities"][0]["id"],
+            "revision": 1,
+            "created_at": "2026-01-01",
+            "snapshot": {
+                "id": package["entities"][0]["id"],
+                "novel_id": package["novel"]["id"],
+                "name": "林雾",
+                "kind": "角色",
+                "content": "旧资料",
+                "created_at": "2026-01-01",
+                "revision": 1,
+            },
+        }]
+        self.assertEqual(self.client.post("/api/backups/restore", json=package).status_code, 422)
 
     def test_restore_remaps_all_ids_and_owned_relations(self):
         package = self.export_package()

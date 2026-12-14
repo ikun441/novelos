@@ -7,7 +7,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from backend.app.models import AuditEvent, Chapter, Entity, Note, Novel, Snapshot, WritingLog
+from backend.app.models import AuditEvent, Chapter, Entity, EntityVersion, Note, Novel, Snapshot, WritingLog
 
 
 def record_values(record) -> dict:
@@ -261,10 +261,111 @@ class NoteRepository:
 
 
 class EntityRepository:
-    def __init__(self, session: Session, identifier, now):
+    def __init__(self, session: Session, identifier, now, audit: AuditRepository):
         self.session = session
         self.identifier = identifier
         self.now = now
+        self.audit = audit
+
+    @staticmethod
+    def _decode(value, fallback):
+        try:
+            parsed = json.loads(value) if value else fallback
+        except (TypeError, ValueError):
+            return fallback
+        if fallback is None:
+            return parsed if isinstance(parsed, dict) else fallback
+        return parsed if isinstance(parsed, type(fallback)) else fallback
+
+    def view(self, entity: Entity) -> dict:
+        result = record_values(entity)
+        result["tags"] = self._decode(entity.tags_json, [])
+        result["relationships"] = self._decode(entity.relationships_json, [])
+        result["rule"] = self._decode(entity.rule_json, None) if entity.rule_json else None
+        for key in ("tags_json", "relationships_json", "rule_json"):
+            result.pop(key, None)
+        return result
+
+    def _validate_relations(self, novel_id: str, relationships: list[dict], rule: dict | None, entity_id: str | None = None):
+        seen = set()
+        for relation in relationships:
+            target_type = relation["target_type"]
+            target_id = relation["target_id"]
+            key = (target_type, target_id, relation["relation"])
+            if key in seen:
+                raise HTTPException(422, "关联目标重复。")
+            seen.add(key)
+            if target_type == "entity":
+                if target_id == entity_id:
+                    raise HTTPException(422, "设定不能关联自身。")
+                target = self.session.get(Entity, target_id)
+            else:
+                target = self.session.get(Chapter, target_id)
+            if target is None or target.novel_id != novel_id:
+                raise HTTPException(422, "关联对象必须属于当前作品。")
+
+        if rule is None:
+            return
+        chapter_id = rule.get("first_chapter_id")
+        if chapter_id:
+            chapter = self.session.get(Chapter, chapter_id)
+            if chapter is None or chapter.novel_id != novel_id:
+                raise HTTPException(422, "规则首次出现章节必须属于当前作品。")
+        for rule_id in rule.get("related_rule_ids", []):
+            related_rule = self.session.get(Entity, rule_id)
+            if related_rule is None or related_rule.novel_id != novel_id or related_rule.kind != "世界规则":
+                raise HTTPException(422, "关联规则必须属于当前作品。")
+
+    def _values(self, data: dict, entity: Entity | None = None) -> dict:
+        current_rule = self._decode(entity.rule_json, None) if entity and entity.rule_json else None
+        values = {
+            "name": data.get("name", entity.name if entity else ""),
+            "kind": data.get("kind", entity.kind if entity else ""),
+            "content": data.get("content", entity.content if entity else ""),
+            "status": data.get("status", entity.status if entity else "草稿") or (entity.status if entity else "草稿"),
+            "tags": data.get("tags", self._decode(entity.tags_json, []) if entity else []),
+            "scope": data.get("scope", entity.scope if entity else "") or "",
+            "relationships": data.get("relationships", self._decode(entity.relationships_json, []) if entity else []),
+            "notes": data.get("notes", entity.notes if entity else "") or "",
+            "rule": data.get("rule", current_rule),
+        }
+        if values["kind"] == "世界规则" and values["rule"] is None:
+            values["rule"] = {
+                "conditions": [],
+                "applicability": "",
+                "exceptions": [],
+                "related_rule_ids": [],
+                "first_chapter_id": None,
+            }
+        if values["kind"] != "世界规则":
+            values["rule"] = None
+        return values
+
+    def _validate_values(self, novel_id: str, values: dict, entity_id: str | None = None) -> None:
+        self._validate_relations(novel_id, values["relationships"], values["rule"], entity_id)
+
+    def _snapshot(self, entity: Entity) -> None:
+        self.session.add(
+            EntityVersion(
+                id=self.identifier("entity-version"),
+                entity_id=entity.id,
+                revision=entity.revision,
+                snapshot_json=json.dumps(self.view(entity), ensure_ascii=False),
+                created_at=self.now(),
+            )
+        )
+
+    def _trim_versions(self, entity_id: str) -> None:
+        old_versions = list(
+            self.session.scalars(
+                select(EntityVersion)
+                .where(EntityVersion.entity_id == entity_id)
+                .order_by(EntityVersion.revision.desc(), EntityVersion.id.desc())
+                .offset(50)
+            )
+        )
+        for version in old_versions:
+            self.session.delete(version)
 
     def get(self, entity_id: str) -> Entity:
         entity = self.session.get(Entity, entity_id)
@@ -284,22 +385,171 @@ class EntityRepository:
     def create(self, novel_id: str, payload) -> Entity:
         if self.session.get(Novel, novel_id) is None:
             raise HTTPException(404, "内容不存在，或已被删除。")
+        values = self._values(payload.model_dump())
+        self._validate_values(novel_id, values)
+        stamp = self.now()
         entity = Entity(
             id=self.identifier("entity"),
             novel_id=novel_id,
-            created_at=self.now(),
-            **payload.model_dump(),
+            created_at=stamp,
+            updated_at=stamp,
+            revision=1,
+            name=values["name"],
+            kind=values["kind"],
+            content=values["content"],
+            status=values["status"],
+            tags_json=json.dumps(values["tags"], ensure_ascii=False),
+            scope=values["scope"],
+            relationships_json=json.dumps(values["relationships"], ensure_ascii=False),
+            notes=values["notes"],
+            rule_json=json.dumps(values["rule"], ensure_ascii=False) if values["rule"] else None,
         )
         self.session.add(entity)
         self.session.flush()
+        self.audit.record("worldbuilding.created", "entity", entity.id, {"kind": entity.kind})
         return entity
 
     def update(self, entity_id: str, payload) -> Entity:
         entity = self.get(entity_id)
-        for key, value in payload.model_dump().items():
-            setattr(entity, key, value)
+        data = payload.model_dump(exclude_unset=True)
+        expected_revision = data.pop("revision", None)
+        if expected_revision is not None and entity.revision != expected_revision:
+            raise HTTPException(409, "这条设定已在其他窗口更新，请重新加载后再保存。")
+        values = self._values(data, entity)
+        self._validate_values(entity.novel_id, values, entity.id)
+        changed = any(
+            values[key] != self.view(entity)[key]
+            for key in ("name", "kind", "content", "status", "tags", "scope", "relationships", "notes", "rule")
+        )
+        if changed:
+            current_revision = entity.revision
+            self._snapshot(entity)
+            self.session.flush()
+            result = self.session.execute(
+                update(Entity)
+                .where(Entity.id == entity_id, Entity.revision == current_revision)
+                .values(
+                    name=values["name"],
+                    kind=values["kind"],
+                    content=values["content"],
+                    status=values["status"],
+                    tags_json=json.dumps(values["tags"], ensure_ascii=False),
+                    scope=values["scope"],
+                    relationships_json=json.dumps(values["relationships"], ensure_ascii=False),
+                    notes=values["notes"],
+                    rule_json=json.dumps(values["rule"], ensure_ascii=False) if values["rule"] else None,
+                    revision=current_revision + 1,
+                    updated_at=self.now(),
+                )
+            )
+            if result.rowcount != 1:
+                raise HTTPException(409, "这条设定已在其他窗口更新，请重新加载后再保存。")
+            self.audit.record("worldbuilding.updated", "entity", entity.id, {"revision": current_revision + 1})
+            self.session.refresh(entity)
+            self._trim_versions(entity.id)
         self.session.flush()
         return entity
 
+    def versions(self, entity_id: str) -> list[dict]:
+        self.get(entity_id)
+        versions = self.session.scalars(
+            select(EntityVersion)
+            .where(EntityVersion.entity_id == entity_id)
+            .order_by(EntityVersion.revision.desc(), EntityVersion.id.desc())
+        )
+        return [
+            {
+                "id": version.id,
+                "revision": version.revision,
+                "created_at": version.created_at,
+                "snapshot": json.loads(version.snapshot_json),
+            }
+            for version in versions
+        ]
+
+    def restore(self, entity_id: str, version_id: str, expected_revision: int) -> Entity:
+        entity = self.get(entity_id)
+        if entity.revision != expected_revision:
+            raise HTTPException(409, "这条设定已在其他窗口更新，请重新加载后再恢复。")
+        version = self.session.scalar(
+            select(EntityVersion).where(
+                EntityVersion.id == version_id, EntityVersion.entity_id == entity_id
+            )
+        )
+        if version is None:
+            raise HTTPException(404, "设定版本不存在，或已被清理。")
+        snapshot = json.loads(version.snapshot_json)
+        values = self._values(snapshot, entity)
+        self._validate_values(entity.novel_id, values, entity.id)
+        current_revision = entity.revision
+        self._snapshot(entity)
+        self.session.flush()
+        result = self.session.execute(
+            update(Entity)
+            .where(Entity.id == entity_id, Entity.revision == current_revision)
+            .values(
+                name=values["name"],
+                kind=values["kind"],
+                content=values["content"],
+                status=values["status"],
+                tags_json=json.dumps(values["tags"], ensure_ascii=False),
+                scope=values["scope"],
+                relationships_json=json.dumps(values["relationships"], ensure_ascii=False),
+                notes=values["notes"],
+                rule_json=json.dumps(values["rule"], ensure_ascii=False) if values["rule"] else None,
+                revision=current_revision + 1,
+                updated_at=self.now(),
+            )
+        )
+        if result.rowcount != 1:
+            raise HTTPException(409, "这条设定已在其他窗口更新，请重新加载后再恢复。")
+        self.audit.record("worldbuilding.restored", "entity", entity.id, {"source_revision": version.revision})
+        self.session.refresh(entity)
+        self._trim_versions(entity.id)
+        return entity
+
+    def impact(self, entity_id: str) -> dict:
+        entity = self.get(entity_id)
+        entries = self.list_for_novel(entity.novel_id)
+        chapters = self.session.scalars(
+            select(Chapter).where(Chapter.novel_id == entity.novel_id).order_by(Chapter.position)
+        )
+        entry_by_id = {item.id: item for item in entries}
+        chapter_by_id = {item.id: item for item in chapters}
+        links = []
+        for relation in self.view(entity)["relationships"]:
+            target = entry_by_id.get(relation["target_id"]) if relation["target_type"] == "entity" else chapter_by_id.get(relation["target_id"])
+            if target:
+                links.append({"direction": "outgoing", "relation": relation["relation"], "evidence": relation["evidence"], "target_type": relation["target_type"], "target_id": target.id, "target_name": target.name if relation["target_type"] == "entity" else target.title, "kind": target.kind if relation["target_type"] == "entity" else "章节"})
+        rule = self._decode(entity.rule_json, {}) if entity.rule_json else {}
+        for rule_id in rule.get("related_rule_ids", []):
+            target = entry_by_id.get(rule_id)
+            if target:
+                links.append({"direction": "outgoing", "relation": "关联规则", "evidence": "", "target_type": "entity", "target_id": target.id, "target_name": target.name, "kind": target.kind})
+        if rule.get("first_chapter_id") in chapter_by_id:
+            target = chapter_by_id[rule["first_chapter_id"]]
+            links.append({"direction": "outgoing", "relation": "首次出现", "evidence": "", "target_type": "chapter", "target_id": target.id, "target_name": target.title, "kind": "章节"})
+        for source in entries:
+            if source.id == entity.id:
+                continue
+            source_view = self.view(source)
+            relations = list(source_view["relationships"])
+            source_rule = source_view["rule"] or {}
+            relations.extend({"target_type": "entity", "target_id": rule_id, "relation": "关联规则", "evidence": ""} for rule_id in source_rule.get("related_rule_ids", []))
+            relations.extend([{"target_type": "chapter", "target_id": source_rule.get("first_chapter_id"), "relation": "首次出现", "evidence": ""}] if source_rule.get("first_chapter_id") else [])
+            for relation in relations:
+                if relation["target_type"] == "entity" and relation["target_id"] == entity.id:
+                    links.append({"direction": "incoming", "relation": relation["relation"], "evidence": relation["evidence"], "target_type": "entity", "target_id": source.id, "target_name": source.name, "kind": source.kind})
+        return {"entry": self.view(entity), "references": links, "count": len(links), "mutates_data": False}
+
     def delete(self, entity_id: str) -> None:
-        self.session.delete(self.get(entity_id))
+        entity = self.get(entity_id)
+        for source in self.list_for_novel(entity.novel_id):
+            if source.id == entity.id:
+                continue
+            source_view = self.view(source)
+            rule = source_view["rule"] or {}
+            if any(item["target_type"] == "entity" and item["target_id"] == entity.id for item in source_view["relationships"]) or entity.id in rule.get("related_rule_ids", []):
+                raise HTTPException(409, "该设定仍被其他条目引用，请先解除关联后再删除。")
+        self.audit.record("worldbuilding.deleted", "entity", entity.id, {"kind": entity.kind})
+        self.session.delete(entity)

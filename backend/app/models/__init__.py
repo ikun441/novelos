@@ -6,7 +6,7 @@ class Base(DeclarativeBase):
     pass
 
 
-from backend.app.models.content import Chapter, Entity, Note, Novel, ProjectType, Snapshot
+from backend.app.models.content import Chapter, Entity, EntityVersion, Note, Novel, ProjectType, Snapshot
 from backend.app.models.system import AuditEvent, Run, Setting, Task, WritingLog
 
 __all__ = [
@@ -14,6 +14,7 @@ __all__ = [
     "Base",
     "Chapter",
     "Entity",
+    "EntityVersion",
     "Note",
     "Novel",
     "ProjectType",

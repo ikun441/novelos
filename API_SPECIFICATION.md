@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-当前版本 v1.3.2。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2525，FastAPI 8787）。完整需求仍按阶段推进；本规范只描述当前已实现接口，不代表完整 DOCX 需求已完成。
+当前版本 v1.3.3。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2525，FastAPI 8787）。完整需求仍按阶段推进；本规范只描述当前已实现接口，不代表完整 DOCX 需求已完成。
 
 ## 通用错误与请求限制
 
@@ -23,7 +23,7 @@ v1.3.0 撤下整个 `/api/project-types` 活动接口族：集合 GET/POST、资
 | GET /api/novels/{novel_id}/backup | application/json attachment；filename novel-backup-{id}.json；最大 10 MiB；存在包外 relation 返回 409 |
 | POST /api/backups/restore | application/json raw body，最大 10 MiB；成功 201 返回新副本 id/title；不覆盖已有作品。媒体类型错误 415，结构/关联错误 422，超限 413 |
 
-包格式 novelos-project-backup v1，包含作品、章节、快照、本作品实体及笔记。旧包中的模板定义/字段仅为兼容数据，兼容恢复不能重新启用模板 UI 或活动端点；具体兼容结果待本轮验证。恢复重新映射资源 ID。排除 API key/settings、author profile、全局笔记、runs/tasks。不是完整作品导入导出。
+包格式 novelos-project-backup v2，包含作品、章节、快照、本作品实体、世界设定结构字段与设定历史版本及笔记；仍兼容 v1 并为新字段补默认值。恢复重新映射当前关联目标 ID；排除 API key/settings、author profile、全局笔记、runs/tasks。不是完整作品导入导出。
 
 ## Markdown 内容契约
 
@@ -45,7 +45,10 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | POST /api/novels/{id}/chapters；PATCH /api/chapters/{id} | 章节创建/乐观 revision 保存，保存产生快照 |
 | GET /api/chapters/{id}/history | 有限历史快照 |
 | POST /api/notes；PUT/DELETE /api/notes/{id} | 笔记 CRUD |
-| POST /api/novels/{id}/entities；PUT/DELETE /api/entities/{id} | 受限类型自由文本实体 CRUD |
+| POST /api/novels/{id}/entities；PUT/DELETE /api/entities/{id} | 作品内角色/地点/世界设定 CRUD；设定字段包括状态、标签、适用范围、关联、备注与结构化规则。更新可传 `revision` 做并发冲突保护 |
+| GET /api/entities/{id}/versions | 返回该设定最近 50 个先前版本及其快照 |
+| POST /api/entities/{id}/versions/{version_id}/restore | 接收当前 `revision`，恢复指定快照并创建新版本 |
+| GET /api/entities/{id}/impact | 只读列出当前作品内显式关联的实体和章节，不修改数据 |
 | PUT /api/settings；POST /api/settings/test | 模型设置及连通性测试；设置包括 `base_url`、`model`、`api_format`、`streaming`、`daily_goal`，API Key 单独保存 |
 | POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply | 固定角色 run 管理；非可配置 Agent、Proposal 审批或恢复 DAG |
 | GET /api/novels/{id}/export | Markdown 正文导出，不是备份 |
@@ -56,4 +59,4 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 
 连接测试和 Agent 生成共用当前保存的 Provider 设置。`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT` 环境变量可覆盖对应保存值；未通过 API 返回密钥。界面提交的新密钥以 0600 权限保存在仓库根 `.env.local`，不写入 SQLite 或作品备份；旧 SQLite 密钥会在初始化时迁移。
 
-FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。人物/心理/关系、地图/规则、剧情图/时间线/伏笔、研究检索、Proposal、可恢复工作流及完整 ZIP/JSON 导入导出 API 仍缺；Phase 1 及其余阶段按计划逐项验收。
+FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。世界规则结构字段及设定/章节引用已持久化，影响分析仅覆盖显式关联；地图编辑与区域图层、跨域人物心理/剧情事件对象、研究检索、Proposal、可恢复工作流及完整 ZIP 导入导出仍缺，Phase 1 及其余阶段按计划逐项验收。

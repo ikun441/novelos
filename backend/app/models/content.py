@@ -100,9 +100,34 @@ class Entity(Base):
     name: Mapped[str] = mapped_column(Text)
     kind: Mapped[str] = mapped_column(Text)
     content: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="待整理")
+    tags_json: Mapped[str] = mapped_column(Text, default="[]")
+    scope: Mapped[str] = mapped_column(Text, default="")
+    relationships_json: Mapped[str] = mapped_column(Text, default="[]")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    rule_json: Mapped[str | None] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[str] = mapped_column(Text, default="")
 
     novel: Mapped[Novel] = relationship(back_populates="entities")
+    versions: Mapped[list["EntityVersion"]] = relationship(
+        back_populates="entity", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class EntityVersion(Base):
+    __tablename__ = "entity_versions"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    entity_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("entities.id", ondelete="CASCADE")
+    )
+    revision: Mapped[int] = mapped_column(Integer)
+    snapshot_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text)
+
+    entity: Mapped[Entity] = relationship(back_populates="versions")
 
 
 class Note(Base):

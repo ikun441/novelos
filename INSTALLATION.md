@@ -2,7 +2,7 @@
 
 ## 适用范围
 
-当前版本 v1.3.2，基线为 v1.2.0。NovelOS 仅支持本机桌面浏览器，不是原生 macOS/Windows 安装包。服务绑定 loopback：Next.js 2525、FastAPI 8787。请从仓库根目录操作。
+当前版本 v1.3.3，基线为 v1.2.0。NovelOS 仅支持本机桌面浏览器，不是原生 macOS/Windows 安装包。服务绑定 loopback：Next.js 2525、FastAPI 8787。请从仓库根目录操作。
 
 ## 依赖
 
@@ -41,4 +41,4 @@ Windows venv 解释器为 .venv/Scripts/python.exe；上述 shell 命令需替�
 - UI/API 无法连接时检查 2525、8787 两个 loopback 服务及端口占用；Provider 连通性失败时检查 endpoint、model、key 和网络。
 - 当前没有多用户认证或原生打包；生产公网部署不受支持，见 DEPLOYMENT.md。
 
-v1.3.2 后端 47 项测试、TypeScript 检查和生产构建通过。完整 DOCX 来源需求、跨领域交互及整体验收仍未完成；详细状态见 REQUIREMENTS_TRACEABILITY.md。
+v1.3.3 数据库升级包含 Alembic `0002_worldbuilding`，升级前自动创建 SQLite 一致性备份。当前发布验证记录见 CHANGELOG.md；完整 DOCX 来源需求、跨领域交互及整体验收仍未完成。

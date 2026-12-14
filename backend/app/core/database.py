@@ -16,6 +16,7 @@ APPLICATION_TABLES = {
     "chapters",
     "snapshots",
     "entities",
+    "entity_versions",
     "notes",
     "runs",
     "tasks",

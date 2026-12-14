@@ -13,7 +13,7 @@ from backend.app.schemas.legacy_project_types import LegacyProjectType
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 1
+BACKUP_VERSION = 2
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 LEGACY_PROJECT_TYPE_SUFFIX = "（恢复副本）"
 
@@ -78,12 +78,43 @@ class BackupSnapshot(StrictModel):
     created_at: StrictStr = Field(min_length=1, max_length=64)
 
 
+class BackupEntityRelationship(StrictModel):
+    target_type: Literal["entity", "chapter"]
+    target_id: StrictStr = Field(min_length=1, max_length=120)
+    relation: StrictStr = Field(min_length=1, max_length=40)
+    evidence: StrictStr = Field(max_length=1000)
+
+
+class BackupWorldRule(StrictModel):
+    conditions: list[StrictStr] = Field(default_factory=list, max_length=50)
+    applicability: StrictStr = Field(default="", max_length=2000)
+    exceptions: list[StrictStr] = Field(default_factory=list, max_length=50)
+    related_rule_ids: list[StrictStr] = Field(default_factory=list, max_length=50)
+    first_chapter_id: StrictStr | None = Field(default=None, max_length=120)
+
+
 class BackupEntity(StrictModel):
     id: StrictStr = Field(min_length=1, max_length=120)
     novel_id: StrictStr = Field(min_length=1, max_length=120)
     name: StrictStr = Field(min_length=1, max_length=80)
-    kind: Literal["角色", "地点", "设定"]
+    kind: StrictStr = Field(min_length=1, max_length=40)
     content: StrictStr = Field(min_length=1, max_length=20_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    status: StrictStr = Field(default="待整理", max_length=20)
+    tags: list[StrictStr] = Field(default_factory=list, max_length=50)
+    scope: StrictStr = Field(default="", max_length=2000)
+    relationships: list[BackupEntityRelationship] = Field(default_factory=list, max_length=100)
+    notes: StrictStr = Field(default="", max_length=6000)
+    rule: BackupWorldRule | None = None
+    revision: StrictInt = Field(default=1, ge=1, le=10_000_000)
+    updated_at: StrictStr | None = Field(default=None, max_length=64)
+
+
+class BackupEntityVersion(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    entity_id: StrictStr = Field(min_length=1, max_length=120)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    snapshot: BackupEntity
     created_at: StrictStr = Field(min_length=1, max_length=64)
 
 
@@ -99,13 +130,14 @@ class BackupNote(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1]
+    version: Literal[1, 2]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
     chapters: list[BackupChapter] = Field(max_length=10_000)
     snapshots: list[BackupSnapshot] = Field(max_length=100_000)
     entities: list[BackupEntity] = Field(max_length=10_000)
+    entity_versions: list[BackupEntityVersion] = Field(default_factory=list, max_length=100_000)
     notes: list[BackupNote] = Field(max_length=10_000)
 
 
@@ -196,10 +228,51 @@ def build_backup(connection, novel_id):
         "SELECT s.id,s.chapter_id,s.title,s.content,s.created_at FROM snapshots s JOIN chapters c ON c.id=s.chapter_id WHERE c.novel_id=? ORDER BY s.created_at,s.id",
         (novel_id,),
     )]
-    entities = [dict(row) for row in connection.execute(
-        "SELECT id,novel_id,name,kind,content,created_at FROM entities WHERE novel_id=? ORDER BY created_at,id",
+    entity_columns = _columns(connection, "entities")
+    entity_select = [
+        column for column in (
+            "id", "novel_id", "name", "kind", "content", "created_at", "status",
+            "tags_json", "scope", "relationships_json", "notes", "rule_json", "revision", "updated_at",
+        ) if column in entity_columns
+    ]
+    entities = []
+    for row in connection.execute(
+        f"SELECT {','.join(entity_select)} FROM entities WHERE novel_id=? ORDER BY created_at,id",
         (novel_id,),
-    )]
+    ):
+        entity = dict(row)
+        for source, target, fallback in (
+            ("tags_json", "tags", []),
+            ("relationships_json", "relationships", []),
+            ("rule_json", "rule", None),
+        ):
+            raw = entity.pop(source, None)
+            try:
+                entity[target] = json.loads(raw) if raw else fallback
+            except (TypeError, ValueError) as error:
+                raise HTTPException(409, "世界设定结构数据损坏，无法备份。") from error
+        entities.append(entity)
+    entity_versions = []
+    if _table_exists(connection, "entity_versions"):
+        for row in connection.execute(
+            "SELECT v.id,v.entity_id,v.revision,v.snapshot_json,v.created_at "
+            "FROM entity_versions v JOIN entities e ON e.id=v.entity_id "
+            "WHERE e.novel_id=? ORDER BY v.entity_id,v.revision",
+            (novel_id,),
+        ):
+            try:
+                snapshot = json.loads(row["snapshot_json"])
+            except (TypeError, ValueError) as error:
+                raise HTTPException(409, "世界设定版本数据损坏，无法备份。") from error
+            if not isinstance(snapshot, dict):
+                raise HTTPException(409, "世界设定版本数据损坏，无法备份。")
+            entity_versions.append({
+                "id": row["id"],
+                "entity_id": row["entity_id"],
+                "revision": row["revision"],
+                "snapshot": snapshot,
+                "created_at": row["created_at"],
+            })
     if project_type is not None:
         entity_ids = {entity["id"] for entity in entities}
         for field in project_type["schema"]:
@@ -223,6 +296,7 @@ def build_backup(connection, novel_id):
         "chapters": chapters,
         "snapshots": snapshots,
         "entities": entities,
+        "entity_versions": entity_versions,
         "notes": notes,
     })
     document = package.model_dump(mode="json", by_alias=True)
@@ -283,14 +357,43 @@ def _validated_package(document):
             if note.novel_id != source_id:
                 raise ValueError("note ownership mismatch")
         chapter_ids = {chapter.id for chapter in package.chapters}
+        entity_ids = {entity.id for entity in package.entities}
         if len(chapter_ids) != len(package.chapters):
             raise ValueError("duplicate chapter id")
+        if len(entity_ids) != len(package.entities):
+            raise ValueError("duplicate entity id")
         if any(snapshot.chapter_id not in chapter_ids for snapshot in package.snapshots):
             raise ValueError("snapshot ownership mismatch")
+        entity_by_id = {entity.id: entity for entity in package.entities}
+        for entity in package.entities:
+            for relationship in entity.relationships:
+                targets = entity_ids if relationship.target_type == "entity" else chapter_ids
+                if relationship.target_id not in targets:
+                    raise ValueError("worldbuilding relation ownership mismatch")
+            if entity.rule:
+                if entity.kind != "世界规则":
+                    raise ValueError("rule data on non-rule entity")
+                if any(rule_id not in entity_ids or entity_by_id[rule_id].kind != "世界规则" for rule_id in entity.rule.related_rule_ids):
+                    raise ValueError("world rule relation ownership mismatch")
+                if entity.rule.first_chapter_id and entity.rule.first_chapter_id not in chapter_ids:
+                    raise ValueError("world rule chapter ownership mismatch")
+        seen_versions = set()
+        for version in package.entity_versions:
+            if version.entity_id not in entity_ids:
+                raise ValueError("entity version ownership mismatch")
+            if version.snapshot.id != version.entity_id or version.snapshot.novel_id != source_id:
+                raise ValueError("entity version snapshot ownership mismatch")
+            if version.snapshot.revision != version.revision:
+                raise ValueError("entity version revision mismatch")
+            version_key = (version.entity_id, version.revision)
+            if version_key in seen_versions:
+                raise ValueError("duplicate entity version revision")
+            seen_versions.add(version_key)
         ids = [source_id]
         ids.extend(chapter.id for chapter in package.chapters)
         ids.extend(snapshot.id for snapshot in package.snapshots)
         ids.extend(entity.id for entity in package.entities)
+        ids.extend(version.id for version in package.entity_versions)
         ids.extend(note.id for note in package.notes)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
@@ -332,6 +435,7 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("chapter") for item in package.chapters})
     id_map.update({item.id: _new_id("snapshot") for item in package.snapshots})
     id_map.update({item.id: _new_id("entity") for item in package.entities})
+    id_map.update({item.id: _new_id("entity-version") for item in package.entity_versions})
     id_map.update({item.id: _new_id("note") for item in package.notes})
     for field_name in relation_fields:
         if field_name in custom_fields:
@@ -382,11 +486,61 @@ def restore_backup(connection, document):
                 (id_map[snapshot.id], id_map[snapshot.chapter_id], snapshot.title,
                  snapshot.content, snapshot.created_at),
             )
+        entity_columns = _columns(connection, "entities")
         for entity in package.entities:
+            relationships = [
+                relationship.model_dump() | {"target_id": id_map[relationship.target_id]}
+                for relationship in entity.relationships
+            ]
+            rule = entity.rule.model_dump() if entity.rule else None
+            if rule:
+                rule["related_rule_ids"] = [id_map[rule_id] for rule_id in rule["related_rule_ids"]]
+                if rule["first_chapter_id"]:
+                    rule["first_chapter_id"] = id_map[rule["first_chapter_id"]]
+            entity_values = {
+                "id": id_map[entity.id],
+                "novel_id": novel_id,
+                "name": entity.name,
+                "kind": entity.kind,
+                "content": entity.content,
+                "created_at": entity.created_at,
+                "status": entity.status,
+                "tags_json": json.dumps(entity.tags, ensure_ascii=False),
+                "scope": entity.scope,
+                "relationships_json": json.dumps(relationships, ensure_ascii=False),
+                "notes": entity.notes,
+                "rule_json": json.dumps(rule, ensure_ascii=False) if rule else None,
+                "revision": entity.revision,
+                "updated_at": entity.updated_at or entity.created_at,
+            }
+            columns = [key for key in entity_values if key in entity_columns]
             connection.execute(
-                "INSERT INTO entities (id,novel_id,name,kind,content,created_at) VALUES (?,?,?,?,?,?)",
-                (id_map[entity.id], novel_id, entity.name, entity.kind, entity.content, entity.created_at),
+                f"INSERT INTO entities ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)})",
+                tuple(entity_values[key] for key in columns),
             )
+        if package.entity_versions and _table_exists(connection, "entity_versions"):
+            for version in package.entity_versions:
+                snapshot = version.snapshot.model_dump(mode="json")
+                snapshot["id"] = id_map[snapshot["id"]]
+                snapshot["novel_id"] = novel_id
+                if isinstance(snapshot.get("relationships"), list):
+                    snapshot["relationships"] = [
+                        relationship | {"target_id": id_map.get(relationship["target_id"], relationship["target_id"])}
+                        for relationship in snapshot["relationships"]
+                    ]
+                if isinstance(snapshot.get("rule"), dict):
+                    snapshot["rule"]["related_rule_ids"] = [
+                        id_map.get(rule_id, rule_id)
+                        for rule_id in snapshot["rule"].get("related_rule_ids", [])
+                    ]
+                    first_chapter_id = snapshot["rule"].get("first_chapter_id")
+                    if first_chapter_id:
+                        snapshot["rule"]["first_chapter_id"] = id_map.get(first_chapter_id, first_chapter_id)
+                connection.execute(
+                    "INSERT INTO entity_versions (id,entity_id,revision,snapshot_json,created_at) VALUES (?,?,?,?,?)",
+                    (id_map[version.id], id_map[version.entity_id], version.revision,
+                     json.dumps(snapshot, ensure_ascii=False), version.created_at),
+                )
         for note in package.notes:
             connection.execute(
                 "INSERT INTO notes (id,novel_id,title,content,tag,color,created_at) VALUES (?,?,?,?,?,?,?)",
