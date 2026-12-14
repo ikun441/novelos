@@ -57,6 +57,7 @@ export type Entity = {
   character_profile: CharacterProfile | null;
   jung: JungProfile | null;
   bazi: BaziProfile | null;
+  ocean: OceanProfile | null;
   revision: number;
   created_at: string;
   updated_at: string;
@@ -85,6 +86,15 @@ export type BaziProfile = {
   timeZone: string;
   pillars: Record<"year" | "month" | "day" | "hour", { stem: string; branch: string; tenGod: string }>;
   elements: Record<"木" | "火" | "土" | "金" | "水", number | null>;
+  notes: string;
+};
+export type OceanTrait = { score: number | null; description: string; behavior: string; evidence: string; chapter_id: string | null };
+export type OceanProfile = {
+  openness: OceanTrait;
+  conscientiousness: OceanTrait;
+  extraversion: OceanTrait;
+  agreeableness: OceanTrait;
+  neuroticism: OceanTrait;
   notes: string;
 };
 export type EntityImpact = {

@@ -2,17 +2,17 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-当前版本 v1.3.4，数据库基线沿用 v1.2.0；Phase 1 仍进行中。写作、世界设定和人物档案 CRUD 已采用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+当前版本 v1.3.5，数据库基线沿用 v1.2.0；Phase 1 仍进行中。写作、世界设定和人物档案 CRUD 已采用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
 
 ## 当前连接和迁移
 
-SQLAlchemy 2.x Engine 管理 SQLite 连接；写作和世界设定 CRUD 使用 declarative ORM、Session、repositories 与 UnitOfWork。其他端点仍有 raw SQL。Alembic `0002_worldbuilding` 增加世界设定字段与版本表，`0003_character_profiles` 增加人物档案/荣格八维/八字字段；应用启动自动执行至 head。旧库迁移前通过 SQLite online backup 保存副本到数据库同目录 backups 子目录，目录权限 0700、备份文件 0600。已有业务表的无版本库先 stamp base，再原地补列/缺表并记录 alembic_version。downgrade 被禁用以防数据丢失；当前迁移仅支持 SQLite，不支持 offline SQL 或自动生成迁移。
+SQLAlchemy 2.x Engine 管理 SQLite 连接；写作和世界设定 CRUD 使用 declarative ORM、Session、repositories 与 UnitOfWork。其他端点仍有 raw SQL。Alembic `0002_worldbuilding` 增加世界设定字段与版本表，`0003_character_profiles` 增加人物档案/荣格八维/八字字段，`0004_ocean_character_profile` 增加独立 OCEAN 字段；应用启动自动执行至 head。旧库迁移前通过 SQLite online backup 保存副本到数据库同目录 backups 子目录，目录权限 0700、备份文件 0600。已有业务表的无版本库先 stamp base，再原地补列/缺表并记录 alembic_version。downgrade 被禁用以防数据丢失；当前迁移仅支持 SQLite，不支持 offline SQL 或自动生成迁移。
 
-v1.3.4 后端 55 项测试包含迁移检查：旧库备份与数据保留、幂等升级、CLI revision、全表/seed 和 SQLite Row 兼容；目标迁移已更新为 `0003_character_profiles`。它不代表 PostgreSQL 或整个 Phase 1 完成。
+v1.3.5 后端 59 项测试包含迁移检查：旧库备份与数据保留、幂等升级、CLI revision、全表/seed 和 SQLite Row 兼容；目标迁移为 `0004_ocean_character_profile`。它不代表 PostgreSQL 或整个 Phase 1 完成。
 
 ## 当前表
 
-最新增量为 Alembic `0003_character_profiles`：entities 新增 character_profile_json、jung_json、bazi_json 三个可空字段，既有实体保留原值；人物数据与对应心理/历法记录分别存储，沿用实体 revision、历史快照和恢复流程。八字不自动排盘。OCEAN、动态状态及具有双方认知的关系模型仍未建立。
+最新增量为 Alembic `0004_ocean_character_profile`：entities 新增 character_profile_json、jung_json、bazi_json、ocean_json 四个可空字段，既有实体保留原值；人物模型各自存储，沿用实体 revision、历史快照和恢复流程。OCEAN 证据章节必须属于同一作品；备份 v4 导出并在副本恢复时重映射章节 ID，兼容 v1–v3。八字不自动排盘。动态心理状态及具有双方认知的关系模型仍未建立。
 
 | 表 | 当前用途 | 限制 |
 | --- | --- | --- |
@@ -20,14 +20,14 @@ v1.3.4 后端 55 项测试包含迁移检查：旧库备份与数据保留、幂
 | project_types | 遗留名称/描述/schema_json/revision/archive/builtin/时间 | 只保留历史备份兼容，不再作为活动功能或扩展目标 |
 | chapters | Markdown 源正文、状态、顺序、revision、时间 | 有限版本能力；渲染 HTML 不回存 |
 | snapshots | 章节标题/正文快照 | UI 最多 25 项；无完整 diff/provenance |
-| entities | 作品内角色/地点/设定源文本，世界条目结构、人物档案/荣格/八字 JSON 和 revision | OCEAN、动态状态、人物关系与地图图层未建模；显式关系只支持同作品实体/章节 |
+| entities | 作品内角色/地点/设定源文本，世界条目结构、人物档案/荣格/八字/OCEAN JSON 和 revision | 动态状态、人物关系与地图图层未建模；显式关系只支持同作品实体/章节 |
 | entity_versions | 设定更新前的结构化快照，最近 50 版 | 无 actor 归属；历史快照保留当时记录的关系 |
 | notes | 灵感/协作源文本，可关联作品或全局 | 阅读层渲染 Markdown；全局笔记不进入项目备份 |
 | runs/tasks | 固定角色执行记录及原始输出 | 输出展示渲染 Markdown；进程内执行，重启标记 interrupted，不会恢复 |
 | settings | Provider 地址、模型、请求格式、流式选项、目标、作者资料等 | API Key 不在此表持久化；旧库遗留值会于启动迁移到本机配置文件 |
 | writing_log | 每日字数 | 非审计日志 |
 | audit_events | 有限操作 action、target、details、时间 | 无 actor 身份列、防篡改或全量覆盖 |
-| alembic_version | 当前迁移版本 | 0001 初始迁移、0002 世界观增量、0003 人物档案增量 |
+| alembic_version | 当前迁移版本 | 0001 初始迁移、0002 世界观增量、0003 人物档案增量、0004 OCEAN 增量 |
 
 世界条目状态为草稿、待整理、待确认、已确认或已归档。关联目标在写入时校验属于同一作品；规则包含生效条件、适用范围、例外、关联规则和首次出现章节。更新通过 revision 做并发冲突检查；恢复版本会新增 revision。影响分析只读列出显式的实体/章节关联，不自动修改内容。
 
@@ -45,7 +45,7 @@ v1.2.0 的 7 种内置模板、自定义 typed schema 及字段值属于历史�
 
 ## 项目 JSON 备份
 
-novelos-project-backup version 3 包含作品资料、章节、章节快照、实体、结构化世界字段、人物档案/荣格八维/八字、设定版本和本作品笔记；仍兼容 v1/v2 并为新增字段提供默认值。restore 限制 10 MiB；验证结构、重复 ID、归属及当前包内关系，再为当前资源重建 ID；事务失败回滚，源作品不被覆盖。已删除目标只会存在于历史快照，不作为当前引用使用。完整跨领域 round-trip 仍未实现。
+novelos-project-backup version 4 包含作品资料、章节、章节快照、实体、结构化世界字段、人物档案/荣格八维/八字/OCEAN、设定版本和本作品笔记；兼容 v1/v2/v3 并为新增字段提供默认值。restore 限制 10 MiB；验证结构、重复 ID、归属及当前包内关系，再为当前资源重建 ID，包含 OCEAN 证据章节；事务失败回滚，源作品不被覆盖。已删除目标只会存在于历史快照，不作为当前引用使用。完整跨领域 round-trip 仍未实现。
 
 项目包不包含 API key/settings、作者 profile、全局笔记、runs/tasks，也不包含尚未实现的完整人物关系/状态、地图、剧情、研究域和附件。它不是整库迁移备份；迁移备份可能含全部原库敏感数据。
 

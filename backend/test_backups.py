@@ -35,7 +35,7 @@ CREATE TABLE entities (
  name TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL,
  status TEXT NOT NULL DEFAULT '待整理', tags_json TEXT NOT NULL DEFAULT '[]', scope TEXT NOT NULL DEFAULT '',
  relationships_json TEXT NOT NULL DEFAULT '[]', notes TEXT NOT NULL DEFAULT '', rule_json TEXT,
- revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT ''
+ ocean_json TEXT, revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE entity_versions (
  id TEXT PRIMARY KEY, entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
@@ -132,7 +132,7 @@ class BackupApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         package = response.json()
         self.assertEqual(package["format"], "novelos-project-backup")
-        self.assertEqual(package["version"], 3)
+        self.assertEqual(package["version"], 4)
         self.assertEqual(package["novel"]["title"], "雾港")
         self.assertEqual(package["chapters"][0]["content"], "正文片段")
         self.assertEqual(package["snapshots"][0]["content"], "旧正文")
@@ -162,6 +162,32 @@ class BackupApiTests(unittest.TestCase):
                 (response.json()["id"],),
             ).fetchone()
         self.assertEqual(tuple(restored), ("待整理", "[]", "", "[]", "", None, 1, "2026-01-01"))
+
+    def test_legacy_backup_versions_restore_without_ocean_fields(self):
+        for version in (1, 2, 3):
+            with self.subTest(version=version):
+                package = self.export_package()
+                package["version"] = version
+                for entity in package["entities"]:
+                    entity.pop("ocean")
+                restored = self.client.post("/api/backups/restore", json=package)
+                self.assertEqual(restored.status_code, 201, restored.text)
+                with self.database_factory() as connection:
+                    self.assertIsNone(connection.execute("SELECT ocean_json FROM entities WHERE novel_id=?", (restored.json()["id"],)).fetchone()[0])
+
+    def test_ocean_backup_rejects_cross_project_evidence_and_invalid_history(self):
+        package = self.export_package()
+        package["entities"][0]["ocean"] = {"openness": {"score": 50, "evidence": "章节中的具体情节", "chapter_id": "outside-chapter"}}
+        self.assertEqual(self.client.post("/api/backups/restore", json=package).status_code, 422)
+        package["entities"][0]["ocean"]["openness"]["chapter_id"] = "chapter-source"
+        package["entity_versions"] = [{
+            "id": "ocean-version", "entity_id": "entity-source", "revision": 1,
+            "created_at": "2026-01-01", "snapshot": json.loads(json.dumps(package["entities"][0])),
+        }]
+        package["entity_versions"][0]["snapshot"]["ocean"]["openness"]["chapter_id"] = "outside-chapter"
+        self.assertEqual(self.client.post("/api/backups/restore", json=package).status_code, 422)
+        with self.database_factory() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
 
     def test_v2_roundtrip_remaps_active_relations_and_preserves_dangling_history(self):
         legacy_snapshot = {

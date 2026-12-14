@@ -109,6 +109,7 @@ class Entity(Base):
     character_profile_json: Mapped[str | None] = mapped_column(Text)
     jung_json: Mapped[str | None] = mapped_column(Text)
     bazi_json: Mapped[str | None] = mapped_column(Text)
+    ocean_json: Mapped[str | None] = mapped_column(Text)
     revision: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[str] = mapped_column(Text, default="")

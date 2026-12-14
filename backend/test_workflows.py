@@ -212,6 +212,7 @@ class NovelOSWorkflows(unittest.TestCase):
             "character_profile": {"role": "主角", "arc": "从保守秘密到主动坦白", "known": "邮局的开放时间", "unknown": "寄件人的身份"},
             "jung": {"functions": {"Ni": {"strength": 72, "evidence": "从邮戳推断来信时间"}}, "preference": "先观察再行动"},
             "bazi": {"birthDate": "2000-02-29", "birthTime": "23:15", "calendar": "公历", "timeZone": "Asia/Shanghai", "pillars": {"year": {"stem": "庚", "branch": "辰"}}, "elements": {"金": 2}, "notes": "作者手动录入"},
+            "ocean": {"openness": {"score": 74, "evidence": "主动追问旧邮戳的来历"}},
         }
 
     def test_character_profiles_persist_and_survive_worldbuilding_edits(self):
@@ -226,7 +227,8 @@ class NovelOSWorkflows(unittest.TestCase):
             json={"name": character["name"], "kind": "角色", "content": "来自世界观资料库的编辑", "revision": 1},
         )
         self.assertEqual(changed.status_code, 200, changed.text)
-        for field in ("character_profile", "jung", "bazi"):
+        self.assertEqual(character["ocean"]["openness"]["score"], 74)
+        for field in ("character_profile", "jung", "bazi", "ocean"):
             self.assertEqual(changed.json()[field], character[field])
         main.initialize()
         persisted = next(entity for entity in self.client.get("/api/novels/novel-moon").json()["entities"] if entity["id"] == character["id"])
@@ -238,31 +240,69 @@ class NovelOSWorkflows(unittest.TestCase):
 
     def test_character_profiles_conflicts_history_and_backup_roundtrip(self):
         payload = self.character_payload()
+        chapter = self.client.get("/api/novels/novel-moon").json()["chapters"][0]
+        payload["ocean"]["openness"]["chapter_id"] = chapter["id"]
         original = self.client.post("/api/novels/novel-moon/entities", json=payload).json()
         changed_payload = self.character_payload()
         changed_payload["jung"]["functions"]["Ni"]["strength"] = 81
         changed_payload["bazi"]["notes"] = "校正后的记录"
+        changed_payload["ocean"]["openness"]["score"] = 81
+        changed_payload["ocean"]["openness"]["chapter_id"] = chapter["id"]
         changed_payload["revision"] = 1
         changed = self.client.put(f"/api/entities/{original['id']}", json=changed_payload)
         self.assertEqual(changed.status_code, 200, changed.text)
         self.assertEqual(self.client.put(f"/api/entities/{original['id']}", json=changed_payload).status_code, 409)
         versions = self.client.get(f"/api/entities/{original['id']}/versions").json()
         self.assertEqual(versions[0]["snapshot"]["jung"], original["jung"])
+        self.assertEqual(versions[0]["snapshot"]["ocean"], original["ocean"])
         restored = self.client.post(f"/api/entities/{original['id']}/versions/{versions[0]['id']}/restore", json={"revision": 2})
         self.assertEqual(restored.status_code, 200, restored.text)
         self.assertEqual(restored.json()["revision"], 3)
         backup = self.client.get("/api/novels/novel-moon/backup")
         self.assertEqual(backup.status_code, 200, backup.text)
-        self.assertEqual(backup.json()["version"], 3)
+        self.assertEqual(backup.json()["version"], 4)
         imported = self.client.post("/api/backups/restore", json=backup.json())
         self.assertEqual(imported.status_code, 201, imported.text)
         duplicate = next(entity for entity in self.client.get(f"/api/novels/{imported.json()['id']}").json()["entities"] if entity["name"] == original["name"])
         self.assertNotEqual(duplicate["id"], original["id"])
-        for field in ("character_profile", "jung", "bazi"):
+        imported_novel = self.client.get(f"/api/novels/{imported.json()['id']}").json()
+        self.assertEqual(duplicate["ocean"]["openness"]["chapter_id"], imported_novel["chapters"][0]["id"])
+        for field in ("character_profile", "jung", "bazi", "ocean"):
             self.assertEqual(restored.json()[field], original[field])
+        for field in ("character_profile", "jung", "bazi"):
             self.assertEqual(duplicate[field], original[field])
         imported_versions = self.client.get(f"/api/entities/{duplicate['id']}/versions").json()
         self.assertEqual(len(imported_versions), 2)
+        self.assertEqual(imported_versions[0]["snapshot"]["ocean"]["openness"]["chapter_id"], imported_novel["chapters"][0]["id"])
+        self.assertEqual(imported_versions[0]["snapshot"]["ocean"]["openness"]["score"], 81)
+
+    def test_ocean_restore_changes_only_personality_and_handles_empty_scores(self):
+        payload = self.character_payload()
+        original = self.client.post("/api/novels/novel-moon/entities", json=payload).json()
+        changed_payload = payload | {
+            "revision": 1,
+            "jung": {"functions": {"Ni": {"strength": 91, "evidence": "更新后的荣格证据"}}},
+            "ocean": {"openness": {"score": 0, "description": "克制好奇心", "behavior": "坚持沿用旧习惯", "evidence": "放下了那封陌生来信"}},
+        }
+        changed = self.client.put(f"/api/entities/{original['id']}", json=changed_payload)
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(changed.json()["ocean"]["openness"]["score"], 0)
+        self.assertIsNone(changed.json()["ocean"]["extraversion"]["score"])
+        versions = self.client.get(f"/api/entities/{original['id']}/versions").json()
+        restore_payload = {
+            "name": original["name"], "kind": "角色", "content": original["content"],
+            "revision": 2, "ocean": versions[0]["snapshot"]["ocean"],
+        }
+        restored = self.client.put(f"/api/entities/{original['id']}", json=restore_payload)
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertEqual(restored.json()["ocean"], original["ocean"])
+        self.assertEqual(restored.json()["jung"]["functions"]["Ni"]["strength"], 91)
+        self.assertEqual(restored.json()["bazi"], original["bazi"])
+        self.assertEqual(self.client.put(f"/api/entities/{original['id']}", json=restore_payload).status_code, 409)
+        cleared = self.client.put(f"/api/entities/{original['id']}", json=restore_payload | {"revision": 3, "ocean": None})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertIsNone(cleared.json()["ocean"])
+        self.assertEqual(cleared.json()["jung"], restored.json()["jung"])
 
     def test_character_profiles_validate_domains_and_calendar(self):
         invalid_values = [{"kind": "地点"}, {"character_profile": {"role": "   "}}]
@@ -272,6 +312,10 @@ class NovelOSWorkflows(unittest.TestCase):
             {"bazi": {"birthTime": "24:00"}},
             {"bazi": {"elements": {"金": -1}}},
             {"jung": {"functions": {"invalid": {"strength": 50}}}},
+            {"ocean": {"openness": {"score": -1}}},
+            {"ocean": {"neuroticism": {"score": 101}}},
+            {"ocean": {"agreeableness": {"score": True}}},
+            {"ocean": {"extraversion": {"score": 2.5}}},
         ]
         for invalid in invalid_values:
             with self.subTest(invalid=invalid):
@@ -281,6 +325,19 @@ class NovelOSWorkflows(unittest.TestCase):
         accepted = self.client.post("/api/novels/novel-moon/entities", json=lunar)
         self.assertEqual(accepted.status_code, 201, accepted.text)
         self.assertEqual(accepted.json()["bazi"]["birthTime"], "")
+
+        chapter = self.client.get("/api/novels/novel-moon").json()["chapters"][0]
+        evidence = self.character_payload()
+        evidence["ocean"]["openness"].update({"evidence": "人物主动寻找相关线索。", "chapter_id": chapter["id"]})
+        linked = self.client.post("/api/novels/novel-moon/entities", json=evidence)
+        self.assertEqual(linked.status_code, 201, linked.text)
+        evidence["ocean"]["openness"]["evidence"] = ""
+        self.assertEqual(self.client.post("/api/novels/novel-moon/entities", json=evidence).status_code, 422)
+
+        other_novel = self.client.post("/api/novels", json={"title": "另一部作品"}).json()
+        other_chapter = self.client.get(f"/api/novels/{other_novel['id']}").json()["chapters"][0]
+        evidence["ocean"]["openness"].update({"evidence": "不允许跨作品引用。", "chapter_id": other_chapter["id"]})
+        self.assertEqual(self.client.post("/api/novels/novel-moon/entities", json=evidence).status_code, 422)
 
     def test_local_agents_produce_real_analysis_and_save_only_once(self):
         created = self.client.post("/api/runs", json={"novel_id": "novel-moon", "prompt": "核对章节结构与设定", "roles": ["planner", "world", "writer", "editor"]})

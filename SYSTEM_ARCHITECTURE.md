@@ -1,6 +1,6 @@
 # NovelOS 系统架构
 
-当前版本：v1.3.2；更新日期：2026-12-14。Phase 1 仍进行中；本版只交付部分 ORM/仓储迁移及模型 Provider 配置。
+当前版本：v1.3.5；更新日期：2026-12-14。Phase 1 仍进行中；本版增加 OCEAN 人物记录、版本历史和 v4 项目备份。
 
 ## 本轮目标请求与数据路径
 
@@ -18,7 +18,7 @@ core/database.py → SQLAlchemy Engine / Session（写作 CRUD）
 SQLite：novels / chapters / snapshots / entities / notes
         runs / tasks / settings / writing_log / audit_events
         project_types / novels 模板列（仅旧备份兼容）
-        Alembic 0001_initial_schema / alembic_version
+        Alembic 0001_initial_schema … 0004_ocean_character_profile / alembic_version
 ~~~
 
 写作 CRUD 已经 ORM 化并使用 repository/unit-of-work；其他 API 路由仍有 raw SQL，数据库 schema 仍由 Alembic 管理，迁移不是自动生成。SQLite 是唯一实现的数据后端。

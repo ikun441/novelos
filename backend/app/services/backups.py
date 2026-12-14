@@ -10,11 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 
 from backend.app.services.audit import record_event
 from backend.app.schemas.legacy_project_types import LegacyProjectType
-from backend.app.schemas.writing import BaziProfile, CharacterProfile, JungProfile
+from backend.app.schemas.writing import BaziProfile, CharacterProfile, JungProfile, OceanProfile
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 3
+BACKUP_VERSION = 4
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 LEGACY_PROJECT_TYPE_SUFFIX = "（恢复副本）"
 
@@ -110,6 +110,7 @@ class BackupEntity(StrictModel):
     character_profile: CharacterProfile | None = None
     jung: JungProfile | None = None
     bazi: BaziProfile | None = None
+    ocean: OceanProfile | None = None
     revision: StrictInt = Field(default=1, ge=1, le=10_000_000)
     updated_at: StrictStr | None = Field(default=None, max_length=64)
 
@@ -134,7 +135,7 @@ class BackupNote(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3]
+    version: Literal[1, 2, 3, 4]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -237,7 +238,7 @@ def build_backup(connection, novel_id):
         column for column in (
             "id", "novel_id", "name", "kind", "content", "created_at", "status",
             "tags_json", "scope", "relationships_json", "notes", "rule_json", "character_profile_json",
-            "jung_json", "bazi_json", "revision", "updated_at",
+            "jung_json", "bazi_json", "ocean_json", "revision", "updated_at",
         ) if column in entity_columns
     ]
     entities = []
@@ -253,6 +254,7 @@ def build_backup(connection, novel_id):
             ("character_profile_json", "character_profile", None),
             ("jung_json", "jung", None),
             ("bazi_json", "bazi", None),
+            ("ocean_json", "ocean", None),
         ):
             raw = entity.pop(source, None)
             try:
@@ -374,8 +376,12 @@ def _validated_package(document):
             raise ValueError("snapshot ownership mismatch")
         entity_by_id = {entity.id: entity for entity in package.entities}
         for entity in package.entities:
-            if entity.kind != "角色" and any((entity.character_profile, entity.jung, entity.bazi)):
+            if entity.kind != "角色" and any((entity.character_profile, entity.jung, entity.bazi, entity.ocean)):
                 raise ValueError("character data on non-character entity")
+            if entity.ocean:
+                for trait in entity.ocean.model_dump().values():
+                    if isinstance(trait, dict) and trait.get("chapter_id") and trait["chapter_id"] not in chapter_ids:
+                        raise ValueError("OCEAN evidence chapter ownership mismatch")
             for relationship in entity.relationships:
                 targets = entity_ids if relationship.target_type == "entity" else chapter_ids
                 if relationship.target_id not in targets:
@@ -395,6 +401,12 @@ def _validated_package(document):
                 raise ValueError("entity version snapshot ownership mismatch")
             if version.snapshot.revision != version.revision:
                 raise ValueError("entity version revision mismatch")
+            if version.snapshot.kind != "角色" and version.snapshot.ocean is not None:
+                raise ValueError("OCEAN data on non-character entity version")
+            if version.snapshot.ocean:
+                for trait in version.snapshot.ocean.model_dump().values():
+                    if isinstance(trait, dict) and trait.get("chapter_id") and trait["chapter_id"] not in chapter_ids:
+                        raise ValueError("OCEAN evidence chapter ownership mismatch")
             version_key = (version.entity_id, version.revision)
             if version_key in seen_versions:
                 raise ValueError("duplicate entity version revision")
@@ -507,6 +519,11 @@ def restore_backup(connection, document):
                 rule["related_rule_ids"] = [id_map[rule_id] for rule_id in rule["related_rule_ids"]]
                 if rule["first_chapter_id"]:
                     rule["first_chapter_id"] = id_map[rule["first_chapter_id"]]
+            ocean = entity.ocean.model_dump(mode="json") if entity.ocean else None
+            if ocean:
+                for trait in ocean.values():
+                    if isinstance(trait, dict) and trait.get("chapter_id"):
+                        trait["chapter_id"] = id_map[trait["chapter_id"]]
             entity_values = {
                 "id": id_map[entity.id],
                 "novel_id": novel_id,
@@ -523,6 +540,7 @@ def restore_backup(connection, document):
                 "character_profile_json": json.dumps(entity.character_profile.model_dump(mode="json"), ensure_ascii=False) if entity.character_profile else None,
                 "jung_json": json.dumps(entity.jung.model_dump(mode="json"), ensure_ascii=False) if entity.jung else None,
                 "bazi_json": json.dumps(entity.bazi.model_dump(mode="json"), ensure_ascii=False) if entity.bazi else None,
+                "ocean_json": json.dumps(ocean, ensure_ascii=False) if ocean else None,
                 "revision": entity.revision,
                 "updated_at": entity.updated_at or entity.created_at,
             }
@@ -549,6 +567,10 @@ def restore_backup(connection, document):
                     first_chapter_id = snapshot["rule"].get("first_chapter_id")
                     if first_chapter_id:
                         snapshot["rule"]["first_chapter_id"] = id_map.get(first_chapter_id, first_chapter_id)
+                if isinstance(snapshot.get("ocean"), dict):
+                    for trait in snapshot["ocean"].values():
+                        if isinstance(trait, dict) and trait.get("chapter_id"):
+                            trait["chapter_id"] = id_map.get(trait["chapter_id"], trait["chapter_id"])
                 connection.execute(
                     "INSERT INTO entity_versions (id,entity_id,revision,snapshot_json,created_at) VALUES (?,?,?,?,?)",
                     (id_map[version.id], id_map[version.entity_id], version.revision,

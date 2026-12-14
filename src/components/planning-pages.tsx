@@ -34,7 +34,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
-import { api, type Entity, type Novel, type NovelDetail } from "@/lib/api";
+import { api, type Chapter, type Entity, type EntityVersion, type Novel, type NovelDetail, type OceanProfile } from "@/lib/api";
 
 export type PlanningView =
   | "characters"
@@ -59,6 +59,7 @@ const prototypeMessage = "界面原型：交互仅在当前页面预览，尚未
 type JungFunctionKey = "Ni" | "Ne" | "Si" | "Se" | "Ti" | "Te" | "Fi" | "Fe";
 type BaziPillarKey = "year" | "month" | "day" | "hour";
 type ElementKey = "木" | "火" | "土" | "金" | "水";
+type OceanTraitKey = "openness" | "conscientiousness" | "extraversion" | "agreeableness" | "neuroticism";
 
 type Character = {
   id: string;
@@ -96,6 +97,9 @@ type Character = {
     preference: string;
     notes: string;
   };
+  ocean: {
+    [Key in OceanTraitKey]: { score: string; description: string; behavior: string; evidence: string; chapter_id: string };
+  } & { notes: string };
 };
 
 const jungFunctions: { key: JungFunctionKey; name: string; description: string }[] = [
@@ -115,6 +119,25 @@ const baziPillars: { key: BaziPillarKey; label: string }[] = [
   { key: "day", label: "日柱" },
   { key: "hour", label: "时柱" },
 ];
+
+const oceanTraits: { key: OceanTraitKey; code: string; name: string; description: string }[] = [
+  { key: "openness", code: "O", name: "开放性", description: "对新经验、想象与变化的接纳方式。" },
+  { key: "conscientiousness", code: "C", name: "尽责性", description: "计划、坚持与自我管理的表现。" },
+  { key: "extraversion", code: "E", name: "外向性", description: "从社交互动与外部刺激中获取能量的倾向。" },
+  { key: "agreeableness", code: "A", name: "宜人性", description: "合作、信任与照顾他人的倾向。" },
+  { key: "neuroticism", code: "N", name: "情绪敏感度", description: "面对压力与不确定性时的情绪反应强度。" },
+];
+
+function emptyOceanProfile(): Character["ocean"] {
+  return {
+    openness: { score: "", description: "", behavior: "", evidence: "", chapter_id: "" },
+    conscientiousness: { score: "", description: "", behavior: "", evidence: "", chapter_id: "" },
+    extraversion: { score: "", description: "", behavior: "", evidence: "", chapter_id: "" },
+    agreeableness: { score: "", description: "", behavior: "", evidence: "", chapter_id: "" },
+    neuroticism: { score: "", description: "", behavior: "", evidence: "", chapter_id: "" },
+    notes: "",
+  };
+}
 
 function createCharacter(
   id: string,
@@ -164,6 +187,7 @@ function createCharacter(
       preference: "",
       notes: "",
     },
+    ocean: emptyOceanProfile(),
   };
 }
 
@@ -176,6 +200,7 @@ function characterFromEntity(entity: Entity): Character {
     functions: Object.fromEntries(jungFunctions.map(({ key }) => [key, { strength: null, evidence: "" }])) as unknown as Character["jung"]["functions"],
     preference: "", notes: "",
   };
+  const ocean = entity.ocean;
   return {
     id: entity.id, persisted: true, revision: entity.revision, updatedAt: entity.updated_at, relationshipCount: (entity.relationships ?? []).length, name: entity.name, role: profile.role, tone: profile.tone, profile,
     detail: entity.content, initials: entity.name.slice(0, 1) || "人",
@@ -189,6 +214,16 @@ function characterFromEntity(entity: Entity): Character {
         evidence: jung.functions[key]?.evidence ?? "",
       }])) as Character["jung"]["functions"],
       preference: jung.preference, notes: jung.notes,
+    },
+    ocean: {
+      ...Object.fromEntries(oceanTraits.map(({ key }) => [key, {
+        score: ocean?.[key]?.score == null ? "" : String(ocean[key].score),
+        description: ocean?.[key]?.description ?? "",
+        behavior: ocean?.[key]?.behavior ?? "",
+        evidence: ocean?.[key]?.evidence ?? "",
+        chapter_id: ocean?.[key]?.chapter_id ?? "",
+      }])) as Pick<Character["ocean"], OceanTraitKey>,
+      notes: ocean?.notes ?? "",
     },
   };
 }
@@ -209,6 +244,16 @@ function characterPayload(character: Character) {
     bazi: {
       ...character.bazi,
       elements: Object.fromEntries((Object.keys(character.bazi.elements) as ElementKey[]).map((key) => [key, character.bazi.elements[key].trim() === "" ? null : Number(character.bazi.elements[key])])),
+    },
+    ocean: {
+      ...Object.fromEntries(oceanTraits.map(({ key }) => [key, {
+        score: character.ocean[key].score.trim() === "" ? null : Number(character.ocean[key].score),
+        description: character.ocean[key].description,
+        behavior: character.ocean[key].behavior,
+        evidence: character.ocean[key].evidence,
+        chapter_id: character.ocean[key].chapter_id || null,
+      }])),
+      notes: character.ocean.notes,
     },
   };
 }
@@ -310,6 +355,7 @@ function Surface({ children, className = "" }: { children: React.ReactNode; clas
 
 function CharactersPage({ novelTitle, novels, novelId, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify" | "novels" | "novelId">) {
   const [characters, setCharacters] = useState<Character[]>([]);
+  const [chapters, setChapters] = useState<Chapter[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [tab, setTab] = useState("档案");
   const [query, setQuery] = useState("");
@@ -330,11 +376,13 @@ function CharactersPage({ novelTitle, novels, novelId, onNotify }: Pick<Planning
     setLoading(true);
     setLoadError("");
     setCharacters([]);
+    setChapters([]);
     setSelectedId("");
     void api<NovelDetail>(`/novels/${novelId}`).then((detail) => {
       if (!active) return;
       const loaded = detail.entities.filter((entity) => entity.kind === "角色").map(characterFromEntity);
       setCharacters(loaded);
+      setChapters(detail.chapters);
       setSelectedId(loaded[0]?.id ?? "");
     }).catch(() => {
       if (active) {
@@ -385,6 +433,18 @@ function CharactersPage({ novelTitle, novels, novelId, onNotify }: Pick<Planning
       : item));
   }
 
+  function updateOceanTrait(key: OceanTraitKey, field: keyof Character["ocean"][OceanTraitKey], value: string) {
+    setCharacters((items) => items.map((item) => item.id === selectedId
+      ? { ...item, ocean: { ...item.ocean, [key]: { ...item.ocean[key], [field]: value } } }
+      : item));
+  }
+
+  function updateOceanNotes(value: string) {
+    setCharacters((items) => items.map((item) => item.id === selectedId
+      ? { ...item, ocean: { ...item.ocean, notes: value } }
+      : item));
+  }
+
   function addCharacter() {
     const id = `draft-${Date.now()}`;
     setCharacters((items) => [...items, createCharacter(id, "未命名人物", "待补充身份", "violet", "为这个人物写下第一条设定。", "新")]);
@@ -406,6 +466,21 @@ function CharactersPage({ novelTitle, novels, novelId, onNotify }: Pick<Planning
       onNotify("人物档案已保存。");
     } catch (error) {
       onNotify(error instanceof Error ? error.message : "人物档案保存失败。");
+    } finally { setSaving(false); }
+  }
+
+  async function restoreOcean(ocean: OceanProfile | null) {
+    if (!selected?.persisted || saving || editing) return;
+    setSaving(true);
+    try {
+      const saved = await api<Entity>("/entities/" + selected.id, {
+        method: "PUT",
+        body: JSON.stringify({ name: selected.name, kind: "角色", content: selected.detail, revision: selected.revision, ocean }),
+      });
+      setCharacters((items) => items.map((item) => item.id === saved.id ? characterFromEntity(saved) : item));
+      onNotify("大五人格记录已恢复，其他人物档案保持原值。");
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "大五人格恢复失败。");
     } finally { setSaving(false); }
   }
 
@@ -439,7 +514,7 @@ function CharactersPage({ novelTitle, novels, novelId, onNotify }: Pick<Planning
           <div className="character-roster-foot"><span className="planning-dot" />人物关系网已就绪 <span>预览</span></div>
         </Surface>
         {selected ? <div className="character-detail-column">
-          <Surface key={selected.id} className="character-hero-card">
+          <Surface key={`character-hero-${selected.id}`} className="character-hero-card">
             <div className={`character-avatar character-avatar-large avatar-${selected.tone}`}>{selected.initials}</div>
             <div className="character-hero-copy">
               <span className="planning-eyebrow">{selected.role}</span>
@@ -474,7 +549,7 @@ function CharactersPage({ novelTitle, novels, novelId, onNotify }: Pick<Planning
               onRequestAnalysis={() => onNotify("荣格八维 Agent 分析将在后续阶段接入。")}
             />
           )}
-          {tab === "大五人格" && <PsychologyPanel />}
+          {tab === "大五人格" && <PsychologyPanel key={`character-ocean-${selected.id}`} character={selected} chapters={chapters} editing={editing} saving={saving} onUpdateTrait={updateOceanTrait} onUpdateNotes={updateOceanNotes} onRestore={restoreOcean} />}
           {tab === "生辰八字" && (
             <BaziPanel
               character={selected}
@@ -602,9 +677,76 @@ function BaziPanel({ character, onUpdateField, onUpdatePillar, onUpdateElement }
   );
 }
 
-function PsychologyPanel() {
-  const values = [{ name: "开放性", value: 76, note: "愿意追问信件背后的故事" }, { name: "尽责性", value: 68, note: "会把每封信分类归档" }, { name: "外向性", value: 34, note: "习惯独处观察" }, { name: "宜人性", value: 58, note: "温和，但会守住底线" }, { name: "情绪敏感", value: 81, note: "对熟悉的气味反应明显" }];
-  return <div className="character-info-grid"><Surface><div className="planning-panel-title"><div><span className="planning-eyebrow">PERSONALITY EVIDENCE</span><h3>性格观察 · 基于文本证据</h3></div><Brain size={17} /></div><div className="trait-bars">{values.map((item) => <div key={item.name}><div className="trait-label"><strong>{item.name}</strong><span>{item.value}</span></div><div className="planning-progress"><span style={{ width: `${item.value}%` }} /></div><small>{item.note}</small></div>)}</div><p className="planning-footnote">仅作为创作观察，不构成心理测量或诊断。</p></Surface><Surface><div className="planning-panel-title"><div><span className="planning-eyebrow">EVIDENCE</span><h3>关联文本线索</h3></div><FileText size={17} /></div><div className="evidence-quote"><span>第 2 章 · 雨夜来信</span><p>他把那封信放回抽屉，指尖停在空白的寄件栏上很久。</p><small>支持：回避自我揭露 · 可信度 0.82</small></div><div className="evidence-quote"><span>第 4 章 · 未署名的地址</span><p>林深没有问她从哪里来，只把伞架往门边挪了半寸。</p><small>支持：以行动表达关心 · 可信度 0.76</small></div></Surface></div>;
+function PsychologyPanel({ character, chapters, editing, saving, onUpdateTrait, onUpdateNotes, onRestore }: {
+  character: Character;
+  chapters: Chapter[];
+  editing: boolean;
+  saving: boolean;
+  onUpdateTrait: (key: OceanTraitKey, field: keyof Character["ocean"][OceanTraitKey], value: string) => void;
+  onUpdateNotes: (value: string) => void;
+  onRestore: (ocean: OceanProfile | null) => Promise<void>;
+}) {
+  const [history, setHistory] = useState<EntityVersion[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [historyRefresh, setHistoryRefresh] = useState(0);
+
+  useEffect(() => {
+    if (!character.persisted) return;
+    let active = true;
+    setHistoryLoading(true);
+    setHistoryError("");
+    void api<EntityVersion[]>("/entities/" + character.id + "/versions").then((versions) => {
+      if (active) setHistory(versions);
+    }).catch(() => {
+      if (active) setHistoryError("历史记录加载失败，请重试。");
+    }).finally(() => { if (active) setHistoryLoading(false); });
+    return () => { active = false; };
+  }, [character.id, character.persisted, character.revision, historyRefresh]);
+
+  return <div className="character-model-page ocean-page">
+    <Surface>
+      <div className="planning-panel-title"><div><span className="planning-eyebrow">OCEAN · PERSONALITY EVIDENCE</span><h3>大五人格 · 文本观察</h3></div><Brain size={17} /></div>
+      <p className="planning-footnote">记录人物相对稳定的人格倾向、行为表现和文本证据。数值仅作创作参考，不构成心理测量或诊断。</p>
+    </Surface>
+    <div className="jung-function-grid">{oceanTraits.map((trait) => {
+        const record = character.ocean[trait.key];
+        const score = record.score === "" ? null : Number(record.score);
+        const evidenceChapter = chapters.find((chapter) => chapter.id === record.chapter_id);
+        return <Surface className="jung-function-card ocean-trait" key={trait.key}>
+          <div className="trait-label"><strong>{trait.code} · {trait.name}</strong><span>{score == null ? "未记录" : String(score) + " / 100"}</span></div>
+          <small className="character-field-hint">{trait.description}</small>
+          <div className="planning-progress"><span style={{ width: String(Math.max(0, Math.min(100, score ?? 0))) + "%" }} /></div>
+          {editing ? <>
+            <label className="character-form-field"><span>创作观察值（0–100）</span><input aria-label={trait.name + "观察值"} type="number" min="0" max="100" step="1" value={record.score} onChange={(event) => onUpdateTrait(trait.key, "score", event.target.value)} placeholder="暂不评分" /></label>
+            <label className="character-form-field"><span>人物特征描述</span><textarea aria-label={trait.name + "描述"} rows={2} maxLength={1000} value={record.description} onChange={(event) => onUpdateTrait(trait.key, "description", event.target.value)} placeholder="这个维度如何塑造人物" /></label>
+            <label className="character-form-field"><span>行为表现</span><textarea aria-label={trait.name + "行为表现"} rows={2} maxLength={2000} value={record.behavior} onChange={(event) => onUpdateTrait(trait.key, "behavior", event.target.value)} placeholder="人物通常会怎样行动" /></label>
+            <label className="character-form-field"><span>具体证据</span><textarea aria-label={trait.name + "证据"} rows={2} maxLength={2000} value={record.evidence} onChange={(event) => onUpdateTrait(trait.key, "evidence", event.target.value)} placeholder="记录具体对白、动作或情节" /></label>
+            <label className="character-form-field"><span>关联章节</span><select aria-label={trait.name + "关联章节"} value={record.chapter_id} onChange={(event) => onUpdateTrait(trait.key, "chapter_id", event.target.value)}><option value="">暂不关联</option>{chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}</select></label>
+          </> : <>
+            <div className="character-profile-fields">
+              <label className="character-form-field"><span>人物特征描述</span><p>{record.description || "尚未记录"}</p></label>
+              <label className="character-form-field"><span>行为表现</span><p>{record.behavior || "尚未记录"}</p></label>
+              <label className="character-form-field"><span>具体证据</span><p>{record.evidence || "尚未记录"}</p></label>
+              {evidenceChapter && <small className="character-field-hint">关联章节：{evidenceChapter.title}</small>}
+            </div>
+          </>}
+        </Surface>;
+      })}</div>
+    <Surface>
+      {editing ? <label className="character-form-field"><span>作者备注</span><textarea rows={3} maxLength={6000} value={character.ocean.notes} onChange={(event) => onUpdateNotes(event.target.value)} placeholder="记录评估依据、人物阶段或后续调整" /></label> : character.ocean.notes && <p className="planning-footnote">作者备注：{character.ocean.notes}</p>}
+      <div className="planning-panel-title"><div><span className="planning-eyebrow">OBSERVATION HISTORY</span><h3>人格观察历史</h3></div><Clock3 size={17} /></div>
+      {historyLoading ? <p className="planning-footnote">正在载入记录…</p> : historyError ? <div className="planning-footnote" role="alert">{historyError} <button className="planning-text-button" onClick={() => setHistoryRefresh((value) => value + 1)}>重新加载</button></div> : history.length ? history.map((version) => <details className="ocean-history-entry" key={version.id}>
+        <summary>版本 {version.revision} · {new Date(version.created_at).toLocaleString()}</summary>
+        <div className="ocean-history-values">{oceanTraits.map((trait) => {
+          const record = version.snapshot.ocean?.[trait.key];
+          return <div key={trait.key}><strong>{trait.name}：{record?.score == null ? "未记录" : record.score}</strong><p>{record?.evidence || "暂无行为证据"}</p></div>;
+        })}</div>
+        <button className="planning-secondary" disabled={editing || saving} onClick={() => void onRestore(version.snapshot.ocean ?? null)}>恢复此人格记录</button>
+      </details>) : <p className="planning-footnote">尚无历史记录。修改并保存后，将保留此前的观察版本。</p>}
+      <p className="planning-footnote">点击上方“编辑档案”后可修改并保存。历史恢复仅更新大五人格。</p>
+    </Surface>
+  </div>;
 }
 
 function CharacterTimeline() {

@@ -46,7 +46,7 @@ export function BackupPanel({ novels, notify, onRestored }: {
     if (file.size > 10 * 1024 * 1024) { setError("备份文件不能超过 10 MB。"); return; }
     try {
       const data = JSON.parse(await file.text());
-      if (!data || typeof data !== "object" || data.format !== "novelos-project-backup" || data.version !== 1 || typeof data.novel?.title !== "string" || !Array.isArray(data.chapters)) throw new Error("请选择 NovelOS 导出的完整 JSON 备份。");
+      if (!data || typeof data !== "object" || data.format !== "novelos-project-backup" || ![1, 2, 3, 4].includes(data.version) || typeof data.novel?.title !== "string" || !Array.isArray(data.chapters)) throw new Error("请选择 NovelOS 导出的完整 JSON 备份。");
       setPayload(data); setFileName(file.name);
       setPreview({ title: data.novel.title, chapters: data.chapters.length, entities: Array.isArray(data.entities) ? data.entities.length : 0, snapshots: Array.isArray(data.snapshots) ? data.snapshots.length : 0 });
     } catch (error) { setError(error instanceof SyntaxError ? "文件不是有效的 JSON 备份。" : (error as Error).message); }

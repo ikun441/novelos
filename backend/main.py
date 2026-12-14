@@ -93,7 +93,7 @@ async def lifespan(app):
         await asyncio.gather(*WORKERS, return_exceptions=True)
 
 
-app = FastAPI(title="NovelOS API", version="1.3.4", lifespan=lifespan)
+app = FastAPI(title="NovelOS API", version="1.3.5", lifespan=lifespan)
 app.include_router(profile_router(lambda: database()))
 app.include_router(audit_router(lambda: database()))
 app.include_router(backups_router(lambda: database()))
@@ -134,7 +134,7 @@ def novel_data(connection, novel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "1.3.4"}
+    return {"status": "ok", "version": "1.3.5"}
 
 
 @app.get("/api/bootstrap")

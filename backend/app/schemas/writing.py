@@ -141,6 +141,33 @@ class JungProfile(BaseModel):
     notes: str = Field(default="", max_length=6000)
 
 
+class OceanTrait(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    score: int | None = Field(default=None, ge=0, le=100, strict=True)
+    description: str = Field(default="", max_length=1000)
+    behavior: str = Field(default="", max_length=2000)
+    evidence: str = Field(default="", max_length=2000)
+    chapter_id: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @model_validator(mode="after")
+    def validate_evidence_reference(self):
+        if self.chapter_id and not self.evidence.strip():
+            raise ValueError("关联证据章节前请先填写对应的行为线索。")
+        return self
+
+
+class OceanProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    openness: OceanTrait = Field(default_factory=OceanTrait)
+    conscientiousness: OceanTrait = Field(default_factory=OceanTrait)
+    extraversion: OceanTrait = Field(default_factory=OceanTrait)
+    agreeableness: OceanTrait = Field(default_factory=OceanTrait)
+    neuroticism: OceanTrait = Field(default_factory=OceanTrait)
+    notes: str = Field(default="", max_length=6000)
+
+
 class BaziPillar(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -218,6 +245,7 @@ class EntityCreate(BaseModel):
     character_profile: CharacterProfile | None = None
     jung: JungProfile | None = None
     bazi: BaziProfile | None = None
+    ocean: OceanProfile | None = None
 
     @field_validator("name", "kind")
     @classmethod
@@ -241,8 +269,8 @@ class EntityCreate(BaseModel):
             self.rule = WorldRuleDefinition()
         if self.kind != "世界规则" and self.rule is not None:
             raise ValueError("只有世界规则条目可以包含规则字段。")
-        if self.kind != "角色" and any((self.character_profile, self.jung, self.bazi)):
-            raise ValueError("人物档案、荣格八维和生辰八字仅适用于角色。")
+        if self.kind != "角色" and any((self.character_profile, self.jung, self.bazi, self.ocean)):
+            raise ValueError("人物档案、心理模型和生辰八字仅适用于角色。")
         return self
 
 
@@ -261,6 +289,7 @@ class EntityUpdate(BaseModel):
     character_profile: CharacterProfile | None = None
     jung: JungProfile | None = None
     bazi: BaziProfile | None = None
+    ocean: OceanProfile | None = None
     revision: int | None = Field(default=None, ge=1)
 
     @field_validator("name", "kind")
@@ -275,8 +304,8 @@ class EntityUpdate(BaseModel):
     def validate_rule_payload(self):
         if self.kind != "世界规则" and self.rule is not None:
             raise ValueError("只有世界规则条目可以包含规则字段。")
-        if self.kind != "角色" and any((self.character_profile, self.jung, self.bazi)):
-            raise ValueError("人物档案、荣格八维和生辰八字仅适用于角色。")
+        if self.kind != "角色" and any((self.character_profile, self.jung, self.bazi, self.ocean)):
+            raise ValueError("人物档案、心理模型和生辰八字仅适用于角色。")
         return self
 
 

@@ -285,7 +285,8 @@ class EntityRepository:
         result["character_profile"] = self._decode(entity.character_profile_json, None) if entity.character_profile_json else None
         result["jung"] = self._decode(entity.jung_json, None) if entity.jung_json else None
         result["bazi"] = self._decode(entity.bazi_json, None) if entity.bazi_json else None
-        for key in ("tags_json", "relationships_json", "rule_json", "character_profile_json", "jung_json", "bazi_json"):
+        result["ocean"] = self._decode(entity.ocean_json, None) if entity.ocean_json else None
+        for key in ("tags_json", "relationships_json", "rule_json", "character_profile_json", "jung_json", "bazi_json", "ocean_json"):
             result.pop(key, None)
         return result
 
@@ -334,6 +335,7 @@ class EntityRepository:
             "character_profile": data.get("character_profile", self._decode(entity.character_profile_json, None) if entity and entity.character_profile_json else None),
             "jung": data.get("jung", self._decode(entity.jung_json, None) if entity and entity.jung_json else None),
             "bazi": data.get("bazi", self._decode(entity.bazi_json, None) if entity and entity.bazi_json else None),
+            "ocean": data.get("ocean", self._decode(entity.ocean_json, None) if entity and entity.ocean_json else None),
         }
         if values["kind"] == "世界规则" and values["rule"] is None:
             values["rule"] = {
@@ -346,15 +348,26 @@ class EntityRepository:
         if values["kind"] != "世界规则":
             values["rule"] = None
         if values["kind"] != "角色":
-            if any(data.get(key) is not None for key in ("character_profile", "jung", "bazi")):
-                raise HTTPException(422, "人物档案、荣格八维和生辰八字仅适用于角色。")
+            if any(data.get(key) is not None for key in ("character_profile", "jung", "bazi", "ocean")):
+                raise HTTPException(422, "人物档案、心理模型和生辰八字仅适用于角色。")
             values["character_profile"] = None
             values["jung"] = None
             values["bazi"] = None
+            values["ocean"] = None
         return values
 
     def _validate_values(self, novel_id: str, values: dict, entity_id: str | None = None) -> None:
         self._validate_relations(novel_id, values["relationships"], values["rule"], entity_id)
+        if values["ocean"]:
+            chapter_ids = {
+                values["ocean"][key]["chapter_id"]
+                for key in ("openness", "conscientiousness", "extraversion", "agreeableness", "neuroticism")
+                if values["ocean"][key]["chapter_id"]
+            }
+            for chapter_id in chapter_ids:
+                chapter = self.session.get(Chapter, chapter_id)
+                if chapter is None or chapter.novel_id != novel_id:
+                    raise HTTPException(422, "大五人格证据章节必须属于当前作品。")
 
     def _snapshot(self, entity: Entity) -> None:
         self.session.add(
@@ -418,6 +431,7 @@ class EntityRepository:
             character_profile_json=json.dumps(values["character_profile"], ensure_ascii=False) if values["character_profile"] else None,
             jung_json=json.dumps(values["jung"], ensure_ascii=False) if values["jung"] else None,
             bazi_json=json.dumps(values["bazi"], ensure_ascii=False) if values["bazi"] else None,
+            ocean_json=json.dumps(values["ocean"], ensure_ascii=False) if values["ocean"] else None,
         )
         self.session.add(entity)
         self.session.flush()
@@ -426,7 +440,7 @@ class EntityRepository:
 
     def update(self, entity_id: str, payload) -> Entity:
         entity = self.get(entity_id)
-        data = payload.model_dump(exclude_unset=True)
+        data = payload.model_dump(include=payload.model_fields_set)
         expected_revision = data.pop("revision", None)
         if expected_revision is not None and entity.revision != expected_revision:
             raise HTTPException(409, "这条设定已在其他窗口更新，请重新加载后再保存。")
@@ -434,7 +448,7 @@ class EntityRepository:
         self._validate_values(entity.novel_id, values, entity.id)
         changed = any(
             values[key] != self.view(entity)[key]
-            for key in ("name", "kind", "content", "status", "tags", "scope", "relationships", "notes", "rule", "character_profile", "jung", "bazi")
+            for key in ("name", "kind", "content", "status", "tags", "scope", "relationships", "notes", "rule", "character_profile", "jung", "bazi", "ocean")
         )
         if changed:
             current_revision = entity.revision
@@ -456,6 +470,7 @@ class EntityRepository:
                     character_profile_json=json.dumps(values["character_profile"], ensure_ascii=False) if values["character_profile"] else None,
                     jung_json=json.dumps(values["jung"], ensure_ascii=False) if values["jung"] else None,
                     bazi_json=json.dumps(values["bazi"], ensure_ascii=False) if values["bazi"] else None,
+                    ocean_json=json.dumps(values["ocean"], ensure_ascii=False) if values["ocean"] else None,
                     revision=current_revision + 1,
                     updated_at=self.now(),
                 )
@@ -497,7 +512,7 @@ class EntityRepository:
         if version is None:
             raise HTTPException(404, "设定版本不存在，或已被清理。")
         snapshot = json.loads(version.snapshot_json)
-        for key in ("character_profile", "jung", "bazi"):
+        for key in ("character_profile", "jung", "bazi", "ocean"):
             snapshot.setdefault(key, None)
         values = self._values(snapshot, entity)
         self._validate_values(entity.novel_id, values, entity.id)
@@ -520,6 +535,7 @@ class EntityRepository:
                 character_profile_json=json.dumps(values["character_profile"], ensure_ascii=False) if values["character_profile"] else None,
                 jung_json=json.dumps(values["jung"], ensure_ascii=False) if values["jung"] else None,
                 bazi_json=json.dumps(values["bazi"], ensure_ascii=False) if values["bazi"] else None,
+                ocean_json=json.dumps(values["ocean"], ensure_ascii=False) if values["ocean"] else None,
                 revision=current_revision + 1,
                 updated_at=self.now(),
             )
