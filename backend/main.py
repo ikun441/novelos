@@ -31,6 +31,7 @@ from backend.app.schemas.writing import (
 )
 from backend.app.api.profile import profile_router
 from backend.app.api.characters import characters_router
+from backend.app.api.maps import maps_router
 from backend.app.repositories.writing import record_values
 
 DATABASE = Path(os.environ.get("NOVELOS_DATABASE", str(Path(__file__).parent / "data" / "novelos.sqlite3")))
@@ -107,6 +108,7 @@ async def lifespan(app):
 app = FastAPI(title="NovelOS API", version=__version__, lifespan=lifespan)
 app.include_router(profile_router(lambda: unit_of_work()))
 app.include_router(characters_router(lambda: unit_of_work()))
+app.include_router(maps_router(lambda: unit_of_work()))
 app.include_router(audit_router(lambda: unit_of_work()))
 app.include_router(backups_router(lambda: database()))
 install_error_handlers(app)

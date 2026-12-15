@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-当前版本 v1.3.12。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787；当前开发进程可使用 8788）。完整需求仍按阶段推进；本规范只描述当前已实现接口，不代表完整 DOCX 需求已完成。
+本规范补录 v1.3.14 Phase 4 地图增量，并更正 v1.3.13 已落盘的人物领域 API 状态。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。完整需求仍按阶段推进；本规范只描述已实现接口，不代表 Phase 4 或完整 DOCX 需求已完成。
 
 ## 通用错误与请求限制
 
@@ -20,11 +20,11 @@ v1.3.0 撤下整个 `/api/project-types` 活动接口族：集合 GET/POST、资
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| GET /api/novels/{novel_id}/backup?format=json|zip | v5 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
-| POST /api/backups/preview | 校验 JSON/ZIP/Markdown/TXT 并返回作品/章节/版本/设定/笔记数量与同名冲突预览，不写入数据 |
+| GET /api/novels/{novel_id}/backup?format=json|zip | v9 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
+| POST /api/backups/preview | 校验 JSON/ZIP/Markdown/TXT 并返回作品/章节/版本/设定/地图/笔记数量与同名冲突预览，不写入数据 |
 | POST /api/backups/restore | JSON/ZIP/Markdown/TXT raw body，最大 10 MiB；成功 201 恢复为新副本，不覆盖已有作品；验证失败 422，超限 413 |
 
-JSON 格式 novelos-project-backup v5，包含当前已建模的作品、章节、章节版本与快照、作品实体及历史、作品笔记；保留 v1–v4 兼容。ZIP manifest 记录每个载荷文件的长度和 SHA-256。导入校验 schema、唯一 ID/JSON 键、关系归属和归档路径，预览后恢复为新副本；排除 API key/settings、author profile、全局笔记、runs/tasks 及尚未建模的未来领域/媒体附件。
+JSON 格式 novelos-project-backup v9，包含已实现的作品、章节及历史、实体及历史、作品笔记、人物状态/认知/出场/关系/领域历史/状态建议和世界地图；支持旧版本兼容。ZIP manifest 记录载荷长度和 SHA-256。导入校验 schema、唯一 ID/JSON 键、作品归属及路径后恢复为新副本；重映射地图 ID，并同步重映射地图对象绑定的实体/章节目标 ID。预览响应包含 `world_maps` 数量。排除 API key/settings、author profile、全局笔记、runs/tasks、地图服务器版本历史及尚未实现的未来领域/媒体附件。
 
 ## Markdown 内容契约
 
@@ -52,10 +52,20 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | POST /api/novels/{id}/entities；PUT/DELETE /api/entities/{id} | 作品内角色/地点/世界设定 CRUD；设定字段包括状态、标签、适用范围、关联、备注与结构化规则。更新可传 `revision` 做并发冲突保护 |
 | GET /api/entities/{id}/versions | 返回该设定最近 50 个先前版本及其快照 |
 | POST /api/entities/{id}/versions/{version_id}/restore | 接收当前 `revision`，恢复指定快照并创建新版本 |
-| GET /api/entities/{id}/impact | 只读列出当前作品内显式关联的实体和章节，不修改数据 |
+| GET /api/novels/{novel_id}/maps；POST /api/novels/{novel_id}/maps | 列出/创建本作品地图；创建时校验结构与地图对象引用的实体、章节均属于该作品 |
+| GET/PUT/DELETE /api/maps/{map_id} | 读取/更新/删除地图；更新、删除要求匹配 `revision`，冲突返回 409；名称在作品内唯一 |
+| GET /api/maps/{map_id}/svg | 将地图安全导出为 SVG 附件 |
+| GET /api/entities/{id}/impact | 只读返回 `entry`、`references`、`map_references`、`count`、`mutates_data`；地图引用项含 `map_id`、`map_name`、`object_id`、`object_name`、`relation`、`evidence`，`count` 包含普通引用和地图引用 |
+| GET /api/characters/{id}/workspace；GET/PUT /api/characters/{id}/state | 读取人物工作区/状态；状态更新使用 revision 并记录历史 |
+| POST /api/characters/{id}/state-suggestions/{suggestion_id}/accept、/dismiss | 采纳或忽略结构化 Agent 状态建议；过期 revision 不可直接采纳 |
+| GET/POST /api/characters/{id}/knowledge、/appearances；GET/POST /api/novels/{id}/character-relationships；PUT/DELETE 对应记录路径 | 人物认知、出场、关系 CRUD；提供 revision 保护和历史记录/恢复端点 |
 | PUT /api/settings；POST /api/settings/test | 模型设置及连通性测试；设置包括 `base_url`、`model`、`api_format`、`streaming`、`daily_goal`，API Key 单独保存 |
 | POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply | 固定角色 run 管理；非可配置 Agent、Proposal 审批或恢复 DAG |
 | GET /api/novels/{id}/export | Markdown 正文导出，不是备份 |
+
+## 地图编辑与 SVG 导入边界
+
+地图前端已交付对象绘制/编辑、图层、缩放/平移、会话内撤销重做、底图导入和 SVG 导出。受限可编辑 SVG 导入支持 `polygon`、`polyline`、`path`、无圆角 `rect`、`line`、圆、20px 起点对齐文字及 `translate` 平移分组；支持十六进制颜色、black、white、none，以及一张位于图形前的内嵌 PNG/JPEG/WEBP 底图。不支持渐变、蒙版、旋转、缩放、样式表、脚本、外链或其他复杂样式，不承诺任意 SVG 保真导入；不支持的内容拒绝导入并保留当前地图。文件上限 2 MiB、5000 元素、32 层嵌套；viewBox 从 0 0 开始，画布宽高为 100–10000 整数。导入在前端转换为可编辑地图对象，替换操作经确认且可撤销；保存沿用地图 JSON 文档、revision 和作品归属校验，后端严格校验路径语法与边界，不新增 SVG 上传 API。会话内撤销重做不等同服务器版本历史，后者仍未实现。
 
 ## 人物档案
 
@@ -67,7 +77,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 
 连接测试和 Agent 生成共用当前保存的 Provider 设置。`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT` 环境变量可覆盖对应保存值；未通过 API 返回密钥。界面提交的新密钥以 0600 权限保存在仓库根 `.env.local`，不写入 SQLite 或作品备份；旧 SQLite 密钥会在初始化时迁移。
 
-FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。Phase 2 功能已推送；本轮按用户要求未做验收。人物动态心理/剧情状态/关系、地图编辑、研究检索、Proposal 和可恢复工作流仍按后续阶段推进。
+FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。v1.3.13 已实现人物状态、认知、出场、关系、领域历史与状态建议。v1.3.14 增加地图持久化 CRUD、只读影响分析中的地图区域引用，以及 v9 地图备份。地图服务器版本历史、完整剧情/事件领域、世界规则一致性证据、批量审批及其他后续领域仍未完成；Phase 4 不据此宣告完成。
 
 ## v1.3.11 事务与协作状态
 

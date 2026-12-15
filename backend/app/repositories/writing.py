@@ -9,7 +9,21 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from backend.app.models import AuditEvent, Chapter, ChapterVersion, Entity, EntityVersion, Note, Novel, WritingLog
+from backend.app.models import (
+    AuditEvent,
+    Chapter,
+    ChapterVersion,
+    CharacterAppearance,
+    CharacterKnowledge,
+    CharacterRelationship,
+    CharacterState,
+    Entity,
+    EntityVersion,
+    Note,
+    Novel,
+    WorldMap,
+    WritingLog,
+)
 
 
 def record_values(record) -> dict:
@@ -684,6 +698,18 @@ class EntityRepository:
         entry_by_id = {item.id: item for item in entries}
         chapter_by_id = {item.id: item for item in chapters}
         links = []
+
+        def add_incoming(character: Entity, relation: str, evidence: str) -> None:
+            links.append({
+                "direction": "incoming",
+                "relation": relation,
+                "evidence": evidence,
+                "target_type": "entity",
+                "target_id": character.id,
+                "target_name": character.name,
+                "kind": character.kind,
+            })
+
         for relation in self.view(entity)["relationships"]:
             target = entry_by_id.get(relation["target_id"]) if relation["target_type"] == "entity" else chapter_by_id.get(relation["target_id"])
             if target:
@@ -707,7 +733,91 @@ class EntityRepository:
             for relation in relations:
                 if relation["target_type"] == "entity" and relation["target_id"] == entity.id:
                     links.append({"direction": "incoming", "relation": relation["relation"], "evidence": relation["evidence"], "target_type": "entity", "target_id": source.id, "target_name": source.name, "kind": source.kind})
-        return {"entry": self.view(entity), "references": links, "count": len(links), "mutates_data": False}
+
+        state_references = self.session.execute(
+            select(CharacterState, Entity)
+            .join(Entity, Entity.id == CharacterState.character_id)
+            .where(
+                Entity.novel_id == entity.novel_id,
+                (CharacterState.location_entity_id == entity.id)
+                | (CharacterState.faction_entity_id == entity.id)
+                | (CharacterState.recent_event_entity_id == entity.id),
+            )
+        )
+        for state, character in state_references:
+            for field, label in (
+                ("location_entity_id", "人物当前所在地点"),
+                ("faction_entity_id", "人物所属阵营"),
+                ("recent_event_entity_id", "人物最近事件"),
+            ):
+                if getattr(state, field) == entity.id:
+                    context = "；".join(value for value in (state.story_time, state.action, state.mental_state) if value)
+                    add_incoming(character, label, context)
+
+        knowledge_references = self.session.execute(
+            select(CharacterKnowledge, Entity)
+            .join(Entity, Entity.id == CharacterKnowledge.character_id)
+            .where(
+                Entity.novel_id == entity.novel_id,
+                CharacterKnowledge.target_type == "entity",
+                CharacterKnowledge.target_id == entity.id,
+            )
+        )
+        for knowledge, character in knowledge_references:
+            evidence = "；".join(value for value in (knowledge.title, knowledge.description, knowledge.reason) if value)
+            add_incoming(character, "人物认知关联", evidence)
+
+        appearance_references = self.session.execute(
+            select(CharacterAppearance, Entity)
+            .join(Entity, Entity.id == CharacterAppearance.character_id)
+            .where(
+                Entity.novel_id == entity.novel_id,
+                CharacterAppearance.event_entity_id == entity.id,
+            )
+        )
+        for appearance, character in appearance_references:
+            evidence = "；".join(value for value in (appearance.story_time, appearance.role_in_scene, appearance.summary) if value)
+            add_incoming(character, "人物出场关联事件", evidence)
+
+        relationships = self.session.scalars(
+            select(CharacterRelationship).where(
+                CharacterRelationship.novel_id == entity.novel_id,
+                CharacterRelationship.event_entity_id == entity.id,
+            )
+        )
+        for relationship in relationships:
+            character_ids = {relationship.left_character_id, relationship.right_character_id}
+            characters = self.session.scalars(
+                select(Entity).where(Entity.novel_id == entity.novel_id, Entity.id.in_(character_ids))
+            )
+            evidence = "；".join(value for value in (
+                relationship.change_reason,
+                relationship.start_story_time,
+                relationship.left_perception,
+                relationship.right_perception,
+            ) if value)
+            for character in characters:
+                add_incoming(character, f"人物关系变化事件（{relationship.relation_type}）", evidence)
+        map_references = []
+        maps = self.session.scalars(
+            select(WorldMap).where(WorldMap.novel_id == entity.novel_id)
+            .order_by(WorldMap.updated_at.desc(), WorldMap.id)
+        )
+        for world_map in maps:
+            document = self._decode(world_map.document_json, {})
+            for item in document.get("objects", []):
+                for binding in item.get("bindings", []):
+                    if binding.get("target_type") == "entity" and binding.get("target_id") == entity.id:
+                        map_references.append({
+                            "map_id": world_map.id, "map_name": world_map.name,
+                            "object_id": item["id"], "object_name": item.get("name", ""),
+                            "relation": binding.get("relation", "关联"),
+                            "evidence": binding.get("evidence", ""),
+                        })
+        return {
+            "entry": self.view(entity), "references": links, "map_references": map_references,
+            "count": len(links) + len(map_references), "mutates_data": False,
+        }
 
     def delete(self, entity_id: str) -> None:
         entity = self.get(entity_id)

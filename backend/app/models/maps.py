@@ -1,0 +1,35 @@
+"""Persistent world map documents owned by a single novel."""
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.app.models import Base
+
+
+class WorldMap(Base):
+    __tablename__ = "world_maps"
+    __table_args__ = (
+        UniqueConstraint("novel_id", "name", name="ux_world_maps_novel_name"),
+        CheckConstraint("length(name) BETWEEN 1 AND 80 AND length(trim(name)) >= 1", name="ck_world_maps_name"),
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_world_maps_revision"),
+        CheckConstraint(
+            "CASE WHEN json_valid(document_json) THEN coalesce("
+            "json_type(document_json) = 'object' "
+            "AND json_type(document_json, '$.width') = 'integer' "
+            "AND json_extract(document_json, '$.width') BETWEEN 100 AND 10000 "
+            "AND json_type(document_json, '$.height') = 'integer' "
+            "AND json_extract(document_json, '$.height') BETWEEN 100 AND 10000 "
+            "AND json_type(document_json, '$.layers') = 'array' "
+            "AND json_type(document_json, '$.objects') = 'array' "
+            "AND json_type(document_json, '$.background') IN ('null', 'object'), 0) ELSE 0 END",
+            name="ck_world_maps_document_json",
+        ),
+        Index("ix_world_maps_novel_updated", "novel_id", "updated_at"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    novel_id: Mapped[str] = mapped_column(Text, ForeignKey("novels.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(Text)
+    document_json: Mapped[str] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_at: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[str] = mapped_column(Text)

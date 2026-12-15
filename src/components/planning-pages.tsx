@@ -14,7 +14,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock3,
-  Compass,
   FileText,
   GitBranch,
   Globe2,
@@ -39,6 +38,7 @@ import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { CreateButton } from "@/components/create-button";
 import { MarkdownContent } from "@/components/markdown-content";
 import { CharacterProfilePanel } from "@/components/character-profile-panel";
+import { WorldMapPage } from "@/components/world-map-page";
 import { api, type Chapter, type Entity, type EntityVersion, type Novel, type NovelDetail, type OceanProfile } from "@/lib/api";
 
 export type PlanningView =
@@ -370,7 +370,7 @@ export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel,
       page = <CharactersPage key={novelId} {...common} novels={novels} novelId={novelId} />;
       break;
     case "map":
-      page = <WorldMapPage {...common} />;
+      page = <WorldMapPage key={novelId} {...common} novelId={novelId} />;
       break;
     case "plot":
       page = <StoryStructurePage {...common} />;
@@ -1221,63 +1221,6 @@ function RelationshipPanel({ novelId, characterId, selectedName, characters, ent
   </Surface>;
 }
 
-type MapPlace = { id: string; name: string; kind: string; x: number; y: number; summary: string };
-
-function WorldMapPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify">) {
-  const places: MapPlace[] = [
-    { id: "old-post", name: "月光邮局", kind: "核心地点", x: 52, y: 50, summary: "临海旧街上的小邮局，夜间仍会收到未寄出的信。" },
-    { id: "clock", name: "停摆钟楼", kind: "地标", x: 76, y: 29, summary: "钟面永远停在 23:17，内部留有旧城档案。" },
-    { id: "market", name: "潮汐集市", kind: "街区", x: 29, y: 28, summary: "每逢大潮开放，摊位交换旧物与传闻。" },
-    { id: "ferry", name: "雾港渡口", kind: "交通节点", x: 23, y: 72, summary: "凌晨最后一班船会载着没有姓名的乘客。" },
-    { id: "archive", name: "海雾档案室", kind: "秘密地点", x: 72, y: 70, summary: "保存着旧街区搬迁前的信件和地图。" },
-  ];
-  const [selectedId, setSelectedId] = useState("old-post");
-  const [layers, setLayers] = useState(["地点", "人物", "剧情线"]);
-  const [mapMode, setMapMode] = useState("区域图");
-  const [query, setQuery] = useState("");
-  const selected = places.find((place) => place.id === selectedId) ?? places[0];
-  const visible = places.filter((place) => place.name.includes(query));
-  function toggleLayer(layer: string) { setLayers((items) => items.includes(layer) ? items.filter((item) => item !== layer) : [...items, layer]); }
-
-  return (
-    <div className="planning-page">
-      <PageHeading eyebrow="WORLD ATLAS · 世界地图" title="把故事发生的地方连起来" description={`《${novelTitle}》的地点、区域规则与剧情关联地图。`} action={<CreateButton onClick={() => onNotify(prototypeMessage)}>新增地点</CreateButton>} />
-      <div className="world-map-layout">
-        <Surface className="world-map-sidebar">
-          <div className="planning-panel-title"><div><span className="planning-eyebrow">ATLAS</span><h2>雾港旧城区</h2></div><button className="planning-icon-button" aria-label="地图选项"><MoreHorizontal size={17} /></button></div>
-          <GlassTabs<string>
-            aria-label="地图视图"
-            value={mapMode}
-            onValueChange={setMapMode}
-            options={[{ value: "区域图", label: "区域图", icon: <Map size={14} /> }, { value: "地点", label: "地点", icon: <Globe2 size={14} /> }]}
-            className="world-map-tabs workbench-glass-tabs"
-            highlightClassName="workbench-glass-highlight"
-            size="sm"
-          />
-          <label className="planning-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索地点" /></label>
-          <GlassTabs<string>
-            aria-label="地图地点列表"
-            orientation="vertical"
-            size="sm"
-            value={visible.some((place) => place.id === selectedId) ? selectedId : null}
-            onValueChange={setSelectedId}
-            className="map-place-list map-place-selection workbench-glass-tabs"
-            highlightClassName="workbench-glass-highlight"
-            options={visible.map((place) => ({
-              value: place.id,
-              "aria-label": place.name,
-              label: <span className="map-place-glass-option"><span className="map-place-symbol"><Map size={14} /></span><span><strong>{place.name}</strong><small>{place.kind}</small></span><ChevronDown size={13} /></span>,
-            }))}
-          />
-          <div className="map-layer-control"><span className="planning-eyebrow">图层</span>{["地点", "人物", "剧情线"].map((layer) => <button key={layer} className="workbench-glass-toggle" aria-pressed={layers.includes(layer)} onClick={() => toggleLayer(layer)}><span className={`planning-checkbox ${layers.includes(layer) ? "checked" : ""}`}>{layers.includes(layer) && <Check size={11} />}</span>{layer}<small>{layer === "地点" ? "12" : layer === "人物" ? "8" : "4"}</small></button>)}</div>
-        </Surface>
-        <Surface className="world-map-board"><div className="map-board-toolbar"><div><span className="planning-eyebrow">FOG HARBOR · 旧城区</span><strong>区域图 · v0.4 草稿</strong></div><div><button className="planning-secondary"><Layers size={14} />图层</button><button className="planning-icon-button" aria-label="地图更多操作"><MoreHorizontal size={17} /></button></div></div><div className="map-canvas"><div className="map-water-label">东湾 · 潮汐海域</div><div className="map-region-label region-one">旧港街区</div><div className="map-region-label region-two">雾桥以北</div><svg viewBox="0 0 900 600" preserveAspectRatio="none" aria-hidden="true"><path className="map-coastline" d="M560 0 C505 115 655 167 570 265 C505 345 655 395 560 600"/><path className="map-road" d="M95 440 C240 390 260 270 410 280 S670 300 785 150"/><path className="map-road secondary" d="M160 120 C275 175 330 235 440 280 S535 395 725 470"/><path className="map-route" d="M265 420 C355 360 415 325 475 290 S610 205 685 170"/></svg>{places.map((place) => <button key={place.id} className={`map-marker ${selectedId === place.id ? "active" : ""}`} style={{ left: `${place.x}%`, top: `${place.y}%` }} onClick={() => setSelectedId(place.id)}><span><Map size={13} /></span><small>{place.name}</small></button>)}<div className="map-compass"><Compass size={18} /><small>N</small></div><div className="map-scale">0 ─────── 500 m</div></div><div className="map-board-footer"><span>地图比例 1 : 12,000</span><span>最近编辑 · 2 小时前</span><button onClick={() => onNotify(prototypeMessage)}>打开地图编辑器 <ArrowRight size={13} /></button></div></Surface>
-        <Surface className="map-inspector"><div className="planning-panel-title"><div><span className="planning-eyebrow">PLACE DETAIL</span><h2>{selected.name}</h2></div><button className="planning-icon-button" aria-label="地点操作"><MoreHorizontal size={17} /></button></div><span className="planning-chip">{selected.kind}</span><p className="map-inspector-summary">{selected.summary}</p><div className="map-inspector-section"><span>出现于</span><strong>第 1、3、6 章</strong></div><div className="map-inspector-section"><span>关联人物</span><strong>林深 · 沈知遥</strong></div><div className="map-inspector-section"><span>关联规则</span><strong>潮汐时邮局灯会亮起</strong></div><button className="planning-text-button" onClick={() => onNotify(prototypeMessage)}>查看关联内容 <ArrowRight size={13} /></button></Surface>
-      </div>
-      <PrototypeNote />
-    </div>
-  );
-}
 
 type StoryTab = "剧情图" | "时间线" | "伏笔";
 

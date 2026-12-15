@@ -1,7 +1,9 @@
 """SQLAlchemy session scope and repositories for one atomic application operation."""
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import make_engine
+from backend.app.models import Novel
 from backend.app.repositories.system import (
     ProfileRepository,
     RunRepository,
@@ -9,6 +11,7 @@ from backend.app.repositories.system import (
     StatisticsRepository,
 )
 from backend.app.repositories.characters import CharacterRepository
+from backend.app.repositories.maps import WorldMapRepository
 from backend.app.repositories.writing import (
     AuditRepository,
     ChapterRepository,
@@ -28,10 +31,17 @@ class UnitOfWork:
         self.notes = NoteRepository(self.session, identifier, now)
         self.entities = EntityRepository(self.session, identifier, now, self.audit)
         self.characters = CharacterRepository(self.session, identifier, now, self.audit)
+        self.maps = WorldMapRepository(self.session, identifier, now, self.audit)
         self.settings = SettingsRepository(self.session)
         self.profile = ProfileRepository(self.session, self.audit)
         self.runs = RunRepository(self.session, identifier, now, self.audit)
         self.statistics = StatisticsRepository(self.session)
+        event.listen(self.session, "before_flush", self._delete_novel_maps)
+
+    def _delete_novel_maps(self, session, _flush_context, _instances):
+        novel_ids = [record.id for record in session.deleted if isinstance(record, Novel)]
+        for novel_id in novel_ids:
+            self.maps.delete_for_novel(novel_id)
 
     def __enter__(self):
         return self

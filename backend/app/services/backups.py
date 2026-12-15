@@ -17,12 +17,12 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 from backend.app.services.audit import record_event
 from backend.app.schemas.legacy_project_types import LegacyProjectType
 from backend.app.schemas.writing import (
-    BaziProfile, CharacterProfile, CharacterStateSuggestionChanges, JungProfile, OceanProfile,
+    BaziProfile, CharacterProfile, CharacterStateSuggestionChanges, JungProfile, OceanProfile, WorldMapDocument,
 )
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 8
+BACKUP_VERSION = 9
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -263,9 +263,26 @@ class BackupCharacterStateSuggestion(StrictModel):
         )
 
 
+class BackupWorldMap(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    name: StrictStr = Field(min_length=1, max_length=80)
+    document: WorldMapDocument
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value):
+        if not value.strip() or any(not character.isprintable() for character in value):
+            raise ValueError("地图名称不能为空或包含控制字符。")
+        return value.strip()
+
+
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -281,6 +298,7 @@ class BackupPackage(StrictModel):
     character_relationships: list[BackupCharacterRelationship] = Field(default_factory=list, max_length=100_000)
     character_domain_versions: list[BackupCharacterDomainVersion] = Field(default_factory=list, max_length=500_000)
     character_state_suggestions: list[BackupCharacterStateSuggestion] = Field(default_factory=list, max_length=100_000)
+    world_maps: list[BackupWorldMap] = Field(default_factory=list, max_length=1000)
 
 
 def _table_exists(connection, table_name):
@@ -369,6 +387,8 @@ def build_backup(connection, novel_id):
     }
     if any(not _table_exists(connection, table) for table in character_tables):
         raise HTTPException(503, "人物领域迁移尚未完成，暂时无法完整备份。")
+    if not _table_exists(connection, "world_maps"):
+        raise HTTPException(503, "世界地图迁移尚未完成，暂时无法完整备份。")
     chapters = [dict(row) for row in connection.execute(
         "SELECT id,novel_id,title,content,status,position,revision,created_at,updated_at FROM chapters WHERE novel_id=? ORDER BY position,id",
         (novel_id,),
@@ -518,6 +538,17 @@ def build_backup(connection, novel_id):
             "status": row["status"], "applied_revision": row["applied_revision"],
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         })
+    world_maps = []
+    for row in connection.execute(
+        "SELECT id,novel_id,name,document_json,revision,created_at,updated_at "
+        "FROM world_maps WHERE novel_id=? ORDER BY created_at,id",
+        (novel_id,),
+    ):
+        item = dict(row)
+        item["document"] = _json_object(
+            item.pop("document_json"), "世界地图数据损坏，无法备份。"
+        )
+        world_maps.append(item)
     package = BackupPackage.model_validate({
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
@@ -536,14 +567,20 @@ def build_backup(connection, novel_id):
         "character_relationships": character_relationships,
         "character_domain_versions": character_domain_versions,
         "character_state_suggestions": character_state_suggestions,
+        "world_maps": world_maps,
     })
     document = package.model_dump(mode="json", by_alias=True)
+    try:
+        _validate_map_bindings(package.world_maps, novel_id, {item["id"] for item in entities}, {item["id"] for item in chapters})
+    except ValueError as error:
+        raise HTTPException(409, "地图包含不存在或跨作品的关联，无法创建完整备份。") from error
     encoded = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(encoded) > MAX_BACKUP_BYTES:
         raise HTTPException(413, "备份超过 10 MB 限制。")
     _audit(connection, "backup.exported", novel_id, {
         "chapters": len(chapters), "snapshots": len(snapshots),
         "entities": len(entities), "notes": len(notes),
+        "world_maps": len(world_maps),
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
     return document
@@ -608,6 +645,19 @@ def _unique_legacy_type_name(connection, name):
         candidate = name[: 60 - len(suffix)].rstrip() + suffix
         sequence += 1
     return candidate
+
+
+def _validate_map_bindings(world_maps, novel_id, entity_ids, chapter_ids):
+    names = set()
+    for world_map in world_maps:
+        if world_map.novel_id != novel_id or world_map.name in names:
+            raise ValueError("map ownership or name mismatch")
+        names.add(world_map.name)
+        for item in world_map.document.objects:
+            for binding in item.bindings:
+                targets = entity_ids if binding.target_type == "entity" else chapter_ids
+                if binding.target_id not in targets:
+                    raise ValueError("map binding ownership mismatch")
 
 
 def _validated_package(document):
@@ -772,6 +822,7 @@ def _validated_package(document):
             for field in ("trigger_chapter_id", "next_appearance_chapter_id"):
                 if suggestion.changes.get(field) is not None and suggestion.changes[field] not in chapter_ids:
                     raise ValueError("character state suggestion chapter reference mismatch")
+        _validate_map_bindings(package.world_maps, source_id, entity_ids, chapter_ids)
         ids = [source_id]
         ids.extend(chapter.id for chapter in package.chapters)
         ids.extend(snapshot.id for snapshot in package.snapshots)
@@ -785,7 +836,7 @@ def _validated_package(document):
         ids.extend(item.id for item in package.character_relationships)
         ids.extend(version.id for version in package.character_domain_versions)
         ids.extend(item.id for item in package.character_state_suggestions)
-        ids.extend(item.id for item in package.character_state_suggestions)
+        ids.extend(item.id for item in package.world_maps)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
         if package.novel.custom_fields and type_data is None:
@@ -831,6 +882,8 @@ def restore_backup(connection, document):
         raise HTTPException(503, "人物领域迁移尚未完成，暂时无法恢复此备份。")
     if package.chapter_versions and not _table_exists(connection, "chapter_versions"):
         raise HTTPException(503, "章节版本迁移尚未完成，暂时无法恢复此备份。")
+    if (package.version >= 9 or package.world_maps) and not _table_exists(connection, "world_maps"):
+        raise HTTPException(503, "世界地图迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -851,6 +904,7 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("character-relationship") for item in package.character_relationships})
     id_map.update({item.id: _new_id("character-version") for item in package.character_domain_versions})
     id_map.update({item.id: _new_id("character-state-suggestion") for item in package.character_state_suggestions})
+    id_map.update({item.id: _new_id("map") for item in package.world_maps})
     for version in package.character_domain_versions:
         if version.record_id not in id_map:
             prefix = {
@@ -1069,6 +1123,23 @@ def restore_backup(connection, document):
                     item.evidence, item.status, item.applied_revision, item.created_at, item.updated_at,
                 ),
             )
+        for world_map in package.world_maps:
+            map_document = world_map.document.model_dump(mode="json")
+            layer_ids = {layer["id"]: _new_id("map-layer") for layer in map_document["layers"]}
+            for layer in map_document["layers"]:
+                layer["id"] = layer_ids[layer["id"]]
+            for item in map_document["objects"]:
+                item["id"] = _new_id("map-object")
+                item["layer_id"] = layer_ids[item["layer_id"]]
+                for binding in item["bindings"]:
+                    binding["target_id"] = id_map[binding["target_id"]]
+            connection.execute(
+                "INSERT INTO world_maps (id,novel_id,name,document_json,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (id_map[world_map.id], novel_id, world_map.name,
+                 json.dumps(map_document, ensure_ascii=False, allow_nan=False),
+                 world_map.revision, world_map.created_at, world_map.updated_at),
+            )
         for note in package.notes:
             connection.execute(
                 "INSERT INTO notes (id,novel_id,title,content,tag,color,created_at) VALUES (?,?,?,?,?,?,?)",
@@ -1080,6 +1151,7 @@ def restore_backup(connection, document):
             "chapters": len(package.chapters), "snapshots": len(package.snapshots),
             "entities": len(package.entities), "notes": len(package.notes),
             "chapter_versions": len(package.chapter_versions),
+            "world_maps": len(package.world_maps),
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),
         })

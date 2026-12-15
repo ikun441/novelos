@@ -124,6 +124,7 @@ export type EntityImpact = {
   })[];
   count: number;
   mutates_data: false;
+  map_references: { map_id: string; map_name: string; object_id: string; object_name: string; relation: string; evidence: string }[];
 };
 export type EntityVersion = {
   id: string;
@@ -131,6 +132,40 @@ export type EntityVersion = {
   created_at: string;
   snapshot: Entity;
 };
+export type MapPoint = { x: number; y: number };
+export type MapLayer = {
+  id: string;
+  name: string;
+  kind: "geography" | "administrative" | "political" | "cultural" | "historical" | "plot" | "custom";
+  visible: boolean;
+  locked: boolean;
+};
+export type MapBinding = {
+  target_type: "entity" | "chapter";
+  target_id: string;
+  relation: string;
+  evidence: string;
+};
+export type MapObject = {
+  id: string;
+  layer_id: string;
+  kind: "polygon" | "path" | "marker" | "label";
+  name: string;
+  points: MapPoint[];
+  path_data: string;
+  x: number;
+  y: number;
+  fill: string;
+  stroke: string;
+  stroke_width: number;
+  text: string;
+  bindings: MapBinding[];
+  notes: string;
+};
+export type MapBackground = { data_url: string; x: number; y: number; width: number; height: number; opacity: number };
+export type MapDocument = { width: number; height: number; layers: MapLayer[]; objects: MapObject[]; background: MapBackground | null };
+export type MapSummary = { id: string; novel_id: string; name: string; revision: number; created_at: string; updated_at: string; object_count: number; layer_count: number };
+export type MapRecord = { id: string; novel_id: string; name: string; document: MapDocument; revision: number; created_at: string; updated_at: string };
 export type NovelDetail = Novel & { chapters: Chapter[]; entities: Entity[] };
 export type Note = {
   id: string;

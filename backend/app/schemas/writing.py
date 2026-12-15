@@ -1,7 +1,13 @@
 """Request contracts for the original writing workflows."""
-from typing import Literal
+from typing import Annotated, Literal
 from datetime import date
+import base64
+import binascii
+from io import BytesIO
+import math
 import re
+import warnings
+from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
 class NovelCreate(BaseModel):
@@ -648,3 +654,335 @@ class CharacterAnalysisRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     focus: Literal["all", "profile", "psychology", "continuity", "state_suggestion"] = "all"
+
+
+WORLD_MAP_DATA_URL_LIMIT = 2 * 1024 * 1024
+WorldMapIdentifier = Annotated[str, Field(min_length=1, max_length=120, pattern=r"\S")]
+WorldMapColor = Annotated[str, Field(pattern=r"^(?:#[0-9A-Fa-f]{6}|none)$")]
+_WORLD_MAP_NUMBER = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
+_WORLD_MAP_COMMANDS = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7}
+
+
+def _world_map_arc_bounds(start, end, radii, rotation, large_arc, sweep):
+    radius_x, radius_y = radii
+    if not radius_x or not radius_y or start == end:
+        return []
+    angle = math.radians(rotation % 360)
+    cosine, sine = math.cos(angle), math.sin(angle)
+    delta_x, delta_y = (start[0] - end[0]) / 2, (start[1] - end[1]) / 2
+    local_x = cosine * delta_x + sine * delta_y
+    local_y = -sine * delta_x + cosine * delta_y
+    distance = math.hypot(local_x / radius_x, local_y / radius_y)
+    if not math.isfinite(distance) or distance == 0:
+        raise ValueError("圆弧参数超出支持的数值精度。")
+    if distance > 1:
+        radius_x *= distance
+        radius_y *= distance
+        distance = 1
+    factor = math.sqrt(max(0, 1 - distance * distance)) / distance
+    if large_arc == sweep:
+        factor = -factor
+    center_local_x = factor * (local_y / radius_y) * radius_x
+    center_local_y = -factor * (local_x / radius_x) * radius_y
+    center_x = cosine * center_local_x - sine * center_local_y + (start[0] + end[0]) / 2
+    center_y = sine * center_local_x + cosine * center_local_y + (start[1] + end[1]) / 2
+    values = (radius_x, radius_y, center_x, center_y)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("圆弧参数必须为有限数值。")
+    start_vector = ((local_x - center_local_x) / radius_x, (local_y - center_local_y) / radius_y)
+    end_vector = ((-local_x - center_local_x) / radius_x, (-local_y - center_local_y) / radius_y)
+    start_angle = math.atan2(start_vector[1], start_vector[0])
+    span = math.atan2(
+        start_vector[0] * end_vector[1] - start_vector[1] * end_vector[0],
+        start_vector[0] * end_vector[0] + start_vector[1] * end_vector[1],
+    )
+    if sweep and span < 0:
+        span += math.tau
+    elif not sweep and span > 0:
+        span -= math.tau
+    horizontal = math.atan2(-radius_y * sine, radius_x * cosine)
+    vertical = math.atan2(radius_y * cosine, radius_x * sine)
+    bounds = []
+    for candidate in (horizontal, horizontal + math.pi, vertical, vertical + math.pi):
+        progress = (candidate - start_angle) % math.tau if sweep else (start_angle - candidate) % math.tau
+        if progress <= abs(span) + 1e-9:
+            bounds.append((
+                center_x + radius_x * cosine * math.cos(candidate) - radius_y * sine * math.sin(candidate),
+                center_y + radius_x * sine * math.cos(candidate) + radius_y * cosine * math.sin(candidate),
+            ))
+    return bounds
+
+
+def _validate_world_map_path(
+    value: str, width: float, height: float, offset_x: float = 0, offset_y: float = 0,
+) -> None:
+    position = 0
+    command = None
+    previous_command = None
+    previous_number = False
+    current = (0.0, 0.0)
+    subpath = current
+    control = current
+    has_segment = False
+
+    def check_point(point):
+        if not all(math.isfinite(coordinate) for coordinate in point):
+            raise ValueError("路径坐标必须为有限数值。")
+        translated_x, translated_y = point[0] + offset_x, point[1] + offset_y
+        if not (-1e-7 <= translated_x <= width + 1e-7 and -1e-7 <= translated_y <= height + 1e-7):
+            raise ValueError("路径坐标或圆弧超出地图边界。")
+
+    def read_number(flag=False):
+        nonlocal position, previous_number
+        while position < len(value) and value[position] in " \t\r\n":
+            position += 1
+        if position < len(value) and value[position] == ",":
+            if not previous_number:
+                raise ValueError("路径分隔符无效。")
+            position += 1
+            while position < len(value) and value[position] in " \t\r\n":
+                position += 1
+        if flag:
+            if position >= len(value) or value[position] not in "01":
+                raise ValueError("圆弧标记必须为 0 或 1。")
+            number = float(value[position])
+            position += 1
+        else:
+            match = _WORLD_MAP_NUMBER.match(value, position)
+            if match is None:
+                raise ValueError("路径命令缺少有效参数。")
+            number = float(match.group())
+            position = match.end()
+        if not math.isfinite(number):
+            raise ValueError("路径参数必须为有限数值。")
+        previous_number = True
+        return number
+
+    while position < len(value):
+        while position < len(value) and value[position] in " \t\r\n":
+            position += 1
+        if position == len(value):
+            break
+        if value[position].isalpha():
+            command = value[position]
+            position += 1
+            previous_number = False
+            if previous_command is None and command not in "Mm":
+                raise ValueError("路径必须从 M 或 m 命令开始。")
+            if command in "Zz":
+                current = subpath
+                control = current
+                previous_command = "Z"
+                command = None
+                continue
+        if command is None or command.upper() not in _WORLD_MAP_COMMANDS:
+            raise ValueError("路径包含不支持的命令。")
+        kind = command.upper()
+        arguments = [read_number(kind == "A" and index in (3, 4)) for index in range(_WORLD_MAP_COMMANDS[kind])]
+        origin = current if command.islower() else (0.0, 0.0)
+
+        def point_at(index):
+            point = (arguments[index] + origin[0], arguments[index + 1] + origin[1])
+            check_point(point)
+            return point
+
+        next_control = None
+        if kind in ("M", "L", "T"):
+            endpoint = point_at(0)
+            if kind == "T":
+                next_control = (2 * current[0] - control[0], 2 * current[1] - control[1]) if previous_command in ("Q", "T") else current
+                check_point(next_control)
+        elif kind == "H":
+            endpoint = (arguments[0] + origin[0], current[1])
+        elif kind == "V":
+            endpoint = (current[0], arguments[0] + origin[1])
+        elif kind == "C":
+            point_at(0)
+            next_control = point_at(2)
+            endpoint = point_at(4)
+        elif kind == "S":
+            reflected = (2 * current[0] - control[0], 2 * current[1] - control[1]) if previous_command in ("C", "S") else current
+            check_point(reflected)
+            next_control = point_at(0)
+            endpoint = point_at(2)
+        elif kind == "Q":
+            next_control = point_at(0)
+            endpoint = point_at(2)
+        else:
+            if arguments[0] < 0 or arguments[1] < 0:
+                raise ValueError("圆弧半径不能为负数。")
+            endpoint = point_at(5)
+            for bound in _world_map_arc_bounds(current, endpoint, arguments[:2], arguments[2], arguments[3], arguments[4]):
+                check_point(bound)
+        check_point(endpoint)
+        current = endpoint
+        control = next_control if next_control is not None else current
+        previous_command = kind
+        if kind == "M":
+            subpath = current
+            command = "l" if command.islower() else "L"
+        else:
+            has_segment = True
+    if not has_segment:
+        raise ValueError("路径必须包含至少一条绘制命令。")
+
+
+class _WorldMapModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class WorldMapPoint(_WorldMapModel):
+    x: float = Field(ge=0, le=10000)
+    y: float = Field(ge=0, le=10000)
+
+
+class WorldMapLayer(_WorldMapModel):
+    id: WorldMapIdentifier
+    name: str = Field(min_length=1, max_length=80)
+    kind: Literal["geography", "administrative", "political", "cultural", "historical", "plot", "custom"]
+    visible: bool = True
+    locked: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("图层名称不能为空。")
+        return value.strip()
+
+
+class WorldMapBinding(_WorldMapModel):
+    target_type: Literal["entity", "chapter"]
+    target_id: WorldMapIdentifier
+    relation: str = Field(default="关联", max_length=80)
+    evidence: str = Field(default="", max_length=1000)
+
+
+class WorldMapObject(_WorldMapModel):
+    id: WorldMapIdentifier
+    layer_id: WorldMapIdentifier
+    kind: Literal["polygon", "path", "marker", "label"]
+    name: str = Field(default="", max_length=120)
+    points: list[WorldMapPoint] = Field(default_factory=list, max_length=20000)
+    path_data: str = Field(default="", max_length=100000)
+    x: float = Field(default=0, ge=-10000, le=10000)
+    y: float = Field(default=0, ge=-10000, le=10000)
+    fill: WorldMapColor = "none"
+    stroke: WorldMapColor = "#64748B"
+    stroke_width: float = Field(default=1, ge=0, le=100)
+    text: str = Field(default="", max_length=2000)
+    bindings: list[WorldMapBinding] = Field(default_factory=list, max_length=100)
+    notes: str = Field(default="", max_length=6000)
+
+    @model_validator(mode="after")
+    def validate_geometry(self):
+        if self.kind == "polygon" and len(self.points) < 3:
+            raise ValueError("多边形至少需要三个点。")
+        if self.kind == "path" and len(self.points) < 2 and not self.path_data:
+            raise ValueError("路径至少需要两个点或有效的 path_data。")
+        if self.path_data:
+            offset_x, offset_y = (self.x, self.y) if self.kind in ("polygon", "path") else (0, 0)
+            _validate_world_map_path(self.path_data, 10000, 10000, offset_x, offset_y)
+        return self
+
+
+class WorldMapBackground(_WorldMapModel):
+    data_url: str = Field(min_length=1, max_length=WORLD_MAP_DATA_URL_LIMIT)
+    x: float = Field(default=0, ge=0, le=10000)
+    y: float = Field(default=0, ge=0, le=10000)
+    width: float = Field(gt=0, le=10000)
+    height: float = Field(gt=0, le=10000)
+    opacity: float = Field(default=1, ge=0, le=1)
+
+    @field_validator("data_url")
+    @classmethod
+    def validate_image(cls, value: str) -> str:
+        match = re.fullmatch(r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/]*={0,2})", value)
+        if match is None:
+            raise ValueError("背景只允许 PNG、JPEG 或 WebP 的 base64 data URL。")
+        try:
+            raw = base64.b64decode(match.group(2), validate=True)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                with Image.open(BytesIO(raw)) as image:
+                    if image.format != {"png": "PNG", "jpeg": "JPEG", "webp": "WEBP"}[match.group(1)]:
+                        raise ValueError("背景实际格式与 data URL 类型不符。")
+                    image.verify()
+        except (binascii.Error, OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
+            raise ValueError("背景图片无效、过大或格式不符。") from error
+        return value
+
+
+class WorldMapDocument(_WorldMapModel):
+    width: int = Field(default=1200, ge=100, le=10000)
+    height: int = Field(default=800, ge=100, le=10000)
+    layers: list[WorldMapLayer] = Field(default_factory=list, max_length=100)
+    objects: list[WorldMapObject] = Field(default_factory=list, max_length=100000)
+    background: WorldMapBackground | None = None
+
+    @model_validator(mode="after")
+    def validate_document(self):
+        layer_ids = [layer.id for layer in self.layers]
+        object_ids = [item.id for item in self.objects]
+        if len(set(layer_ids)) != len(layer_ids) or len(set(object_ids)) != len(object_ids):
+            raise ValueError("图层或对象 ID 不能重复。")
+        valid_layers = set(layer_ids)
+        for item in self.objects:
+            if item.layer_id not in valid_layers:
+                raise ValueError("地图对象引用的图层不存在。")
+            offset_x, offset_y = (item.x, item.y) if item.kind in ("polygon", "path") else (0, 0)
+            if item.kind in ("marker", "label") and not (
+                0 <= item.x <= self.width and 0 <= item.y <= self.height
+            ):
+                raise ValueError("地图对象坐标超出画布边界。")
+            if any(
+                not (0 <= point.x + offset_x <= self.width and 0 <= point.y + offset_y <= self.height)
+                for point in item.points
+            ):
+                raise ValueError("地图对象的点超出画布边界。")
+            if item.path_data:
+                _validate_world_map_path(item.path_data, self.width, self.height, offset_x, offset_y)
+        if self.background and (
+            self.background.x + self.background.width > self.width
+            or self.background.y + self.background.height > self.height
+        ):
+            raise ValueError("地图背景超出画布边界。")
+        return self
+
+
+class WorldMapCreate(_WorldMapModel):
+    name: str = Field(min_length=1, max_length=80)
+    document: WorldMapDocument
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value or any(not character.isprintable() for character in value):
+            raise ValueError("地图名称须为 1–80 个可见字符。")
+        return value
+
+
+class WorldMapUpdate(WorldMapCreate):
+    revision: int = Field(ge=1)
+
+
+class WorldMapSummary(_WorldMapModel):
+    id: str
+    novel_id: str
+    name: str
+    revision: int
+    created_at: str
+    updated_at: str
+    object_count: int
+    layer_count: int
+
+
+class WorldMapRecord(_WorldMapModel):
+    id: str
+    novel_id: str
+    name: str
+    document: WorldMapDocument
+    revision: int
+    created_at: str
+    updated_at: str
