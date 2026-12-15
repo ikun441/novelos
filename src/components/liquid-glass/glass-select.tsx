@@ -18,10 +18,11 @@ export type GlassSelectProps = {
   disabled?: boolean
   name?: string
   tempo?: GlassTempo
+  density?: 'default' | 'compact'
   className?: string
 }
 
-export function GlassSelect({ label, options, value, defaultValue, onValueChange, placeholder, disabled, name, tempo = 'quick', className = '' }: GlassSelectProps) {
+export function GlassSelect({ label, options, value, defaultValue, onValueChange, placeholder, disabled, name, tempo = 'quick', density = 'default', className = '' }: GlassSelectProps) {
   const popup = useGlassPopup({ matchWidth: true, tempo })
   const controlled = value !== undefined ? { value } : {}
   const initial = defaultValue !== undefined ? { defaultValue } : {}
@@ -35,7 +36,7 @@ export function GlassSelect({ label, options, value, defaultValue, onValueChange
       disabled={disabled}
       name={name}
     >
-      <div className={`flex w-64 flex-col gap-2 ${className}`}>
+      <div data-glass-density={density} className={`flex w-64 flex-col gap-2 ${className}`}>
         <SelectLabel className="text-sm font-medium text-neutral-900 dark:text-white">{label}</SelectLabel>
         <SelectTrigger
           data-glass-host=""
@@ -51,7 +52,8 @@ export function GlassSelect({ label, options, value, defaultValue, onValueChange
       <SelectContent
         data-glass-popup=""
         data-glass-skip=""
-        sideOffset={12}
+        data-glass-density={density}
+        sideOffset={density === 'compact' ? 6 : 12}
         className="rounded-3xl p-1.5 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900"
       >
         <GlassPopupSurface popup={popup} />

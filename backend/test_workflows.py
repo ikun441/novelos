@@ -261,7 +261,7 @@ class NovelOSWorkflows(unittest.TestCase):
         self.assertEqual(restored.json()["revision"], 3)
         backup = self.client.get("/api/novels/novel-moon/backup")
         self.assertEqual(backup.status_code, 200, backup.text)
-        self.assertEqual(backup.json()["version"], 5)
+        self.assertEqual(backup.json()["version"], 8)
         imported = self.client.post("/api/backups/restore", json=backup.json())
         self.assertEqual(imported.status_code, 201, imported.text)
         duplicate = next(entity for entity in self.client.get(f"/api/novels/{imported.json()['id']}").json()["entities"] if entity["name"] == original["name"])
@@ -339,6 +339,157 @@ class NovelOSWorkflows(unittest.TestCase):
         other_chapter = self.client.get(f"/api/novels/{other_novel['id']}").json()["chapters"][0]
         evidence["ocean"]["openness"].update({"evidence": "不允许跨作品引用。", "chapter_id": other_chapter["id"]})
         self.assertEqual(self.client.post("/api/novels/novel-moon/entities", json=evidence).status_code, 422)
+
+    def test_deleted_character_domain_records_can_be_restored_from_history(self):
+        first = self.client.post("/api/novels/novel-moon/entities", json=self.character_payload()).json()
+        second_payload = self.character_payload() | {"name": "修表匠", "content": "知道旧钟的秘密。"}
+        second = self.client.post("/api/novels/novel-moon/entities", json=second_payload).json()
+        chapter = self.client.get("/api/novels/novel-moon").json()["chapters"][0]
+        knowledge = self.client.post(f"/api/characters/{first['id']}/knowledge", json={
+            "title": "旧邮局的开门时间", "description": "只在潮汐前开门。", "awareness": "known",
+            "certainty": 90, "target_type": "entity", "target_id": second["id"],
+            "source_chapter_id": chapter["id"], "story_time": "第一夜", "reason": "亲眼看见。",
+        }).json()
+        appearance = self.client.post(f"/api/characters/{first['id']}/appearances", json={
+            "chapter_id": chapter["id"], "story_time": "第一章", "appearance_type": "actual",
+            "role_in_scene": "目击者", "summary": "在旧邮局门口等待。",
+        }).json()
+        relationship = self.client.post("/api/novels/novel-moon/character-relationships", json={
+            "left_character_id": first["id"], "right_character_id": second["id"],
+            "relation_type": "朋友", "strength": 68, "left_perception": "可以信任",
+            "right_perception": "只是暂时利用", "start_story_time": "第一夜",
+        }).json()
+
+        self.assertEqual(self.client.delete(f"/api/character-knowledge/{knowledge['id']}?revision=1").status_code, 204)
+        self.assertEqual(self.client.delete(f"/api/character-appearances/{appearance['id']}?revision=1").status_code, 204)
+        self.assertEqual(self.client.delete(f"/api/character-relationships/{relationship['id']}?revision=1").status_code, 204)
+
+        knowledge_version = self.client.get(f"/api/characters/{first['id']}/history?record_type=knowledge").json()[0]
+        appearance_version = self.client.get(f"/api/characters/{first['id']}/history?record_type=appearance").json()[0]
+        relationship_version = self.client.get(f"/api/characters/{first['id']}/history?record_type=relationship").json()[0]
+        restored_knowledge = self.client.post(
+            f"/api/characters/{first['id']}/history/{knowledge_version['id']}/restore", json={"revision": 0}
+        )
+        restored_appearance = self.client.post(
+            f"/api/characters/{first['id']}/history/{appearance_version['id']}/restore", json={"revision": 0}
+        )
+        restored_relationship = self.client.post(
+            f"/api/characters/{first['id']}/history/{relationship_version['id']}/restore", json={"revision": 0}
+        )
+        self.assertEqual(restored_knowledge.status_code, 200, restored_knowledge.text)
+        self.assertEqual(restored_knowledge.json()["id"], knowledge["id"])
+        self.assertEqual(restored_knowledge.json()["revision"], 2)
+        self.assertEqual(restored_appearance.status_code, 200, restored_appearance.text)
+        self.assertEqual(restored_appearance.json()["id"], appearance["id"])
+        self.assertEqual(restored_appearance.json()["revision"], 2)
+        self.assertEqual(restored_relationship.status_code, 200, restored_relationship.text)
+        self.assertEqual(restored_relationship.json()["id"], relationship["id"])
+        self.assertEqual(restored_relationship.json()["revision"], 2)
+        self.assertEqual(len(self.client.get(f"/api/characters/{first['id']}/knowledge").json()), 1)
+        self.assertEqual(len(self.client.get(f"/api/characters/{first['id']}/appearances").json()), 1)
+        self.assertEqual(len(self.client.get(f"/api/novels/novel-moon/character-relationships?character_id={first['id']}").json()), 1)
+
+    def test_character_analysis_reports_are_persisted_with_scoped_context(self):
+        character = self.client.post("/api/novels/novel-moon/entities", json=self.character_payload()).json()
+        state = self.client.put(f"/api/characters/{character['id']}/state", json={
+            "revision": 0, "story_time": "第一夜", "action": "守候来信",
+            "goal": "确认寄件人身份", "mental_state": "戒备中",
+            "variables": [{"key": "trust", "label": "信任", "value_type": "number", "value": "35"}],
+            "reason": "收到匿名信。",
+        })
+        self.assertEqual(state.status_code, 200, state.text)
+
+        created = self.client.post(f"/api/characters/{character['id']}/analysis", json={"focus": "all"})
+        self.assertEqual(created.status_code, 201, created.text)
+        run = self.wait_for_run(created.json()["id"])
+        self.assertEqual(run["status"], "completed")
+        self.assertEqual(run["character_id"], character["id"])
+        self.assertIn("当前目标：确认寄件人身份", run["tasks"][0]["output"])
+        self.assertIn("心理状态：戒备中", run["tasks"][0]["output"])
+        self.assertIn("本地模式只核对", run["tasks"][0]["output"])
+
+        workspace = self.client.get(f"/api/characters/{character['id']}/workspace").json()
+        self.assertEqual(len(workspace["reports"]), 1)
+        self.assertEqual(workspace["reports"][0]["id"], run["id"])
+        included_types = {item["type"] for item in run["context"]["selected"]}
+        self.assertIn("entity", included_types)
+        self.assertIn("character_domain", included_types)
+
+        other_novel = self.client.post("/api/novels", json={"title": "另一部作品"}).json()
+        rejected = self.client.post("/api/runs", json={
+            "novel_id": other_novel["id"], "character_id": character["id"],
+            "prompt": "跨作品人物分析", "roles": ["editor"],
+        })
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+
+    def test_character_state_suggestion_is_persisted_and_author_adopted(self):
+        character = self.client.post(
+            "/api/novels/novel-moon/entities", json=self.character_payload()
+        ).json()
+        from backend.app.schemas.writing import RunCreate, RunContextSelection
+
+        with main.unit_of_work() as work:
+            run = work.runs.create(RunCreate(
+                novel_id="novel-moon", character_id=character["id"],
+                prompt="【人物状态建议】检查人物当前心理状态", roles=["editor"],
+                context=RunContextSelection(mode="selected", entity_ids=[character["id"]]),
+            ), "model")
+            proposal = {
+                "base_revision": 0,
+                "changes": {"mental_state": "确认旧信确实来自母亲，开始动摇"},
+                "reason": "新线索改变了人物判断",
+                "evidence": "第二章：她认出了母亲留下的邮戳。",
+            }
+            saved = work.characters.capture_state_suggestion(
+                run["id"], character["id"],
+                "分析报告\n\n```novelos-state-proposal\n"
+                + json.dumps(proposal, ensure_ascii=False) + "\n```",
+            )
+            self.assertEqual(saved["status"], "pending")
+
+        workspace = self.client.get(f"/api/characters/{character['id']}/workspace").json()
+        self.assertEqual(workspace["state_suggestions"][0]["changes"]["mental_state"], "确认旧信确实来自母亲，开始动摇")
+        accepted = self.client.post(
+            f"/api/characters/{character['id']}/state-suggestions/{saved['id']}/accept"
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(accepted.json()["state"]["mental_state"], "确认旧信确实来自母亲，开始动摇")
+        self.assertEqual(accepted.json()["suggestion"]["status"], "accepted")
+        self.assertEqual(accepted.json()["suggestion"]["applied_revision"], 1)
+        duplicate = self.client.post(
+            f"/api/characters/{character['id']}/state-suggestions/{saved['id']}/accept"
+        )
+        self.assertEqual(duplicate.status_code, 409)
+
+    def test_stale_character_state_suggestion_cannot_overwrite_author_changes(self):
+        character = self.client.post(
+            "/api/novels/novel-moon/entities", json=self.character_payload()
+        ).json()
+        from backend.app.schemas.writing import RunCreate, RunContextSelection
+
+        with main.unit_of_work() as work:
+            run = work.runs.create(RunCreate(
+                novel_id="novel-moon", character_id=character["id"],
+                prompt="【人物状态建议】检查当前行动", roles=["editor"],
+                context=RunContextSelection(mode="selected", entity_ids=[character["id"]]),
+            ), "model")
+            saved = work.characters.capture_state_suggestion(run["id"], character["id"], json.dumps({
+                "base_revision": 0,
+                "changes": {"action": "追查信件来源"},
+                "reason": "线索推动人物采取行动",
+                "evidence": "人物读完信后立即离开邮局。",
+            }))
+        changed = self.client.put(f"/api/characters/{character['id']}/state", json={
+            "revision": 0, "action": "作者刚写入的行动",
+        })
+        self.assertEqual(changed.status_code, 200, changed.text)
+        accepted = self.client.post(
+            f"/api/characters/{character['id']}/state-suggestions/{saved['id']}/accept"
+        )
+        self.assertEqual(accepted.status_code, 409)
+        workspace = self.client.get(f"/api/characters/{character['id']}/workspace").json()
+        self.assertEqual(workspace["state"]["action"], "作者刚写入的行动")
+        self.assertEqual(workspace["state_suggestions"][0]["status"], "pending")
 
     def test_local_agents_produce_real_analysis_and_save_only_once(self):
         novel = self.client.get("/api/novels/novel-moon").json()

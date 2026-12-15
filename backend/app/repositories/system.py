@@ -6,7 +6,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import selectinload
 
-from backend.app.models import Chapter, Novel, Run, Setting, Task, WritingLog
+from backend.app.models import Chapter, Entity, Novel, Run, Setting, Task, WritingLog
 from backend.app.repositories.writing import record_values
 from backend.app.services.profile import DEFAULT_PROFILE
 from backend.app.services.run_context import resolve_run_context
@@ -93,8 +93,24 @@ class RunRepository:
         )
         return [self.view(run) for run in runs]
 
+    def for_character(self, character_id, limit=50):
+        runs = self.session.scalars(
+            select(Run).options(selectinload(Run.tasks))
+            .where(Run.character_id == character_id)
+            .order_by(Run.created_at.desc(), Run.id.desc()).limit(limit)
+        )
+        return [self.view(run) for run in runs]
+
     def create(self, payload, mode):
-        context = resolve_run_context(self.session, payload.novel_id, payload.context, for_run=True)
+        character_id = getattr(payload, "character_id", None)
+        if character_id:
+            character = self.session.get(Entity, character_id)
+            if character is None or character.kind != "角色" or character.novel_id != payload.novel_id:
+                raise HTTPException(422, "分析人物必须属于当前作品。")
+        context = resolve_run_context(
+            self.session, payload.novel_id, payload.context, for_run=True,
+            character_id=character_id,
+        )
         locked = self.session.execute(update(Novel).where(Novel.id == payload.novel_id).values(
             updated_at=Novel.updated_at
         )).rowcount
@@ -107,7 +123,8 @@ class RunRepository:
             raise HTTPException(409, "该作品已有协作进行中，请等待完成或取消。")
         stamp = self.now()
         roles = list(dict.fromkeys(payload.roles))
-        run = Run(id=self.identifier("run"), novel_id=payload.novel_id, prompt=payload.prompt,
+        run = Run(id=self.identifier("run"), novel_id=payload.novel_id, character_id=character_id,
+                  prompt=payload.prompt,
                   mode=mode, status="queued", created_at=stamp, updated_at=stamp,
                   context_json=json.dumps({"included": context["included"], "preview": context["preview"]}, ensure_ascii=False, separators=(",", ":")),
                   tasks=[Task(id=self.identifier("task"), role=role, position=position, status="queued")
@@ -116,6 +133,7 @@ class RunRepository:
         self.session.flush()
         self.audit.record("run.created", "run", run.id, {
             "novel_id": payload.novel_id, "mode": mode, "roles": roles,
+            "character_id": character_id,
             "context_items": len(context["preview"]["selected"]),
             "estimated_tokens": context["preview"]["estimated_tokens"],
         })

@@ -25,6 +25,12 @@ APPLICATION_TABLES = {
     "writing_log",
     "project_types",
     "audit_events",
+    "character_states",
+    "character_knowledge",
+    "character_appearances",
+    "character_relationships",
+    "character_domain_versions",
+    "character_state_suggestions",
 }
 
 

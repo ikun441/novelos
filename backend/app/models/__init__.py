@@ -7,6 +7,7 @@ class Base(DeclarativeBase):
 
 
 from backend.app.models.content import Chapter, ChapterVersion, Entity, EntityVersion, Note, Novel, ProjectType, Snapshot
+from backend.app.models.characters import CharacterAppearance, CharacterDomainVersion, CharacterKnowledge, CharacterRelationship, CharacterState, CharacterStateSuggestion
 from backend.app.models.system import AuditEvent, Run, Setting, Task, WritingLog
 
 __all__ = [
@@ -14,6 +15,12 @@ __all__ = [
     "Base",
     "Chapter",
     "ChapterVersion",
+    "CharacterAppearance",
+    "CharacterDomainVersion",
+    "CharacterKnowledge",
+    "CharacterRelationship",
+    "CharacterState",
+    "CharacterStateSuggestion",
     "Entity",
     "EntityVersion",
     "Note",

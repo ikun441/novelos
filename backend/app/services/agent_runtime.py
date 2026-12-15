@@ -16,6 +16,7 @@ async def execute_run(run_id, unit_of_work_factory, settings_data, roles, local_
             selected_sources = run.pop("_context_payload", [])
             chapters = [item["content"] for item in selected_sources if item["type"] == "chapter"]
             entities = [item["content"] for item in selected_sources if item["type"] == "entity"]
+            character_domains = [item["content"] for item in selected_sources if item["type"] == "character_domain"]
             project_context = next((item["content"] for item in selected_sources if item["type"] == "project"), {})
             settings = settings_data(work.settings.values())
         previous = []
@@ -35,10 +36,13 @@ async def execute_run(run_id, unit_of_work_factory, settings_data, roles, local_
                             f"创作要求：{run['prompt']}\n\n参考材料：{context}", 3000,
                         )
                 else:
-                    output = local_analysis(task["role"], novel, chapters, entities, run["prompt"])
+                    output = local_analysis(task["role"], novel, chapters, entities, run["prompt"], character_domains)
                 with unit_of_work_factory() as work:
                     if not work.runs.finish_task(run_id, task["id"], output):
                         return
+                    if (run.get("character_id") and task["role"] == "editor"
+                            and run["prompt"].startswith("【人物状态建议】")):
+                        work.characters.capture_state_suggestion(run_id, run["character_id"], output)
                 previous.append({"agent": roles[task["role"]]["name"], "output": output})
                 await asyncio.sleep(0)
             except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as error:

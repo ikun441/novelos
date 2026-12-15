@@ -151,13 +151,37 @@ class CharacterProfile(BaseModel):
 
     role: str = Field(default="人物", min_length=1, max_length=80)
     tone: Literal["violet", "green", "sand", "rose"] = "violet"
+    aliases: list[str] = Field(default_factory=list, max_length=50)
+    appearance: str = Field(default="", max_length=2000)
+    age: str = Field(default="", max_length=50)
+    gender: str = Field(default="", max_length=80)
+    occupation: str = Field(default="", max_length=120)
+    origin: str = Field(default="", max_length=2000)
+    family: str = Field(default="", max_length=2000)
+    growth: str = Field(default="", max_length=3000)
+    personality: str = Field(default="", max_length=2000)
     arc: str = Field(default="", max_length=2000)
     external_goal: str = Field(default="", max_length=1000)
+    core_desire: str = Field(default="", max_length=1000)
+    fear: str = Field(default="", max_length=1000)
+    secret: str = Field(default="", max_length=2000)
+    abilities: str = Field(default="", max_length=2000)
+    weaknesses: str = Field(default="", max_length=2000)
     inner_conflict: str = Field(default="", max_length=1000)
     core_contradiction: str = Field(default="", max_length=1000)
     representative_voice: str = Field(default="", max_length=1000)
     known: str = Field(default="", max_length=2000)
     unknown: str = Field(default="", max_length=2000)
+    ending: str = Field(default="", max_length=2000)
+    notes: str = Field(default="", max_length=6000)
+    custom_fields: dict[str, str] = Field(default_factory=dict, max_length=100)
+
+    @field_validator("custom_fields")
+    @classmethod
+    def validate_character_custom_fields(cls, values: dict[str, str]):
+        if any(not key.strip() or len(key) > 80 or len(value) > 3000 for key, value in values.items()):
+            raise ValueError("扩展字段名称限 80 字，内容限 3000 字，名称不能为空。")
+        return values
 
     @field_validator("role")
     @classmethod
@@ -368,6 +392,212 @@ class EntityRestoreRequest(BaseModel):
     revision: int = Field(ge=1)
 
 
+class CharacterStateVariable(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=1, max_length=40, pattern=r"^[a-zA-Z][a-zA-Z0-9_-]*$")
+    label: str = Field(min_length=1, max_length=60)
+    value_type: Literal["text", "number", "boolean"] = "text"
+    value: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def validate_typed_value(self):
+        if self.value_type == "number" and self.value:
+            try:
+                number = float(self.value)
+            except ValueError as error:
+                raise ValueError("数值状态必须填写有效数字。") from error
+            if not __import__("math").isfinite(number):
+                raise ValueError("数值状态必须是有限数字。")
+        if self.value_type == "boolean" and self.value not in ("", "true", "false"):
+            raise ValueError("布尔状态只能填写 true 或 false。")
+        return self
+
+
+class CharacterStateUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=0)
+    location_entity_id: str | None = Field(default=None, max_length=120)
+    story_time: str = Field(default="", max_length=120)
+    trigger_chapter_id: str | None = Field(default=None, max_length=120)
+    faction_entity_id: str | None = Field(default=None, max_length=120)
+    action: str = Field(default="", max_length=1000)
+    goal: str = Field(default="", max_length=1000)
+    mental_state: str = Field(default="", max_length=2000)
+    recent_event_entity_id: str | None = Field(default=None, max_length=120)
+    next_appearance_chapter_id: str | None = Field(default=None, max_length=120)
+    variables: list[CharacterStateVariable] = Field(default_factory=list, max_length=100)
+    reason: str = Field(default="", max_length=1000)
+    chapter_id: str | None = Field(default=None, max_length=120)
+    event_entity_id: str | None = Field(default=None, max_length=120)
+
+    @field_validator("variables")
+    @classmethod
+    def unique_state_variables(cls, values: list[CharacterStateVariable]):
+        keys = [item.key for item in values]
+        if len(keys) != len(set(keys)):
+            raise ValueError("人物状态变量键不能重复。")
+        return values
+
+
+class CharacterStateSuggestionChanges(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    location_entity_id: str | None = Field(default=None, max_length=120)
+    story_time: str | None = Field(default=None, max_length=120)
+    trigger_chapter_id: str | None = Field(default=None, max_length=120)
+    faction_entity_id: str | None = Field(default=None, max_length=120)
+    action: str | None = Field(default=None, max_length=1000)
+    goal: str | None = Field(default=None, max_length=1000)
+    mental_state: str | None = Field(default=None, max_length=2000)
+    recent_event_entity_id: str | None = Field(default=None, max_length=120)
+    next_appearance_chapter_id: str | None = Field(default=None, max_length=120)
+    variables: list[CharacterStateVariable] | None = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_partial_changes(self):
+        if not self.model_fields_set:
+            raise ValueError("状态建议至少需要包含一项变更。")
+        for field in ("story_time", "action", "goal", "mental_state"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"状态建议字段 {field} 不能为 null。")
+        if "variables" in self.model_fields_set and self.variables is None:
+            raise ValueError("状态变量建议不能为 null。")
+        keys = [item.key for item in self.variables or []]
+        if len(keys) != len(set(keys)):
+            raise ValueError("状态建议包含重复变量。")
+        return self
+
+
+class CharacterStateSuggestionProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base_revision: int = Field(ge=0)
+    changes: CharacterStateSuggestionChanges
+    reason: str = Field(min_length=1, max_length=1000)
+    evidence: str = Field(min_length=1, max_length=3000)
+
+    @field_validator("reason", "evidence")
+    @classmethod
+    def normalize_suggestion_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("状态建议需要填写变化原因和剧情依据。")
+        return value
+
+
+class CharacterKnowledgeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=160)
+    description: str = Field(default="", max_length=3000)
+    awareness: Literal["known", "unknown", "suspected"] = "known"
+    certainty: int = Field(default=100, ge=0, le=100, strict=True)
+    target_type: Literal["entity", "chapter"] | None = None
+    target_id: str | None = Field(default=None, max_length=120)
+    source_chapter_id: str | None = Field(default=None, max_length=120)
+    story_time: str = Field(default="", max_length=120)
+    reason: str = Field(default="", max_length=1000)
+
+    @field_validator("title")
+    @classmethod
+    def normalize_knowledge_title(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("认知条目名称不能为空。")
+        return value
+
+    @model_validator(mode="after")
+    def validate_knowledge_target(self):
+        if bool(self.target_type) != bool(self.target_id):
+            raise ValueError("关联认知目标时，目标类型和目标 ID 必须同时填写。")
+        return self
+
+
+class CharacterKnowledgeCreate(CharacterKnowledgeInput):
+    pass
+
+
+class CharacterKnowledgeUpdate(CharacterKnowledgeInput):
+    revision: int = Field(ge=1)
+
+
+class CharacterAppearanceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapter_id: str | None = Field(default=None, max_length=120)
+    event_entity_id: str | None = Field(default=None, max_length=120)
+    story_time: str = Field(default="", max_length=120)
+    appearance_type: Literal["actual", "planned"] = "actual"
+    role_in_scene: str = Field(default="", max_length=300)
+    summary: str = Field(default="", max_length=3000)
+
+    @model_validator(mode="after")
+    def require_appearance_anchor(self):
+        if not self.chapter_id and not self.story_time:
+            raise ValueError("出场记录需要关联章节或填写故事时间。")
+        return self
+
+
+class CharacterAppearanceCreate(CharacterAppearanceInput):
+    pass
+
+
+class CharacterAppearanceUpdate(CharacterAppearanceInput):
+    revision: int = Field(ge=1)
+
+
+class CharacterRelationshipInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    relation_type: str = Field(min_length=1, max_length=60)
+    strength: int = Field(default=50, ge=0, le=100, strict=True)
+    is_public: bool = True
+    left_perception: str = Field(default="", max_length=1000)
+    right_perception: str = Field(default="", max_length=1000)
+    start_story_time: str = Field(default="", max_length=120)
+    end_story_time: str = Field(default="", max_length=120)
+    change_reason: str = Field(default="", max_length=1500)
+    event_entity_id: str | None = Field(default=None, max_length=120)
+    status: Literal["active", "historical"] = "active"
+
+    @field_validator("relation_type")
+    @classmethod
+    def normalize_relation_type(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("关系类型不能为空。")
+        return value
+
+    @model_validator(mode="after")
+    def validate_end_time(self):
+        if self.status == "historical" and not self.end_story_time.strip():
+            raise ValueError("结束关系需要填写结束故事时间。")
+        if self.status == "active" and self.end_story_time:
+            raise ValueError("当前关系不能填写结束故事时间。")
+        return self
+
+
+class CharacterRelationshipCreate(CharacterRelationshipInput):
+    left_character_id: str = Field(min_length=1, max_length=120)
+    right_character_id: str = Field(min_length=1, max_length=120)
+
+    @model_validator(mode="after")
+    def validate_distinct_characters(self):
+        if self.left_character_id == self.right_character_id:
+            raise ValueError("人物不能与自己建立关系。")
+        return self
+
+
+class CharacterRelationshipUpdate(CharacterRelationshipInput):
+    revision: int = Field(ge=1)
+
+
+class CharacterDomainRestoreRequest(BaseModel):
+    revision: int = Field(ge=0)
+
+
 class SettingsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -408,6 +638,13 @@ class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     novel_id: str
+    character_id: str | None = Field(default=None, max_length=120)
     prompt: str = Field(min_length=1, max_length=6000)
     roles: list[Literal["planner", "world", "writer", "editor"]] = Field(default=["planner", "world", "writer", "editor"], min_length=1, max_length=4)
     context: RunContextSelection = Field(default_factory=RunContextSelection)
+
+
+class CharacterAnalysisRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    focus: Literal["all", "profile", "psychology", "continuity", "state_suggestion"] = "all"

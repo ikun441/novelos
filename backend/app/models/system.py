@@ -12,6 +12,9 @@ class Run(Base):
     novel_id: Mapped[str] = mapped_column(
         Text, ForeignKey("novels.id", ondelete="CASCADE")
     )
+    character_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("entities.id", ondelete="SET NULL"), nullable=True
+    )
     prompt: Mapped[str] = mapped_column(Text)
     mode: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text)
@@ -21,6 +24,7 @@ class Run(Base):
     updated_at: Mapped[str] = mapped_column(Text)
 
     novel = relationship("Novel", back_populates="runs")
+    character = relationship("Entity")
     tasks: Mapped[list["Task"]] = relationship(
         back_populates="run", cascade="all, delete-orphan", passive_deletes=True
     )

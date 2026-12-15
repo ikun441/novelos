@@ -6,6 +6,13 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from backend.app.models import Chapter, Entity, Novel
+from backend.app.models.characters import (
+    CharacterAppearance,
+    CharacterDomainVersion,
+    CharacterKnowledge,
+    CharacterRelationship,
+    CharacterState,
+)
 
 MAX_CONTEXT_CHARS = 50000
 MAX_CONTEXT_TOKENS = 16000
@@ -40,7 +47,107 @@ def _item_size(item):
     return len(encoded), estimate_tokens(encoded)
 
 
-def resolve_run_context(session, novel_id, selection, *, for_run=False):
+def _entity_reference(entities, entity_id):
+    entity = entities.get(entity_id)
+    return {"id": entity.id, "name": entity.name, "kind": entity.kind} if entity else None
+
+
+def _chapter_reference(chapters, chapter_id):
+    chapter = chapters.get(chapter_id)
+    return {"id": chapter.id, "title": chapter.title, "position": chapter.position} if chapter else None
+
+
+def _character_domain_data(session, character, novel_id, entity_by_id, chapter_by_id):
+    state = session.scalar(select(CharacterState).where(CharacterState.character_id == character.id))
+    state_data = None
+    if state:
+        try:
+            variables = json.loads(state.variables_json or "[]")
+        except (TypeError, ValueError):
+            variables = []
+        state_data = {
+            "story_time": state.story_time,
+            "location": _entity_reference(entity_by_id, state.location_entity_id),
+            "faction": _entity_reference(entity_by_id, state.faction_entity_id),
+            "action": state.action,
+            "goal": state.goal,
+            "mental_state": state.mental_state,
+            "variables": variables,
+            "trigger_chapter": _chapter_reference(chapter_by_id, state.trigger_chapter_id),
+            "recent_event": _entity_reference(entity_by_id, state.recent_event_entity_id),
+            "next_appearance": _chapter_reference(chapter_by_id, state.next_appearance_chapter_id),
+            "revision": state.revision,
+        }
+    knowledge_rows = session.scalars(
+        select(CharacterKnowledge).where(CharacterKnowledge.character_id == character.id)
+        .order_by(CharacterKnowledge.updated_at.desc(), CharacterKnowledge.id.desc()).limit(20)
+    )
+    knowledge = [{
+        "title": item.title, "description": item.description,
+        "awareness": item.awareness, "certainty": item.certainty,
+        "target": (_entity_reference(entity_by_id, item.target_id)
+                   if item.target_type == "entity" else _chapter_reference(chapter_by_id, item.target_id)),
+        "source_chapter": _chapter_reference(chapter_by_id, item.source_chapter_id),
+        "story_time": item.story_time, "reason": item.reason,
+    } for item in knowledge_rows]
+    appearance_rows = session.scalars(
+        select(CharacterAppearance).where(CharacterAppearance.character_id == character.id)
+        .order_by(CharacterAppearance.updated_at.desc(), CharacterAppearance.id.desc()).limit(20)
+    )
+    appearances = [{
+        "chapter": _chapter_reference(chapter_by_id, item.chapter_id),
+        "event": _entity_reference(entity_by_id, item.event_entity_id),
+        "story_time": item.story_time, "type": item.appearance_type,
+        "role": item.role_in_scene, "summary": item.summary,
+    } for item in appearance_rows]
+    relationship_rows = session.scalars(
+        select(CharacterRelationship).where(
+            CharacterRelationship.novel_id == novel_id,
+            (CharacterRelationship.left_character_id == character.id)
+            | (CharacterRelationship.right_character_id == character.id),
+        ).order_by(CharacterRelationship.updated_at.desc(), CharacterRelationship.id.desc()).limit(30)
+    )
+    relationships = [{
+        "left": _entity_reference(entity_by_id, item.left_character_id),
+        "right": _entity_reference(entity_by_id, item.right_character_id),
+        "type": item.relation_type, "strength": item.strength,
+        "public": item.is_public,
+        "left_perception": item.left_perception,
+        "right_perception": item.right_perception,
+        "start_story_time": item.start_story_time,
+        "end_story_time": item.end_story_time,
+        "change_reason": item.change_reason,
+        "status": item.status,
+    } for item in relationship_rows]
+    state_versions = session.scalars(
+        select(CharacterDomainVersion).where(
+            CharacterDomainVersion.character_id == character.id,
+            CharacterDomainVersion.record_type == "state",
+        ).order_by(CharacterDomainVersion.created_at.desc(), CharacterDomainVersion.id.desc()).limit(12)
+    )
+    state_history = []
+    for version in state_versions:
+        try:
+            snapshot = json.loads(version.snapshot_json)
+        except (TypeError, ValueError):
+            continue
+        state_history.append({
+            "story_time": snapshot.get("story_time", ""),
+            "action": snapshot.get("action", ""),
+            "goal": snapshot.get("goal", ""),
+            "mental_state": snapshot.get("mental_state", ""),
+            "reason": version.reason,
+        })
+    return {
+        "current_state": state_data,
+        "knowledge_boundary": knowledge,
+        "appearances_and_story_nodes": appearances,
+        "relationships": relationships,
+        "recent_state_changes": state_history,
+    }
+
+
+def resolve_run_context(session, novel_id, selection, *, for_run=False, character_id=None):
     novel = session.get(Novel, novel_id)
     if novel is None:
         raise HTTPException(404, "作品不存在，或已被删除。")
@@ -63,8 +170,8 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False):
     if selection.mode == "current":
         selected_chapters = [chapter_by_id[anchor_id]]
     elif selection.mode == "selected":
-        if not selection.chapter_ids:
-            raise HTTPException(422, "请至少选择一个章节作为上下文。")
+        if not selection.chapter_ids and not selection.entity_ids:
+            raise HTTPException(422, "请至少选择一个章节或设定作为上下文。")
         if any(chapter_id not in chapter_by_id for chapter_id in selection.chapter_ids):
             raise HTTPException(422, "上下文包含不属于当前作品的章节。")
         chapter_ids = set(selection.chapter_ids)
@@ -104,6 +211,17 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False):
         "source": f"{entity.kind} · {entity.name}",
         "content": _entity_data(entity), "selected": entity.id in selected_entity_ids,
     } for entity in entities)
+    if character_id:
+        character = entity_by_id.get(character_id)
+        if character is None or character.kind != "角色":
+            raise HTTPException(422, "分析人物必须属于当前作品。")
+        candidates.append({
+            "type": "character_domain", "id": character_id,
+            "title": f"{character.name} · 动态人物资料",
+            "source": f"人物动态资料 · {character.name}",
+            "content": _character_domain_data(session, character, novel_id, entity_by_id, chapter_by_id),
+            "selected": True,
+        })
 
     included = []
     excluded = []

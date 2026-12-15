@@ -21,8 +21,16 @@ from backend.app.api.audit import audit_router
 from backend.app.services.agent_runtime import execute_run
 from backend.app.services.model_provider import generate_text
 from backend.app.api.writing import writing_router
-from backend.app.schemas.writing import ChapterCreate, NoteCreate, RunContextSelection, SettingsPatch, RunCreate
+from backend.app.schemas.writing import (
+    CharacterAnalysisRequest,
+    ChapterCreate,
+    NoteCreate,
+    RunContextSelection,
+    SettingsPatch,
+    RunCreate,
+)
 from backend.app.api.profile import profile_router
+from backend.app.api.characters import characters_router
 from backend.app.repositories.writing import record_values
 
 DATABASE = Path(os.environ.get("NOVELOS_DATABASE", str(Path(__file__).parent / "data" / "novelos.sqlite3")))
@@ -98,6 +106,7 @@ async def lifespan(app):
 
 app = FastAPI(title="NovelOS API", version=__version__, lifespan=lifespan)
 app.include_router(profile_router(lambda: unit_of_work()))
+app.include_router(characters_router(lambda: unit_of_work()))
 app.include_router(audit_router(lambda: unit_of_work()))
 app.include_router(backups_router(lambda: database()))
 install_error_handlers(app)
@@ -180,10 +189,68 @@ async def test_connection():
         raise HTTPException(502, "无法连接模型服务，请检查地址与网络。") from error
 
 
-def local_analysis(role, novel, chapters, entities, prompt):
+def local_analysis(role, novel, chapters, entities, prompt, character_domains=None):
     content = "\n\n".join(chapter["content"] for chapter in chapters)
     paragraphs = [paragraph for paragraph in re.split(r"\n\s*\n", content) if paragraph.strip()]
     sentences = [sentence.strip() for sentence in re.split(r"[。！？!?]", content) if sentence.strip()]
+    if role == "editor" and prompt.startswith("【人物状态建议】"):
+        return ("## 动态状态建议\n\n"
+                "当前为本地分析模式，系统不会根据剧情内容臆造人物状态变化。连接已配置的模型后，"
+                "可生成带剧情依据的结构化建议，供作者确认或忽略。")
+    if role == "editor" and prompt.startswith("【人物分析】"):
+        character = next((entity for entity in entities if entity.get("kind") == "角色"), None)
+        if character is None:
+            return "## 人物分析报告\n\n未在所选上下文中找到人物档案，请重新生成。"
+        profile = character.get("character_profile") or {}
+        jung = character.get("jung") or {}
+        ocean = character.get("ocean") or {}
+        profile_fields = [
+            ("身份", profile.get("role")), ("外貌", profile.get("appearance")),
+            ("出身", profile.get("origin")), ("成长经历", profile.get("growth")),
+            ("核心目标", profile.get("external_goal")), ("核心欲望", profile.get("core_desire")),
+            ("恐惧", profile.get("fear")), ("人物弧光", profile.get("arc")),
+            ("结局", profile.get("ending")),
+        ]
+        completed_fields = [name for name, value in profile_fields if value]
+        missing_fields = [name for name, value in profile_fields if not value]
+        functions = jung.get("functions", {})
+        recorded_functions = [
+            f"{key} {entry.get('strength')}/100"
+            for key, entry in functions.items()
+            if isinstance(entry, dict) and entry.get("strength") is not None
+        ]
+        trait_names = {
+            "openness": "开放性", "conscientiousness": "尽责性",
+            "extraversion": "外向性", "agreeableness": "宜人性",
+            "neuroticism": "情绪敏感性",
+        }
+        recorded_traits = [
+            f"{trait_names[key]} {value.get('score')}/100"
+            for key, value in ocean.items()
+            if key in trait_names and isinstance(value, dict) and value.get("score") is not None
+        ]
+        domain = (character_domains or [{}])[0]
+        state = domain.get("current_state") or {}
+        return "\n".join([
+            f"## {character['name']} · 人物结构报告",
+            "",
+            "### 已记录资料",
+            f"- 档案字段：已填写 {len(completed_fields)}/{len(profile_fields)} 项（{', '.join(completed_fields) or '暂无'}）",
+            f"- 荣格八维：{', '.join(recorded_functions) or '尚无强度记录'}",
+            f"- OCEAN：{', '.join(recorded_traits) or '尚无维度记录'}",
+            f"- 动态记录：认知 {len(domain.get('knowledge_boundary', []))} 项，出场/剧情节点 {len(domain.get('appearances_and_story_nodes', []))} 项，关系 {len(domain.get('relationships', []))} 条",
+            "",
+            "### 当前状态",
+            f"- 故事时间：{state.get('story_time') or '未记录'}",
+            f"- 当前行动：{state.get('action') or '未记录'}",
+            f"- 当前目标：{state.get('goal') or '未记录'}",
+            f"- 心理状态：{state.get('mental_state') or '未记录'}",
+            "",
+            "### 建议补充",
+            "- " + ("、".join(missing_fields) if missing_fields else "基础档案字段已覆盖；可补充更多具体情节证据。"),
+            "",
+            "本地模式只核对已保存字段和动态记录，不进行语义推断，也不会修改人物数据。连接模型后可生成基于材料的深入分析。",
+        ])
     if role == "planner":
         titles = "\n".join(f"{index+1}. {chapter['title']}（{chapter['status']}，{words(chapter['content'])} 字）" for index, chapter in enumerate(chapters))
         return f"## 现有故事结构\n\n《{novel['title']}》· {novel['genre']}\n{novel['description']}\n\n{titles}\n\n## 本次创作目标\n\n{prompt}\n\n## 待展开的大纲\n\n1. 承接上一章的最后一个动作，明确本章主角想得到什么。\n2. 用已建立的世界规则制造一个阻碍，给主角一个有代价的选择。\n3. 让选择改变人物关系，并留下一条可以在后文回收的线索。\n\n以上为基于现有材料整理的本地结构模板；连接模型后可生成针对剧情的大纲。"
@@ -211,6 +278,53 @@ async def create_run(payload: RunCreate):
     with unit_of_work() as work:
         mode = "model" if settings_data(work.settings.values())["api_key"] else "local"
         result = work.runs.create(payload, mode)
+    worker = asyncio.create_task(execute_run(
+        result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text
+    ))
+    WORKERS.add(worker)
+    worker.add_done_callback(WORKERS.discard)
+    return result
+
+
+@app.post("/api/characters/{character_id}/analysis", status_code=201)
+async def create_character_analysis(character_id: str, payload: CharacterAnalysisRequest):
+    focus_labels = {
+        "all": "完整档案、荣格八维、大五人格、动态心理、人物关系、认知边界与出场记录",
+        "profile": "人物身份、动机、冲突、能力、弱点与人物弧光",
+        "psychology": "荣格八维、大五人格观察、短期心理状态及其情节证据",
+        "continuity": "人物当前剧情状态、已知与未知信息、关系认知和出场连续性",
+        "state_suggestion": "基于当前文本提出可由作者确认的人物动态状态变化建议",
+    }
+    prompt_header = "【人物状态建议】" if payload.focus == "state_suggestion" else "【人物分析】"
+    prompt = (
+        f"{prompt_header}\n"
+        f"分析范围：{focus_labels[payload.focus]}。\n"
+        "请只依据所选作品中已保存的人物档案、心理模型、动态状态、认知、关系、出场与历史记录。"
+        "用简体中文输出结构化报告，分别标明直接证据、合理推测和资料缺口；指出人物动机或状态的潜在矛盾，"
+        "给出可供作者审阅的补充问题。荣格八维和 OCEAN 数值仅为创作观察，不得描述为客观心理测量。"
+        "不要直接修改、创建或删除任何正式人物数据。"
+    )
+    with unit_of_work() as work:
+        character = work.characters.get_character(character_id)
+        if payload.focus == "state_suggestion":
+            current_revision = work.characters.state(character_id)["revision"]
+            prompt += (
+                "\n\n仅在材料明确支持变化时，才在报告末尾输出一个 novelo-state-proposal 代码块。"
+                "代码块内容必须为 JSON：包含 base_revision、changes、reason、evidence。base_revision 必须等于 "
+                f"{current_revision}。changes 只能包含 location_entity_id、story_time、trigger_chapter_id、"
+                "faction_entity_id、action、goal、mental_state、recent_event_entity_id、"
+                "next_appearance_chapter_id、variables；只写确有变化的字段。引用地点/阵营/事件/章节时，"
+                "只能使用当前作品上下文中已有的 ID。variables 项必须包含 key、label、value_type、value。"
+                "reason 与 evidence 必须说明状态变化的因果和具体文本依据。证据不足时明确说明，且不要输出代码块。"
+            )
+        mode = "model" if settings_data(work.settings.values())["api_key"] else "local"
+        result = work.runs.create(RunCreate(
+            novel_id=character.novel_id,
+            character_id=character.id,
+            prompt=prompt,
+            roles=["editor"],
+            context=RunContextSelection(mode="selected", entity_ids=[character.id]),
+        ), mode)
     worker = asyncio.create_task(execute_run(
         result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text
     ))

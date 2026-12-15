@@ -64,6 +64,15 @@ export type Entity = {
   updated_at: string;
 };
 export type CharacterProfile = {
+  aliases: string[];
+  appearance: string;
+  age: string;
+  gender: string;
+  occupation: string;
+  origin: string;
+  family: string;
+  growth: string;
+  personality: string;
   role: string;
   tone: "violet" | "green" | "sand" | "rose";
   arc: string;
@@ -73,6 +82,14 @@ export type CharacterProfile = {
   representative_voice: string;
   known: string;
   unknown: string;
+  core_desire: string;
+  fear: string;
+  secret: string;
+  abilities: string;
+  weaknesses: string;
+  ending: string;
+  notes: string;
+  custom_fields: Record<string, string>;
 };
 export type JungFunctionRecord = { strength: number | null; evidence: string };
 export type JungProfile = {

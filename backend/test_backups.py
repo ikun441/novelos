@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from backend.app.api.backups import backups_router
 from backend.app.core.errors import install_error_handlers
+from backend.app.core.database import upgrade_database
 
 
 SCHEMA = """
@@ -53,6 +54,16 @@ CREATE TABLE notes (
  id TEXT PRIMARY KEY, novel_id TEXT REFERENCES novels(id) ON DELETE SET NULL,
  title TEXT NOT NULL, content TEXT NOT NULL, tag TEXT NOT NULL, color TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE runs (
+ id TEXT PRIMARY KEY, novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+ prompt TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL, applied INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE tasks (
+ id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+ role TEXT NOT NULL, position INTEGER NOT NULL, status TEXT NOT NULL, output TEXT NOT NULL DEFAULT '',
+ error TEXT, started_at TEXT, finished_at TEXT
+);
 CREATE TABLE project_types (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL, schema_json TEXT NOT NULL,
  revision INTEGER NOT NULL DEFAULT 1, archived INTEGER NOT NULL DEFAULT 0, builtin INTEGER NOT NULL DEFAULT 0,
@@ -88,6 +99,8 @@ class BackupApiTests(unittest.TestCase):
         self.database_factory = database_factory
         with self.database_factory() as connection:
             connection.executescript(SCHEMA)
+            connection.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)")
+            connection.execute("INSERT INTO alembic_version VALUES ('0006_chapter_version_order')")
             connection.execute(
                 "INSERT INTO project_types VALUES (?,?,?,?,1,0,0,?,?)",
                 ("type-source", "悬疑", "线索资料", json.dumps([
@@ -124,6 +137,7 @@ class BackupApiTests(unittest.TestCase):
             connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?)", ("note-global", None, "私有", "全局笔记", "随想", "violet", "2026-01-01"))
             connection.execute("INSERT INTO settings VALUES ('api_key','do-not-export')")
             connection.execute("INSERT INTO settings VALUES ('author_profile','profile-private')")
+        upgrade_database(self.database_path)
         app = FastAPI()
         app.include_router(backups_router(self.database_factory))
         install_error_handlers(app)
@@ -144,7 +158,7 @@ class BackupApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         package = response.json()
         self.assertEqual(package["format"], "novelos-project-backup")
-        self.assertEqual(package["version"], 5)
+        self.assertEqual(package["version"], 8)
         self.assertEqual(package["novel"]["title"], "雾港")
         self.assertEqual(package["chapters"][0]["content"], "正文片段")
         self.assertEqual(package["snapshots"][0]["content"], "旧正文")
@@ -156,6 +170,29 @@ class BackupApiTests(unittest.TestCase):
         self.assertNotIn("profile-private", response.text)
         self.assertNotIn("settings", package)
         self.assertNotIn("api_key", package)
+
+    def test_state_suggestion_backup_roundtrip_remaps_character_and_story_references(self):
+        with self.database_factory() as connection:
+            connection.execute(
+                "INSERT INTO character_state_suggestions (id,character_id,run_id,base_revision,changes_json,reason,evidence,status,applied_revision,created_at,updated_at) "
+                "VALUES ('suggestion-source','entity-source',NULL,0,?,?,?,?,NULL,'2026-01-02','2026-01-02')",
+                (json.dumps({"trigger_chapter_id": "chapter-source", "mental_state": "戒备"}, ensure_ascii=False),
+                 "收到新线索", "第一章中的信件", "pending"),
+            )
+        package = self.export_package()
+        self.assertEqual(package["character_state_suggestions"][0]["id"], "suggestion-source")
+        restored = self.client.post("/api/backups/restore", json=package)
+        self.assertEqual(restored.status_code, 201, restored.text)
+        with self.database_factory() as connection:
+            row = connection.execute(
+                "SELECT s.character_id,s.run_id,s.changes_json FROM character_state_suggestions s WHERE s.id<>?",
+                ("suggestion-source",),
+            ).fetchone()
+        self.assertNotEqual(row[0], "entity-source")
+        self.assertIsNone(row[1])
+        changes = json.loads(row[2])
+        self.assertNotEqual(changes["trigger_chapter_id"], "chapter-source")
+        self.assertEqual(changes["mental_state"], "戒备")
 
     def test_v1_backup_remains_restorable_with_structured_defaults(self):
         package = self.export_package()

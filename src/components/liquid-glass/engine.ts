@@ -2628,6 +2628,9 @@ function createEngine(): GlassEngine | null {
     if (!on) shown.set(v, (on = { sent: [], box: '' }))
     if (!m || m.width < 2 || m.height < 2) {
       v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)
+      v.canvas.style.width = '0px'
+      v.canvas.style.height = '0px'
+      on.box = ''
       on.sent.length = 0
       return
     }

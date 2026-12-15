@@ -16,11 +16,13 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 
 from backend.app.services.audit import record_event
 from backend.app.schemas.legacy_project_types import LegacyProjectType
-from backend.app.schemas.writing import BaziProfile, CharacterProfile, JungProfile, OceanProfile
+from backend.app.schemas.writing import (
+    BaziProfile, CharacterProfile, CharacterStateSuggestionChanges, JungProfile, OceanProfile,
+)
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 5
+BACKUP_VERSION = 8
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -155,9 +157,115 @@ class BackupNote(StrictModel):
     created_at: StrictStr = Field(min_length=1, max_length=64)
 
 
+class BackupCharacterStateVariable(StrictModel):
+    key: StrictStr = Field(min_length=1, max_length=40, pattern=r"^[a-zA-Z][a-zA-Z0-9_-]*$")
+    label: StrictStr = Field(min_length=1, max_length=60)
+    value_type: Literal["text", "number", "boolean"]
+    value: StrictStr = Field(max_length=500)
+
+
+class BackupCharacterState(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    character_id: StrictStr = Field(min_length=1, max_length=120)
+    location_entity_id: StrictStr | None = Field(default=None, max_length=120)
+    story_time: StrictStr = Field(max_length=120)
+    trigger_chapter_id: StrictStr | None = Field(default=None, max_length=120)
+    faction_entity_id: StrictStr | None = Field(default=None, max_length=120)
+    action: StrictStr = Field(max_length=1000)
+    goal: StrictStr = Field(max_length=1000)
+    mental_state: StrictStr = Field(max_length=2000)
+    recent_event_entity_id: StrictStr | None = Field(default=None, max_length=120)
+    next_appearance_chapter_id: StrictStr | None = Field(default=None, max_length=120)
+    variables: list[BackupCharacterStateVariable] = Field(max_length=100)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupCharacterKnowledge(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    character_id: StrictStr = Field(min_length=1, max_length=120)
+    title: StrictStr = Field(min_length=1, max_length=160)
+    description: StrictStr = Field(max_length=3000)
+    awareness: Literal["known", "unknown", "suspected"]
+    certainty: StrictInt = Field(ge=0, le=100)
+    target_type: Literal["entity", "chapter"] | None = None
+    target_id: StrictStr | None = Field(default=None, max_length=120)
+    source_chapter_id: StrictStr | None = Field(default=None, max_length=120)
+    story_time: StrictStr = Field(max_length=120)
+    reason: StrictStr = Field(max_length=1000)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupCharacterAppearance(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    character_id: StrictStr = Field(min_length=1, max_length=120)
+    chapter_id: StrictStr | None = Field(default=None, max_length=120)
+    event_entity_id: StrictStr | None = Field(default=None, max_length=120)
+    story_time: StrictStr = Field(max_length=120)
+    appearance_type: Literal["actual", "planned"]
+    role_in_scene: StrictStr = Field(max_length=300)
+    summary: StrictStr = Field(max_length=3000)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupCharacterRelationship(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    left_character_id: StrictStr = Field(min_length=1, max_length=120)
+    right_character_id: StrictStr = Field(min_length=1, max_length=120)
+    relation_type: StrictStr = Field(min_length=1, max_length=60)
+    strength: StrictInt = Field(ge=0, le=100)
+    is_public: StrictBool
+    left_perception: StrictStr = Field(max_length=1000)
+    right_perception: StrictStr = Field(max_length=1000)
+    start_story_time: StrictStr = Field(max_length=120)
+    end_story_time: StrictStr = Field(max_length=120)
+    change_reason: StrictStr = Field(max_length=1500)
+    event_entity_id: StrictStr | None = Field(default=None, max_length=120)
+    status: Literal["active", "historical"]
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupCharacterDomainVersion(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    character_id: StrictStr = Field(min_length=1, max_length=120)
+    record_type: Literal["state", "knowledge", "appearance", "relationship"]
+    record_id: StrictStr = Field(min_length=1, max_length=120)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    snapshot: dict[str, Any]
+    reason: StrictStr = Field(max_length=1500)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupCharacterStateSuggestion(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    character_id: StrictStr = Field(min_length=1, max_length=120)
+    base_revision: StrictInt = Field(ge=0, le=10_000_000)
+    changes: dict[str, Any]
+    reason: StrictStr = Field(min_length=1, max_length=1000)
+    evidence: StrictStr = Field(min_length=1, max_length=3000)
+    status: Literal["pending", "accepted", "dismissed"]
+    applied_revision: StrictInt | None = Field(default=None, ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+    @field_validator("changes")
+    @classmethod
+    def validate_changes(cls, value):
+        return CharacterStateSuggestionChanges.model_validate(value).model_dump(
+            mode="json", exclude_unset=True
+        )
+
+
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -167,6 +275,12 @@ class BackupPackage(StrictModel):
     entities: list[BackupEntity] = Field(max_length=10_000)
     entity_versions: list[BackupEntityVersion] = Field(default_factory=list, max_length=100_000)
     notes: list[BackupNote] = Field(max_length=10_000)
+    character_states: list[BackupCharacterState] = Field(default_factory=list, max_length=10_000)
+    character_knowledge: list[BackupCharacterKnowledge] = Field(default_factory=list, max_length=100_000)
+    character_appearances: list[BackupCharacterAppearance] = Field(default_factory=list, max_length=100_000)
+    character_relationships: list[BackupCharacterRelationship] = Field(default_factory=list, max_length=100_000)
+    character_domain_versions: list[BackupCharacterDomainVersion] = Field(default_factory=list, max_length=500_000)
+    character_state_suggestions: list[BackupCharacterStateSuggestion] = Field(default_factory=list, max_length=100_000)
 
 
 def _table_exists(connection, table_name):
@@ -248,6 +362,13 @@ def build_backup(connection, novel_id):
         }
     if not _table_exists(connection, "chapters") or not _table_exists(connection, "snapshots") or not _table_exists(connection, "entities") or not _table_exists(connection, "notes"):
         raise HTTPException(503, "作品数据迁移尚未完成，暂时无法备份。")
+    character_tables = {
+        "character_states", "character_knowledge", "character_appearances",
+        "character_relationships", "character_domain_versions",
+        "character_state_suggestions",
+    }
+    if any(not _table_exists(connection, table) for table in character_tables):
+        raise HTTPException(503, "人物领域迁移尚未完成，暂时无法完整备份。")
     chapters = [dict(row) for row in connection.execute(
         "SELECT id,novel_id,title,content,status,position,revision,created_at,updated_at FROM chapters WHERE novel_id=? ORDER BY position,id",
         (novel_id,),
@@ -328,6 +449,75 @@ def build_backup(connection, novel_id):
         "SELECT id,novel_id,title,content,tag,color,created_at FROM notes WHERE novel_id=? ORDER BY created_at,id",
         (novel_id,),
     )]
+    character_states = []
+    for row in connection.execute(
+        "SELECT s.id,s.character_id,s.location_entity_id,s.story_time,s.trigger_chapter_id,s.faction_entity_id,s.action,s.goal,s.mental_state,"
+        "s.recent_event_entity_id,s.next_appearance_chapter_id,s.variables_json,s.revision,s.updated_at "
+        "FROM character_states s JOIN entities e ON e.id=s.character_id WHERE e.novel_id=? ORDER BY s.character_id",
+        (novel_id,),
+    ):
+        item = dict(row)
+        try:
+            item["variables"] = json.loads(item.pop("variables_json") or "[]")
+        except (TypeError, ValueError) as error:
+            raise HTTPException(409, "人物状态变量数据损坏，无法备份。") from error
+        character_states.append(item)
+    character_knowledge = [dict(row) for row in connection.execute(
+        "SELECT k.id,k.character_id,k.title,k.description,k.awareness,k.certainty,k.target_type,k.target_id,"
+        "k.source_chapter_id,k.story_time,k.reason,k.revision,k.created_at,k.updated_at "
+        "FROM character_knowledge k JOIN entities e ON e.id=k.character_id WHERE e.novel_id=? ORDER BY k.character_id,k.created_at,k.id",
+        (novel_id,),
+    )]
+    character_appearances = [dict(row) for row in connection.execute(
+        "SELECT a.id,a.character_id,a.chapter_id,a.event_entity_id,a.story_time,a.appearance_type,a.role_in_scene,"
+        "a.summary,a.revision,a.created_at,a.updated_at "
+        "FROM character_appearances a JOIN entities e ON e.id=a.character_id WHERE e.novel_id=? ORDER BY a.character_id,a.story_time,a.id",
+        (novel_id,),
+    )]
+    character_relationships = [dict(row) for row in connection.execute(
+        "SELECT id,novel_id,left_character_id,right_character_id,relation_type,strength,is_public,left_perception,"
+        "right_perception,start_story_time,end_story_time,change_reason,event_entity_id,status,revision,created_at,updated_at "
+        "FROM character_relationships WHERE novel_id=? ORDER BY created_at,id",
+        (novel_id,),
+    )]
+    for relationship in character_relationships:
+        relationship["is_public"] = bool(relationship["is_public"])
+    character_domain_versions = []
+    for row in connection.execute(
+        "SELECT v.id,v.character_id,v.record_type,v.record_id,v.revision,v.snapshot_json,v.reason,v.created_at "
+        "FROM character_domain_versions v JOIN entities e ON e.id=v.character_id WHERE e.novel_id=? ORDER BY v.character_id,v.record_type,v.record_id,v.revision",
+        (novel_id,),
+    ):
+        try:
+            snapshot = json.loads(row["snapshot_json"])
+        except (TypeError, ValueError) as error:
+            raise HTTPException(409, "人物领域历史版本数据损坏，无法备份。") from error
+        if not isinstance(snapshot, dict):
+            raise HTTPException(409, "人物领域历史版本数据损坏，无法备份。")
+        character_domain_versions.append({
+            "id": row["id"], "character_id": row["character_id"],
+            "record_type": row["record_type"], "record_id": row["record_id"],
+            "revision": row["revision"], "snapshot": snapshot,
+            "reason": row["reason"], "created_at": row["created_at"],
+        })
+    character_state_suggestions = []
+    for row in connection.execute(
+        "SELECT s.id,s.character_id,s.base_revision,s.changes_json,s.reason,s.evidence,s.status,"
+        "s.applied_revision,s.created_at,s.updated_at FROM character_state_suggestions s "
+        "JOIN entities e ON e.id=s.character_id WHERE e.novel_id=? ORDER BY s.character_id,s.created_at,s.id",
+        (novel_id,),
+    ):
+        try:
+            changes = json.loads(row["changes_json"])
+        except (TypeError, ValueError) as error:
+            raise HTTPException(409, "人物状态建议数据损坏，无法备份。") from error
+        character_state_suggestions.append({
+            "id": row["id"], "character_id": row["character_id"],
+            "base_revision": row["base_revision"], "changes": changes,
+            "reason": row["reason"], "evidence": row["evidence"],
+            "status": row["status"], "applied_revision": row["applied_revision"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
+        })
     package = BackupPackage.model_validate({
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
@@ -340,6 +530,12 @@ def build_backup(connection, novel_id):
         "entities": entities,
         "entity_versions": entity_versions,
         "notes": notes,
+        "character_states": character_states,
+        "character_knowledge": character_knowledge,
+        "character_appearances": character_appearances,
+        "character_relationships": character_relationships,
+        "character_domain_versions": character_domain_versions,
+        "character_state_suggestions": character_state_suggestions,
     })
     document = package.model_dump(mode="json", by_alias=True)
     encoded = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -348,12 +544,48 @@ def build_backup(connection, novel_id):
     _audit(connection, "backup.exported", novel_id, {
         "chapters": len(chapters), "snapshots": len(snapshots),
         "entities": len(entities), "notes": len(notes),
+        "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
     return document
 
 
 def _new_id(prefix):
     return f"{prefix}-{uuid.uuid4().hex}"
+
+
+def _mapped_backup_reference(id_map, value, prefix):
+    if value is None:
+        return None
+    if value not in id_map:
+        id_map[value] = _new_id(prefix)
+    return id_map[value]
+
+
+def _remap_character_domain_snapshot(record_type, source, id_map, novel_id):
+    snapshot = dict(source)
+    snapshot["id"] = _mapped_backup_reference(id_map, snapshot.get("id"), "character-record")
+    if record_type == "relationship":
+        snapshot["novel_id"] = novel_id
+        for field in ("left_character_id", "right_character_id"):
+            snapshot[field] = _mapped_backup_reference(id_map, snapshot.get(field), "archived-character")
+        snapshot["event_entity_id"] = _mapped_backup_reference(id_map, snapshot.get("event_entity_id"), "archived-entity")
+    else:
+        snapshot["character_id"] = _mapped_backup_reference(id_map, snapshot.get("character_id"), "character")
+        if record_type == "state":
+            for field in ("location_entity_id", "faction_entity_id", "recent_event_entity_id"):
+                snapshot[field] = _mapped_backup_reference(id_map, snapshot.get(field), "archived-entity")
+            for field in ("trigger_chapter_id", "next_appearance_chapter_id"):
+                snapshot[field] = _mapped_backup_reference(id_map, snapshot.get(field), "archived-chapter")
+        elif record_type == "knowledge":
+            snapshot["source_chapter_id"] = _mapped_backup_reference(
+                id_map, snapshot.get("source_chapter_id"), "archived-chapter"
+            )
+            target_prefix = "archived-entity" if snapshot.get("target_type") == "entity" else "archived-chapter"
+            snapshot["target_id"] = _mapped_backup_reference(id_map, snapshot.get("target_id"), target_prefix)
+        elif record_type == "appearance":
+            snapshot["chapter_id"] = _mapped_backup_reference(id_map, snapshot.get("chapter_id"), "archived-chapter")
+            snapshot["event_entity_id"] = _mapped_backup_reference(id_map, snapshot.get("event_entity_id"), "archived-entity")
+    return snapshot
 
 
 def _restore_title(title):
@@ -451,6 +683,95 @@ def _validated_package(document):
             if version_key in seen_versions:
                 raise ValueError("duplicate entity version revision")
             seen_versions.add(version_key)
+        character_ids = {entity.id for entity in package.entities if entity.kind == "角色"}
+        character_state_ids = set()
+        for state in package.character_states:
+            if state.character_id not in character_ids or state.character_id in character_state_ids:
+                raise ValueError("character state ownership mismatch")
+            character_state_ids.add(state.character_id)
+            for entity_id in (state.location_entity_id, state.faction_entity_id, state.recent_event_entity_id):
+                if entity_id is not None and entity_id not in entity_ids:
+                    raise ValueError("character state entity reference mismatch")
+            for chapter_id in (state.trigger_chapter_id, state.next_appearance_chapter_id):
+                if chapter_id is not None and chapter_id not in chapter_ids:
+                    raise ValueError("character state chapter reference mismatch")
+            variable_keys = [variable.key for variable in state.variables]
+            if len(variable_keys) != len(set(variable_keys)):
+                raise ValueError("duplicate character state variable")
+        knowledge_ids = set()
+        for item in package.character_knowledge:
+            if item.character_id not in character_ids or item.id in knowledge_ids:
+                raise ValueError("character knowledge ownership mismatch")
+            knowledge_ids.add(item.id)
+            if bool(item.target_type) != bool(item.target_id):
+                raise ValueError("character knowledge target mismatch")
+            if item.target_type == "entity" and item.target_id not in entity_ids:
+                raise ValueError("character knowledge entity reference mismatch")
+            if item.target_type == "chapter" and item.target_id not in chapter_ids:
+                raise ValueError("character knowledge chapter reference mismatch")
+            if item.source_chapter_id is not None and item.source_chapter_id not in chapter_ids:
+                raise ValueError("character knowledge source chapter mismatch")
+        appearance_ids = set()
+        for item in package.character_appearances:
+            if item.character_id not in character_ids or item.id in appearance_ids:
+                raise ValueError("character appearance ownership mismatch")
+            appearance_ids.add(item.id)
+            if item.chapter_id is not None and item.chapter_id not in chapter_ids:
+                raise ValueError("character appearance chapter reference mismatch")
+            if item.event_entity_id is not None and item.event_entity_id not in entity_ids:
+                raise ValueError("character appearance event reference mismatch")
+            if not item.chapter_id and not item.story_time:
+                raise ValueError("character appearance has no anchor")
+        relationship_ids = set()
+        for item in package.character_relationships:
+            if item.novel_id != source_id or item.id in relationship_ids:
+                raise ValueError("character relationship ownership mismatch")
+            relationship_ids.add(item.id)
+            if item.left_character_id not in character_ids or item.right_character_id not in character_ids:
+                raise ValueError("character relationship endpoint mismatch")
+            if item.left_character_id == item.right_character_id:
+                raise ValueError("character relationship self reference")
+            if item.event_entity_id is not None and item.event_entity_id not in entity_ids:
+                raise ValueError("character relationship event reference mismatch")
+            if item.status == "historical" and not item.end_story_time.strip():
+                raise ValueError("historical relationship has no end time")
+            if item.status == "active" and item.end_story_time:
+                raise ValueError("active relationship has an end time")
+        domain_version_keys = set()
+        for version in package.character_domain_versions:
+            if version.character_id not in character_ids:
+                raise ValueError("character domain version ownership mismatch")
+            version_key = (version.character_id, version.record_type, version.record_id, version.revision)
+            if version_key in domain_version_keys:
+                raise ValueError("duplicate character domain version")
+            domain_version_keys.add(version_key)
+            models = {
+                "state": BackupCharacterState,
+                "knowledge": BackupCharacterKnowledge,
+                "appearance": BackupCharacterAppearance,
+                "relationship": BackupCharacterRelationship,
+            }
+            snapshot = models[version.record_type].model_validate(version.snapshot)
+            if snapshot.id != version.record_id or snapshot.revision != version.revision:
+                raise ValueError("character domain version snapshot mismatch")
+            if version.record_type == "relationship":
+                if snapshot.novel_id != source_id or version.character_id not in (snapshot.left_character_id, snapshot.right_character_id):
+                    raise ValueError("character relationship version ownership mismatch")
+                if snapshot.left_character_id not in character_ids or snapshot.right_character_id not in character_ids:
+                    raise ValueError("character relationship version endpoint mismatch")
+            elif snapshot.character_id != version.character_id:
+                raise ValueError("character domain snapshot ownership mismatch")
+        suggestion_ids = set()
+        for suggestion in package.character_state_suggestions:
+            if suggestion.character_id not in character_ids or suggestion.id in suggestion_ids:
+                raise ValueError("character state suggestion ownership mismatch")
+            suggestion_ids.add(suggestion.id)
+            for field in ("location_entity_id", "faction_entity_id", "recent_event_entity_id"):
+                if suggestion.changes.get(field) is not None and suggestion.changes[field] not in entity_ids:
+                    raise ValueError("character state suggestion entity reference mismatch")
+            for field in ("trigger_chapter_id", "next_appearance_chapter_id"):
+                if suggestion.changes.get(field) is not None and suggestion.changes[field] not in chapter_ids:
+                    raise ValueError("character state suggestion chapter reference mismatch")
         ids = [source_id]
         ids.extend(chapter.id for chapter in package.chapters)
         ids.extend(snapshot.id for snapshot in package.snapshots)
@@ -458,6 +779,13 @@ def _validated_package(document):
         ids.extend(entity.id for entity in package.entities)
         ids.extend(version.id for version in package.entity_versions)
         ids.extend(note.id for note in package.notes)
+        ids.extend(state.id for state in package.character_states)
+        ids.extend(item.id for item in package.character_knowledge)
+        ids.extend(item.id for item in package.character_appearances)
+        ids.extend(item.id for item in package.character_relationships)
+        ids.extend(version.id for version in package.character_domain_versions)
+        ids.extend(item.id for item in package.character_state_suggestions)
+        ids.extend(item.id for item in package.character_state_suggestions)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
         if package.novel.custom_fields and type_data is None:
@@ -487,6 +815,20 @@ def restore_backup(connection, document):
         row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
     }):
         raise HTTPException(503, "作品数据迁移尚未完成，暂时无法恢复。")
+    character_tables = {
+        "character_states", "character_knowledge", "character_appearances",
+        "character_relationships", "character_domain_versions",
+        "character_state_suggestions",
+    }
+    has_character_data = any((
+        package.character_states, package.character_knowledge, package.character_appearances,
+        package.character_relationships, package.character_domain_versions,
+        package.character_state_suggestions,
+    ))
+    if (package.version >= 6 or has_character_data) and any(
+        not _table_exists(connection, table) for table in character_tables
+    ):
+        raise HTTPException(503, "人物领域迁移尚未完成，暂时无法恢复此备份。")
     if package.chapter_versions and not _table_exists(connection, "chapter_versions"):
         raise HTTPException(503, "章节版本迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
@@ -503,6 +845,21 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("entity") for item in package.entities})
     id_map.update({item.id: _new_id("entity-version") for item in package.entity_versions})
     id_map.update({item.id: _new_id("note") for item in package.notes})
+    id_map.update({item.id: _new_id("character-state") for item in package.character_states})
+    id_map.update({item.id: _new_id("character-knowledge") for item in package.character_knowledge})
+    id_map.update({item.id: _new_id("character-appearance") for item in package.character_appearances})
+    id_map.update({item.id: _new_id("character-relationship") for item in package.character_relationships})
+    id_map.update({item.id: _new_id("character-version") for item in package.character_domain_versions})
+    id_map.update({item.id: _new_id("character-state-suggestion") for item in package.character_state_suggestions})
+    for version in package.character_domain_versions:
+        if version.record_id not in id_map:
+            prefix = {
+                "state": "character-state",
+                "knowledge": "character-knowledge",
+                "appearance": "character-appearance",
+                "relationship": "character-relationship",
+            }[version.record_type]
+            id_map[version.record_id] = _new_id(prefix)
     for field_name in relation_fields:
         if field_name in custom_fields:
             custom_fields[field_name] = id_map[custom_fields[field_name]]
@@ -627,6 +984,91 @@ def restore_backup(connection, document):
                     (id_map[version.id], id_map[version.entity_id], version.revision,
                      json.dumps(snapshot, ensure_ascii=False), version.created_at),
                 )
+        for state in package.character_states:
+            connection.execute(
+                "INSERT INTO character_states (id,character_id,location_entity_id,story_time,trigger_chapter_id,faction_entity_id,action,goal,mental_state,recent_event_entity_id,next_appearance_chapter_id,variables_json,revision,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[state.id], id_map[state.character_id],
+                    _mapped_backup_reference(id_map, state.location_entity_id, "entity"),
+                    state.story_time,
+                    _mapped_backup_reference(id_map, state.trigger_chapter_id, "chapter"),
+                    _mapped_backup_reference(id_map, state.faction_entity_id, "entity"),
+                    state.action, state.goal, state.mental_state,
+                    _mapped_backup_reference(id_map, state.recent_event_entity_id, "entity"),
+                    _mapped_backup_reference(id_map, state.next_appearance_chapter_id, "chapter"),
+                    json.dumps([item.model_dump() for item in state.variables], ensure_ascii=False),
+                    state.revision, state.updated_at,
+                ),
+            )
+        for item in package.character_knowledge:
+            target_prefix = "entity" if item.target_type == "entity" else "chapter"
+            connection.execute(
+                "INSERT INTO character_knowledge (id,character_id,title,description,awareness,certainty,target_type,target_id,source_chapter_id,story_time,reason,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[item.id], id_map[item.character_id], item.title, item.description,
+                    item.awareness, item.certainty, item.target_type,
+                    _mapped_backup_reference(id_map, item.target_id, target_prefix),
+                    _mapped_backup_reference(id_map, item.source_chapter_id, "chapter"),
+                    item.story_time, item.reason, item.revision, item.created_at, item.updated_at,
+                ),
+            )
+        for item in package.character_appearances:
+            connection.execute(
+                "INSERT INTO character_appearances (id,character_id,chapter_id,event_entity_id,story_time,appearance_type,role_in_scene,summary,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[item.id], id_map[item.character_id],
+                    _mapped_backup_reference(id_map, item.chapter_id, "chapter"),
+                    _mapped_backup_reference(id_map, item.event_entity_id, "entity"),
+                    item.story_time, item.appearance_type, item.role_in_scene, item.summary,
+                    item.revision, item.created_at, item.updated_at,
+                ),
+            )
+        for item in package.character_relationships:
+            connection.execute(
+                "INSERT INTO character_relationships (id,novel_id,left_character_id,right_character_id,relation_type,strength,is_public,left_perception,right_perception,start_story_time,end_story_time,change_reason,event_entity_id,status,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[item.id], novel_id, id_map[item.left_character_id], id_map[item.right_character_id],
+                    item.relation_type, item.strength, int(item.is_public), item.left_perception,
+                    item.right_perception, item.start_story_time, item.end_story_time, item.change_reason,
+                    _mapped_backup_reference(id_map, item.event_entity_id, "entity"), item.status,
+                    item.revision, item.created_at, item.updated_at,
+                ),
+            )
+        for version in package.character_domain_versions:
+            snapshot = _remap_character_domain_snapshot(
+                version.record_type, version.snapshot, id_map, novel_id
+            )
+            connection.execute(
+                "INSERT INTO character_domain_versions (id,character_id,record_type,record_id,revision,snapshot_json,reason,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    id_map[version.id], id_map[version.character_id], version.record_type,
+                    id_map[version.record_id], version.revision,
+                    json.dumps(snapshot, ensure_ascii=False, allow_nan=False), version.reason,
+                    version.created_at,
+                ),
+            )
+        for item in package.character_state_suggestions:
+            changes = dict(item.changes)
+            for field in ("location_entity_id", "faction_entity_id", "recent_event_entity_id"):
+                if changes.get(field):
+                    changes[field] = _mapped_backup_reference(id_map, changes[field], "entity")
+            for field in ("trigger_chapter_id", "next_appearance_chapter_id"):
+                if changes.get(field):
+                    changes[field] = _mapped_backup_reference(id_map, changes[field], "chapter")
+            connection.execute(
+                "INSERT INTO character_state_suggestions (id,character_id,run_id,base_revision,changes_json,reason,evidence,status,applied_revision,created_at,updated_at) "
+                "VALUES (?,?,NULL,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[item.id], id_map[item.character_id], item.base_revision,
+                    json.dumps(changes, ensure_ascii=False, allow_nan=False), item.reason,
+                    item.evidence, item.status, item.applied_revision, item.created_at, item.updated_at,
+                ),
+            )
         for note in package.notes:
             connection.execute(
                 "INSERT INTO notes (id,novel_id,title,content,tag,color,created_at) VALUES (?,?,?,?,?,?,?)",
@@ -638,6 +1080,8 @@ def restore_backup(connection, document):
             "chapters": len(package.chapters), "snapshots": len(package.snapshots),
             "entities": len(package.entities), "notes": len(package.notes),
             "chapter_versions": len(package.chapter_versions),
+            "character_records": len(package.character_states) + len(package.character_knowledge)
+            + len(package.character_appearances) + len(package.character_relationships),
         })
         connection.execute("RELEASE SAVEPOINT restore_project_backup")
     except Exception:
@@ -846,6 +1290,9 @@ def _text_import_package(raw_body, format_name):
         },
         "chapters": chapters, "snapshots": [], "chapter_versions": chapter_versions,
         "entities": [], "entity_versions": [], "notes": [],
+        "character_states": [], "character_knowledge": [], "character_appearances": [],
+        "character_relationships": [], "character_domain_versions": [],
+        "character_state_suggestions": [],
     }
 
 

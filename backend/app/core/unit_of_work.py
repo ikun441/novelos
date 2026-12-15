@@ -8,6 +8,7 @@ from backend.app.repositories.system import (
     SettingsRepository,
     StatisticsRepository,
 )
+from backend.app.repositories.characters import CharacterRepository
 from backend.app.repositories.writing import (
     AuditRepository,
     ChapterRepository,
@@ -26,6 +27,7 @@ class UnitOfWork:
         self.chapters = ChapterRepository(self.session, identifier, now, words, self.audit)
         self.notes = NoteRepository(self.session, identifier, now)
         self.entities = EntityRepository(self.session, identifier, now, self.audit)
+        self.characters = CharacterRepository(self.session, identifier, now, self.audit)
         self.settings = SettingsRepository(self.session)
         self.profile = ProfileRepository(self.session, self.audit)
         self.runs = RunRepository(self.session, identifier, now, self.audit)
