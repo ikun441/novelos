@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { GlassButton } from "./liquid-glass/glass-button";
+import { CreateButton } from "./create-button";
 import {
   GlassDialog,
   GlassDialogContent,
@@ -690,15 +691,9 @@ export function WorldView({
           <h1>世界设定，<em>彼此相连。</em></h1>
           <p>整理知识条目、正式规则与跨域影响，所有内容都属于当前选中的作品。</p>
         </div>
-        <GlassButton
-          material="tinted"
-          className="glass-primary"
-          icon={<Plus />}
-          onClick={() => edit("new")}
-          disabled={!novelId}
-        >
+        <CreateButton onClick={() => edit("new")} disabled={!novelId}>
           新建知识条目
-        </GlassButton>
+        </CreateButton>
       </div>
       <div className="world-mainbar">
         <GlassTabs<"knowledge" | "rules" | "impact">
@@ -741,20 +736,19 @@ export function WorldView({
         <div className="world-knowledge-layout">
           <aside className="world-taxonomy">
             <div className="world-panel-caption"><span>分类目录</span><span>{detail?.entities.length ?? 0}</span></div>
-            {categories.map((category) => {
-              const count = category === "全部"
-                ? detail?.entities.length ?? 0
-                : detail?.entities.filter((entity) => entity.kind === category).length ?? 0;
-              return (
-                <button
-                  key={category}
-                  className={kind === category ? "active" : ""}
-                  onClick={() => setKind(category)}
-                >
-                  <span>{category}</span><small>{count}</small>
-                </button>
-              );
-            })}
+            <GlassTabs<string>
+              aria-label="世界知识分类"
+              orientation="vertical"
+              size="sm"
+              value={kind}
+              onValueChange={setKind}
+              className="world-taxonomy-tabs workbench-glass-tabs"
+              highlightClassName="workbench-glass-highlight"
+              options={categories.map((category) => ({
+                value: category,
+                label: <span className="world-taxonomy-option"><span>{category}</span><small>{category === "全部" ? detail?.entities.length ?? 0 : detail?.entities.filter((entity) => entity.kind === category).length ?? 0}</small></span>,
+              }))}
+            />
           </aside>
           <section className="world-entry-list-panel">
             <div className="world-entry-list-head">
@@ -843,7 +837,7 @@ export function WorldView({
           <section className="world-rule-list-panel">
             <div className="world-entry-list-head">
               <div><span className="planning-eyebrow">WORLD RULES</span><strong>世界规则 <small>{rules.length}</small></strong></div>
-              <button className="world-quiet-action" disabled={!novelId} onClick={() => edit("new", "世界规则")}><Plus size={14} />新建规则</button>
+              <CreateButton size="sm" disabled={!novelId} onClick={() => edit("new", "世界规则")}>新建规则</CreateButton>
             </div>
             {!novelId ? (
               <div className="world-inline-empty"><BookOpen size={18} /><span>选择一本书后即可查看其世界规则。</span></div>
@@ -852,7 +846,7 @@ export function WorldView({
             ) : rules.length ? (
               <div className="world-rule-list">{rules.map((rule) => <button key={rule.id} className={`world-rule-row ${selectedRule?.id === rule.id ? "selected" : ""}`} onClick={() => setSelectedId(rule.id)}><span className="world-rule-mark"><Globe2 size={15} /></span><span><strong>{rule.name}</strong><small>{rule.content.replace(/[#*_`>\n]/g, " ").slice(0, 72) || "暂无描述"}</small></span><span className="world-status-pill">{rule.status}</span></button>)}</div>
             ) : (
-              <div className="world-inline-empty world-rules-empty"><Shield size={22} /><strong>还没有世界规则</strong><span>规则条目会与普通设定分开展示，便于后续检索和一致性检查。</span><button className="world-quiet-action" onClick={() => edit("new", "世界规则")}><Plus size={14} />创建第一条规则</button></div>
+              <div className="world-inline-empty world-rules-empty"><Shield size={22} /><strong>还没有世界规则</strong><span>规则条目会与普通设定分开展示，便于后续检索和一致性检查。</span><CreateButton size="sm" onClick={() => edit("new", "世界规则")}>创建第一条规则</CreateButton></div>
             )}
           </section>
           <section className="world-rule-inspector">

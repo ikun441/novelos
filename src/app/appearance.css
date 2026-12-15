@@ -254,7 +254,7 @@ html :is(.planning-page, .world-page) :is(input, textarea, select):focus {
   box-shadow: 0 0 0 3px var(--control-soft);
   outline-color: var(--control-color);
 }
-html :is(.planning-page, .world-page) :is(.character-list-item:hover, .character-list-item.is-selected, .agent-studio-card:hover, .agent-studio-card.selected, .proposal-list-item:hover, .proposal-list-item.selected, .world-entry-row:hover, .world-entry-row.selected, .world-rule-row:hover, .world-rule-row.selected, .map-place-list > button:hover, .map-place-list > button.selected, .world-map-tabs button.active, .timeline-mode-select button.active, .provider-card.provider-active, .blueprint-stepper button.active > span) {
+html :is(.planning-page, .world-page) :is(.character-list-item:hover, .character-list-item.is-selected, .agent-studio-card:hover, .agent-studio-card.selected, .proposal-list-item:hover, .proposal-list-item.selected, .world-entry-row:hover, .world-entry-row.selected, .world-rule-row:hover, .world-rule-row.selected, .world-map-tabs button.active, .timeline-mode-select button.active, .provider-card.provider-active, .blueprint-stepper button.active > span) {
   border-color: var(--control-edge);
   background: var(--control-soft);
 }
@@ -319,13 +319,13 @@ html :is(.planning-page, .world-page) :is(.character-avatar.avatar-violet, .agen
   background: var(--control-highlight);
 }
 html :is(.planning-page, .world-page) :is(.planning-text-button:hover, .agent-policy-card > svg, .world-module-note svg, .world-impact-empty > svg, .bazi-notice svg, .blueprint-draft-type, .blueprint-stepper button.active small, .trait-label span, .proposal-evidence button, .planning-prototype-note svg) { color: var(--control-accent); }
-html :is(.planning-page, .world-page) :is(.agent-add-card, .bazi-notice, .proposal-evidence, .world-structure-notice, .world-impact-source, .foreshadow-status:not(.status-已呼应):not(.status-待回收), .relationship-edge-label) {
+html :is(.planning-page, .world-page) :is(.bazi-notice, .proposal-evidence, .world-structure-notice, .world-impact-source, .foreshadow-status:not(.status-已呼应):not(.status-待回收), .relationship-edge-label) {
   color: var(--control-text);
   border-color: var(--control-edge);
   background: var(--control-soft);
 }
-html :is(.planning-page, .world-page) :is(.agent-add-card:hover, .provider-card:hover) { border-color: var(--control-edge); }
-html :is(.planning-page, .world-page) :is(.character-list-item.is-selected, .agent-studio-card.selected, .proposal-list-item.selected, .map-place-list > button.selected, .world-map-tabs button.active, .timeline-mode-select button.active, .blueprint-stepper button.active > span) { color: var(--control-text); }
+html :is(.planning-page, .world-page) .provider-card:hover { border-color: var(--control-edge); }
+html :is(.planning-page, .world-page) :is(.character-list-item.is-selected, .agent-studio-card.selected, .proposal-list-item.selected, .map-place-selection [role="radio"][aria-checked="true"], .world-map-tabs button.active, .timeline-mode-select button.active, .blueprint-stepper button.active > span) { color: var(--control-text); }
 html .world-taxonomy > button.active { box-shadow: inset 2px 0 var(--control-color); }
 html:is(.dark, :not(.dark)) :is(.world-entry-row:hover, .world-entry-row.selected, .world-rule-row:hover, .world-rule-row.selected) {
   border-color: var(--control-edge);
@@ -367,8 +367,6 @@ html :is(.tools-form, .note-form, .modal-panel, .character-form-field, .bazi-pil
 html :is(.agent-prompt, .library-search, .world-search):focus-within { border-color: var(--control-edge); box-shadow: 0 0 0 3px var(--control-soft); outline-color: var(--control-color); }
 html :is(input[type=checkbox], input[type=radio], .model-stream-setting input) { accent-color: var(--control-color); }
 html :is(.progress-track > span, .novel-progress .progress-track > span, .run-progress-bar > span) { background: var(--control-color); }
-html .small-add { color: var(--control-accent); background: var(--control-soft); }
-html .small-add:hover { background: color-mix(in srgb, var(--control-color) 20%, transparent); }
 html .run-history-select select { color: var(--control-text); border-color: var(--line); background: var(--surface-panel); }
 html .run-history-select select:focus { border-color: var(--control-edge); outline-color: var(--control-color); box-shadow: 0 0 0 3px var(--control-soft); }
 html .analysis-report-list button { border-color: var(--line); }
@@ -494,8 +492,8 @@ html :is(.planning-dot, .marker-violet) { background: var(--control-color); box-
 html .sidebar-nav-label .nav-count { color: var(--muted); background: var(--control-soft); }
 html .character-roster-foot > span:last-child { color: var(--control-accent); }
 html .blueprint-footer > span svg { color: var(--control-accent); }
-html:is(.dark, :not(.dark)) :is(.character-list-item, .proposal-list-item, .map-place-list > button, .map-layer-control button, .map-marker, .character-profile-fields p) { color: var(--control-text); }
-html:is(.dark, :not(.dark)) :is(.character-list-item > svg, .map-place-list > button > svg, .map-place-list small, .map-layer-control button small, .map-compass, .map-scale, .plot-node > i) { color: var(--muted); }
+html:is(.dark, :not(.dark)) :is(.character-list-item, .proposal-list-item, .map-place-selection [role="radio"], .map-layer-control button, .map-marker, .character-profile-fields p) { color: var(--control-text); }
+html:is(.dark, :not(.dark)) :is(.character-list-item > svg, .map-place-glass-option > svg, .map-place-list small, .map-layer-control button small, .map-compass, .map-scale, .plot-node > i) { color: var(--muted); }
 html :is(.planning-page, .world-page) .proposal-list-item.active { color: var(--control-text); border-color: var(--control-edge); background: var(--control-soft); }
 html:is(.dark, :not(.dark)) .world-page :is(.novel-select select, .world-search input) { color: var(--control-text); }
 html:is(.dark, :not(.dark)) .world-taxonomy > button { color: var(--muted); }
@@ -503,3 +501,41 @@ html:is(.dark, :not(.dark)) .world-taxonomy > button:is(.active, :hover) { color
 html:is(.dark, :not(.dark)) .world-taxonomy > button small { color: var(--muted); }
 html:is(.dark, :not(.dark)) .map-marker small { color: var(--control-text); border-color: var(--line); background: var(--surface-raised); }
 html:is(.dark, :not(.dark)) .analysis-report-list button { border-color: var(--line); }
+
+html .workbench-glass-tabs [role="radio"][aria-checked="true"] { color: var(--control-text); }
+html .workbench-glass-highlight {
+  border-color: var(--control-edge);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--surface-raised) 68%, transparent), color-mix(in srgb, var(--control-color) 12%, transparent)), var(--control-highlight);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--control-text) 14%, transparent), 0 5px 15px color-mix(in srgb, var(--control-color) 12%, transparent);
+}
+html .role-chip.selected,
+html .workbench-glass-toggle[aria-pressed="true"] {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--surface-raised) 60%, transparent), var(--control-soft));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--control-text) 12%, transparent), 0 5px 14px color-mix(in srgb, var(--control-color) 10%, transparent);
+}
+html .role-chip.selected > span { color: var(--control-ink); background: var(--control-color); }
+html .role-chip.selected > svg { color: var(--control-accent); }
+html:is(.dark, :not(.dark)) .world-taxonomy-option small { color: var(--muted); }
+html .world-map-tabs button.active,
+html .timeline-mode-select button.active,
+html .foreshadow-status,
+html .map-layer-control button:has(.planning-checkbox.checked) {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--surface-raised) 58%, transparent), var(--control-soft));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--control-text) 10%, transparent), 0 4px 12px color-mix(in srgb, var(--control-color) 8%, transparent);
+}
+html .world-entry-row.selected,
+html .world-rule-row.selected,
+html .agent-studio-card.selected,
+html .proposal-list-item.selected,
+html .proposal-list-item.active {
+  color: var(--control-text);
+  border-color: var(--control-edge);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--surface-raised) 54%, transparent), var(--control-soft));
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  backdrop-filter: blur(14px) saturate(145%);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--control-text) 10%, transparent), 0 5px 14px color-mix(in srgb, var(--control-color) 8%, transparent);
+}

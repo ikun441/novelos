@@ -30,6 +30,7 @@ import {
   X,
 } from "lucide-react";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
+import { CreateButton } from "@/components/create-button";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { MarkdownContent } from "@/components/markdown-content";
 import { MarkdownEditor, type MarkdownEditorHandle } from "@/components/markdown-editor";
@@ -433,13 +434,12 @@ export function Editor({
               <List size={15} />
               章节目录 <small>{novel.chapters.length}</small>
             </span>
-            <button
-              className="icon-button"
+            <CreateButton
+              size="sm"
+              className="chapter-create-icon !h-7 !w-7 !px-0"
               onClick={() => void addChapter()}
               aria-label="新增章节"
-            >
-              <Plus size={16} />
-            </button>
+            />
           </div>
           <div className="chapter-items">
             {novel.chapters.map((item, index) => (
@@ -471,10 +471,12 @@ export function Editor({
               </button>
             ))}
           </div>
-          <button className="add-chapter" onClick={() => void addChapter()}>
-            <Plus size={15} />
+          <CreateButton
+            className="chapter-create-action w-full justify-center"
+            onClick={() => void addChapter()}
+          >
             添加新章节
-          </button>
+          </CreateButton>
           <div className="chapter-summary">
             <BookOpen size={18} />
             <span>

@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { GlassActionButton } from "@/components/liquid-glass/glass-action-button";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
+import { CreateButton } from "@/components/create-button";
 import { followGlass } from "@/components/liquid-glass/glass-layer";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
@@ -294,9 +295,7 @@ export default function Page() {
         <div className="sidebar-rule" />
         <div className="sidebar-section-label">
           <span>最近作品</span>
-          <button onClick={() => setShowNewNovel(true)} aria-label="新建作品">
-            <Plus size={15} />
-          </button>
+          <CreateButton size="sm" className="sidebar-create-icon !h-6 !w-6 !px-0" onClick={() => setShowNewNovel(true)} aria-label="新建作品" />
         </div>
         <div className="sidebar-novels">
           {data.novels.filter((novel) => !novel.archived).slice(0, 5).map((novel) => (
@@ -673,14 +672,9 @@ function Dashboard({
           <button className="text-button" onClick={onLibrary}>
             管理书架 <ArrowRight size={15} />
           </button>
-          <GlassButton
-            material="tinted"
-            className="glass-primary"
-            icon={<Plus size={16} />}
-            onClick={onNew}
-          >
+          <CreateButton onClick={onNew}>
             新建作品
-          </GlassButton>
+          </CreateButton>
         </div>
       </section>
       <section className="novel-grid">
@@ -708,13 +702,21 @@ function Dashboard({
               <span className="section-kicker">SCRATCHPAD</span>
               <h2>灵感随手记</h2>
             </div>
-            <button
-              className="small-add"
-              onClick={() => setNoteForm(!noteForm)}
-            >
-              {noteForm ? <X size={15} /> : <Plus size={15} />}{" "}
-              {noteForm ? "关闭" : "新建卡片"}
-            </button>
+            {noteForm ? (
+              <GlassButton
+                material="clear"
+                size="sm"
+                icon={<X size={15} />}
+                iconPosition="start"
+                onClick={() => setNoteForm(false)}
+              >
+                关闭
+              </GlassButton>
+            ) : (
+              <CreateButton size="sm" onClick={() => setNoteForm(true)}>
+                新建卡片
+              </CreateButton>
+            )}
           </div>
           {noteForm && (
             <form className="note-form" onSubmit={submitNote}>
@@ -1033,14 +1035,9 @@ function LibraryView({
           <h1>作品书架</h1>
           <p>所有故事，都值得被认真保存。</p>
         </div>
-        <GlassButton
-          material="tinted"
-          className="glass-primary"
-          icon={<Plus size={16} />}
-          onClick={onNew}
-        >
+        <CreateButton onClick={onNew}>
           新建作品
-        </GlassButton>
+        </CreateButton>
       </div>
       <div className="world-toolbar">
         <GlassTabs
@@ -1279,9 +1276,10 @@ function AgentWorkspace({
               key={agent.role}
               className={
                 roles.includes(agent.role)
-                  ? `role-chip selected ${agent.color}`
-                  : "role-chip"
+                  ? ["role-chip", "workbench-glass-toggle", "selected", agent.color].join(" ")
+                  : "role-chip workbench-glass-toggle"
               }
+              aria-pressed={roles.includes(agent.role)}
               onClick={() =>
                 setRoles((current) =>
                   current.includes(agent.role)
@@ -1547,20 +1545,18 @@ function NewNovelModal({
           <AppDialogClose type="button" className="quiet-button">
             取消
           </AppDialogClose>
-          <GlassButton
-            material="tinted"
-            className="glass-primary"
+          <CreateButton
             type="submit"
             form="new-novel-form"
             disabled={saving}
-          >
-            {saving ? (
+            icon={saving ? (
               <Loader2 size={16} className="spin" />
             ) : (
               <Plus size={16} />
             )}
+          >
             创建作品
-          </GlassButton>
+          </CreateButton>
         </>
       }
     >
