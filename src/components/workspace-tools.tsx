@@ -768,19 +768,20 @@ export function WorldView({
             ) : !detail ? (
               <div className="world-inline-empty"><Loader2 className="spin" size={18} /><span>正在打开世界知识库…</span></div>
             ) : entities.length ? (
-              <div className="world-entry-list">
-                {entities.map((entity) => (
-                  <button
-                    key={entity.id}
-                    className={`world-entry-row ${selectedEntity?.id === entity.id ? "selected" : ""}`}
-                    onClick={() => setSelectedId(entity.id)}
-                  >
-                    <span className="world-entry-glyph">{entity.name.slice(0, 1)}</span>
-                    <span className="world-entry-copy"><strong>{entity.name}</strong><small>{entity.kind} · {entity.content.replace(/[#*_`>\n]/g, " ").slice(0, 62) || "暂无描述"}</small></span>
-                    <span className="world-entry-chevron">›</span>
-                  </button>
-                ))}
-              </div>
+              <GlassTabs<string>
+                aria-label="世界知识条目"
+                orientation="vertical"
+                size="sm"
+                value={selectedEntity?.id ?? null}
+                onValueChange={setSelectedId}
+                className="world-entry-list world-entry-glass-list workbench-glass-tabs"
+                highlightClassName="workbench-glass-highlight"
+                options={entities.map((entity) => ({
+                  value: entity.id,
+                  "aria-label": entity.name,
+                  label: <span className="world-entry-glass-option"><span className="world-entry-glyph">{entity.name.slice(0, 1)}</span><span className="world-entry-copy"><strong>{entity.name}</strong><small>{entity.kind} · {entity.content.replace(/[#*_\x60>\n]/g, " ").slice(0, 62) || "暂无描述"}</small></span><span className="world-entry-chevron">›</span></span>,
+                }))}
+              />
             ) : (
               <div className="world-inline-empty"><Globe2 size={20} /><strong>这里还没有知识条目</strong><span>从世界规则、历史、地理或其他分类开始整理。</span></div>
             )}
@@ -844,7 +845,20 @@ export function WorldView({
             ) : !detail ? (
               <div className="world-inline-empty"><Loader2 className="spin" size={18} /><span>正在载入规则…</span></div>
             ) : rules.length ? (
-              <div className="world-rule-list">{rules.map((rule) => <button key={rule.id} className={`world-rule-row ${selectedRule?.id === rule.id ? "selected" : ""}`} onClick={() => setSelectedId(rule.id)}><span className="world-rule-mark"><Globe2 size={15} /></span><span><strong>{rule.name}</strong><small>{rule.content.replace(/[#*_`>\n]/g, " ").slice(0, 72) || "暂无描述"}</small></span><span className="world-status-pill">{rule.status}</span></button>)}</div>
+              <GlassTabs<string>
+                aria-label="世界规则列表"
+                orientation="vertical"
+                size="sm"
+                value={selectedRule?.id ?? null}
+                onValueChange={setSelectedId}
+                className="world-rule-list world-rule-glass-list workbench-glass-tabs"
+                highlightClassName="workbench-glass-highlight"
+                options={rules.map((rule) => ({
+                  value: rule.id,
+                  "aria-label": rule.name,
+                  label: <span className="world-rule-glass-option"><span className="world-rule-mark"><Globe2 size={15} /></span><span><strong>{rule.name}</strong><small>{rule.content.replace(/[#*_\x60>\n]/g, " ").slice(0, 72) || "暂无描述"}</small></span><span className="world-status-pill">{rule.status}</span></span>,
+                }))}
+              />
             ) : (
               <div className="world-inline-empty world-rules-empty"><Shield size={22} /><strong>还没有世界规则</strong><span>规则条目会与普通设定分开展示，便于后续检索和一致性检查。</span><CreateButton size="sm" onClick={() => edit("new", "世界规则")}>创建第一条规则</CreateButton></div>
             )}

@@ -4777,6 +4777,41 @@ html:not(.dark) .proposal-badge.approved { color: #4f8058; background: rgba(104,
   outline: 2px solid var(--control-edge);
   outline-offset: 2px;
 }
+.workbench-glass-tabs[data-glass-orientation="vertical"] {
+  display: flex;
+  width: 100%;
+  min-height: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.workbench-glass-tabs[data-glass-orientation="vertical"] [role="radio"] {
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  flex: 0 0 auto;
+  justify-content: flex-start;
+  padding: 7px 9px;
+  border-radius: 12px;
+  text-align: left;
+  white-space: normal;
+}
+.character-roster-glass[data-glass-orientation="vertical"] [role="radio"] { min-height: 52px; }
+.map-place-selection[data-glass-orientation="vertical"] [role="radio"] { min-height: 43px; padding: 6px; }
+.world-entry-glass-list[data-glass-orientation="vertical"] [role="radio"] { min-height: 58px; padding: 8px; }
+.world-rule-glass-list[data-glass-orientation="vertical"] [role="radio"] { min-height: 58px; padding: 8px; }
+.world-entry-glass-option,
+.world-rule-glass-option { display: flex; width: 100%; min-width: 0; align-items: center; gap: 9px; text-align: left; }
+.world-rule-glass-option > span:nth-child(2) { display: grid; min-width: 0; flex: 1; gap: 4px; }
+.world-rule-glass-option strong,
+.world-rule-glass-option small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.world-rule-glass-option strong { color: inherit; font-size: 9px; font-weight: 550; }
+.world-rule-glass-option small { color: var(--muted); font-size: 8px; }
+.world-rule-glass-option .world-status-pill { margin-left: auto; }
 .world-taxonomy-tabs { width: 100%; align-items: stretch; }
 .world-taxonomy-tabs [role="radio"] { width: 100%; height: 32px; justify-content: space-between; padding: 0 9px; border-radius: 9px; }
 .world-taxonomy-option { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; text-align: left; }
