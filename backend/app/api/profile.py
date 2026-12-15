@@ -1,19 +1,20 @@
 """Author profile endpoints; database transactions belong to the host application."""
 from fastapi import APIRouter
-from backend.app.services.profile import ProfileUpdate, read_profile, update_profile
+from backend.app.services.profile import ProfileUpdate, normalize_avatar
 
 
-def profile_router(database_factory):
+def profile_router(unit_of_work_factory):
     router = APIRouter(prefix="/api/profile", tags=["Author profile"])
 
     @router.get("")
     def get_author_profile():
-        with database_factory() as connection:
-            return read_profile(connection)
+        with unit_of_work_factory() as unit_of_work:
+            return unit_of_work.profile.get()
 
     @router.put("")
     def put_author_profile(payload: ProfileUpdate):
-        with database_factory() as connection:
-            return update_profile(connection, payload)
+        avatar = normalize_avatar(payload.avatar_data_url)
+        with unit_of_work_factory() as unit_of_work:
+            return unit_of_work.profile.update(payload.nickname, avatar, payload.revision)
 
     return router

@@ -2,6 +2,12 @@
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import make_engine
+from backend.app.repositories.system import (
+    ProfileRepository,
+    RunRepository,
+    SettingsRepository,
+    StatisticsRepository,
+)
 from backend.app.repositories.writing import (
     AuditRepository,
     ChapterRepository,
@@ -20,6 +26,10 @@ class UnitOfWork:
         self.chapters = ChapterRepository(self.session, identifier, now, words, self.audit)
         self.notes = NoteRepository(self.session, identifier, now)
         self.entities = EntityRepository(self.session, identifier, now, self.audit)
+        self.settings = SettingsRepository(self.session)
+        self.profile = ProfileRepository(self.session, self.audit)
+        self.runs = RunRepository(self.session)
+        self.statistics = StatisticsRepository(self.session)
 
     def __enter__(self):
         return self

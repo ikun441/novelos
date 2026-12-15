@@ -1,21 +1,13 @@
 """Read bounded audit history. Mutations are recorded inside domain transactions."""
-import json
 from fastapi import APIRouter, Query
 
 
-def audit_router(database_factory):
+def audit_router(unit_of_work_factory):
     router = APIRouter(prefix="/api/audit-events", tags=["Audit"])
 
     @router.get("")
     def list_events(limit: int = Query(default=50, ge=1, le=200), before: str | None = None):
-        with database_factory() as connection:
-            query = "SELECT * FROM audit_events"
-            params = []
-            if before:
-                query += " WHERE created_at<?"
-                params.append(before)
-            query += " ORDER BY created_at DESC LIMIT ?"
-            params.append(limit)
-            return [dict(row) | {"details": json.loads(row["details"])} for row in connection.execute(query, params)]
+        with unit_of_work_factory() as unit_of_work:
+            return unit_of_work.audit.list(limit, before)
 
     return router

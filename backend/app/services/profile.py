@@ -1,7 +1,6 @@
 """Validated local author identity and canonical avatar storage."""
 import base64
 import binascii
-import json
 import re
 import warnings
 from io import BytesIO
@@ -9,7 +8,6 @@ from io import BytesIO
 from fastapi import HTTPException
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from backend.app.services.audit import record_event
 
 DEFAULT_PROFILE = {"nickname": "林深", "avatar_url": None, "revision": 1}
 MAX_AVATAR_BYTES = 2 * 1024 * 1024
@@ -54,20 +52,3 @@ def normalize_avatar(data_url: str | None) -> str | None:
         return "data:image/webp;base64," + base64.b64encode(output.getvalue()).decode("ascii")
     except (ValueError, binascii.Error, OSError, UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
         raise HTTPException(422, "图片无法读取，或分辨率超过 1200 万像素。") from error
-
-
-def read_profile(connection) -> dict:
-    row = connection.execute("SELECT value FROM settings WHERE key='author_profile'").fetchone()
-    return json.loads(row["value"]) if row else dict(DEFAULT_PROFILE)
-
-
-def update_profile(connection, payload: ProfileUpdate) -> dict:
-    avatar = normalize_avatar(payload.avatar_data_url)
-    connection.execute("BEGIN IMMEDIATE")
-    current = read_profile(connection)
-    if current["revision"] != payload.revision:
-        raise HTTPException(409, "作者资料已在其他窗口更新，请刷新后重试。")
-    result = {"nickname": payload.nickname, "avatar_url": avatar, "revision": current["revision"] + 1}
-    connection.execute("INSERT INTO settings(key,value) VALUES ('author_profile',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(result, ensure_ascii=False),))
-    record_event(connection, "profile.updated", "profile", "author", {"revision": result["revision"]})
-    return result

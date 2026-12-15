@@ -20,6 +20,15 @@ class AuditRepository:
         self.identifier = identifier
         self.now = now
 
+    def list(self, limit=50, before=None):
+        statement = select(AuditEvent)
+        if before:
+            statement = statement.where(AuditEvent.created_at < before)
+        events = self.session.scalars(
+            statement.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(limit)
+        )
+        return [record_values(event) | {"details": json.loads(event.details)} for event in events]
+
     def record(self, action: str, target_type: str, target_id: str, details=None) -> None:
         self.session.add(
             AuditEvent(
@@ -232,6 +241,9 @@ class NoteRepository:
         self.session = session
         self.identifier = identifier
         self.now = now
+
+    def list(self):
+        return list(self.session.scalars(select(Note).order_by(Note.created_at.desc())))
 
     def get(self, note_id: str) -> Note:
         note = self.session.get(Note, note_id)
