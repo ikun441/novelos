@@ -2,7 +2,7 @@
 
 ## 适用范围
 
-当前版本 v1.3.9，基线为 v1.2.0。NovelOS 仅支持本机桌面浏览器，不是原生 macOS/Windows 安装包。服务绑定 loopback：Next.js 2527、FastAPI 8787。请从仓库根目录操作。
+当前版本 v1.3.11，基线为 v1.2.0。NovelOS 仅支持本机桌面浏览器，不是原生 macOS/Windows 安装包。服务绑定 loopback：Next.js 2527、FastAPI 8787。请从仓库根目录操作。
 
 ## 依赖
 

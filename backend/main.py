@@ -21,7 +21,7 @@ from backend.app.api.audit import audit_router
 from backend.app.services.agent_runtime import execute_run
 from backend.app.services.model_provider import generate_text
 from backend.app.api.writing import writing_router
-from backend.app.schemas.writing import SettingsPatch, RunCreate
+from backend.app.schemas.writing import ChapterCreate, NoteCreate, SettingsPatch, RunCreate
 from backend.app.api.profile import profile_router
 from backend.app.repositories.writing import record_values
 
@@ -102,17 +102,6 @@ install_error_handlers(app)
 app.add_middleware(RequestSizeLimit)
 
 
-def require(connection, table, item_id):
-    row = connection.execute(f"SELECT * FROM {table} WHERE id=?", (item_id,)).fetchone()
-    if not row:
-        raise HTTPException(404, "内容不存在，或已被删除。")
-    return dict(row)
-
-
-def config(connection):
-    return settings_data({row["key"]: row["value"] for row in connection.execute("SELECT * FROM settings")})
-
-
 def settings_data(values):
     return {
         "api_key": SECRET_STORE.get(),
@@ -189,12 +178,6 @@ async def test_connection():
         raise HTTPException(502, "无法连接模型服务，请检查地址与网络。") from error
 
 
-def run_data(connection, row):
-    result = dict(row)
-    result["tasks"] = [dict(task) for task in connection.execute("SELECT * FROM tasks WHERE run_id=? ORDER BY position", (result["id"],))]
-    return result
-
-
 def local_analysis(role, novel, chapters, entities, prompt):
     content = "\n\n".join(chapter["content"] for chapter in chapters)
     paragraphs = [paragraph for paragraph in re.split(r"\n\s*\n", content) if paragraph.strip()]
@@ -223,18 +206,12 @@ def local_analysis(role, novel, chapters, entities, prompt):
 
 @app.post("/api/runs", status_code=201)
 async def create_run(payload: RunCreate):
-    run_id = identifier("run")
-    roles = list(dict.fromkeys(payload.roles))
-    with database() as connection:
-        require(connection, "novels", payload.novel_id)
-        if connection.execute("SELECT id FROM runs WHERE novel_id=? AND status IN ('running','queued')", (payload.novel_id,)).fetchone():
-            raise HTTPException(409, "该作品已有协作进行中，请等待完成或取消。")
-        mode = "model" if config(connection)["api_key"] else "local"
-        connection.execute("INSERT INTO runs (id,novel_id,prompt,mode,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", (run_id, payload.novel_id, payload.prompt, mode, "queued", now(), now()))
-        for position, role in enumerate(roles):
-            connection.execute("INSERT INTO tasks (id,run_id,role,position,status) VALUES (?,?,?,?,?)", (identifier("task"), run_id, role, position, "queued"))
-        result = run_data(connection, require(connection, "runs", run_id))
-    worker = asyncio.create_task(execute_run(run_id, database, require, config, ROLES, now, local_analysis, generate_text))
+    with unit_of_work() as work:
+        mode = "model" if settings_data(work.settings.values())["api_key"] else "local"
+        result = work.runs.create(payload, mode)
+    worker = asyncio.create_task(execute_run(
+        result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text
+    ))
     WORKERS.add(worker)
     worker.add_done_callback(WORKERS.discard)
     return result
@@ -242,43 +219,39 @@ async def create_run(payload: RunCreate):
 
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str):
-    with database() as connection:
-        return run_data(connection, require(connection, "runs", run_id))
+    with unit_of_work() as work:
+        return work.runs.view(run_id)
 
 
 @app.post("/api/runs/{run_id}/cancel")
 def cancel_run(run_id: str):
-    with database() as connection:
-        run = require(connection, "runs", run_id)
-        if run["status"] in ("running", "queued"):
-            connection.execute("UPDATE runs SET status='cancelled',updated_at=? WHERE id=?", (now(), run_id))
-            connection.execute("UPDATE tasks SET status='cancelled',finished_at=? WHERE run_id=? AND status IN ('running','queued')", (now(), run_id))
-        return run_data(connection, require(connection, "runs", run_id))
+    with unit_of_work() as work:
+        return work.runs.cancel(run_id)
 
 
 @app.post("/api/runs/{run_id}/apply", status_code=201)
 def apply_run(run_id: str):
-    with database() as connection:
-        run = require(connection, "runs", run_id)
-        if run["status"] != "completed" or run["applied"]:
-            raise HTTPException(409, "任务未完成或成果已保存。")
-        tasks = [dict(row) for row in connection.execute("SELECT * FROM tasks WHERE run_id=? ORDER BY position", (run_id,))]
-        writer = next((task for task in tasks if task["role"] == "writer"), None)
-        result = {"kind": "note"}
+    with unit_of_work() as work:
+        run = work.runs.claim_apply(run_id)
+        writer = next((task for task in run["tasks"] if task["role"] == "writer"), None)
         if run["mode"] == "model" and writer:
-            chapter_id = identifier("chapter")
-            position = connection.execute("SELECT COALESCE(MAX(position),-1)+1 FROM chapters WHERE novel_id=?", (run["novel_id"],)).fetchone()[0]
-            connection.execute("INSERT INTO chapters (id,novel_id,title,content,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", (chapter_id, run["novel_id"], f"协作草稿 · {run['prompt'][:30]}", writer["output"], position, now(), now()))
-            connection.execute("UPDATE novels SET updated_at=? WHERE id=?", (now(), run["novel_id"]))
-            result = {"kind": "chapter", "id": chapter_id}
+            chapter = work.chapters.create(run["novel_id"], ChapterCreate(
+                title=f"协作草稿 · {run['prompt'][:30]}", content=writer["output"]
+            ))
+            result = {"kind": "chapter", "id": chapter.id}
         else:
-            note_id = identifier("note")
-            content = "\n\n---\n\n".join(ROLES[task["role"]]["name"] + "\n\n" + task["output"] for task in tasks)
-            connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?)", (note_id, run["novel_id"], "协作记录 · " + run["prompt"][:45], content, "协作", "violet", now()))
-            result["id"] = note_id
-        connection.execute("UPDATE runs SET applied=1 WHERE id=?", (run_id,))
+            content = "\n\n---\n\n".join(
+                ROLES[task["role"]]["name"] + "\n\n" + task["output"] for task in run["tasks"]
+            )
+            if len(content) > 20000:
+                raise HTTPException(409, "协作记录超过灵感字数上限，请从任务详情分别复制保存；原始产物已保留。")
+            note = work.notes.create(NoteCreate(
+                novel_id=run["novel_id"], title="协作记录 · " + run["prompt"][:45],
+                content=content, tag="协作", color="violet",
+            ))
+            result = {"kind": "note", "id": note.id}
+        work.audit.record("run.applied", "run", run_id, result)
         return result
-
 
 
 def unit_of_work():

@@ -28,7 +28,7 @@ class UnitOfWork:
         self.entities = EntityRepository(self.session, identifier, now, self.audit)
         self.settings = SettingsRepository(self.session)
         self.profile = ProfileRepository(self.session, self.audit)
-        self.runs = RunRepository(self.session)
+        self.runs = RunRepository(self.session, identifier, now, self.audit)
         self.statistics = StatisticsRepository(self.session)
 
     def __enter__(self):

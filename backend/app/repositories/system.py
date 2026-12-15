@@ -6,7 +6,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import selectinload
 
-from backend.app.models import Chapter, Run, Setting, WritingLog
+from backend.app.models import Chapter, Novel, Run, Setting, Task, WritingLog
 from backend.app.repositories.writing import record_values
 from backend.app.services.profile import DEFAULT_PROFILE
 
@@ -58,16 +58,135 @@ class ProfileRepository:
 
 
 class RunRepository:
-    def __init__(self, session):
+    def __init__(self, session, identifier, now, audit):
         self.session = session
+        self.identifier = identifier
+        self.now = now
+        self.audit = audit
+
+    def get(self, run_id):
+        run = self.session.get(Run, run_id, populate_existing=True)
+        if run is None:
+            raise HTTPException(404, "内容不存在，或已被删除。")
+        return run
+
+    def view(self, run):
+        if isinstance(run, str):
+            run = self.get(run)
+        return record_values(run) | {
+            "tasks": [record_values(task) for task in sorted(run.tasks, key=lambda task: task.position)]
+        }
 
     def recent(self, limit=30):
         runs = self.session.scalars(
             select(Run).options(selectinload(Run.tasks)).order_by(Run.created_at.desc()).limit(limit)
         )
-        return [record_values(run) | {
-            "tasks": [record_values(task) for task in sorted(run.tasks, key=lambda task: task.position)]
-        } for run in runs]
+        return [self.view(run) for run in runs]
+
+    def create(self, payload, mode):
+        locked = self.session.execute(update(Novel).where(Novel.id == payload.novel_id).values(
+            updated_at=Novel.updated_at
+        )).rowcount
+        if locked != 1:
+            raise HTTPException(404, "内容不存在，或已被删除。")
+        active = self.session.scalar(select(Run.id).where(
+            Run.novel_id == payload.novel_id, Run.status.in_(("running", "queued"))
+        ).limit(1))
+        if active:
+            raise HTTPException(409, "该作品已有协作进行中，请等待完成或取消。")
+        stamp = self.now()
+        roles = list(dict.fromkeys(payload.roles))
+        run = Run(id=self.identifier("run"), novel_id=payload.novel_id, prompt=payload.prompt,
+                  mode=mode, status="queued", created_at=stamp, updated_at=stamp,
+                  tasks=[Task(id=self.identifier("task"), role=role, position=position, status="queued")
+                         for position, role in enumerate(roles)])
+        self.session.add(run)
+        self.session.flush()
+        self.audit.record("run.created", "run", run.id, {"novel_id": payload.novel_id, "mode": mode, "roles": roles})
+        return self.view(run)
+
+    def _transition(self, run_id, expected, status, action):
+        changed = self.session.execute(update(Run).where(
+            Run.id == run_id, Run.status.in_(expected)
+        ).values(status=status, updated_at=self.now()).execution_options(synchronize_session=False)).rowcount
+        self.session.expire_all()
+        if changed:
+            self.audit.record(action, "run", run_id)
+        return bool(changed)
+
+    def start(self, run_id):
+        return self._transition(run_id, ("queued",), "running", "run.started")
+
+    def _running(self, run_id):
+        return select(Run.id).where(Run.id == run_id, Run.status == "running").exists()
+
+    def start_task(self, run_id, task_id):
+        changed = self.session.execute(update(Task).where(
+            Task.id == task_id, Task.run_id == run_id, Task.status == "queued", self._running(run_id)
+        ).values(status="running", started_at=self.now()).execution_options(synchronize_session=False)).rowcount
+        self.session.expire_all()
+        return bool(changed)
+
+    def finish_task(self, run_id, task_id, output):
+        changed = self.session.execute(update(Task).where(
+            Task.id == task_id, Task.run_id == run_id, Task.status == "running", self._running(run_id)
+        ).values(status="completed", output=output, finished_at=self.now()).execution_options(synchronize_session=False)).rowcount
+        self.session.expire_all()
+        return bool(changed)
+
+    def fail_task(self, run_id, task_id, message):
+        if not self._transition(run_id, ("running",), "failed", "run.failed"):
+            return False
+        stamp = self.now()
+        self.session.execute(update(Task).where(
+            Task.id == task_id, Task.run_id == run_id, Task.status == "running"
+        ).values(status="failed", error=message, finished_at=stamp).execution_options(synchronize_session=False))
+        self.session.execute(update(Task).where(Task.run_id == run_id, Task.status == "queued").values(
+            status="skipped", finished_at=stamp
+        ).execution_options(synchronize_session=False))
+        self.session.expire_all()
+        return True
+
+    def complete(self, run_id):
+        pending = select(Task.id).where(Task.run_id == run_id, Task.status != "completed").exists()
+        has_tasks = select(Task.id).where(Task.run_id == run_id).exists()
+        changed = self.session.execute(update(Run).where(
+            Run.id == run_id, Run.status == "running", ~pending, has_tasks
+        ).values(status="completed", updated_at=self.now()).execution_options(synchronize_session=False)).rowcount
+        self.session.expire_all()
+        if changed:
+            self.audit.record("run.completed", "run", run_id)
+        return bool(changed)
+
+    def cancel(self, run_id):
+        self.get(run_id)
+        if self._transition(run_id, ("queued", "running"), "cancelled", "run.cancelled"):
+            self.session.execute(update(Task).where(
+                Task.run_id == run_id, Task.status.in_(("queued", "running"))
+            ).values(status="cancelled", finished_at=self.now()).execution_options(synchronize_session=False))
+            self.session.expire_all()
+        return self.view(run_id)
+
+    def interrupt(self, run_id):
+        if self._transition(run_id, ("queued", "running"), "interrupted", "run.interrupted"):
+            self.session.execute(update(Task).where(
+                Task.run_id == run_id, Task.status.in_(("queued", "running"))
+            ).values(status="interrupted", error="服务重新启动，请重新创建任务。", finished_at=self.now())
+              .execution_options(synchronize_session=False))
+            self.session.expire_all()
+
+    def claim_apply(self, run_id):
+        self.get(run_id)
+        changed = self.session.execute(update(Run).where(
+            Run.id == run_id, Run.status == "completed", Run.applied == 0
+        ).values(applied=1).execution_options(synchronize_session=False)).rowcount
+        self.session.expire_all()
+        if changed != 1:
+            raise HTTPException(409, "任务未完成或成果已保存。")
+        run = self.view(run_id)
+        if not run["tasks"] or any(task["status"] != "completed" or not task["output"] for task in run["tasks"]):
+            raise HTTPException(409, "协作产物不完整，无法采用。")
+        return run
 
 
 class StatisticsRepository:
