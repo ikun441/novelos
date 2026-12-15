@@ -21,7 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description="Start the NovelOS desktop writing workstation.")
     parser.add_argument("--dev", action="store_true", help="Use the Next.js development server.")
     options = parser.parse_args()
-    for port in (2525, 8787):
+    for port in (2527, 8787):
         if occupied(port):
             sys.exit(f"Port {port} is occupied. Stop the existing NovelOS service first.")
     if not options.dev and not (ROOT / ".next" / "BUILD_ID").exists():
@@ -39,7 +39,7 @@ def main():
     try:
         for command in commands:
             processes.append(subprocess.Popen(command, cwd=ROOT, env=environment))
-        print("\nNovelOS → http://127.0.0.1:2525\nPress Ctrl+C to stop.\n", flush=True)
+        print("\nNovelOS → http://127.0.0.1:2527\nPress Ctrl+C to stop.\n", flush=True)
         while all(process.poll() is None for process in processes):
             time.sleep(0.3)
     except KeyboardInterrupt:

@@ -2,7 +2,7 @@
 
 ## 支持形态
 
-当前版本 v1.3.5，沿用单用户本机桌面浏览器形态，desktop only。scripts/serve.py 分别监听 127.0.0.1:2525（Next.js）和 127.0.0.1:8787（FastAPI），同源 `/api` 由 Next rewrite 转发；`NOVELOS_API_URL` 可调整 Next rewrite 目标。默认 SQLite 为 backend/data/novelos.sqlite3，可用 NOVELOS_DATABASE 覆盖。不是原生桌面安装包，也不是多用户服务器。
+当前版本 v1.3.9，沿用单用户本机桌面浏览器形态，desktop only。scripts/serve.py 分别监听 127.0.0.1:2527（Next.js）和 127.0.0.1:8787（FastAPI），同源 `/api` 由 Next rewrite 转发；`NOVELOS_API_URL` 可调整 Next rewrite 目标。默认 SQLite 为 backend/data/novelos.sqlite3，可用 NOVELOS_DATABASE 覆盖。不是原生桌面安装包，也不是多用户服务器。
 
 **不要**将服务绑定公网、开放端口、配置外部反向代理或作为共享服务运行。当前缺少登录、成员 ACL、CSRF/session、完整 Agent 授权与生产 hardened deployment；loopback 是重要边界。
 
@@ -18,7 +18,7 @@ Provider Key 可通过 `OPENAI_API_KEY` 注入，也可经设置以 0600 权限�
 
 ## 进程和开发构建
 
-生产使用 npm run build 与 python scripts/serve.py。开发使用 python scripts/serve.py --dev；Uvicorn reload，Next 开发目录 .next-dev，与生产 .next 隔离，开发服务运行时可以构建生产 bundle。脚本拒绝 2525/8787 已占用。生产 bundle 不会被开发构建覆盖。
+生产使用 npm run build 与 python scripts/serve.py。开发使用 python scripts/serve.py --dev；Uvicorn reload，Next 开发目录 .next-dev，与生产 .next 隔离，开发服务运行时可以构建生产 bundle。脚本拒绝 2527/8787 已占用。生产 bundle 不会被开发构建覆盖。
 
 服务重启会把活跃 runs/tasks 标记 interrupted；没有 DAG 恢复能力。SQLite 是唯一支持后端；PostgreSQL、Docker、云托管均非当前交付。
 

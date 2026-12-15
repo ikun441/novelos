@@ -26,7 +26,7 @@ v1.2.0 历史工具记录：migration 5 + workflow 8 + project type 4 + backup/e
 - 可靠性基线：统一 error/request ID，常规请求 3 MiB、恢复请求 10 MiB；JSON 作品副本备份含章节、快照、实体及作品笔记。旧包模板元数据和包外 relation 的安全兼容待验证，不重新启用模板功能。
 - 隐私边界：项目 JSON 不包含 API key、作者资料、全局笔记、runs/tasks，也不是整库备份。数据库迁移备份是原库快照，可能包含 settings 中的密钥和作者资料，必须按敏感本地数据保护。
 - 审计基线：GET /api/audit-events 查询有限操作；旧模板事件保留为历史记录。没有完整 actor 身份、全覆盖或防篡改保证。
-- 运行：两个 loopback 服务，Next.js 2525 / FastAPI 8787；默认 SQLite 位于 backend/data/novelos.sqlite3，可由 NOVELOS_DATABASE 覆盖。--dev 使用 Uvicorn reload；Next 开发产物 .next-dev 与生产 .next 分离，可在开发服务运行时构建生产产物。
+- 运行：两个 loopback 服务，Next.js 2527 / FastAPI 8787；默认 SQLite 位于 backend/data/novelos.sqlite3，可由 NOVELOS_DATABASE 覆盖。--dev 使用 Uvicorn reload；Next 开发产物 .next-dev 与生产 .next 分离，可在开发服务运行时构建生产产物。
 
 ## 关键遗漏与后续门槛
 

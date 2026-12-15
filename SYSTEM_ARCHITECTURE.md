@@ -58,6 +58,6 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 
 ## 本地进程与验证
 
-scripts/serve.py 启动 loopback Next.js 2525 与 Uvicorn 8787。--dev 开启 Uvicorn --reload；Next 开发使用 .next-dev，生产 build/start 使用 .next，因此开发运行时可以构建生产产物。脚本拒绝复用已占用端口；这不表示两个完整服务实例能共享这两个端口同时启动。
+scripts/serve.py 启动 loopback Next.js 2527 与 Uvicorn 8787。--dev 开启 Uvicorn --reload；Next 开发使用 .next-dev，生产 build/start 使用 .next，因此开发运行时可以构建生产产物。脚本拒绝复用已占用端口；这不表示两个完整服务实例能共享这两个端口同时启动。
 
 v1.3.2 验证：后端 47 项测试、TypeScript 检查及生产构建通过；此前已完成 Markdown/世界观页面浏览器检查与真实 OpenMinds 流式调用。完整浏览器、Phase 1 和 DOCX 来源需求仍未完成。详见 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。

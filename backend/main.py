@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 
+from backend import __version__
 from backend.seed import NOTES, NOVELS
 from backend.app.core.database import database_connection, upgrade_database
 from backend.app.core.secrets import LocalSecretStore
@@ -93,7 +94,7 @@ async def lifespan(app):
         await asyncio.gather(*WORKERS, return_exceptions=True)
 
 
-app = FastAPI(title="NovelOS API", version="1.3.5", lifespan=lifespan)
+app = FastAPI(title="NovelOS API", version=__version__, lifespan=lifespan)
 app.include_router(profile_router(lambda: database()))
 app.include_router(audit_router(lambda: database()))
 app.include_router(backups_router(lambda: database()))
@@ -134,7 +135,7 @@ def novel_data(connection, novel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "1.3.5"}
+    return {"status": "ok", "version": __version__}
 
 
 @app.get("/api/bootstrap")
