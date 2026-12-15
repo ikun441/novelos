@@ -2,7 +2,11 @@
 
 一个面向桌面端的小说创作工作站。React 19、Next.js 15、Tailwind CSS 4、FastAPI 和 SQLite。项目采用 MIT 协议。
 
-**当前版本：v1.3.5（2026-12-14）。** 本版本接入大五人格（OCEAN）数值、描述、行为表现、章节证据、版本历史与恢复；作品备份升级至 v4，兼容 v1–v3。
+> **🚧 开发状态：正在开发（Development / WIP）**
+>
+> 项目当前正处于持续开发与迭代阶段，尚未完成开发文档中的全部功能。部分界面仍为交互原型或等待后端接入，功能、数据结构与 API 可能继续调整；当前版本尚非稳定正式版。
+
+**当前版本：v1.3.8。** 已实现功能与未完成事项见本文说明；阶段进度与完整需求见 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) 和 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。
 
 ## 运行
 
@@ -116,7 +120,7 @@ npm run build
 
 后端测试使用临时数据库，不改动实际作品。v1.3.5 后端 59 项测试和 TypeScript 检查通过；浏览器验收与生产构建状态见 CHANGELOG.md，完整 DOCX 全需求验收仍按追踪矩阵进行。
 
-当前版本为 **v1.3.5**。Phase 1 后端基础仍在进行；认证/权限、动态人物状态/关系、地图编辑、剧情、提案和可恢复工作流仍在路线图中。除用户明确撤销的作品模板与移动端范围外，完整 DOCX 来源需求持续保留。进度见 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) 和 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。
+当前版本为 **v1.3.8（开发中）**。Phase 1 后端基础仍在进行；认证/权限、动态人物状态/关系、地图编辑、剧情、提案和可恢复工作流仍在路线图中。除用户明确撤销的作品模板与移动端范围外，完整 DOCX 来源需求持续保留。进度见 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) 和 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。
 
 ## 协议
 
