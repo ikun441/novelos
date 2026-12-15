@@ -31,6 +31,7 @@ import {
   GlassDialogClose as AppDialogClose,
 } from "./liquid-glass/glass-dialog";
 import { GlassTabs } from "./liquid-glass/glass-tabs";
+import { GlassSelect } from "./liquid-glass/glass-select";
 import { api, Entity, EntityImpact, EntityVersion, Note, Novel, NovelDetail } from "@/lib/api";
 import { MarkdownField } from "./markdown-field";
 import { MarkdownContent } from "./markdown-content";
@@ -369,18 +370,7 @@ export function NovelManager({
               }
             />
           </label>
-          <label>
-            作品状态
-            <select
-              value={form.status}
-              onChange={(event) =>
-                setForm({ ...form, status: event.target.value })
-              }
-            >
-              <option>写作中</option>
-              <option>已完结</option>
-            </select>
-          </label>
+          <GlassSelect label="作品状态" value={form.status} onValueChange={value => value && setForm({ ...form, status: value })} options={["写作中", "已完结"].map(value => ({ value, label: value }))} className="novel-glass-select tools-form-glass-select" />
         </div>
       </form>
     </AppDialog>
@@ -458,19 +448,7 @@ export function NoteReader({
           />
         </label>
         <MarkdownField label="内容" required rows={10} maxLength={20000} value={form.content} onChange={content => setForm({ ...form, content })} />
-        <label>
-          标签
-          <select
-            value={form.tag}
-            onChange={(event) => setForm({ ...form, tag: event.target.value })}
-          >
-            {Array.from(
-              new Set([form.tag, "随想", "情节", "世界观", "角色", "协作"]),
-            ).map((tag) => (
-              <option key={tag}>{tag}</option>
-            ))}
-          </select>
-        </label>
+        <GlassSelect label="标签" value={form.tag} onValueChange={value => value && setForm({ ...form, tag: value })} options={Array.from(new Set([form.tag, "随想", "情节", "世界观", "角色", "协作"])).map(value => ({ value, label: value }))} className="novel-glass-select tools-form-glass-select" />
       </form>
     </AppDialog>
   );
@@ -708,29 +686,19 @@ export function WorldView({
           className="planning-tabs world-section-tabs"
           size="sm"
         />
-        <label className="novel-select">
+        <div className="novel-select world-novel-select">
           <BookOpen size={15} />
-          <select
-            aria-label="选择世界观资料库所属书籍"
-            value={novelId}
-            disabled={novels.length === 0 || busy}
-            onChange={(event) => {
+          <GlassSelect label={<span className="sr-only">选择世界观资料库所属书籍</span>} value={novelId || null} placeholder="暂无作品" disabled={novels.length === 0 || busy} onValueChange={value => {
+              if (value) {
               setEditing(null);
               setHistoryEntry(null);
               setKind("全部");
               setQuery("");
               setSelectedId("");
-              onSelectNovel(event.target.value);
-            }}
-          >
-            {novels.length === 0 && <option value="">暂无作品</option>}
-            {novels.map((novel, index) => (
-              <option key={novel.id} value={novel.id}>
-                {novel.title}{novel.archived ? "（已归档）" : index === 0 ? "（默认）" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+              onSelectNovel(value);
+              }
+            }} options={novels.map((novel, index) => ({ value: novel.id, label: `${novel.title}${novel.archived ? "（已归档）" : index === 0 ? "（默认）" : ""}` }))} className="novel-glass-select world-novel-glass-select" />
+        </div>
       </div>
       {section === "knowledge" && (
         <div className="world-knowledge-layout">
@@ -886,7 +854,7 @@ export function WorldView({
         <div className="world-impact-layout">
           <section className="world-impact-config">
             <div className="world-module-heading"><span className="planning-eyebrow">CHANGE IMPACT</span><h2>检查设定影响范围</h2><p>选择一项世界设定，查看引用它的人物、地点、剧情节点、章节、事件与其他设定。</p></div>
-            <label className="world-impact-select"><span>分析对象</span><select aria-label="选择要分析的世界设定" value={impactSource?.id ?? ""} disabled={!detail?.entities.length} onChange={(event) => { setSelectedId(event.target.value); setImpact(null); }}>{!detail?.entities.length ? <option value="">暂无设定</option> : detail.entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name} · {entity.kind}</option>)}</select></label>
+            <GlassSelect label="分析对象" value={impactSource?.id ?? null} placeholder="暂无设定" disabled={!detail?.entities.length} onValueChange={value => { setSelectedId(value || ""); setImpact(null); }} options={(detail?.entities ?? []).map(entity => ({ value: entity.id, label: `${entity.name} · ${entity.kind}` }))} className="novel-glass-select world-impact-select" />
             <div className="world-impact-scope"><div className="world-subsection-title"><span>影响范围</span><small>6 类对象</small></div><div className="world-impact-types">{["人物", "地点", "剧情节点", "章节", "事件", "其他设定"].map((target) => <label key={target}><input type="checkbox" defaultChecked disabled /><span>{target}</span></label>)}</div></div>
             <button className="world-impact-run" disabled={!impactSource || impactBusy} onClick={() => void runImpact()}><Search size={15} />{impactBusy ? "正在分析…" : "分析引用关系"}</button>
             <p className="world-impact-help">分析只读展示显式关联的设定和章节，不会自动改写内容。</p>
@@ -933,23 +901,8 @@ export function WorldView({
                 }
               />
             </label>
-            <label>
-              类型
-              <select
-                value={form.kind}
-                onChange={(event) =>
-                  setForm({ ...form, kind: event.target.value })
-                }
-              >
-                {[...worldCategories, ...legacyKinds].map((category) => <option key={category}>{category}</option>)}
-              </select>
-            </label>
-            <label>
-              正式状态
-              <select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as Entity["status"] })}>
-                {["草稿", "待整理", "待确认", "已确认", "已归档"].map((status) => <option key={status}>{status}</option>)}
-              </select>
-            </label>
+            <GlassSelect label="类型" value={form.kind} onValueChange={value => value && setForm({ ...form, kind: value })} options={[...worldCategories, ...legacyKinds].map(value => ({ value, label: value }))} className="novel-glass-select tools-form-glass-select" />
+            <GlassSelect label="正式状态" value={form.status} onValueChange={value => value && setForm({ ...form, status: value as Entity["status"] })} options={["草稿", "待整理", "待确认", "已确认", "已归档"].map(value => ({ value, label: value }))} className="novel-glass-select tools-form-glass-select" />
             <MarkdownField label="描述" required rows={8} value={form.content} onChange={content => setForm({ ...form, content })} />
             <label>
               标签 · 使用逗号分隔
@@ -990,13 +943,7 @@ export function WorldView({
                   {rules.filter((rule) => rule.id !== (editing === "new" ? "" : editing?.id)).map((rule) => <option key={rule.id} value={rule.id}>{rule.name}</option>)}
                 </select>
               </label>
-              <label>
-                首次出现章节
-                <select value={form.firstChapterId} onChange={(event) => setForm({ ...form, firstChapterId: event.target.value })}>
-                  <option value="">未指定</option>
-                  {(detail?.chapters ?? []).map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}
-                </select>
-              </label>
+              <GlassSelect label="首次出现章节" value={form.firstChapterId || null} placeholder="未指定" onValueChange={value => setForm({ ...form, firstChapterId: value || "" })} options={(detail?.chapters ?? []).map(chapter => ({ value: chapter.id, label: chapter.title }))} className="novel-glass-select tools-form-glass-select" />
             </>}
             <label>
               作者备注

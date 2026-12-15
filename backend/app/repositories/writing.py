@@ -1,4 +1,6 @@
 """Transactional repositories for writing workspace records."""
+from __future__ import annotations
+
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -7,7 +9,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from backend.app.models import AuditEvent, Chapter, Entity, EntityVersion, Note, Novel, Snapshot, WritingLog
+from backend.app.models import AuditEvent, Chapter, ChapterVersion, Entity, EntityVersion, Note, Novel, WritingLog
 
 
 def record_values(record) -> dict:
@@ -59,6 +61,11 @@ class NovelRepository:
     def list(self) -> list[Novel]:
         return list(self.session.scalars(select(Novel).order_by(Novel.updated_at.desc())))
 
+    def context_preview(self, novel_id: str, selection):
+        from backend.app.services.run_context import resolve_run_context
+
+        return resolve_run_context(self.session, novel_id, selection)
+
     def view(self, novel: Novel | str) -> dict:
         if isinstance(novel, str):
             novel = self.get(novel)
@@ -93,16 +100,22 @@ class NovelRepository:
         )
         self.session.add(novel)
         self.session.flush()
-        self.session.add(
-            Chapter(
-                id=self.identifier("chapter"),
-                novel_id=novel.id,
-                title="第一章 · 故事的开始",
-                position=0,
-                created_at=stamp,
-                updated_at=stamp,
-            )
+        first_chapter = Chapter(
+            id=self.identifier("chapter"),
+            novel_id=novel.id,
+            title="第一章 · 故事的开始",
+            position=0,
+            created_at=stamp,
+            updated_at=stamp,
         )
+        self.session.add(first_chapter)
+        self.session.flush()
+        self.session.add(ChapterVersion(
+            id=self.identifier("chapter-version"), chapter_id=first_chapter.id,
+            revision=1, title=first_chapter.title, content=first_chapter.content,
+            status=first_chapter.status, source="system", summary="创建章节",
+            created_at=stamp,
+        ))
         self.audit.record("novel.saved", "novel", novel.id)
         return novel
 
@@ -121,6 +134,34 @@ class NovelRepository:
         novel = self.get(novel_id)
         self.audit.record("novel.deleted", "novel", novel_id)
         self.session.delete(novel)
+
+    def search(self, novel_id: str, query: str, limit: int = 100) -> list[dict]:
+        self.get(novel_id)
+        needle = query.strip()
+        if not needle:
+            return []
+        expression = func.instr(func.lower(Chapter.content), needle.lower()) > 0
+        title_expression = func.instr(func.lower(Chapter.title), needle.lower()) > 0
+        chapters = self.session.scalars(
+            select(Chapter).where(
+                Chapter.novel_id == novel_id, expression | title_expression
+            ).order_by(Chapter.position).limit(limit)
+        )
+        results = []
+        for chapter in chapters:
+            title_position = chapter.title.lower().find(needle.lower())
+            content_position = chapter.content.lower().find(needle.lower())
+            position = content_position if content_position >= 0 else max(0, title_position)
+            source = chapter.content if content_position >= 0 else chapter.title
+            start = max(0, position - 80)
+            end = min(len(source), position + len(needle) + 120)
+            results.append({
+                "chapter_id": chapter.id, "chapter_title": chapter.title,
+                "position": chapter.position, "match_index": max(0, position),
+                "match_length": len(needle), "matched_title": title_position >= 0,
+                "snippet": source[start:end],
+            })
+        return results
 
 
 class ChapterRepository:
@@ -156,29 +197,44 @@ class ChapterRepository:
             updated_at=stamp,
         )
         self.session.add(chapter)
-        self.session.get(Novel, novel_id).updated_at = stamp
+        novel = self.session.get(Novel, novel_id)
+        novel.updated_at = stamp
+        novel.structure_revision += 1
+        self.session.flush()
+        self.session.add(ChapterVersion(
+            id=self.identifier("chapter-version"), chapter_id=chapter.id,
+            revision=chapter.revision, title=chapter.title, content=chapter.content,
+            status=chapter.status, source=payload.source,
+            summary=payload.summary.strip() or "创建章节", created_at=stamp,
+        ))
         self.audit.record("chapter.saved", "chapter", chapter.id)
         self.session.flush()
         return chapter
 
-    def update(self, chapter_id: str, payload) -> Chapter:
+    @staticmethod
+    def _summary(old_title: str, old_content: str, new_title: str, new_content: str) -> str:
+        changes = []
+        if old_title != new_title:
+            changes.append("修改标题")
+        if old_content != new_content:
+            delta = len(new_content) - len(old_content)
+            changes.append(f"正文字符数 {delta:+,}")
+        return "、".join(changes) or "更新章节状态"
+
+    def update(self, chapter_id: str, payload, action: str = "chapter.saved") -> Chapter:
         chapter = self.get(chapter_id)
         if chapter.revision != payload.revision:
             raise HTTPException(409, "这一章节已在其他窗口更新。请先复制当前内容，再重新加载。")
         title = payload.title.strip()
         if not title:
             raise HTTPException(422, "章节标题不能为空。")
+        old_title = chapter.title
+        old_content = chapter.content
+        old_status = chapter.status
+        if (old_title == title and old_content == payload.content and old_status == payload.status
+                and payload.source == "editor" and action == "chapter.saved"):
+            return chapter
         stamp = self.now()
-        if chapter.content != payload.content or chapter.title != title:
-            self.session.add(
-                Snapshot(
-                    id=self.identifier("snapshot"),
-                    chapter_id=chapter.id,
-                    title=chapter.title,
-                    content=chapter.content,
-                    created_at=stamp,
-                )
-            )
         result = self.session.execute(
             update(Chapter)
             .where(Chapter.id == chapter_id, Chapter.revision == payload.revision)
@@ -193,17 +249,16 @@ class ChapterRepository:
         )
         if result.rowcount != 1:
             raise HTTPException(409, "这一章节已在其他窗口更新。请先复制当前内容，再重新加载。")
-        if chapter.content != payload.content or chapter.title != title:
-            old_snapshots = self.session.scalars(
-                select(Snapshot)
-                .where(Snapshot.chapter_id == chapter_id)
-                .order_by(Snapshot.created_at.desc(), Snapshot.id.desc())
-                .offset(25)
-            )
-            self.session.execute(delete(Snapshot).where(Snapshot.id.in_([item.id for item in old_snapshots])))
+        self.session.add(ChapterVersion(
+            id=self.identifier("chapter-version"), chapter_id=chapter_id,
+            revision=payload.revision + 1, title=title, content=payload.content,
+            status=payload.status, source=payload.source,
+            summary=payload.summary.strip() or self._summary(old_title, old_content, title, payload.content),
+            created_at=stamp,
+        ))
         novel = self.session.get(Novel, chapter.novel_id)
         novel.updated_at = stamp
-        delta = max(0, self.words(payload.content) - self.words(chapter.content))
+        delta = max(0, self.words(payload.content) - self.words(old_content))
         day = (datetime.now(timezone.utc) + timedelta(minutes=payload.utc_offset)).date().isoformat()
         self.session.execute(
             insert(WritingLog)
@@ -213,7 +268,7 @@ class ChapterRepository:
                 set_={"count": WritingLog.count + delta},
             )
         )
-        self.audit.record("chapter.saved", "chapter", chapter_id)
+        self.audit.record(action, "chapter", chapter_id, {"revision": payload.revision + 1, "source": payload.source})
         self.session.flush()
         self.session.expire(chapter)
         return self.get(chapter_id)
@@ -225,15 +280,76 @@ class ChapterRepository:
             )
         )
 
-    def history(self, chapter_id: str) -> list[Snapshot]:
+    def history(self, chapter_id: str) -> list[ChapterVersion]:
         self.get(chapter_id)
         return list(
             self.session.scalars(
-                select(Snapshot)
-                .where(Snapshot.chapter_id == chapter_id)
-                .order_by(Snapshot.created_at.desc(), Snapshot.id.desc())
+                select(ChapterVersion)
+                .where(ChapterVersion.chapter_id == chapter_id)
+                .order_by(ChapterVersion.revision.desc(), ChapterVersion.created_at.desc(), ChapterVersion.id.desc())
             )
         )
+
+    def mark_version(self, chapter_id: str, version_id: str, payload) -> ChapterVersion:
+        chapter = self.get(chapter_id)
+        if chapter.revision != payload.revision:
+            raise HTTPException(409, "章节已在其他窗口更新，请刷新后再标记。")
+        version = self.session.scalar(
+            select(ChapterVersion).where(
+                ChapterVersion.id == version_id, ChapterVersion.chapter_id == chapter_id,
+            )
+        )
+        if version is None:
+            raise HTTPException(404, "章节版本不存在。")
+        version.label = payload.label
+        self.audit.record("chapter.version_marked", "chapter", chapter_id, {"revision": version.revision})
+        self.session.flush()
+        return version
+
+    def restore_version(self, chapter_id: str, version_id: str, expected_revision: int) -> Chapter:
+        chapter = self.get(chapter_id)
+        if chapter.revision != expected_revision:
+            raise HTTPException(409, "章节已在其他窗口更新，请刷新后再恢复。")
+        version = self.session.scalar(select(ChapterVersion).where(
+            ChapterVersion.id == version_id, ChapterVersion.chapter_id == chapter_id
+        ))
+        if version is None:
+            raise HTTPException(404, "章节版本不存在。")
+        from backend.app.schemas.writing import ChapterPatch
+
+        payload = ChapterPatch(
+            title=version.title, content=version.content, status=version.status,
+            revision=expected_revision, source="restore",
+            summary=f"恢复第 {version.revision} 版",
+        )
+        return self.update(chapter_id, payload, action="chapter.restored")
+
+    def reorder(self, novel_id: str, payload) -> list[Chapter]:
+        novel = self.session.get(Novel, novel_id)
+        if novel is None:
+            raise HTTPException(404, "内容不存在，或已被删除。")
+        if novel.structure_revision != payload.structure_revision:
+            raise HTTPException(409, "章节目录已在其他窗口变更，请刷新后再排序。")
+        chapters = self.list_for_novel(novel_id)
+        current_ids = {chapter.id for chapter in chapters}
+        if set(payload.chapter_ids) != current_ids or len(payload.chapter_ids) != len(chapters):
+            raise HTTPException(422, "排序必须包含当前作品的全部章节，且不能包含其他作品章节。")
+        stamp = self.now()
+        result = self.session.execute(
+            update(Novel).where(
+                Novel.id == novel_id, Novel.structure_revision == payload.structure_revision
+            ).values(structure_revision=Novel.structure_revision + 1, updated_at=stamp)
+        )
+        if result.rowcount != 1:
+            raise HTTPException(409, "章节目录已在其他窗口变更，请刷新后再排序。")
+        for position, chapter_id in enumerate(payload.chapter_ids):
+            self.session.execute(
+                update(Chapter).where(Chapter.id == chapter_id, Chapter.novel_id == novel_id)
+                .values(position=position)
+            )
+        self.audit.record("chapters.reordered", "novel", novel_id, {"count": len(chapters)})
+        self.session.flush()
+        return self.list_for_novel(novel_id)
 
 
 class NoteRepository:

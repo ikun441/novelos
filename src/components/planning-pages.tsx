@@ -34,6 +34,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
+import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { CreateButton } from "@/components/create-button";
 import { api, type Chapter, type Entity, type EntityVersion, type Novel, type NovelDetail, type OceanProfile } from "@/lib/api";
 
@@ -290,22 +291,7 @@ export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel,
     <div className="planning-workspace">
       <div className="planning-book-context">
         <label htmlFor="planning-book-select"><BookOpen size={14} />关联书籍</label>
-        <div className="planning-book-select-wrap">
-          <select
-            id="planning-book-select"
-            aria-label="选择关联书籍"
-            value={novelId}
-            disabled={novels.length === 0}
-            onChange={(event) => onSelectNovel(event.target.value)}
-          >
-            {novels.length === 0 ? <option value="">暂无作品</option> : novels.map((novel, index) => (
-              <option key={novel.id} value={novel.id}>
-                {novel.title}{novel.archived ? "（已归档）" : index === 0 ? "（默认）" : ""}
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={13} aria-hidden="true" />
-        </div>
+        <GlassSelect label={<span className="sr-only">选择关联书籍</span>} value={novelId || null} placeholder="暂无作品" disabled={!novels.length} onValueChange={value => value && onSelectNovel(value)} options={novels.map((novel, index) => ({ value: novel.id, label: `${novel.title}${novel.archived ? "（已归档）" : index === 0 ? "（默认）" : ""}` }))} className="novel-glass-select planning-book-glass-select" />
         <span className="planning-book-context-note">页面内容将关联至所选作品</span>
       </div>
       {page}
@@ -652,7 +638,7 @@ function BaziPanel({ character, onUpdateField, onUpdatePillar, onUpdateElement }
         <div className="character-field-grid">
           <label className="character-form-field"><span>出生日期</span><input type="date" value={character.bazi.birthDate} onChange={(event) => onUpdateField("birthDate", event.target.value)} /></label>
           <label className="character-form-field"><span>出生时间</span><input type="time" value={character.bazi.birthTime} onChange={(event) => onUpdateField("birthTime", event.target.value)} /></label>
-          <label className="character-form-field"><span>历法</span><select value={character.bazi.calendar} onChange={(event) => onUpdateField("calendar", event.target.value as Character["bazi"]["calendar"])}><option>未注明</option><option>公历</option><option>农历</option></select></label>
+          <GlassSelect label="历法" value={character.bazi.calendar} onValueChange={value => value && onUpdateField("calendar", value as Character["bazi"]["calendar"])} options={["未注明", "公历", "农历"].map(value => ({ value, label: value }))} className="novel-glass-select character-form-field" />
           <label className="character-form-field"><span>时区</span><input value={character.bazi.timeZone} onChange={(event) => onUpdateField("timeZone", event.target.value)} placeholder="例如 Asia/Shanghai 或 UTC+08:00" /></label>
         </div>
       </Surface>
@@ -734,7 +720,7 @@ function PsychologyPanel({ character, chapters, editing, saving, onUpdateTrait, 
             <label className="character-form-field"><span>人物特征描述</span><textarea aria-label={trait.name + "描述"} rows={2} maxLength={1000} value={record.description} onChange={(event) => onUpdateTrait(trait.key, "description", event.target.value)} placeholder="这个维度如何塑造人物" /></label>
             <label className="character-form-field"><span>行为表现</span><textarea aria-label={trait.name + "行为表现"} rows={2} maxLength={2000} value={record.behavior} onChange={(event) => onUpdateTrait(trait.key, "behavior", event.target.value)} placeholder="人物通常会怎样行动" /></label>
             <label className="character-form-field"><span>具体证据</span><textarea aria-label={trait.name + "证据"} rows={2} maxLength={2000} value={record.evidence} onChange={(event) => onUpdateTrait(trait.key, "evidence", event.target.value)} placeholder="记录具体对白、动作或情节" /></label>
-            <label className="character-form-field"><span>关联章节</span><select aria-label={trait.name + "关联章节"} value={record.chapter_id} onChange={(event) => onUpdateTrait(trait.key, "chapter_id", event.target.value)}><option value="">暂不关联</option>{chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}</select></label>
+            <GlassSelect label={trait.name + "关联章节"} value={record.chapter_id || null} placeholder="暂不关联" onValueChange={value => onUpdateTrait(trait.key, "chapter_id", value || "")} options={chapters.map(chapter => ({ value: chapter.id, label: chapter.title }))} className="novel-glass-select character-form-field" />
           </> : <>
             <div className="character-profile-fields">
               <label className="character-form-field"><span>人物特征描述</span><p>{record.description || "尚未记录"}</p></label>
@@ -999,7 +985,7 @@ function BlueprintPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelT
     { title: "人物弧光建议", text: "林深从替他人保管秘密，走向愿意公开自己的旧事。转折由一次主动拆信触发。", type: "人物 · 林深" },
     { title: "第一卷主线", text: "调查无名信的来历，同时发现雾港街区正在从所有旧地图上消失。", type: "剧情 · 第一卷" },
   ];
-  return <div className="planning-page"><PageHeading eyebrow="BOOK BLUEPRINT · 整书蓝图" title="从一个灵感搭起整本书的骨架" description={`为《${novelTitle}》生成可逐块审阅的故事蓝图草稿。`} action={<button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}><FileText size={14} />打开草稿</button>} /><div className="blueprint-progress-card"><div className="blueprint-progress-copy"><span className="planning-eyebrow">BLUEPRINT DRAFT · 01</span><h2>雾港来信 · 整书规划</h2><p>按阶段生成，每一块都可以单独接受、修改或重新生成。</p></div><div className="blueprint-progress-ring"><strong>{step + 1}<small>/ 7</small></strong></div></div><div className="blueprint-stepper">{steps.map((item, index) => <button key={item} className={`${index === step ? "active" : ""} ${index < step ? "done" : ""}`} onClick={() => setStep(index)}><span>{index < step ? <Check size={13} /> : String(index + 1).padStart(2, "0")}</span><small>{item}</small></button>)}</div><div className="blueprint-content-grid"><Surface className="blueprint-drafts"><div className="planning-panel-title"><div><span className="planning-eyebrow">DRAFT MODULES</span><h3>{steps[step]} · 待作者审阅</h3></div><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}><Wand2 size={14} />重新生成</button></div>{drafts.map((draft) => <article key={draft.title} className={`blueprint-draft ${accepted.includes(draft.title) ? "accepted" : ""}`}><span className="blueprint-draft-type">{draft.type}</span><h4>{draft.title}</h4><p>{draft.text}</p><div><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>修改</button><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>拒绝</button><button className="planning-primary" onClick={() => setAccepted((items) => items.includes(draft.title) ? items.filter((item) => item !== draft.title) : [...items, draft.title])}>{accepted.includes(draft.title) ? <><Check size={13} />已接受</> : "接受此项"}</button></div></article>)}</Surface><Surface className="blueprint-context"><span className="planning-eyebrow">创意约束</span><h3>本次规划依据</h3><div className="context-summary"><span>题材</span><strong>都市奇幻 · 悬疑</strong></div><div className="context-summary"><span>预计规模</span><strong>3 卷 · 48 章</strong></div><div className="context-summary"><span>主题关键词</span><strong>记忆、承诺、归属</strong></div><div className="context-summary"><span>采用上下文</span><strong>作品简介、3 份设定</strong></div><button className="planning-text-button" onClick={() => onNotify(prototypeMessage)}>调整约束 <ArrowRight size={13} /></button></Surface></div><div className="blueprint-footer"><span><Shield size={14} />蓝图始终以草稿形式保存，未经作者确认不会改动正式内容。</span><div><button className="planning-secondary" disabled={step === 0} onClick={() => setStep((value) => Math.max(0, value - 1))}>上一步</button><button className="planning-primary" onClick={() => step < 6 ? setStep((value) => value + 1) : onNotify(prototypeMessage)}>{step < 6 ? <>下一阶段 <ArrowRight size={13} /></> : "检查完整蓝图"}</button></div></div><PrototypeNote /></div>;
+  return <div className="planning-page"><PageHeading eyebrow="BOOK BLUEPRINT · 整书蓝图" title="从一个灵感搭起整本书的骨架" description={`为《${novelTitle}》生成可逐块审阅的故事蓝图草稿。`} action={<CreateButton icon={<FileText size={16} />} onClick={() => onNotify(prototypeMessage)}>打开草稿</CreateButton>} /><div className="blueprint-progress-card"><div className="blueprint-progress-copy"><span className="planning-eyebrow">BLUEPRINT DRAFT · 01</span><h2>雾港来信 · 整书规划</h2><p>按阶段生成，每一块都可以单独接受、修改或重新生成。</p></div><div className="blueprint-progress-ring"><strong>{step + 1}<small>/ 7</small></strong></div></div><div className="blueprint-stepper">{steps.map((item, index) => <button key={item} className={`${index === step ? "active" : ""} ${index < step ? "done" : ""}`} onClick={() => setStep(index)}><span>{index < step ? <Check size={13} /> : String(index + 1).padStart(2, "0")}</span><small>{item}</small></button>)}</div><div className="blueprint-content-grid"><Surface className="blueprint-drafts"><div className="planning-panel-title"><div><span className="planning-eyebrow">DRAFT MODULES</span><h3>{steps[step]} · 待作者审阅</h3></div><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}><Wand2 size={14} />重新生成</button></div>{drafts.map((draft) => <article key={draft.title} className={`blueprint-draft ${accepted.includes(draft.title) ? "accepted" : ""}`}><span className="blueprint-draft-type">{draft.type}</span><h4>{draft.title}</h4><p>{draft.text}</p><div><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>修改</button><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>拒绝</button><button className="planning-primary" onClick={() => setAccepted((items) => items.includes(draft.title) ? items.filter((item) => item !== draft.title) : [...items, draft.title])}>{accepted.includes(draft.title) ? <><Check size={13} />已接受</> : "接受此项"}</button></div></article>)}</Surface><Surface className="blueprint-context"><span className="planning-eyebrow">创意约束</span><h3>本次规划依据</h3><div className="context-summary"><span>题材</span><strong>都市奇幻 · 悬疑</strong></div><div className="context-summary"><span>预计规模</span><strong>3 卷 · 48 章</strong></div><div className="context-summary"><span>主题关键词</span><strong>记忆、承诺、归属</strong></div><div className="context-summary"><span>采用上下文</span><strong>作品简介、3 份设定</strong></div><button className="planning-text-button" onClick={() => onNotify(prototypeMessage)}>调整约束 <ArrowRight size={13} /></button></Surface></div><div className="blueprint-footer"><span><Shield size={14} />蓝图始终以草稿形式保存，未经作者确认不会改动正式内容。</span><div><button className="planning-secondary" disabled={step === 0} onClick={() => setStep((value) => Math.max(0, value - 1))}>上一步</button><button className="planning-primary" onClick={() => step < 6 ? setStep((value) => value + 1) : onNotify(prototypeMessage)}>{step < 6 ? <>下一阶段 <ArrowRight size={13} /></> : "检查完整蓝图"}</button></div></div><PrototypeNote /></div>;
 }
 
 function InsightsPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify">) {

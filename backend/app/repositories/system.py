@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from backend.app.models import Chapter, Novel, Run, Setting, Task, WritingLog
 from backend.app.repositories.writing import record_values
 from backend.app.services.profile import DEFAULT_PROFILE
+from backend.app.services.run_context import resolve_run_context
 
 
 class SettingsRepository:
@@ -70,10 +71,19 @@ class RunRepository:
             raise HTTPException(404, "内容不存在，或已被删除。")
         return run
 
-    def view(self, run):
+    def view(self, run, include_context_payload=False):
         if isinstance(run, str):
             run = self.get(run)
-        return record_values(run) | {
+        result = record_values(run)
+        try:
+            context_data = json.loads(result.pop("context_json", "{}") or "{}")
+        except (TypeError, ValueError):
+            context_data = {}
+        preview = context_data.get("preview")
+        result["context"] = preview if isinstance(preview, dict) and preview.get("selected") else None
+        if include_context_payload:
+            result["_context_payload"] = context_data.get("included", [])
+        return result | {
             "tasks": [record_values(task) for task in sorted(run.tasks, key=lambda task: task.position)]
         }
 
@@ -84,6 +94,7 @@ class RunRepository:
         return [self.view(run) for run in runs]
 
     def create(self, payload, mode):
+        context = resolve_run_context(self.session, payload.novel_id, payload.context, for_run=True)
         locked = self.session.execute(update(Novel).where(Novel.id == payload.novel_id).values(
             updated_at=Novel.updated_at
         )).rowcount
@@ -98,11 +109,16 @@ class RunRepository:
         roles = list(dict.fromkeys(payload.roles))
         run = Run(id=self.identifier("run"), novel_id=payload.novel_id, prompt=payload.prompt,
                   mode=mode, status="queued", created_at=stamp, updated_at=stamp,
+                  context_json=json.dumps({"included": context["included"], "preview": context["preview"]}, ensure_ascii=False, separators=(",", ":")),
                   tasks=[Task(id=self.identifier("task"), role=role, position=position, status="queued")
                          for position, role in enumerate(roles)])
         self.session.add(run)
         self.session.flush()
-        self.audit.record("run.created", "run", run.id, {"novel_id": payload.novel_id, "mode": mode, "roles": roles})
+        self.audit.record("run.created", "run", run.id, {
+            "novel_id": payload.novel_id, "mode": mode, "roles": roles,
+            "context_items": len(context["preview"]["selected"]),
+            "estimated_tokens": context["preview"]["estimated_tokens"],
+        })
         return self.view(run)
 
     def _transition(self, run_id, expected, status, action):

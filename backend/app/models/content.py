@@ -1,5 +1,5 @@
 """Writing workspace and compatibility mappings."""
-from sqlalchemy import ForeignKey, Integer, Text
+from sqlalchemy import ForeignKey, Integer, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.models import Base
@@ -33,6 +33,7 @@ class Novel(Base):
     target: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(Text, default="写作中")
     archived: Mapped[int] = mapped_column(Integer, default=0)
+    structure_revision: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[str] = mapped_column(Text)
     project_type_id: Mapped[str | None] = mapped_column(
@@ -74,6 +75,9 @@ class Chapter(Base):
     snapshots: Mapped[list["Snapshot"]] = relationship(
         back_populates="chapter", cascade="all, delete-orphan", passive_deletes=True
     )
+    versions: Mapped[list["ChapterVersion"]] = relationship(
+        back_populates="chapter", cascade="all, delete-orphan", passive_deletes=True
+    )
 
 
 class Snapshot(Base):
@@ -88,6 +92,26 @@ class Snapshot(Base):
     created_at: Mapped[str] = mapped_column(Text)
 
     chapter: Mapped[Chapter] = relationship(back_populates="snapshots")
+
+
+class ChapterVersion(Base):
+    __tablename__ = "chapter_versions"
+    __table_args__ = (UniqueConstraint("chapter_id", "revision", name="ux_chapter_versions_chapter_revision"),)
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    chapter_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("chapters.id", ondelete="CASCADE")
+    )
+    revision: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="草稿")
+    source: Mapped[str] = mapped_column(Text, default="legacy")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    label: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text)
+
+    chapter: Mapped[Chapter] = relationship(back_populates="versions")
 
 
 class Entity(Base):

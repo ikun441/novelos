@@ -1,8 +1,10 @@
 import json
+import io
 import logging
 import sqlite3
 import tempfile
 import unittest
+import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -29,6 +31,12 @@ CREATE TABLE chapters (
 CREATE TABLE snapshots (
  id TEXT PRIMARY KEY, chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
  title TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE chapter_versions (
+ id TEXT PRIMARY KEY, chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL,
+ source TEXT NOT NULL, summary TEXT NOT NULL, label TEXT, created_at TEXT NOT NULL,
+ UNIQUE(chapter_id,revision)
 );
 CREATE TABLE entities (
  id TEXT PRIMARY KEY, novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
@@ -102,6 +110,10 @@ class BackupApiTests(unittest.TestCase):
                 ("snapshot-source", "chapter-source", "旧标题", "旧正文", "2026-01-01"),
             )
             connection.execute(
+                "INSERT INTO chapter_versions VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("chapter-version-source", "chapter-source", 3, "第一章", "正文片段", "写作中", "manual", "作者检查点", "定稿候选", "2026-01-02"),
+            )
+            connection.execute(
                 "INSERT INTO entities (id,novel_id,name,kind,content,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
                 ("entity-source", "novel-source", "林雾", "角色", "人物资料", "2026-01-01", "2026-01-01"),
             )
@@ -132,10 +144,11 @@ class BackupApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         package = response.json()
         self.assertEqual(package["format"], "novelos-project-backup")
-        self.assertEqual(package["version"], 4)
+        self.assertEqual(package["version"], 5)
         self.assertEqual(package["novel"]["title"], "雾港")
         self.assertEqual(package["chapters"][0]["content"], "正文片段")
         self.assertEqual(package["snapshots"][0]["content"], "旧正文")
+        self.assertEqual(package["chapter_versions"][0]["label"], "定稿候选")
         self.assertEqual(package["entities"][0]["name"], "林雾")
         self.assertEqual(len(package["notes"]), 1)
         self.assertEqual(package["project_type"]["schema"][0]["type"], "relation")
@@ -148,6 +161,7 @@ class BackupApiTests(unittest.TestCase):
         package = self.export_package()
         package["version"] = 1
         package.pop("entity_versions")
+        package.pop("chapter_versions")
         for entity in package["entities"]:
             for key in ("status", "tags", "scope", "relationships", "notes", "rule", "revision", "updated_at"):
                 entity.pop(key, None)
@@ -168,6 +182,7 @@ class BackupApiTests(unittest.TestCase):
             with self.subTest(version=version):
                 package = self.export_package()
                 package["version"] = version
+                package.pop("chapter_versions")
                 for entity in package["entities"]:
                     entity.pop("ocean")
                 restored = self.client.post("/api/backups/restore", json=package)
@@ -284,6 +299,7 @@ class BackupApiTests(unittest.TestCase):
         with self.database_factory() as connection:
             novel = dict(connection.execute("SELECT * FROM novels WHERE id=?", (restored["id"],)).fetchone())
             chapter = dict(connection.execute("SELECT * FROM chapters WHERE novel_id=?", (restored["id"],)).fetchone())
+            chapter_version = dict(connection.execute("SELECT * FROM chapter_versions WHERE chapter_id=?", (chapter["id"],)).fetchone())
             snapshot = dict(connection.execute("SELECT * FROM snapshots WHERE chapter_id=?", (chapter["id"],)).fetchone())
             entity = dict(connection.execute("SELECT * FROM entities WHERE novel_id=?", (restored["id"],)).fetchone())
             note = dict(connection.execute("SELECT * FROM notes WHERE novel_id=?", (restored["id"],)).fetchone())
@@ -298,6 +314,9 @@ class BackupApiTests(unittest.TestCase):
         self.assertEqual(fields["related_novel"], restored["id"])
         self.assertEqual(fields["related_entity"], entity["id"])
         self.assertNotEqual(chapter["id"], "chapter-source")
+        self.assertNotEqual(chapter_version["id"], "chapter-version-source")
+        self.assertEqual(chapter_version["chapter_id"], chapter["id"])
+        self.assertEqual(chapter_version["label"], "定稿候选")
         self.assertNotEqual(snapshot["id"], "snapshot-source")
         self.assertEqual(snapshot["chapter_id"], chapter["id"])
         self.assertEqual(note["novel_id"], restored["id"])
@@ -312,6 +331,7 @@ class BackupApiTests(unittest.TestCase):
         self.assertEqual(reexported["novel"]["custom_fields"], fields)
         self.assertEqual(reexported["chapters"][0]["content"], package["chapters"][0]["content"])
         self.assertEqual(reexported["snapshots"][0]["content"], package["snapshots"][0]["content"])
+        self.assertEqual(reexported["chapter_versions"][0]["content"], package["chapter_versions"][0]["content"])
         self.assertEqual(reexported["notes"][0]["content"], package["notes"][0]["content"])
 
     def test_template_free_backup_restores_without_creating_legacy_metadata(self):
@@ -431,6 +451,51 @@ class BackupApiTests(unittest.TestCase):
             headers={"content-type": "application/json"},
         )
         self.assertEqual(response.status_code, 413)
+
+    def test_zip_backup_roundtrips_and_detects_manifest_tampering(self):
+        exported = self.client.get("/api/novels/novel-source/backup?format=zip")
+        self.assertEqual(exported.status_code, 200, exported.text)
+        self.assertEqual(exported.headers["content-type"], "application/zip")
+        with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+            self.assertIn("project.json", manifest["files"])
+            files = {name: archive.read(name) for name in archive.namelist() if name != "manifest.json"}
+
+        preview = self.client.post("/api/backups/preview", content=exported.content, headers={"content-type": "application/zip"})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["chapters"], 1)
+        restored = self.client.post("/api/backups/restore", content=exported.content, headers={"content-type": "application/zip"})
+        self.assertEqual(restored.status_code, 201, restored.text)
+        self.assertEqual(restored.json()["title"], "雾港（恢复副本）")
+
+        manifest["files"]["project.json"]["sha256"] = "0" * 64
+        tampered = io.BytesIO()
+        with zipfile.ZipFile(tampered, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, content in files.items():
+                archive.writestr(name, content)
+            archive.writestr("manifest.json", json.dumps(manifest))
+        rejected = self.client.post("/api/backups/preview", content=tampered.getvalue(), headers={"content-type": "application/zip"})
+        self.assertEqual(rejected.status_code, 422)
+
+    def test_zip_import_rejects_path_traversal(self):
+        malicious = io.BytesIO()
+        with zipfile.ZipFile(malicious, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("../outside.txt", "not extracted")
+            archive.writestr("manifest.json", "{}")
+        response = self.client.post("/api/backups/preview", content=malicious.getvalue(), headers={"content-type": "application/zip"})
+        self.assertEqual(response.status_code, 422)
+
+    def test_import_preview_reports_all_same_title_projects(self):
+        with self.database_factory() as connection:
+            for index in range(12):
+                connection.execute(
+                    "INSERT INTO novels (id,title,subtitle,description,genre,cover,target,status,archived,created_at,updated_at,project_type_id,custom_fields) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (f"duplicate-{index}", "雾港", "", "", "悬疑", "moon", 80000, "写作中", 0, "2026-01-01", "2026-01-01", None, "{}"),
+                )
+        response = self.client.post("/api/backups/preview", json=self.export_package())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["same_title_count"], 13)
+        self.assertEqual(len(response.json()["same_title_projects"]), 10)
 
 
 class ErrorHandlerTests(unittest.TestCase):

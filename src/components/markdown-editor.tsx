@@ -16,17 +16,21 @@ export type MarkdownEditorHandle = {
   format: (action: MarkdownAction) => void;
   undo: () => void;
   redo: () => void;
+  getSelection: () => { text: string; from: number; to: number } | null;
+  getTextRange: (from: number, to: number) => string | null;
+  replaceRange: (from: number, to: number, text: string) => boolean;
 };
 
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, {
   content: string;
   onChange: (content: string) => void;
   onHistoryChange: (state: { undo: boolean; redo: boolean }) => void;
-}>(function MarkdownEditor({ content, onChange, onHistoryChange }, ref) {
+  onSelectionChange?: (selection: { text: string; from: number; to: number } | null) => void;
+}>(function MarkdownEditor({ content, onChange, onHistoryChange, onSelectionChange }, ref) {
   // Opening or switching views never serializes the source. Only edits emit Markdown.
   const emitted = useRef(content);
-  const callbacks = useRef({ onChange, onHistoryChange });
-  callbacks.current = { onChange, onHistoryChange };
+  const callbacks = useRef({ onChange, onHistoryChange, onSelectionChange });
+  callbacks.current = { onChange, onHistoryChange, onSelectionChange };
   const editor = useEditor({
     immediatelyRender: false,
     shouldRerenderOnTransaction: false,
@@ -51,6 +55,10 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, {
     onTransaction: ({ editor: current }) => {
       callbacks.current.onHistoryChange({ undo: current.can().undo(), redo: current.can().redo() });
     },
+    onSelectionUpdate: ({ editor: current }) => {
+      const { from, to } = current.state.selection;
+      callbacks.current.onSelectionChange?.(from === to ? null : { text: current.state.doc.textBetween(from, to, "\n\n", "\n"), from, to });
+    },
   });
 
   useEffect(() => {
@@ -62,6 +70,16 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, {
   useImperativeHandle(ref, () => ({
     undo: () => { editor?.chain().focus().undo().run(); },
     redo: () => { editor?.chain().focus().redo().run(); },
+    getSelection: () => {
+      if (!editor || editor.state.selection.empty) return null;
+      const { from, to } = editor.state.selection;
+      return { text: editor.state.doc.textBetween(from, to, "\n\n", "\n"), from, to };
+    },
+    getTextRange: (from, to) => editor ? editor.state.doc.textBetween(from, to, "\n\n", "\n") : null,
+    replaceRange: (from, to, text) => {
+      if (!editor) return false;
+      return editor.chain().focus().insertContentAt({ from, to }, text, { contentType: "markdown" }).run();
+    },
     format: action => {
       if (!editor) return;
       const chain = editor.chain().focus();

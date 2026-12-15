@@ -2,7 +2,7 @@
 
 ## 支持形态
 
-当前版本 v1.3.11，沿用单用户本机桌面浏览器形态，desktop only。scripts/serve.py 分别监听 127.0.0.1:2527（Next.js）和 127.0.0.1:8787（FastAPI），同源 `/api` 由 Next rewrite 转发；`NOVELOS_API_URL` 可调整 Next rewrite 目标。默认 SQLite 为 backend/data/novelos.sqlite3，可用 NOVELOS_DATABASE 覆盖。不是原生桌面安装包，也不是多用户服务器。
+当前代码版本 v1.3.12，沿用单用户本机桌面浏览器形态，desktop only。scripts/serve.py 分别监听 127.0.0.1:2527（Next.js）和 127.0.0.1:8787（FastAPI），同源 `/api` 由 Next rewrite 转发；`NOVELOS_API_URL` 可调整 Next rewrite 目标。默认 SQLite 为 backend/data/novelos.sqlite3，可用 NOVELOS_DATABASE 覆盖。不是原生桌面安装包，也不是多用户服务器。
 
 **不要**将服务绑定公网、开放端口、配置外部反向代理或作为共享服务运行。当前缺少登录、成员 ACL、CSRF/session、完整 Agent 授权与生产 hardened deployment；loopback 是重要边界。
 
@@ -12,7 +12,7 @@
 
 v1.3.0 撤下作品模板 UI、新建/修改处理及活动 `/api/project-types` 端点；genre 仍为玄幻、言情、都市等题材。既有 `project_types`、`project_type_id`、`custom_fields` 只为旧备份兼容保留；不得删表/删列或清空旧值，不增加破坏性迁移。兼容结果待本轮验证。
 
-应用内作品备份导出 v4 单作品 JSON，限 10 MiB；包含作品、章节、快照、结构化实体、人物档案/荣格八维/八字/OCEAN 与设定历史，并兼容 v1/v2/v3 包。恢复创建新副本，不覆盖源作品。包排除 key、profile、全局笔记、runs/tasks；关系目标受作品归属校验。它不是整库备份或总需求中的全域 ZIP 导出。没有原生安装包、云同步或数据库备份加密。
+应用内作品备份导出 v5 单作品 JSON 或 ZIP，限 10 MiB；包含当前已建模的作品、章节及版本、实体/历史和作品笔记，并兼容 v1–v4 包。ZIP 附带 SHA-256 manifest。恢复创建新副本，不覆盖源作品；包排除 key、profile、全局笔记和 runs/tasks。完整未来领域和媒体附件尚未建模；本轮 Phase 2 验收按用户要求跳过。没有原生安装包、云同步或数据库备份加密。
 
 Provider Key 可通过 `OPENAI_API_KEY` 注入，也可经设置以 0600 权限保存到 Git 忽略的仓库根 `.env.local`；不写入 SQLite。启动时会迁移并删除旧数据库中的 Key。保护本机账户及数据库/迁移备份文件权限，不要公开上传数据库、`.env*`、日志或备份。
 

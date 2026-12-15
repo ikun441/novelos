@@ -16,6 +16,7 @@ class Run(Base):
     mode: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text)
     applied: Mapped[int] = mapped_column(Integer, default=0)
+    context_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[str] = mapped_column(Text)
 

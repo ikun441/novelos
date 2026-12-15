@@ -14,6 +14,7 @@ BACKEND_DIRECTORY = Path(__file__).resolve().parents[2]
 APPLICATION_TABLES = {
     "novels",
     "chapters",
+    "chapter_versions",
     "snapshots",
     "entities",
     "entity_versions",

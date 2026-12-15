@@ -13,6 +13,7 @@ export type Novel = {
   chapter_count: number;
   completed_chapters: number;
   last_chapter_id: string | null;
+  structure_revision: number;
 };
 
 export type Chapter = {
@@ -143,7 +144,35 @@ export type Run = {
   applied: number;
   created_at: string;
   updated_at: string;
+  context?: RunContextPreview | null;
   tasks: Task[];
+};
+export type RunContextMode = "current" | "selected" | "adjacent" | "full_book";
+export type RunContextSelection = {
+  mode: RunContextMode;
+  anchor_chapter_id: string | null;
+  chapter_ids: string[];
+  neighbor_count: number;
+  entity_ids: string[];
+};
+export type RunContextItem = { type: "project" | "chapter" | "entity"; id: string; title: string; source: string };
+export type RunContextPreview = {
+  selected: RunContextItem[];
+  excluded: Array<RunContextItem & { reason: string }>;
+  excluded_count: number;
+  excluded_capacity_count: number;
+  exclusion_list_truncated: boolean;
+  chars: number;
+  estimated_tokens: number;
+  can_run: boolean;
+  selection: RunContextSelection;
+};
+export type RunContextOptions = {
+  preview: RunContextPreview;
+  available: {
+    chapters: Array<{ id: string; title: string; position: number; status: string; selected: boolean }>;
+    entities: Array<{ id: string; name: string; kind: string; status: string; selected: boolean }>;
+  };
 };
 export type Settings = {
   base_url: string;
@@ -178,6 +207,42 @@ export type Snapshot = {
   title: string;
   content: string;
   created_at: string;
+};
+export type ChapterVersion = Snapshot & {
+  revision: number;
+  status: string;
+  source: "system" | "editor" | "manual" | "agent" | "restore" | "import" | "migration" | "legacy";
+  summary: string;
+  label: string | null;
+};
+export type ChapterSearchResult = {
+  chapter_id: string;
+  chapter_title: string;
+  position: number;
+  match_index: number;
+  match_length: number;
+  matched_title: boolean;
+  snippet: string;
+};
+export type ChapterAssistAction =
+  | "continue"
+  | "expand"
+  | "shorten"
+  | "rewrite"
+  | "style"
+  | "logic"
+  | "character"
+  | "world"
+  | "emotion"
+  | "pacing"
+  | "proposal";
+export type ChapterAssistResult = {
+  action: ChapterAssistAction;
+  action_label: string;
+  original: string;
+  analysis: string;
+  suggestion: string;
+  context_sources: string[];
 };
 
 export async function api<T>(

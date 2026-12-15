@@ -539,3 +539,36 @@ html .proposal-list-item.active {
   backdrop-filter: blur(14px) saturate(145%);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--control-text) 10%, transparent), 0 5px 14px color-mix(in srgb, var(--control-color) 8%, transparent);
 }
+
+html .novel-glass-select { width: 100% !important; min-width: 0; max-width: 100%; gap: 4px; }
+html .novel-glass-select > :first-child:not(.sr-only) { color: var(--muted); font-size: 9px; line-height: 1.3; }
+html .novel-glass-select [data-glass-host] { height: 34px; min-height: 34px; padding-inline: 11px; border-radius: 11px; border-color: var(--line); background: var(--surface-raised); color: var(--control-text); font-family: inherit; font-size: 11px; font-weight: 500; line-height: 1.2; }
+html .novel-glass-select [data-glass-host] svg { width: 13px; height: 13px; color: var(--muted); }
+html .novel-glass-select [data-glass-host]:focus-visible { outline: 2px solid var(--control-edge); outline-offset: 2px; }
+html .agent-novel-glass-select { width: 165px !important; }
+html .world-novel-glass-select { width: 178px !important; }
+html .planning-book-glass-select { width: 184px !important; }
+html .note-tag-glass-select { width: 94px !important; }
+html .run-history-glass-select { width: min(330px, 46vw) !important; }
+html .editor-compact-glass-select { width: 72px !important; }
+html .editor-status-select .editor-compact-glass-select { width: 106px !important; }
+html .agent-context-glass-select { width: min(250px, 100%) !important; }
+html .novel-glass-select.character-form-field > :first-child:not(.sr-only) { font-size: 9px; }
+html .novel-glass-select > :first-child:has(.sr-only) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+html [data-glass-popup] { color: var(--control-text); }
+html [data-glass-popup] [role=option] { min-height: 32px; height: 32px; padding-inline: 10px; border-radius: 9px; color: var(--control-text); font-size: 11px; line-height: 1.2; }
+html [data-glass-popup] [role=option][data-highlighted] { color: var(--control-text); background: var(--control-soft); }
+html.dark [data-glass-popup] [role=option][data-highlighted] { background: var(--control-soft); }
+html .agent-novel-select { gap: 7px; padding: 0; border: 0; background: transparent; }
+html .agent-novel-select > svg { flex: 0 0 auto; color: var(--muted); }
+html .world-novel-select { gap: 7px; padding: 0; border: 0; background: transparent; }
+html .world-novel-select > svg { flex: 0 0 auto; color: var(--muted); }
+html .run-history-select { align-items: flex-start; }
+html .run-history-select > .section-kicker { margin-bottom: 3px; }
+html .editor-status-select { display: flex; align-items: center; gap: 4px; }
+html .font-size-label > span { flex: 0 0 auto; }
+@media (max-width: 700px) {
+  html .run-history-glass-select { width: min(250px, 58vw) !important; }
+  html .agent-novel-glass-select, html .world-novel-glass-select { width: min(178px, 48vw) !important; }
+  html .planning-book-context { flex-wrap: wrap; justify-content: flex-start; }
+}

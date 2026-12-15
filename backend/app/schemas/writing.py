@@ -46,14 +46,69 @@ class NovelPatch(BaseModel):
 class ChapterCreate(BaseModel):
     title: str = Field(default="未命名章节", min_length=1, max_length=120)
     content: str = Field(default="", max_length=200000)
+    source: Literal["editor", "agent", "restore", "import", "manual"] = "editor"
+    summary: str = Field(default="", max_length=500)
 
 
 class ChapterPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str = Field(min_length=1, max_length=120)
     content: str = Field(max_length=200000)
     status: Literal["草稿", "写作中", "已完成"] = "写作中"
     revision: int = Field(ge=1)
     utc_offset: int = Field(default=480, ge=-720, le=840)
+    source: Literal["editor", "agent", "restore", "import", "manual"] = "editor"
+    summary: str = Field(default="", max_length=500)
+
+
+class ChapterRestoreRequest(BaseModel):
+    revision: int = Field(ge=1)
+
+
+class ChapterVersionMark(BaseModel):
+    revision: int = Field(ge=1)
+    label: str = Field(min_length=1, max_length=80)
+
+    @field_validator("label")
+    @classmethod
+    def normalize_label(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("版本标记不能为空。")
+        return value
+
+
+class ChapterOrderPatch(BaseModel):
+    structure_revision: int = Field(ge=1)
+    chapter_ids: list[str] = Field(min_length=1, max_length=10000)
+
+    @field_validator("chapter_ids")
+    @classmethod
+    def require_unique_chapters(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() for value in values) or len(set(values)) != len(values):
+            raise ValueError("章节列表包含空项或重复章节。")
+        return values
+
+
+class ChapterAssistRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal[
+        "continue", "expand", "shorten", "rewrite", "style",
+        "logic", "character", "world", "emotion", "pacing", "proposal",
+    ]
+    revision: int = Field(ge=1)
+    selected_text: str = Field(min_length=1, max_length=20000)
+    entity_ids: list[str] = Field(default_factory=list, max_length=8)
+    instruction: str = Field(default="", max_length=1000)
+
+    @field_validator("entity_ids")
+    @classmethod
+    def unique_entity_ids(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() for value in values) or len(set(values)) != len(values):
+            raise ValueError("设定列表包含空项或重复项目。")
+        return values
 
 
 class NoteCreate(BaseModel):
@@ -332,7 +387,27 @@ class SettingsPatch(BaseModel):
         return value
 
 
+class RunContextSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["current", "selected", "adjacent", "full_book"] = "current"
+    anchor_chapter_id: str | None = Field(default=None, max_length=120)
+    chapter_ids: list[str] = Field(default_factory=list, max_length=10000)
+    neighbor_count: int = Field(default=1, ge=1, le=5)
+    entity_ids: list[str] = Field(default_factory=list, max_length=10000)
+
+    @field_validator("chapter_ids", "entity_ids")
+    @classmethod
+    def unique_context_ids(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() for value in values) or len(set(values)) != len(values):
+            raise ValueError("上下文列表包含空项或重复项目。")
+        return values
+
+
 class RunCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     novel_id: str
     prompt: str = Field(min_length=1, max_length=6000)
     roles: list[Literal["planner", "world", "writer", "editor"]] = Field(default=["planner", "world", "writer", "editor"], min_length=1, max_length=4)
+    context: RunContextSelection = Field(default_factory=RunContextSelection)

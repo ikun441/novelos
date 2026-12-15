@@ -1,8 +1,14 @@
 """Project-scoped backups, including retired template metadata for legacy files."""
+import hashlib
+import hmac
+import io
 import json
+import re
 import sqlite3
 import uuid
+import zipfile
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -14,8 +20,11 @@ from backend.app.schemas.writing import BaziProfile, CharacterProfile, JungProfi
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 4
+BACKUP_VERSION = 5
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
+MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
+MAX_ARCHIVE_FILES = 20_002
+MAX_ARCHIVE_COMPRESSION_RATIO = 200
 LEGACY_PROJECT_TYPE_SUFFIX = "（恢复副本）"
 
 
@@ -79,6 +88,19 @@ class BackupSnapshot(StrictModel):
     created_at: StrictStr = Field(min_length=1, max_length=64)
 
 
+class BackupChapterVersion(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    chapter_id: StrictStr = Field(min_length=1, max_length=120)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    title: StrictStr = Field(min_length=1, max_length=120)
+    content: StrictStr = Field(max_length=200_000)
+    status: Literal["草稿", "写作中", "已完成"]
+    source: StrictStr = Field(min_length=1, max_length=40)
+    summary: StrictStr = Field(max_length=500)
+    label: StrictStr | None = Field(default=None, max_length=80)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+
+
 class BackupEntityRelationship(StrictModel):
     target_type: Literal["entity", "chapter"]
     target_id: StrictStr = Field(min_length=1, max_length=120)
@@ -135,12 +157,13 @@ class BackupNote(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4]
+    version: Literal[1, 2, 3, 4, 5]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
     chapters: list[BackupChapter] = Field(max_length=10_000)
     snapshots: list[BackupSnapshot] = Field(max_length=100_000)
+    chapter_versions: list[BackupChapterVersion] = Field(default_factory=list, max_length=100_000)
     entities: list[BackupEntity] = Field(max_length=10_000)
     entity_versions: list[BackupEntityVersion] = Field(default_factory=list, max_length=100_000)
     notes: list[BackupNote] = Field(max_length=10_000)
@@ -233,6 +256,14 @@ def build_backup(connection, novel_id):
         "SELECT s.id,s.chapter_id,s.title,s.content,s.created_at FROM snapshots s JOIN chapters c ON c.id=s.chapter_id WHERE c.novel_id=? ORDER BY s.created_at,s.id",
         (novel_id,),
     )]
+    chapter_versions = []
+    if _table_exists(connection, "chapter_versions"):
+        chapter_versions = [dict(row) for row in connection.execute(
+            "SELECT v.id,v.chapter_id,v.revision,v.title,v.content,v.status,v.source,v.summary,v.label,v.created_at "
+            "FROM chapter_versions v JOIN chapters c ON c.id=v.chapter_id "
+            "WHERE c.novel_id=? ORDER BY v.chapter_id,v.revision",
+            (novel_id,),
+        )]
     entity_columns = _columns(connection, "entities")
     entity_select = [
         column for column in (
@@ -305,6 +336,7 @@ def build_backup(connection, novel_id):
         "novel": package_novel,
         "chapters": chapters,
         "snapshots": snapshots,
+        "chapter_versions": chapter_versions,
         "entities": entities,
         "entity_versions": entity_versions,
         "notes": notes,
@@ -374,6 +406,14 @@ def _validated_package(document):
             raise ValueError("duplicate entity id")
         if any(snapshot.chapter_id not in chapter_ids for snapshot in package.snapshots):
             raise ValueError("snapshot ownership mismatch")
+        chapter_version_revisions = set()
+        for version in package.chapter_versions:
+            if version.chapter_id not in chapter_ids:
+                raise ValueError("chapter version ownership mismatch")
+            revision_key = (version.chapter_id, version.revision)
+            if revision_key in chapter_version_revisions:
+                raise ValueError("duplicate chapter version revision")
+            chapter_version_revisions.add(revision_key)
         entity_by_id = {entity.id: entity for entity in package.entities}
         for entity in package.entities:
             if entity.kind != "角色" and any((entity.character_profile, entity.jung, entity.bazi, entity.ocean)):
@@ -414,6 +454,7 @@ def _validated_package(document):
         ids = [source_id]
         ids.extend(chapter.id for chapter in package.chapters)
         ids.extend(snapshot.id for snapshot in package.snapshots)
+        ids.extend(version.id for version in package.chapter_versions)
         ids.extend(entity.id for entity in package.entities)
         ids.extend(version.id for version in package.entity_versions)
         ids.extend(note.id for note in package.notes)
@@ -446,6 +487,8 @@ def restore_backup(connection, document):
         row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
     }):
         raise HTTPException(503, "作品数据迁移尚未完成，暂时无法恢复。")
+    if package.chapter_versions and not _table_exists(connection, "chapter_versions"):
+        raise HTTPException(503, "章节版本迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -456,6 +499,7 @@ def restore_backup(connection, document):
     id_map = {package.novel.id: novel_id}
     id_map.update({item.id: _new_id("chapter") for item in package.chapters})
     id_map.update({item.id: _new_id("snapshot") for item in package.snapshots})
+    id_map.update({item.id: _new_id("chapter-version") for item in package.chapter_versions})
     id_map.update({item.id: _new_id("entity") for item in package.entities})
     id_map.update({item.id: _new_id("entity-version") for item in package.entity_versions})
     id_map.update({item.id: _new_id("note") for item in package.notes})
@@ -501,6 +545,13 @@ def restore_backup(connection, document):
                 "INSERT INTO chapters (id,novel_id,title,content,status,position,revision,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 (id_map[chapter.id], novel_id, chapter.title, chapter.content, chapter.status,
                  chapter.position, chapter.revision, chapter.created_at, chapter.updated_at),
+            )
+        for version in package.chapter_versions:
+            connection.execute(
+                "INSERT INTO chapter_versions (id,chapter_id,revision,title,content,status,source,summary,label,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (id_map[version.id], id_map[version.chapter_id], version.revision, version.title,
+                 version.content, version.status, version.source, version.summary, version.label, version.created_at),
             )
         for snapshot in package.snapshots:
             connection.execute(
@@ -586,6 +637,7 @@ def restore_backup(connection, document):
             "project_type_id": type_id,
             "chapters": len(package.chapters), "snapshots": len(package.snapshots),
             "entities": len(package.entities), "notes": len(package.notes),
+            "chapter_versions": len(package.chapter_versions),
         })
         connection.execute("RELEASE SAVEPOINT restore_project_backup")
     except Exception:
@@ -601,8 +653,211 @@ def parse_backup_document(raw_body):
     try:
         document = json.loads(
             raw_body,
+            object_pairs_hook=_unique_json_object,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError("invalid constant")),
         )
     except (UnicodeDecodeError, ValueError, TypeError) as error:
         raise HTTPException(422, "请求必须是有效的 JSON 备份包。") from error
     return document
+
+
+def _unique_json_object(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate JSON object key")
+        value[key] = item
+    return value
+
+
+def build_archive(document):
+    project_bytes = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    files = {"project.json": project_bytes}
+    for index, chapter in enumerate(document["chapters"], start=1):
+        slug = re.sub(r"[^\w-]+", "-", chapter["title"], flags=re.UNICODE).strip("-")[:40] or "chapter"
+        path = f"chapters/{index:04d}-{slug}.md"
+        files[path] = f"## {chapter['title']}\n\n{chapter['content']}\n".encode("utf-8")
+    manifest = {
+        "format": "novelos-project-archive",
+        "schema_version": 1,
+        "project_format": document["format"],
+        "project_version": document["version"],
+        "exported_at": document["exported_at"],
+        "files": {
+            path: {"size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+            for path, content in files.items()
+        },
+    }
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for path, content in files.items():
+            archive.writestr(path, content)
+        archive.writestr(
+            "manifest.json",
+            json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+        )
+    content = output.getvalue()
+    if len(content) > MAX_BACKUP_BYTES:
+        raise HTTPException(413, "ZIP 备份超过 10 MB 限制。")
+    return content
+
+
+def _safe_archive_path(name):
+    if not isinstance(name, str) or not name or "\\" in name:
+        return False
+    path = PurePosixPath(name)
+    return not path.is_absolute() and all(part not in ("", ".", "..") for part in name.split("/"))
+
+
+def parse_archive_document(raw_body):
+    if len(raw_body) > MAX_BACKUP_BYTES:
+        raise HTTPException(413, "备份包不能超过 10 MB。")
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_body), mode="r") as archive:
+            entries = archive.infolist()
+            if not entries or len(entries) > MAX_ARCHIVE_FILES:
+                raise ValueError("archive entry count")
+            by_name = {}
+            total_unpacked = 0
+            for entry in entries:
+                if not _safe_archive_path(entry.filename) or entry.is_dir() or entry.flag_bits & 1:
+                    raise ValueError("unsafe archive entry")
+                file_mode = (entry.external_attr >> 16) & 0o170000
+                if file_mode == 0o120000:
+                    raise ValueError("archive link entry")
+                if entry.filename in by_name:
+                    raise ValueError("duplicate archive entry")
+                if entry.compress_size == 0 and entry.file_size > 0:
+                    raise ValueError("invalid archive compression")
+                if entry.compress_size and entry.file_size / entry.compress_size > MAX_ARCHIVE_COMPRESSION_RATIO:
+                    raise ValueError("archive compression ratio")
+                total_unpacked += entry.file_size
+                if total_unpacked > MAX_ARCHIVE_UNPACKED_BYTES:
+                    raise ValueError("archive expands beyond limit")
+                by_name[entry.filename] = entry
+            if "manifest.json" not in by_name:
+                raise ValueError("missing archive manifest")
+            manifest = json.loads(
+                archive.read(by_name["manifest.json"]),
+                object_pairs_hook=_unique_json_object,
+            )
+            if (not isinstance(manifest, dict)
+                    or manifest.get("format") != "novelos-project-archive"
+                    or manifest.get("schema_version") != 1
+                    or not isinstance(manifest.get("files"), dict)):
+                raise ValueError("invalid archive manifest")
+            listed_paths = set(manifest["files"])
+            if listed_paths | {"manifest.json"} != set(by_name) or "project.json" not in listed_paths:
+                raise ValueError("archive file list mismatch")
+            contents = {}
+            for path, metadata in manifest["files"].items():
+                if not _safe_archive_path(path) or not isinstance(metadata, dict):
+                    raise ValueError("invalid manifest entry")
+                content = archive.read(by_name[path])
+                if (type(metadata.get("size")) is not int or metadata["size"] != len(content)
+                        or not isinstance(metadata.get("sha256"), str)
+                        or not hmac.compare_digest(metadata["sha256"], hashlib.sha256(content).hexdigest())):
+                    raise ValueError("archive integrity check failed")
+                contents[path] = content
+            document = parse_backup_document(contents["project.json"])
+            if (manifest.get("project_format") != document.get("format")
+                    or manifest.get("project_version") != document.get("version")
+                    or manifest.get("exported_at") != document.get("exported_at")):
+                raise ValueError("manifest project metadata mismatch")
+            return document
+    except HTTPException:
+        raise
+    except (zipfile.BadZipFile, KeyError, TypeError, ValueError, json.JSONDecodeError, RuntimeError) as error:
+        raise HTTPException(422, "ZIP 备份无效，或其 manifest/文件校验未通过。") from error
+
+
+def _text_import_package(raw_body, format_name):
+    try:
+        text = raw_body.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise HTTPException(422, "文本导入文件必须使用 UTF-8 编码。") from error
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.splitlines()
+    if format_name == "markdown":
+        title_index = next((index for index, line in enumerate(lines) if re.match(r"^#\s+\S", line)), None)
+        if title_index is None:
+            title = "导入作品"
+            content_start = 0
+        else:
+            title = re.sub(r"^#\s+", "", lines[title_index]).strip() or "导入作品"
+            content_start = title_index + 1
+        chapter_heads = [index for index in range(content_start, len(lines)) if re.match(r"^##\s+\S", lines[index])]
+        description = "\n".join(lines[content_start:chapter_heads[0] if chapter_heads else len(lines)]).strip()
+        description = re.sub(r"^(?:\s*---\s*\n)+|(?:\n\s*---\s*)+$", "", description).strip()
+        sections = []
+        for index, start in enumerate(chapter_heads):
+            end = chapter_heads[index + 1] if index + 1 < len(chapter_heads) else len(lines)
+            chapter_title = re.sub(r"^##\s+", "", lines[start]).strip() or f"第{index + 1}章"
+            sections.append((chapter_title, "\n".join(lines[start + 1:end]).strip()))
+        if not sections and description:
+            sections = [("导入正文", description)]
+            description = ""
+    else:
+        title = "导入作品"
+        content_start = 0
+        if lines and (match := re.fullmatch(r"《(.+?)》", lines[0].strip())):
+            title = match.group(1).strip() or title
+            content_start = 1
+        chapter_heads = [index for index in range(content_start, len(lines)) if re.match(r"^【第\d+章：.+】$", lines[index].strip())]
+        description = "\n".join(lines[content_start:chapter_heads[0] if chapter_heads else len(lines)]).strip()
+        sections = []
+        for index, start in enumerate(chapter_heads):
+            end = chapter_heads[index + 1] if index + 1 < len(chapter_heads) else len(lines)
+            chapter_title = re.sub(r"^【第\d+章：(.*)】$", r"\1", lines[start].strip()).strip()
+            sections.append((chapter_title or f"第{index + 1}章", "\n".join(lines[start + 1:end]).strip()))
+        if not sections and description:
+            sections = [("导入正文", description)]
+            description = ""
+    title = title[:80].strip() or "导入作品"
+    description = description[:2000]
+    stamp = datetime.now(timezone.utc).isoformat()
+    novel_id = _new_id("novel")
+    chapters = []
+    chapter_versions = []
+    for index, (chapter_title, content) in enumerate(sections[:10_000]):
+        if len(content) > 200_000:
+            raise HTTPException(413, "单章文本超过 200,000 字符限制。")
+        chapter_id = _new_id("chapter")
+        chapter_title = chapter_title[:120].strip() or f"第{index + 1}章"
+        chapters.append({
+            "id": chapter_id, "novel_id": novel_id, "title": chapter_title,
+            "content": content, "status": "写作中", "position": index,
+            "revision": 1, "created_at": stamp, "updated_at": stamp,
+        })
+        chapter_versions.append({
+            "id": _new_id("chapter-version"), "chapter_id": chapter_id,
+            "revision": 1, "title": chapter_title, "content": content,
+            "status": "写作中", "source": "import", "summary": f"从 {format_name.upper()} 导入",
+            "label": None, "created_at": stamp,
+        })
+    return {
+        "format": BACKUP_FORMAT, "version": BACKUP_VERSION, "exported_at": stamp,
+        "project_type": None,
+        "novel": {
+            "id": novel_id, "title": title, "subtitle": "", "description": description,
+            "genre": "其他", "cover": "moon", "target": 80000,
+            "status": "写作中", "archived": False, "created_at": stamp,
+            "updated_at": stamp, "custom_fields": {},
+        },
+        "chapters": chapters, "snapshots": [], "chapter_versions": chapter_versions,
+        "entities": [], "entity_versions": [], "notes": [],
+    }
+
+
+def parse_import_document(raw_body, content_type):
+    if len(raw_body) > MAX_BACKUP_BYTES:
+        raise HTTPException(413, "导入文件不能超过 10 MB。")
+    if raw_body.startswith(b"PK\x03\x04") or content_type in ("application/zip", "application/x-zip-compressed"):
+        return parse_archive_document(raw_body)
+    if content_type == "application/json":
+        return parse_backup_document(raw_body)
+    if content_type in ("text/markdown", "text/x-markdown"):
+        return _text_import_package(raw_body, "markdown")
+    if content_type in ("text/plain", "application/octet-stream"):
+        return _text_import_package(raw_body, "txt")
+    raise HTTPException(415, "请选择 JSON、Markdown、TXT 或 ZIP 作品文件。")

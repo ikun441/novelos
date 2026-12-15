@@ -1,13 +1,20 @@
 """Writing workspace routes backed by transactional repositories."""
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException
+import httpx
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
 from backend.app.repositories.writing import record_values
 from backend.app.schemas.writing import (
     ChapterCreate,
+    ChapterAssistRequest,
+    ChapterOrderPatch,
     ChapterPatch,
+    ChapterRestoreRequest,
+    ChapterVersionMark,
     EntityCreate,
     EntityRestoreRequest,
     EntityUpdate,
@@ -15,9 +22,10 @@ from backend.app.schemas.writing import (
     NovelCreate,
     NovelPatch,
 )
+from backend.app.services.editor_assist import ACTION_LABELS, build_assist_prompts, find_selection_offset, parse_assist_response
 
 
-def writing_router(unit_of_work_factory):
+def writing_router(unit_of_work_factory, settings_provider=None, text_generator=None):
     router = APIRouter(tags=["Writing workspace"])
 
     @router.post("/api/novels", status_code=201)
@@ -63,10 +71,78 @@ def writing_router(unit_of_work_factory):
         with unit_of_work_factory() as unit_of_work:
             return record_values(unit_of_work.chapters.create(novel_id, payload))
 
+    @router.put("/api/novels/{novel_id}/chapters/order")
+    def reorder_chapters(novel_id: str, payload: ChapterOrderPatch):
+        with unit_of_work_factory() as unit_of_work:
+            return {
+                "structure_revision": payload.structure_revision + 1,
+                "chapters": [
+                    record_values(chapter)
+                    for chapter in unit_of_work.chapters.reorder(novel_id, payload)
+                ],
+            }
+
+    @router.get("/api/novels/{novel_id}/search")
+    def search_novel(novel_id: str, q: str = Query(min_length=1, max_length=200)):
+        with unit_of_work_factory() as unit_of_work:
+            return {"query": q, "results": unit_of_work.novels.search(novel_id, q)}
+
     @router.patch("/api/chapters/{chapter_id}")
     def save_chapter(chapter_id: str, payload: ChapterPatch):
         with unit_of_work_factory() as unit_of_work:
             return record_values(unit_of_work.chapters.update(chapter_id, payload))
+
+    @router.post("/api/chapters/{chapter_id}/assist")
+    async def assist_with_chapter_selection(chapter_id: str, payload: ChapterAssistRequest):
+        if settings_provider is None or text_generator is None:
+            raise HTTPException(503, "编辑器 AI 服务尚未配置。")
+        with unit_of_work_factory() as unit_of_work:
+            chapter = unit_of_work.chapters.get(chapter_id)
+            if chapter.revision != payload.revision:
+                raise HTTPException(409, "章节已发生变化，请刷新选区后重新生成建议。")
+            novel = record_values(unit_of_work.novels.get(chapter.novel_id))
+            location = find_selection_offset(chapter.content, payload.selected_text)
+            if location is None:
+                raise HTTPException(409, "所选文字已不在当前章节中，请重新选择后再试。")
+            entities = unit_of_work.entities.list_for_novel(chapter.novel_id)
+            entities_by_id = {entity.id: entity for entity in entities}
+            if any(entity_id not in entities_by_id for entity_id in payload.entity_ids):
+                raise HTTPException(422, "所选人物或设定不属于当前作品。")
+            references = []
+            for entity_id in payload.entity_ids:
+                item = unit_of_work.entities.view(entities_by_id[entity_id])
+                references.append({
+                    "name": item["name"], "kind": item["kind"],
+                    "content": item["content"][:2500], "scope": item["scope"][:400],
+                    "notes": item["notes"][:400],
+                    "character_profile": item["character_profile"],
+                    "world_rule": item["rule"],
+                })
+            context_start = max(0, location - 1500)
+            context_end = min(len(chapter.content), location + len(payload.selected_text) + 1500)
+            excerpt = chapter.content[context_start:context_end]
+            settings = settings_provider(unit_of_work.settings.values())
+            title = chapter.title
+        if not settings.get("api_key"):
+            raise HTTPException(409, "请先在设置中配置模型服务，再使用选区 AI 辅助。")
+        system_prompt, user_prompt = build_assist_prompts(
+            payload.action, novel["title"], title, payload.selected_text, excerpt,
+            references, payload.instruction,
+        )
+        try:
+            async with httpx.AsyncClient(timeout=120) as client:
+                generated = await text_generator(client, settings, system_prompt, user_prompt, 3000)
+        except httpx.HTTPStatusError as error:
+            raise HTTPException(502, f"模型服务返回 HTTP {error.response.status_code}，请检查模型设置。") from error
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+            raise HTTPException(502, "模型未能生成建议，请检查连接后重试。") from error
+        parsed = parse_assist_response(generated)
+        return {
+            "action": payload.action, "action_label": ACTION_LABELS[payload.action],
+            "original": payload.selected_text, "analysis": parsed["analysis"],
+            "suggestion": parsed["suggestion"],
+            "context_sources": [item["name"] for item in references],
+        }
 
     @router.get("/api/chapters/{chapter_id}/history")
     def chapter_history(chapter_id: str):
@@ -75,6 +151,20 @@ def writing_router(unit_of_work_factory):
                 record_values(snapshot)
                 for snapshot in unit_of_work.chapters.history(chapter_id)
             ]
+
+    @router.put("/api/chapters/{chapter_id}/versions/{version_id}/mark")
+    def mark_chapter_version(chapter_id: str, version_id: str, payload: ChapterVersionMark):
+        with unit_of_work_factory() as unit_of_work:
+            return record_values(unit_of_work.chapters.mark_version(chapter_id, version_id, payload))
+
+    @router.post("/api/chapters/{chapter_id}/versions/{version_id}/restore")
+    def restore_chapter_version(
+        chapter_id: str, version_id: str, payload: ChapterRestoreRequest
+    ):
+        with unit_of_work_factory() as unit_of_work:
+            return record_values(
+                unit_of_work.chapters.restore_version(chapter_id, version_id, payload.revision)
+            )
 
     @router.post("/api/notes", status_code=201)
     def create_note(payload: NoteCreate):
@@ -125,18 +215,28 @@ def writing_router(unit_of_work_factory):
             return unit_of_work.entities.view(entity)
 
     @router.get("/api/novels/{novel_id}/export")
-    def export_novel(novel_id: str):
+    def export_novel(novel_id: str, format: Literal["markdown", "txt"] = Query(default="markdown")):
         with unit_of_work_factory() as unit_of_work:
             novel = unit_of_work.novels.get(novel_id)
             chapters = unit_of_work.chapters.list_for_novel(novel_id)
-            content = f"# {novel.title}\n\n{novel.description}\n\n" + "\n\n---\n\n".join(
-                f"## {chapter.title}\n\n{chapter.content}" for chapter in chapters
-            )
+            if format == "txt":
+                sections = [f"《{novel.title}》", novel.description]
+                for index, chapter in enumerate(chapters, start=1):
+                    sections.extend((f"【第{index}章：{chapter.title}】", chapter.content))
+                content = "\n\n".join(sections)
+                extension = "txt"
+                media_type = "text/plain; charset=utf-8"
+            else:
+                content = f"# {novel.title}\n\n{novel.description}\n\n" + "\n\n---\n\n".join(
+                    f"## {chapter.title}\n\n{chapter.content}" for chapter in chapters
+                )
+                extension = "md"
+                media_type = "text/markdown; charset=utf-8"
             return Response(
                 content,
-                media_type="text/markdown; charset=utf-8",
+                media_type=media_type,
                 headers={
-                    "Content-Disposition": f"attachment; filename*=UTF-8''{quote(novel.title)}.md"
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{quote(novel.title)}.{extension}"
                 },
             )
 

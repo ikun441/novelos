@@ -37,10 +37,10 @@ class RunTransactionTests(unittest.TestCase):
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
-    def create_run(self, mode="local", roles=None):
+    def create_run(self, mode="local", roles=None, context=None):
         with main.unit_of_work() as work:
             return work.runs.create(RunCreate(
-                novel_id="novel-moon", prompt="保持原文的创作任务", roles=roles or ["planner", "editor"]
+                novel_id="novel-moon", prompt="保持原文的创作任务", roles=roles or ["planner", "editor"], context=context or {}
             ), mode)
 
     def completed_run(self, mode="local", roles=None, output="已完成的创作产物。"):
@@ -187,7 +187,13 @@ class RunTransactionTests(unittest.TestCase):
         self.assertTrue(all(task["status"] == "interrupted" for task in saved["tasks"]))
 
     def test_model_context_contains_structured_world_and_previous_outputs(self):
-        run = self.create_run(mode="model")
+        novel = self.client.get("/api/novels/novel-moon").json()
+        context_selection = {
+            "mode": "current", "anchor_chapter_id": novel["chapters"][0]["id"],
+            "chapter_ids": [], "neighbor_count": 1,
+            "entity_ids": [entity["id"] for entity in novel["entities"]],
+        }
+        run = self.create_run(mode="model", context=context_selection)
         contexts = []
 
         async def generate(client, settings, system, prompt, max_tokens):
@@ -200,8 +206,9 @@ class RunTransactionTests(unittest.TestCase):
         self.assertEqual(len(contexts), 2)
         self.assertEqual(contexts[0]["previous_agents"], [])
         self.assertEqual(contexts[1]["previous_agents"][0]["output"], "产物1")
-        self.assertTrue(contexts[0]["world"])
-        self.assertTrue(all(isinstance(entity["tags"], list) for entity in contexts[0]["world"]))
+        world_sources = [item["content"] for item in contexts[0]["selected_sources"] if item["type"] == "entity"]
+        self.assertTrue(world_sources)
+        self.assertTrue(all(isinstance(entity["tags"], list) for entity in world_sources))
         self.assertEqual(self.client.get(f"/api/runs/{run['id']}").json()["status"], "completed")
 
     def test_oversized_analysis_is_retained_without_claiming_adoption(self):

@@ -53,6 +53,8 @@ INSERT INTO novels(id,title,genre,cover,target,created_at,updated_at)
 VALUES ('legacy-novel','旧作','幻想','moon',80000,'created','updated');
 INSERT INTO chapters(id,novel_id,title,content,position,created_at,updated_at)
 VALUES ('legacy-chapter','legacy-novel','旧章','保留这段正文。',0,'created','updated');
+INSERT INTO snapshots(id,chapter_id,title,content,created_at)
+VALUES ('legacy-snapshot','legacy-chapter','旧标题','历史正文。','snapshot-created');
 INSERT INTO settings(key,value) VALUES ('author_profile','{"nickname":"作者","avatar_url":null,"revision":3}');
 INSERT INTO writing_log(day,count) VALUES ('2026-12-13',127);
 """
@@ -91,8 +93,15 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count FROM writing_log").fetchone()[0], 127)
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0004_ocean_character_profile",
+                "0006_chapter_version_order",
             )
+            versions = connection.execute(
+                "SELECT revision,title,content,source FROM chapter_versions WHERE chapter_id='legacy-chapter' ORDER BY revision"
+            ).fetchall()
+            self.assertEqual(versions, [
+                (1, "旧标题", "历史正文。", "legacy"),
+                (2, "旧章", "保留这段正文。", "migration"),
+            ])
             tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("project_types", tables)
             self.assertIn("audit_events", tables)
@@ -164,7 +173,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0004_ocean_character_profile",
+                "0006_chapter_version_order",
             )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
         backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
@@ -219,11 +228,11 @@ class DatabaseMigrations(unittest.TestCase):
         configuration = Config(str(BACKEND_DIRECTORY / "alembic.ini"))
         configuration.set_main_option("sqlalchemy.url", f"sqlite:///{self.database_path}")
 
-        with self.assertRaisesRegex(RuntimeError, "OCEAN profile downgrade is disabled"):
+        with self.assertRaisesRegex(RuntimeError, "downgrade is disabled to prevent data loss"):
             command.downgrade(configuration, "0001_initial_schema")
 
         with sqlite3.connect(self.database_path) as connection:
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0004_ocean_character_profile")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0006_chapter_version_order")
             columns = {row[1] for row in connection.execute("PRAGMA table_info(entities)")}
             self.assertIn("tags_json", columns)
             self.assertTrue(connection.execute("SELECT 1 FROM sqlite_master WHERE name='entity_versions'").fetchone())
@@ -239,6 +248,10 @@ class DatabaseMigrations(unittest.TestCase):
                 self.assertEqual(row["custom_fields"], "{}")
                 self.assertEqual(connection.execute("SELECT COUNT(*) FROM project_types").fetchone()[0], 0)
                 self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], len(main.NOVELS))
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM chapter_versions").fetchone()[0],
+                    sum(len(novel["chapters"]) for novel in main.NOVELS),
+                )
 
 
 if __name__ == "__main__":

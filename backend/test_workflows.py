@@ -53,8 +53,9 @@ class NovelOSWorkflows(unittest.TestCase):
         stale = self.client.patch(f"/api/chapters/{chapter['id']}", json=payload)
         self.assertEqual(stale.status_code, 409)
         history = self.client.get(f"/api/chapters/{chapter['id']}/history").json()
-        self.assertEqual(len(history), 1)
-        self.assertEqual(history[0]["content"], "")
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history[0]["content"], payload["content"])
+        self.assertEqual(history[1]["content"], "")
         exported = self.client.get(f"/api/novels/{novel_id}/export")
         self.assertIn(payload["content"], exported.text)
         self.assertIn("filename*=UTF-8", exported.headers["content-disposition"])
@@ -260,7 +261,7 @@ class NovelOSWorkflows(unittest.TestCase):
         self.assertEqual(restored.json()["revision"], 3)
         backup = self.client.get("/api/novels/novel-moon/backup")
         self.assertEqual(backup.status_code, 200, backup.text)
-        self.assertEqual(backup.json()["version"], 4)
+        self.assertEqual(backup.json()["version"], 5)
         imported = self.client.post("/api/backups/restore", json=backup.json())
         self.assertEqual(imported.status_code, 201, imported.text)
         duplicate = next(entity for entity in self.client.get(f"/api/novels/{imported.json()['id']}").json()["entities"] if entity["name"] == original["name"])
@@ -340,7 +341,13 @@ class NovelOSWorkflows(unittest.TestCase):
         self.assertEqual(self.client.post("/api/novels/novel-moon/entities", json=evidence).status_code, 422)
 
     def test_local_agents_produce_real_analysis_and_save_only_once(self):
-        created = self.client.post("/api/runs", json={"novel_id": "novel-moon", "prompt": "核对章节结构与设定", "roles": ["planner", "world", "writer", "editor"]})
+        novel = self.client.get("/api/novels/novel-moon").json()
+        context = {
+            "mode": "current", "anchor_chapter_id": novel["chapters"][0]["id"],
+            "chapter_ids": [], "neighbor_count": 1,
+            "entity_ids": [entity["id"] for entity in novel["entities"]],
+        }
+        created = self.client.post("/api/runs", json={"novel_id": "novel-moon", "prompt": "核对章节结构与设定", "roles": ["planner", "world", "writer", "editor"], "context": context})
         self.assertEqual(created.status_code, 201)
         run = self.wait_for_run(created.json()["id"])
         self.assertEqual(run["status"], "completed")

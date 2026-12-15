@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { GlassActionButton } from "@/components/liquid-glass/glass-action-button";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
+import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { CreateButton } from "@/components/create-button";
 import { followGlass } from "@/components/liquid-glass/glass-layer";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
@@ -68,6 +69,8 @@ import {
   Note,
   Novel,
   Run,
+  RunContextOptions,
+  RunContextSelection,
   Settings,
   shortNumber,
   statusNames,
@@ -115,6 +118,7 @@ export default function Page() {
   const [view, setView] = useState<View>("dashboard");
   const [activeNovelId, setActiveNovelId] = useState("");
   const [agentNovelId, setAgentNovelId] = useState("");
+  const [agentContextChapterId, setAgentContextChapterId] = useState("");
   const [agentHubSection, setAgentHubSection] = useState<AgentHubSection>("collaboration");
   const [showNewNovel, setShowNewNovel] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -175,8 +179,9 @@ export default function Page() {
     setShowMobileNav(false);
     window.scrollTo({ top: 0, behavior: "instant" });
   }
-  function openAgent(novelId: string) {
+  function openAgent(novelId: string, chapterId?: string) {
     setAgentNovelId(novelId);
+    setAgentContextChapterId(chapterId || "");
     void navigate("agent");
   }
   if (!data)
@@ -443,13 +448,14 @@ export default function Page() {
                   className="planning-tabs agent-hub-tabs"
                   size="sm"
                 />
-                <div className="agent-hub-content" key={`${agentHubSection}:${agentNovelId}`}>
+                <div className="agent-hub-content" key={`${agentHubSection}:${agentNovelId}:${agentContextChapterId}`}>
                   {agentHubSection === "collaboration" ? (
                     <AgentWorkspace
-                      key={agentNovelId}
+                      key={`${agentNovelId}:${agentContextChapterId}`}
                       data={data}
                       novelId={agentNovelId}
-                      onSelectNovel={setAgentNovelId}
+                      initialChapterId={agentContextChapterId || undefined}
+                      onSelectNovel={(id) => { setAgentNovelId(id); setAgentContextChapterId(""); }}
                       notify={notify}
                       onRefresh={load}
                     />
@@ -728,16 +734,7 @@ function Dashboard({
               />
               <MarkdownField label="卡片内容" value={noteContent} onChange={setNoteContent} rows={3} required maxLength={20000} />
               <div className="note-form-actions">
-                <select
-                  value={noteTag}
-                  onChange={(event) => setNoteTag(event.target.value)}
-                  aria-label="卡片标签"
-                >
-                  <option>随想</option>
-                  <option>情节</option>
-                  <option>世界观</option>
-                  <option>角色</option>
-                </select>
+                <GlassSelect label={<span className="sr-only">卡片标签</span>} value={noteTag} onValueChange={value => value && setNoteTag(value)} options={["随想", "情节", "世界观", "角色"].map(value => ({ value, label: value }))} className="novel-glass-select note-tag-glass-select" />
                 <div className="color-dots">
                   {["violet", "sand", "green", "rose"].map((color) => (
                     <button
@@ -1104,12 +1101,14 @@ function LibraryView({
 function AgentWorkspace({
   data,
   novelId,
+  initialChapterId,
   onSelectNovel,
   notify,
   onRefresh,
 }: {
   data: Bootstrap;
   novelId: string;
+  initialChapterId?: string;
   onSelectNovel: (id: string) => void;
   notify: (text: string, error?: boolean) => void;
   onRefresh: () => Promise<void>;
@@ -1125,10 +1124,37 @@ function AgentWorkspace({
   );
   const [run, setRun] = useState<Run | null>(null);
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
+  const [contextSelection, setContextSelection] = useState<RunContextSelection>(() => ({
+    mode: "current", anchor_chapter_id: initialChapterId || null,
+    chapter_ids: [], neighbor_count: 1, entity_ids: [],
+  }));
+  const [contextOptions, setContextOptions] = useState<RunContextOptions | null>(null);
+  const [contextLoading, setContextLoading] = useState(true);
+  const [contextEntityQuery, setContextEntityQuery] = useState("");
+  const contextNotifyRef = useRef(notify);
+  contextNotifyRef.current = notify;
   const timer = useRef<number | null>(null);
   const novel =
     data.novels.find((item) => item.id === novelId) || data.novels[0];
   const latest = data.runs.find((item) => item.novel_id === novelId);
+  useEffect(() => {
+    let active = true;
+    setContextLoading(true);
+    const timerId = window.setTimeout(() => {
+      void api<RunContextOptions>(`/novels/${novelId}/context-preview`, {
+        method: "POST", body: JSON.stringify(contextSelection),
+      }).then((result) => {
+        if (!active) return;
+        setContextOptions(result);
+        if (!contextSelection.anchor_chapter_id && result.preview.selection.anchor_chapter_id) {
+          setContextSelection(current => ({ ...current, anchor_chapter_id: result.preview.selection.anchor_chapter_id }));
+        }
+      }).catch((error) => {
+        if (active) { setContextOptions(null); contextNotifyRef.current((error as Error).message, true); }
+      }).finally(() => { if (active) setContextLoading(false); });
+    }, 120);
+    return () => { active = false; window.clearTimeout(timerId); };
+  }, [novelId, contextSelection]);
   useEffect(() => {
     setRun(latest || null);
   }, [latest?.id, latest?.applied]);
@@ -1169,6 +1195,10 @@ function AgentWorkspace({
   async function start() {
     if (!novel || !prompt.trim() || !roles.length)
       throw new Error("请填写创作目标，并至少选择一位 Agent。");
+    if (contextLoading || !contextOptions)
+      throw new Error("正在核对上下文，请稍候再启动。");
+    if (!contextOptions.preview.can_run)
+      throw new Error("所选上下文超过容量，请减少章节或设定后再启动。");
     try {
       const created = await api<Run>("/runs", {
         method: "POST",
@@ -1176,6 +1206,7 @@ function AgentWorkspace({
           novel_id: novel.id,
           prompt: prompt.trim(),
           roles,
+          context: contextSelection,
         }),
       });
       setRun(created);
@@ -1214,6 +1245,35 @@ function AgentWorkspace({
       notify((error as Error).message, true);
     }
   }
+  function chooseContextMode(mode: RunContextSelection["mode"]) {
+    setContextSelection(current => {
+      const firstChapter = contextOptions?.available.chapters[0]?.id || null;
+      const anchor = current.anchor_chapter_id || firstChapter;
+      const chapterIds = mode === "selected"
+        ? current.chapter_ids.length ? current.chapter_ids : anchor ? [anchor] : []
+        : current.chapter_ids;
+      return { ...current, mode, anchor_chapter_id: anchor, chapter_ids: chapterIds };
+    });
+  }
+  function toggleContextChapter(chapterId: string) {
+    setContextSelection(current => ({
+      ...current,
+      chapter_ids: current.chapter_ids.includes(chapterId)
+        ? current.chapter_ids.filter(id => id !== chapterId)
+        : [...current.chapter_ids, chapterId],
+    }));
+  }
+  function toggleContextEntity(entityId: string) {
+    setContextSelection(current => ({
+      ...current,
+      entity_ids: current.entity_ids.includes(entityId)
+        ? current.entity_ids.filter(id => id !== entityId)
+        : [...current.entity_ids, entityId],
+    }));
+  }
+  const matchingEntities = (contextOptions?.available.entities || []).filter(entity =>
+    `${entity.kind} ${entity.name}`.toLocaleLowerCase().includes(contextEntityQuery.trim().toLocaleLowerCase()),
+  ).slice(0, 100);
   return (
     <div className="agent-page">
       <section className="agent-hero">
@@ -1245,21 +1305,10 @@ function AgentWorkspace({
             <span className="section-kicker">START A RUN</span>
             <h2>发起一次创作协作</h2>
           </div>
-          <label className="novel-select">
+          <div className="novel-select agent-novel-select">
             <BookOpen size={15} />
-            <select
-              value={novel?.id || ""}
-              onChange={(event) => onSelectNovel(event.target.value)}
-              aria-label="选择作品"
-            >
-              {data.novels.map((item) => (
-                <option value={item.id} key={item.id}>
-                  {item.title}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={14} />
-          </label>
+            <GlassSelect label={<span className="sr-only">选择作品</span>} value={novel?.id || null} disabled={!data.novels.length} onValueChange={value => value && onSelectNovel(value)} options={data.novels.map(item => ({ value: item.id, label: item.title }))} className="novel-glass-select agent-novel-glass-select" />
+          </div>
         </div>
         <textarea
           className="agent-prompt"
@@ -1294,6 +1343,48 @@ function AgentWorkspace({
             </button>
           ))}
         </div>
+        <section className="agent-context-manager" aria-label="选择 Agent 创作上下文">
+          <div className="agent-context-heading">
+            <div><span className="section-kicker">CONTEXT MANAGER</span><h3>本轮参考资料</h3><p>默认只提供当前章节；你可以明确添加其他内容。</p></div>
+            <span className="agent-context-token-count">{contextLoading ? "正在估算…" : `约 ${formatNumber(contextOptions?.preview.estimated_tokens || 0)} tokens`}</span>
+          </div>
+          <div className="agent-context-mode-grid">
+            {[
+              ["current", "当前章节", "只读取所选章节"],
+              ["selected", "指定章节", "勾选目录中的章节"],
+              ["adjacent", "前后章节", "读取邻近章节范围"],
+              ["full_book", "整本作品", "尝试读取全书与设定"],
+            ].map(([mode, title, description]) => <label key={mode} className={contextSelection.mode === mode ? "selected" : ""}>
+              <input type="radio" name="agent-context-mode" checked={contextSelection.mode === mode} onChange={() => chooseContextMode(mode as RunContextSelection["mode"])} />
+              <span><strong>{title}</strong><small>{description}</small></span>
+            </label>)}
+          </div>
+          {contextSelection.mode !== "selected" && contextSelection.mode !== "full_book" && <label className="agent-context-anchor">
+            <span>{contextSelection.mode === "adjacent" ? "中心章节" : "当前章节"}</span>
+            <GlassSelect label={<span className="sr-only">{contextSelection.mode === "adjacent" ? "中心章节" : "当前章节"}</span>} value={contextSelection.anchor_chapter_id || null} placeholder="暂无章节" disabled={!contextOptions?.available.chapters.length} onValueChange={value => setContextSelection(current => ({ ...current, anchor_chapter_id: value }))} options={(contextOptions?.available.chapters || []).map(chapter => ({ value: chapter.id, label: `${String(chapter.position + 1).padStart(2, "0")} · ${chapter.title}` }))} className="novel-glass-select agent-context-glass-select" />
+            {contextSelection.mode === "adjacent" && <GlassSelect label={<span className="sr-only">前后章节数量</span>} value={String(contextSelection.neighbor_count)} onValueChange={value => value && setContextSelection(current => ({ ...current, neighbor_count: Number(value) }))} options={[1, 2, 3, 5].map(count => ({ value: String(count), label: `前后各 ${count} 章` }))} className="novel-glass-select agent-context-glass-select" />}
+          </label>}
+          {contextSelection.mode === "selected" && <div className="agent-context-checklist" aria-label="选择章节">
+            <strong>章节目录</strong>
+            {(contextOptions?.available.chapters || []).map(chapter => <label key={chapter.id}><input type="checkbox" checked={contextSelection.chapter_ids.includes(chapter.id)} onChange={() => toggleContextChapter(chapter.id)} /><span>{String(chapter.position + 1).padStart(2, "0")} · {chapter.title}</span><small>{chapter.status}</small></label>)}
+          </div>}
+          {contextSelection.mode !== "full_book" && <div className="agent-context-checklist agent-context-entities" aria-label="选择人物、剧情线或世界观">
+            <div className="agent-context-list-heading"><strong>人物、剧情线与世界观</strong><span>{contextSelection.entity_ids.length} 项已选</span></div>
+            <input className="agent-context-search" value={contextEntityQuery} onChange={event => setContextEntityQuery(event.target.value)} placeholder="按名称或类别筛选设定" aria-label="筛选人物和设定" />
+            {matchingEntities.map(entity => <label key={entity.id}><input type="checkbox" checked={contextSelection.entity_ids.includes(entity.id)} onChange={() => toggleContextEntity(entity.id)} /><span>{entity.name}</span><small>{entity.kind}</small></label>)}
+            {(contextOptions?.available.entities.length || 0) > matchingEntities.length && <p className="agent-context-hint">只显示前 100 项；请用上方搜索定位更多内容。</p>}
+            {!contextOptions?.available.entities.length && <p className="agent-context-hint">本书还没有人物或设定条目。</p>}
+          </div>}
+          {contextSelection.mode === "full_book" && <p className="agent-context-hint">此范围会包含所有章节与设定；超过容量时启动会被阻止，并列出超限来源。</p>}
+          <div className="agent-context-preview" aria-live="polite">
+            {contextLoading ? <span>正在核对作品内资料与上下文容量…</span> : contextOptions ? <>
+              <div><strong>已选择 {contextOptions.preview.selected.length} 项</strong><span>{formatNumber(contextOptions.preview.chars)} 字符 · 估算 {formatNumber(contextOptions.preview.estimated_tokens)} tokens</span></div>
+              <p>{contextOptions.preview.selected.slice(0, 8).map(item => item.source).join("、")}{contextOptions.preview.selected.length > 8 ? ` 等 ${contextOptions.preview.selected.length} 项` : ""}</p>
+              {contextOptions.preview.excluded_count > 0 && <div className="agent-context-overflow"><strong>{contextOptions.preview.excluded_capacity_count > 0 ? "未发送资料：" : "未选择资料："}</strong>{contextOptions.preview.excluded.map(item => <span key={`${item.type}-${item.id}`}>{item.source} · {item.reason}</span>)}{contextOptions.preview.exclusion_list_truncated && <span>其余未发送资料已折叠</span>}</div>}
+              {!contextOptions.preview.can_run && <strong className="agent-context-error">减少所选内容后才能启动。</strong>}
+            </> : <span>无法读取上下文预览。</span>}
+          </div>
+        </section>
         <div className="agent-console-footer">
           <small>
             <Zap size={14} />
@@ -1317,7 +1408,7 @@ function AgentWorkspace({
               successLabel="已启动"
               errorLabel="请检查后重试"
               resetAfter={1800}
-              resetKey={novelId}
+              resetKey={`${novelId}:${contextSelection.mode}:${contextSelection.anchor_chapter_id || ""}`}
               onActionError={(error) =>
                 notify(
                   error instanceof Error
@@ -1339,30 +1430,7 @@ function AgentWorkspace({
       <section className="run-board">
         <div className="run-history-select">
           <span className="section-kicker">协作记录</span>
-          <select
-            aria-label="切换协作记录"
-            value={run?.id || ""}
-            onChange={(event) => {
-              setRun(
-                data.runs.find((item) => item.id === event.target.value) ||
-                  null,
-              );
-              setSelectedTask(null);
-            }}
-          >
-            {run && !data.runs.some((item) => item.id === run.id) && (
-              <option value={run.id}>本次协作</option>
-            )}
-            {data.runs
-              .filter((item) => item.novel_id === novelId)
-              .map((item) => (
-                <option key={item.id} value={item.id}>
-                  {new Date(item.created_at).toLocaleString("zh-CN")} ·{" "}
-                  {item.prompt.slice(0, 22)}
-                </option>
-              ))}
-            {!run && <option value="">暂无协作记录</option>}
-          </select>
+          <GlassSelect label={<span className="sr-only">切换协作记录</span>} value={run?.id || null} placeholder="暂无协作记录" onValueChange={value => { setRun(value ? data.runs.find(item => item.id === value) || null : null); setSelectedTask(null); }} options={[...(run && !data.runs.some(item => item.id === run.id) ? [{ value: run.id, label: "本次协作" }] : []), ...data.runs.filter(item => item.novel_id === novelId).map(item => ({ value: item.id, label: `${new Date(item.created_at).toLocaleString("zh-CN")} · ${item.prompt.slice(0, 22)}` }))]} className="novel-glass-select run-history-glass-select" />
         </div>
         <div className="run-board-head">
           <div>
@@ -1390,6 +1458,11 @@ function AgentWorkspace({
                 {completedCount}/{run.tasks.length} 个 Agent 已完成
               </span>
             </div>
+            {run.context?.selected?.length ? <div className="run-context-summary" aria-label="本次协作实际使用的上下文">
+              <div><strong>本次实际使用的上下文</strong><span>{formatNumber(run.context.chars)} 字符 · 估算 {formatNumber(run.context.estimated_tokens)} tokens</span></div>
+              <p>{run.context.selected.map(item => item.source).join("、")}</p>
+              {run.context.excluded_count > 0 && <small>未发送 {run.context.excluded_count} 项资料{run.context.excluded_capacity_count ? `（${run.context.excluded_capacity_count} 项超过容量）` : ""}。</small>}
+            </div> : null}
             <div className="task-grid">
               {run.tasks.map((task) => {
                 const agent = agents.find((item) => item.role === task.role)!;
@@ -1776,18 +1849,7 @@ function SettingsModal({
             placeholder="gpt-6.1-sol"
           />
         </label>
-        <label>
-          请求格式
-          <select
-            value={form.api_format}
-            onChange={(event) =>
-              setForm({ ...form, api_format: event.target.value as Settings["api_format"] })
-            }
-          >
-            <option value="responses">Responses API</option>
-            <option value="chat_completions">Chat Completions API</option>
-          </select>
-        </label>
+        <GlassSelect label="请求格式" value={form.api_format} onValueChange={value => value && setForm({ ...form, api_format: value as Settings["api_format"] })} options={[{ value: "responses", label: "Responses API" }, { value: "chat_completions", label: "Chat Completions API" }]} className="novel-glass-select settings-glass-select" />
         <label className="model-stream-setting">
           <span>启用流式请求</span>
           <input

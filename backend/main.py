@@ -21,7 +21,7 @@ from backend.app.api.audit import audit_router
 from backend.app.services.agent_runtime import execute_run
 from backend.app.services.model_provider import generate_text
 from backend.app.api.writing import writing_router
-from backend.app.schemas.writing import ChapterCreate, NoteCreate, SettingsPatch, RunCreate
+from backend.app.schemas.writing import ChapterCreate, NoteCreate, RunContextSelection, SettingsPatch, RunCreate
 from backend.app.api.profile import profile_router
 from backend.app.repositories.writing import record_values
 
@@ -72,7 +72,9 @@ def initialize():
                 stamp = (datetime.now(timezone.utc) - timedelta(days=index)).isoformat()
                 connection.execute("INSERT INTO novels (id,title,subtitle,description,genre,cover,target,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)", (novel["id"], novel["title"], novel["subtitle"], novel["description"], novel["genre"], novel["cover"], novel["target"], stamp, stamp))
                 for position, (title, status, content) in enumerate(novel["chapters"]):
-                    connection.execute("INSERT INTO chapters (id,novel_id,title,status,content,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)", (f"{novel['id']}-chapter-{position}", novel["id"], title, status, content, position, stamp, stamp))
+                    chapter_id = f"{novel['id']}-chapter-{position}"
+                    connection.execute("INSERT INTO chapters (id,novel_id,title,status,content,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)", (chapter_id, novel["id"], title, status, content, position, stamp, stamp))
+                    connection.execute("INSERT INTO chapter_versions (id,chapter_id,revision,title,content,status,source,summary,created_at) VALUES (?,?,?,?,?,?,?,?,?)", (identifier("chapter-version"), chapter_id, 1, title, content, status, "system", "初始化章节", stamp))
                 for name, kind, content in novel["entities"]:
                     connection.execute(
                         "INSERT INTO entities (id,novel_id,name,kind,content,created_at) VALUES (?,?,?,?,?,?)",
@@ -217,6 +219,14 @@ async def create_run(payload: RunCreate):
     return result
 
 
+@app.post("/api/novels/{novel_id}/context-preview")
+def preview_run_context(novel_id: str, selection: RunContextSelection):
+    with unit_of_work() as work:
+        result = work.novels.context_preview(novel_id, selection)
+        result.pop("included", None)
+        return result
+
+
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str):
     with unit_of_work() as work:
@@ -236,7 +246,8 @@ def apply_run(run_id: str):
         writer = next((task for task in run["tasks"] if task["role"] == "writer"), None)
         if run["mode"] == "model" and writer:
             chapter = work.chapters.create(run["novel_id"], ChapterCreate(
-                title=f"协作草稿 · {run['prompt'][:30]}", content=writer["output"]
+                title=f"协作草稿 · {run['prompt'][:30]}", content=writer["output"],
+                source="agent", summary="保存已审阅的 Agent 协作成果",
             ))
             result = {"kind": "chapter", "id": chapter.id}
         else:
@@ -258,4 +269,4 @@ def unit_of_work():
     return UnitOfWork(DATABASE, now, identifier, words)
 
 
-app.include_router(writing_router(unit_of_work))
+app.include_router(writing_router(unit_of_work, settings_data, generate_text))

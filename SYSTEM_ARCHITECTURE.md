@@ -1,10 +1,10 @@
 # NovelOS 系统架构
 
-## v1.3.11 运行路径
+## v1.3.12 运行路径
 
 写作、作者资料、模型设置、初始化读取/统计、审计查询和固定角色 Agent 生命周期使用 SQLAlchemy 仓储及 UnitOfWork。模型请求在事务之外运行；采用认领、草稿/灵感与审计原子提交，状态条件防止取消后的迟到写入。备份和种子/迁移初始化保留旧 SQL 路径；完整权限与可恢复工作流仍未实现。
 
-当前版本：v1.3.5；更新日期：2026-12-14。Phase 1 仍进行中；本版增加 OCEAN 人物记录、版本历史和 v4 项目备份。
+当前代码版本：v1.3.12；更新日期：2026-12-15。Phase 1 仍进行中；Phase 2 代码已推送，本轮验收按用户要求跳过。章节历史使用 chapter_versions，项目备份使用 v5 JSON/安全 ZIP。
 
 ## 本轮目标请求与数据路径
 
@@ -19,10 +19,10 @@ Next.js rewrite → FastAPI 127.0.0.1:8787
 core/database.py → SQLAlchemy Engine / Session（写作 CRUD）
      │ ORM 映射 / repositories / UnitOfWork
      ▼
-SQLite：novels / chapters / snapshots / entities / notes
+SQLite：novels / chapters / chapter_versions / snapshots / entities / notes
         runs / tasks / settings / writing_log / audit_events
         project_types / novels 模板列（仅旧备份兼容）
-        Alembic 0001_initial_schema … 0004_ocean_character_profile / alembic_version
+        Alembic 0001_initial_schema … 0006_chapter_version_order / alembic_version
 ~~~
 
 写作 CRUD 已经 ORM 化并使用 repository/unit-of-work；其他 API 路由仍有 raw SQL，数据库 schema 仍由 Alembic 管理，迁移不是自动生成。SQLite 是唯一实现的数据后端。
