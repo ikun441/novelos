@@ -918,7 +918,64 @@ function ApprovalsPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelT
   const proposal = proposals.find((item) => item.id === selectedId) ?? proposals[0];
   function updateStatus(status: string) { setProposals((items) => items.map((item) => item.id === selectedId ? { ...item, status } : item)); }
   return (
-    <div className="planning-page"><PageHeading eyebrow="REVIEW DESK · 提案与工作流" title="让每项重要改动都有清晰来路" description={`审阅《${novelTitle}》的 Agent 建议，检查差异后再决定是否写入。`} action={<CreateButton icon={<Workflow size={16} />} onClick={() => onNotify(prototypeMessage)}>新建工作流</CreateButton>} /><div className="story-toolbar"><GlassTabs<string> aria-label="审批与工作流分区" value={tab} onValueChange={setTab} options={[{ value: "提案收件箱", label: "提案收件箱" }, { value: "工作流", label: "工作流画布" }, { value: "审计记录", label: "操作记录" }]} className="planning-tabs" size="sm" /><div className="story-toolbar-right"><span className="planning-chip">2 项待处理</span><button className="planning-secondary">全部筛选 <ChevronDown size={13} /></button></div></div>{tab === "提案收件箱" && <div className="approval-layout"><Surface className="proposal-list"><div className="planning-panel-title"><div><span className="planning-eyebrow">PROPOSALS</span><h3>待审阅的提案</h3></div><button className="planning-icon-button" aria-label="提案列表选项"><MoreHorizontal size={17} /></button></div>{proposals.map((item) => <button key={item.id} className={`proposal-list-item ${selectedId === item.id ? "active" : ""}`} onClick={() => setSelectedId(item.id)}><span className="proposal-agent-icon"><Sparkles size={15} /></span><span><strong>{item.title}</strong><small>{item.agent} · {item.time}</small></span><span className={`proposal-badge ${item.status === "待审阅" ? "pending" : "approved"}`}>{item.status}</span></button>)}</Surface><Surface className="proposal-detail"><div className="proposal-detail-head"><div><span className="planning-eyebrow">PROPOSAL · #{proposal.id.toString().padStart(3, "0")}</span><h2>{proposal.title}</h2><span className="planning-chip">{proposal.impact}</span></div><button className="planning-icon-button" aria-label="提案选项"><MoreHorizontal size={17} /></button></div><p className="proposal-summary">{proposal.summary}</p><div className="diff-heading"><span>建议差异</span><small>来源：{proposal.agent} · {proposal.time}</small></div><div className="proposal-diff"><div className="diff-line diff-remove"><span>−</span><p>沈知遥只是想找一张旧地图。</p></div><div className="diff-line diff-add"><span>+</span><p>沈知遥想找到搬迁前的旧街地图，因为那上面标记着她母亲最后一次寄信的地址。</p></div></div><div className="proposal-evidence"><FileText size={14} /><span><strong>依据片段</strong><small>第 2 章 · “她把信封折起来，藏进伞柄里。”</small></span><button onClick={() => onNotify(prototypeMessage)}>定位正文 <ArrowUpRight size={12} /></button></div><div className="proposal-actions"><button className="planning-secondary" onClick={() => updateStatus("已拒绝")}>拒绝</button><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>修改后批准</button><button className="planning-primary" onClick={() => updateStatus("已批准")}><Check size={14} />批准并生成新版本</button></div></Surface></div>}{tab === "工作流" && <WorkflowPage onNotify={onNotify} />}{tab === "审计记录" && <AuditPreview />}
+    <div className="planning-page">
+      <PageHeading
+        eyebrow="REVIEW DESK · 提案与工作流"
+        title="让每项重要改动都有清晰来路"
+        description={"审阅《" + novelTitle + "》的 Agent 建议，检查差异后再决定是否写入。"}
+        action={<CreateButton icon={<Workflow size={16} />} onClick={() => onNotify(prototypeMessage)}>新建工作流</CreateButton>}
+      />
+      <div className="story-toolbar">
+        <GlassTabs<string>
+          aria-label="审批与工作流分区"
+          value={tab}
+          onValueChange={setTab}
+          options={[{ value: "提案收件箱", label: "提案收件箱" }, { value: "工作流", label: "工作流画布" }, { value: "审计记录", label: "操作记录" }]}
+          className="planning-tabs"
+          size="sm"
+        />
+        <div className="story-toolbar-right"><span className="planning-chip">2 项待处理</span><button className="planning-secondary">全部筛选 <ChevronDown size={13} /></button></div>
+      </div>
+      {tab === "提案收件箱" && (
+        <div className="approval-layout">
+          <Surface className="proposal-list">
+            <div className="planning-panel-title">
+              <div><span className="planning-eyebrow">PROPOSALS</span><h3>待审阅的提案</h3></div>
+              <button className="planning-icon-button" aria-label="提案列表选项"><MoreHorizontal size={17} /></button>
+            </div>
+            <GlassTabs<string>
+              aria-label="提案收件箱列表"
+              orientation="vertical"
+              size="sm"
+              value={String(selectedId)}
+              onValueChange={(id) => setSelectedId(Number(id))}
+              className="proposal-inbox-glass workbench-glass-tabs"
+              highlightClassName="workbench-glass-highlight"
+              options={proposals.map((item) => ({
+                value: String(item.id),
+                "aria-label": item.title,
+                label: (
+                  <span className="proposal-inbox-option">
+                    <span className="proposal-agent-icon"><Sparkles size={15} /></span>
+                    <span className="proposal-inbox-copy"><strong>{item.title}</strong><small>{item.agent} · {item.time}</small></span>
+                    <span className={"proposal-badge " + (item.status === "待审阅" ? "pending" : "approved")}>{item.status}</span>
+                  </span>
+                ),
+              }))}
+            />
+          </Surface>
+          <Surface className="proposal-detail">
+            <div className="proposal-detail-head"><div><span className="planning-eyebrow">PROPOSAL · #{proposal.id.toString().padStart(3, "0")}</span><h2>{proposal.title}</h2><span className="planning-chip">{proposal.impact}</span></div><button className="planning-icon-button" aria-label="提案选项"><MoreHorizontal size={17} /></button></div>
+            <p className="proposal-summary">{proposal.summary}</p>
+            <div className="diff-heading"><span>建议差异</span><small>来源：{proposal.agent} · {proposal.time}</small></div>
+            <div className="proposal-diff"><div className="diff-line diff-remove"><span>−</span><p>沈知遥只是想找一张旧地图。</p></div><div className="diff-line diff-add"><span>+</span><p>沈知遥想找到搬迁前的旧街地图，因为那上面标记着她母亲最后一次寄信的地址。</p></div></div>
+            <div className="proposal-evidence"><FileText size={14} /><span><strong>依据片段</strong><small>第 2 章 · “她把信封折起来，藏进伞柄里。”</small></span><button onClick={() => onNotify(prototypeMessage)}>定位正文 <ArrowUpRight size={12} /></button></div>
+            <div className="proposal-actions"><button className="planning-secondary" onClick={() => updateStatus("已拒绝")}>拒绝</button><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>修改后批准</button><button className="planning-primary" onClick={() => updateStatus("已批准")}><Check size={14} />批准并生成新版本</button></div>
+          </Surface>
+        </div>
+      )}
+      {tab === "工作流" && <WorkflowPage onNotify={onNotify} />}
+      {tab === "审计记录" && <AuditPreview />}
       <PrototypeNote /></div>
   );
 }
