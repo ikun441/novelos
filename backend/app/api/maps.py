@@ -7,6 +7,7 @@ from fastapi.responses import Response
 
 from backend.app.schemas.writing import (
     WorldMapCreate, WorldMapDocument, WorldMapRecord, WorldMapSummary, WorldMapUpdate,
+    WorldMapRestore, WorldMapVersionRecord, WorldMapVersionSummary,
 )
 
 
@@ -99,6 +100,21 @@ def maps_router(unit_of_work_factory):
         with unit_of_work_factory() as work:
             work.maps.delete(map_id, revision)
         return Response(status_code=204)
+
+    @router.get("/api/maps/{map_id}/versions", response_model=list[WorldMapVersionSummary])
+    def list_map_versions(map_id: str, limit: int = Query(default=20, ge=1, le=100), before_revision: int | None = Query(default=None, ge=1)):
+        with unit_of_work_factory() as work:
+            return work.maps.list_versions(map_id, limit, before_revision)
+
+    @router.get("/api/maps/{map_id}/versions/{version_id}", response_model=WorldMapVersionRecord)
+    def get_map_version(map_id: str, version_id: str):
+        with unit_of_work_factory() as work:
+            return work.maps.version_view(work.maps.get_version(map_id, version_id))
+
+    @router.post("/api/maps/{map_id}/versions/{version_id}/restore", response_model=WorldMapRecord)
+    def restore_map_version(map_id: str, version_id: str, payload: WorldMapRestore):
+        with unit_of_work_factory() as work:
+            return work.maps.view(work.maps.restore(map_id, version_id, payload.revision))
 
     @router.get("/api/maps/{map_id}/svg")
     def export_map_svg(map_id: str):

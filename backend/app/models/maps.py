@@ -33,3 +33,28 @@ class WorldMap(Base):
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_at: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[str] = mapped_column(Text)
+
+
+class WorldMapVersion(Base):
+    __tablename__ = "world_map_versions"
+    __table_args__ = (
+        UniqueConstraint("map_id", "revision", name="ux_world_map_versions_revision"),
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_world_map_versions_revision"),
+        CheckConstraint("source IN ('migration', 'update', 'restore', 'import')", name="ck_world_map_versions_source"),
+        CheckConstraint(
+            "restored_from_revision IS NULL OR (typeof(restored_from_revision) = 'integer' "
+            "AND restored_from_revision BETWEEN 1 AND revision)",
+            name="ck_world_map_versions_restored_from",
+        ),
+        CheckConstraint("json_valid(document_json)", name="ck_world_map_versions_document_json"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    map_id: Mapped[str] = mapped_column(Text, ForeignKey("world_maps.id", ondelete="CASCADE"))
+    novel_id: Mapped[str] = mapped_column(Text, ForeignKey("novels.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(Text)
+    document_json: Mapped[str] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(Text)
+    restored_from_revision: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[str] = mapped_column(Text)

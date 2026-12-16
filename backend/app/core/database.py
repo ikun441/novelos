@@ -32,6 +32,7 @@ APPLICATION_TABLES = {
     "character_domain_versions",
     "character_state_suggestions",
     "world_maps",
+    "world_map_versions",
 }
 
 

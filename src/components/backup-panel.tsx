@@ -14,6 +14,7 @@ type BackupPreview = {
   entities: number;
   entity_versions: number;
   world_maps: number;
+  world_map_versions: number;
   notes: number;
   same_title_count: number;
 };
@@ -152,6 +153,7 @@ export function BackupPanel({ novels, notify, onRestored }: {
         <div><strong>{preview.title}</strong><span>{preview.chapters} 章 · {preview.entities} 条设定 · {preview.notes} 条灵感</span></div>
         {(preview.chapter_versions > 0 || preview.entity_versions > 0) && <span>{preview.chapter_versions} 个章节版本 · {preview.entity_versions} 个设定版本</span>}
         {preview.world_maps > 0 && <span>{preview.world_maps} 张世界地图，包含图层、区域与关联资料</span>}
+        {preview.world_map_versions > 0 && <span>{preview.world_map_versions} 个地图历史版本，恢复为副本时保留</span>}
         {preview.same_title_count > 0 && <p role="status">书架中已有 {preview.same_title_count} 本同名作品；导入仍会创建独立副本。</p>}
         <button type="button" className="outline-button" disabled={busy} onClick={() => void restore()}>{busy ? <Loader2 size={14} className="spin"/> : <ArchiveRestore size={14}/>}确认恢复为新副本</button>
       </div>}

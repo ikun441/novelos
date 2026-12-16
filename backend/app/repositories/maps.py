@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from backend.app.models import Chapter, Entity, Novel, WorldMap
+from backend.app.models import Chapter, Entity, Novel, WorldMap, WorldMapVersion
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.writing import WorldMapCreate, WorldMapDocument, WorldMapUpdate
 
@@ -90,6 +90,15 @@ class WorldMapRepository:
 
     def update(self, map_id: str, payload: WorldMapUpdate) -> WorldMap:
         record = self.get(map_id)
+        return self._replace(record, payload, "update")
+
+    def _replace(
+        self, record: WorldMap, payload: WorldMapUpdate, source: str,
+        restored_from_revision: int | None = None,
+    ) -> WorldMap:
+        if record.revision != payload.revision:
+            raise HTTPException(409, "地图已在其他窗口更新，请重新加载后再保存。")
+        map_id = record.id
         changed = self.session.execute(update(WorldMap).where(
             WorldMap.id == map_id, WorldMap.novel_id == record.novel_id,
             WorldMap.revision == payload.revision,
@@ -100,12 +109,62 @@ class WorldMapRepository:
         if changed.rowcount != 1:
             raise HTTPException(409, "地图已在其他窗口更新，请重新加载后再保存。")
         self._validate_bindings(record.novel_id, payload.document)
-        self.audit.record("world_map.updated", "world_map", map_id, {
+        self.session.add(WorldMapVersion(
+            id=self.identifier("map-version"), map_id=record.id, novel_id=record.novel_id,
+            name=record.name, document_json=record.document_json, revision=record.revision,
+            source=source, restored_from_revision=restored_from_revision, created_at=self.now(),
+        ))
+        self.session.flush()
+        self.audit.record("world_map.restored" if source == "restore" else "world_map.updated", "world_map", map_id, {
             "novel_id": record.novel_id, "revision": payload.revision + 1,
+            "restored_from_revision": restored_from_revision,
             "object_count": len(payload.document.objects), "layer_count": len(payload.document.layers),
         })
         self.session.refresh(record)
         return record
+
+    def list_versions(self, map_id: str, limit: int = 20, before_revision: int | None = None) -> list[dict]:
+        record = self.get(map_id)
+        query = select(
+            WorldMapVersion.id, WorldMapVersion.map_id, WorldMapVersion.novel_id,
+            WorldMapVersion.name, WorldMapVersion.revision, WorldMapVersion.source,
+            WorldMapVersion.restored_from_revision, WorldMapVersion.created_at,
+            func.json_array_length(WorldMapVersion.document_json, "$.objects").label("object_count"),
+            func.json_array_length(WorldMapVersion.document_json, "$.layers").label("layer_count"),
+        ).where(
+            WorldMapVersion.map_id == map_id, WorldMapVersion.novel_id == record.novel_id,
+            WorldMapVersion.revision < record.revision,
+        )
+        if before_revision is not None:
+            query = query.where(WorldMapVersion.revision < before_revision)
+        rows = self.session.execute(query.order_by(WorldMapVersion.revision.desc()).limit(limit))
+        return [dict(row) for row in rows.mappings()]
+
+    def get_version(self, map_id: str, version_id: str) -> WorldMapVersion:
+        record = self.get(map_id)
+        version = self.session.scalar(select(WorldMapVersion).where(
+            WorldMapVersion.id == version_id, WorldMapVersion.map_id == map_id,
+            WorldMapVersion.novel_id == record.novel_id, WorldMapVersion.revision < record.revision,
+        ))
+        if version is None:
+            raise HTTPException(404, "地图历史版本不存在，或不属于当前地图。")
+        return version
+
+    def version_view(self, version: WorldMapVersion) -> dict:
+        result = record_values(version)
+        result.pop("document_json")
+        document = self.document(version)
+        result.update(
+            document=document.model_dump(mode="json"),
+            object_count=len(document.objects), layer_count=len(document.layers),
+        )
+        return result
+
+    def restore(self, map_id: str, version_id: str, revision: int) -> WorldMap:
+        version = self.get_version(map_id, version_id)
+        record = self.get(map_id)
+        payload = WorldMapUpdate(name=version.name, document=self.document(version), revision=revision)
+        return self._replace(record, payload, "restore", version.revision)
 
     def delete(self, map_id: str, revision: int) -> None:
         record = self.get(map_id)

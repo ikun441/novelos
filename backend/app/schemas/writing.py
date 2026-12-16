@@ -986,3 +986,24 @@ class WorldMapRecord(_WorldMapModel):
     revision: int
     created_at: str
     updated_at: str
+
+
+class WorldMapVersionSummary(_WorldMapModel):
+    id: str
+    map_id: str
+    novel_id: str
+    name: str
+    revision: int
+    source: Literal["migration", "update", "restore", "import"]
+    restored_from_revision: int | None
+    created_at: str
+    object_count: int
+    layer_count: int
+
+
+class WorldMapVersionRecord(WorldMapVersionSummary):
+    document: WorldMapDocument
+
+
+class WorldMapRestore(_WorldMapModel):
+    revision: int = Field(ge=1)

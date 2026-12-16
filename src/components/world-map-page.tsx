@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Check, Download, Eye, EyeOff, Hand, ImagePlus, Layers, LockKeyhole, Map as MapIcon, MapPin, MousePointer2, Pentagon, Redo2, Route, Save, Search, Trash2, Type, Undo2, UnlockKeyhole, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Check, Download, Eye, EyeOff, Hand, History as HistoryIcon, ImagePlus, Layers, LockKeyhole, Map as MapIcon, MapPin, MousePointer2, Pentagon, Redo2, Route, Save, Search, Trash2, Type, Undo2, UnlockKeyhole, X, ZoomIn, ZoomOut } from "lucide-react";
 import { CreateButton } from "@/components/create-button";
 import { GlassTabs, type GlassTabOption } from "@/components/liquid-glass/glass-tabs";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
+import { MapHistoryRequestError, restoreMapHistoryVersion, WorldMapHistory, type MapHistoryVersion } from "@/components/world-map-history";
 import { importWorldMapSvg } from "@/lib/world-map-svg";
 import { api, type NovelDetail, type MapPoint as Point, type MapLayer, type MapBinding, type MapObject, type MapBackground, type MapDocument, type MapSummary, type MapRecord } from "@/lib/api";
 import "./world-map.css";
@@ -12,6 +13,7 @@ import "./world-map.css";
 type Draft = { name: string; document: MapDocument };
 type Drawing = { kind: "polygon" | "path"; layerId: string; points: Point[] };
 type History = { past: Draft[]; present: Draft | null; future: Draft[] };
+type Busy = "load" | "save" | "delete" | "import" | "restore" | null;
 type Tool = "select" | "pan" | MapObject["kind"];
 type View = { x: number; y: number; width: number; height: number };
 type Recovery = { version: 1; mapId: string; revision: number | null; baseline: string; draft: Draft; drawing: Drawing | null; updatedAt: string };
@@ -262,7 +264,8 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
   const [detailError, setDetailError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
-  const [busy, setBusy] = useState<"load" | "save" | "delete" | "import" | null>(novelId ? "load" : null);
+  const [busy, setBusy] = useState<Busy>(novelId ? "load" : null);
+  const [showHistory, setShowHistory] = useState(false);
   const [record, setRecord] = useState<MapRecord | null>(null);
   const [mapId, setMapId] = useState("");
   const [baseRevision, setBaseRevision] = useState<number | null>(null);
@@ -287,7 +290,8 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
   const gestureRef = useRef<Gesture | null>(null);
   const previewRef = useRef(preview);
   const groupRef = useRef<{ key: string; time: number } | null>(null);
-  const operationRef = useRef<string | null>(novelId ? "load" : null);
+  const operationRef = useRef<Busy>(novelId ? "load" : null);
+  const operationSequenceRef = useRef(0);
   const notifyRef = useRef(onNotify);
   const aliveRef = useRef(true);
   const storageWarningRef = useRef(false);
@@ -312,7 +316,8 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
   backupRef.current = draft ? { key: storageKey(novelId, mapId), value: dirty || drawing ? { version: 1, mapId, revision: baseRevision, baseline, draft, drawing, updatedAt: new Date().toISOString() } : null } : null;
 
   function report(error: unknown, fallback: string) { notifyRef.current(error instanceof Error ? error.message : fallback); }
-  function markBusy(value: typeof busy) { operationRef.current = value; setBusy(value); }
+  function markBusy(value: Busy) { operationRef.current = value; setBusy(value); return ++operationSequenceRef.current; }
+  function currentOperation(operation: number) { return aliveRef.current && operationSequenceRef.current === operation; }
   function replaceHistory(next: History) { historyRef.current = next; setHistory(next); }
   function changeDrawing(next: Drawing | null) { drawingRef.current = next; setDrawing(next); }
   function changeView(next: View) { viewRef.current = next; setView(next); }
@@ -346,7 +351,7 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
     if (recovery) notifyRef.current("已恢复本机未保存地图草稿，完成后请手动保存。");
   }
   function canReplaceDraft(): boolean {
-    if (operationRef.current) return false;
+    if (operationRef.current || gestureRef.current) return false;
     return !leaveRef.current || window.confirm("当前地图有未保存修改或未完成绘制。是否放弃这些修改并继续？");
   }
   function editDraft(update: (current: Draft) => Draft, group?: string) {
@@ -389,10 +394,10 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
   useEffect(() => {
     if (!novelId) return;
     let active = true;
-    markBusy("load"); setLoadError("");
+    const operation = markBusy("load"); setLoadError("");
     void loadDetail();
     void api<unknown>(`/novels/${encodeURIComponent(novelId)}/maps`).then(async (result) => {
-      if (!active) return;
+      if (!active || !currentOperation(operation)) return;
       const summaries = readSummaries(result, novelId); setMaps(summaries);
       const recoveredNew = recoveryFor("");
       if (recoveredNew) { install(null, recoveredNew); return; }
@@ -401,9 +406,9 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
       const first = summaries.find((item) => item.id === last) ?? summaries[0];
       if (first) {
         const loaded = readRecord(await api<unknown>(`/maps/${encodeURIComponent(first.id)}`), novelId);
-        if (active) install(loaded, recoveryFor(first.id));
+        if (active && currentOperation(operation)) { if (loaded.id !== first.id) throw new Error("地图响应与请求不一致。"); install(loaded, recoveryFor(first.id)); }
       }
-    }).catch((error: unknown) => { if (active) { setLoadError(error instanceof Error ? error.message : "地图加载失败。"); const cached = recoveryFor(""); if (cached) install(null, cached); } }).finally(() => { if (active) markBusy(null); });
+    }).catch((error: unknown) => { if (active && currentOperation(operation)) { setLoadError(error instanceof Error ? error.message : "地图加载失败。"); const cached = recoveryFor(""); if (cached) install(null, cached); } }).finally(() => { if (active && currentOperation(operation)) markBusy(null); });
     return () => { active = false; };
   }, [novelId, retry]);
   useEffect(() => { flushBackup(); }, [stamp, drawing, mapId, baseRevision, baseline]);
@@ -434,25 +439,27 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
   }, [document, selectedLayerId, selectedObjectId]);
 
   async function openMap(id: string, force = false) {
+    if (operationRef.current || gestureRef.current) return;
     if (!force && (id === mapId || !canReplaceDraft())) return;
     const previousId = mapId;
-    markBusy("load"); setLoadError("");
+    const operation = markBusy("load"); setLoadError("");
     try {
       const loaded = readRecord(await api<unknown>(`/maps/${encodeURIComponent(id)}`), novelId);
-      if (!aliveRef.current) return;
+      if (!currentOperation(operation)) return;
+      if (loaded.id !== id) throw new Error("地图响应与请求不一致。");
       if (previousId !== id) clearBackup(previousId);
       const recovered = force ? null : recoveryFor(id);
       if (force) clearBackup(id);
       install(loaded, recovered);
       setMaps((items) => items.map((item) => item.id === loaded.id ? summaryFromRecord(loaded) : item));
-    } catch (error) { if (aliveRef.current) { setLoadError(error instanceof Error ? error.message : "地图读取失败，当前草稿已保留。"); report(error, "地图读取失败，当前草稿已保留。"); } }
-    finally { if (aliveRef.current) markBusy(null); }
+    } catch (error) { if (currentOperation(operation)) { setLoadError(error instanceof Error ? error.message : "地图读取失败，当前草稿已保留。"); report(error, "地图读取失败，当前草稿已保留。"); } }
+    finally { if (currentOperation(operation)) markBusy(null); }
   }
   function createMap() { if (!novelId || !canReplaceDraft()) return; clearBackup(mapId); install(null, null, emptyDraft()); }
-  async function checkConflict(id: string, revision: number | null) {
+  async function checkConflict(id: string, revision: number | null, operation: number) {
     try {
       const latest = readRecord(await api<unknown>(`/maps/${encodeURIComponent(id)}`), novelId);
-      if (aliveRef.current && latest.revision !== revision) { setConflict(`保存基于版本 ${revision}，服务器已是版本 ${latest.revision}。当前草稿未被覆盖，可下载草稿、另存副本或重新载入。`); return true; }
+      if (currentOperation(operation) && latest.id === id && latest.revision !== revision) { setConflict(`保存基于版本 ${revision}，服务器已是版本 ${latest.revision}。当前草稿未被覆盖，可下载草稿、另存副本或重新载入。`); return true; }
     } catch { }
     return false;
   }
@@ -465,10 +472,11 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
     let snapshot: Draft;
     try { snapshot = { name: copy ? `${name.slice(0, 76)}（副本）` : name, document: readDocument(current.document) }; } catch (error) { report(error, "地图数据无效。"); return; }
     if (mapId && baseRevision === null) { notifyRef.current("地图缺少基础版本，请另存副本。"); if (!copy) return; }
-    markBusy("save");
+    const operation = markBusy("save");
     try {
       const saved = readRecord(await api<unknown>(mapId && !copy ? `/maps/${encodeURIComponent(mapId)}` : `/novels/${encodeURIComponent(novelId)}/maps`, { method: mapId && !copy ? "PUT" : "POST", body: JSON.stringify(mapId && !copy ? { ...snapshot, revision: baseRevision } : snapshot) }), novelId);
-      if (!aliveRef.current) return;
+      if (!currentOperation(operation)) return;
+      if (mapId && !copy && saved.id !== mapId) throw new Error("保存响应与当前地图不一致。");
       clearBackup(previousId); setMapId(saved.id); setRecord(saved); setBaseRevision(saved.revision); setConflict("");
       const savedDraft = { name: saved.name, document: saved.document };
       replaceHistory({ past: historyRef.current.past, present: savedDraft, future: [] }); setBaseline(fingerprint(savedDraft));
@@ -476,18 +484,46 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
       try { window.localStorage.setItem(`novelos:world-map:${encodeURIComponent(novelId)}:last`, saved.id); } catch { storageFailure(); }
       notifyRef.current(copy ? "地图已另存为副本。" : `地图已保存 · 版本 ${saved.revision}`);
     } catch (error) {
-      if (aliveRef.current) { const hasConflict = mapId && !copy ? await checkConflict(mapId, baseRevision) : false; report(error, "保存失败，当前草稿已保留。"); if (!hasConflict) setLoadError("保存失败，草稿已保留；可重试或下载草稿。"); }
-    } finally { if (aliveRef.current) markBusy(null); }
+      if (currentOperation(operation)) { const hasConflict = mapId && !copy ? await checkConflict(mapId, baseRevision, operation) : false; if (!currentOperation(operation)) return; report(error, "保存失败，当前草稿已保留。"); if (!hasConflict) setLoadError("保存失败，草稿已保留；可重试或下载草稿。"); }
+    } finally { if (currentOperation(operation)) markBusy(null); }
+  }
+  async function restoreVersion(version: MapHistoryVersion) {
+    if (operationRef.current || gestureRef.current || !record || record.id !== mapId || version.map_id !== mapId || version.novel_id !== novelId) return;
+    const hasDraft = leaveRef.current || Boolean(drawingRef.current) || Boolean(previewRef.current);
+    const warning = hasDraft ? "当前有未保存修改或未完成绘制，恢复会丢弃这些草稿。如需留存，请取消并先保存、另存副本或下载草稿。\n\n" : "";
+    if (!window.confirm(`${warning}确定将「${record.name}」恢复到 r${version.revision}「${version.name}」？\n服务器当前 r${record.revision} 将保留为“恢复前”快照，恢复后生成新的版本。`)) return;
+    const operation = markBusy("restore");
+    try {
+      const restored = readRecord(await restoreMapHistoryVersion(mapId, version.id, record.revision), novelId);
+      if (!currentOperation(operation)) return;
+      if (restored.id !== mapId || restored.revision <= record.revision) throw new Error("恢复响应与当前地图不一致，请重新载入以核实服务器状态。");
+      clearBackup(mapId); install(restored, null); setLoadError("");
+      setMaps((items) => items.some((item) => item.id === restored.id) ? items.map((item) => item.id === restored.id ? summaryFromRecord(restored) : item) : [...items, summaryFromRecord(restored)]);
+      try {
+        const refreshed = readSummaries(await api<unknown>(`/novels/${encodeURIComponent(novelId)}/maps`), novelId);
+        if (!currentOperation(operation)) return;
+        setMaps(refreshed.map((item) => item.id === restored.id && item.revision < restored.revision ? summaryFromRecord(restored) : item));
+      } catch { if (currentOperation(operation)) setLoadError("地图已恢复，但作品地图列表刷新失败；当前地图已更新，可稍后重新载入列表。"); }
+      if (currentOperation(operation)) notifyRef.current(`已恢复 r${version.revision} 的地图内容 · 当前版本 r${restored.revision}`);
+    } catch (error) {
+      if (!currentOperation(operation)) return;
+      if (error instanceof MapHistoryRequestError && error.status === 409) {
+        setConflict("恢复时服务器地图版本已变化。当前草稿已保留，请下载草稿、另存副本或重新载入后再恢复。");
+        throw new Error("恢复冲突（409）：服务器地图已更新，当前草稿已保留。请重新载入后再试。");
+      }
+      if (error instanceof MapHistoryRequestError && error.status === 422) throw new Error(`无法恢复（422）：快照中的实体或章节关联已不存在。当前草稿已保留。${error.message}`);
+      throw error;
+    } finally { if (currentOperation(operation)) markBusy(null); }
   }
   async function deleteMap() {
     if (operationRef.current || !mapId || !record || !window.confirm(`确定删除地图「${draft?.name || record.name}」？${leaveRef.current ? "当前未保存修改也将被丢弃。" : "此操作不可撤销。"}`)) return;
-    markBusy("delete");
+    const operation = markBusy("delete");
     try {
       await api<void>(`/maps/${encodeURIComponent(mapId)}?revision=${baseRevision ?? record.revision}`, { method: "DELETE" });
-      if (!aliveRef.current) return;
+      if (!currentOperation(operation)) return;
       clearBackup(mapId); setMaps((items) => items.filter((item) => item.id !== mapId)); install(null, null); notifyRef.current("地图已删除。");
-    } catch (error) { if (aliveRef.current) { await checkConflict(mapId, baseRevision); report(error, "删除失败，草稿已保留。"); } }
-    finally { if (aliveRef.current) markBusy(null); }
+    } catch (error) { if (currentOperation(operation)) { await checkConflict(mapId, baseRevision, operation); if (currentOperation(operation)) report(error, "删除失败，草稿已保留。"); } }
+    finally { if (currentOperation(operation)) markBusy(null); }
   }
   function updateObject(patch: Partial<MapObject>, group?: string) {
     if (!selectedObject || locked) return;
@@ -626,6 +662,7 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
     editDocument((document) => ({ ...document, objects: [...document.objects, object] })); setSelectedObjectId(object.id); setTool("select");
   }
   function keyDown(event: React.KeyboardEvent<HTMLElement>) {
+    if (operationRef.current) return;
     if ((event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) && event.key !== "Escape") return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
     else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") { event.preventDefault(); redo(); }
@@ -652,21 +689,21 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
   async function importSvg(file: File) {
     if (!document || operationRef.current || gestureRef.current || drawingRef.current) return;
     if (file.size > IMAGE_LIMIT || !file.name.toLowerCase().endsWith(".svg")) { notifyRef.current("请选择不超过 2 MiB 的 SVG 文件。"); return; }
-    markBusy("import");
+    const operation = markBusy("import");
     try {
       const imported = readDocument(importWorldMapSvg(await file.text()));
-      if (!aliveRef.current) return;
+      if (!currentOperation(operation)) return;
       if ((document.objects.length || document.background) && !window.confirm("导入 SVG 将替换当前地图的画布、图层与对象，可通过撤销恢复。是否继续？")) return;
       markBusy(null); editDocument(() => imported);
       setSelectedLayerId(imported.layers[0]?.id ?? ""); setSelectedObjectId(""); setQuery(""); setTool("select"); fit(imported);
       notifyRef.current(`已导入 ${imported.objects.length} 个可编辑对象，请保存地图。`);
-    } catch (error) { if (aliveRef.current) report(error, "SVG 导入失败，当前地图已保留。"); }
-    finally { if (aliveRef.current) markBusy(null); }
+    } catch (error) { if (currentOperation(operation)) report(error, "SVG 导入失败，当前地图已保留。"); }
+    finally { if (currentOperation(operation)) markBusy(null); }
   }
   async function importImage(file: File) {
     if (!document || operationRef.current || drawingRef.current) return;
     if (file.size > IMAGE_LIMIT || !["image/png", "image/jpeg", "image/webp"].includes(file.type)) { notifyRef.current("请导入不超过 2 MiB 的 PNG、JPEG 或 WEBP 图片。"); return; }
-    markBusy("import");
+    const operation = markBusy("import");
     try {
       const bytes = new Uint8Array(await file.arrayBuffer()), prefix = String.fromCharCode(...bytes.slice(0, 12));
       const mime = file.type === "image/png" ? "png" : file.type === "image/jpeg" ? "jpeg" : "webp";
@@ -679,9 +716,9 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
       if (bitmap.width * bitmap.height > 89478485) { bitmap.close(); throw new Error("图片像素数量超过底图限制。"); }
       const scale = Math.min(document.width / bitmap.width, document.height / bitmap.height, 1);
       const background: MapBackground = { data_url: dataUrl, x: (document.width - bitmap.width * scale) / 2, y: (document.height - bitmap.height * scale) / 2, width: bitmap.width * scale, height: bitmap.height * scale, opacity: 0.45 };
-      bitmap.close(); if (!aliveRef.current) return; markBusy(null); editDocument((current) => ({ ...current, background }));
-    } catch (error) { report(error, "图片底图导入失败。"); }
-    finally { if (aliveRef.current) markBusy(null); }
+      bitmap.close(); if (!currentOperation(operation)) return; markBusy(null); editDocument((current) => ({ ...current, background }));
+    } catch (error) { if (currentOperation(operation)) report(error, "图片底图导入失败。"); }
+    finally { if (currentOperation(operation)) markBusy(null); }
   }
 
   const validationMessage = useMemo(() => {
@@ -742,7 +779,8 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
             <div className="wm-export-actions"><button type="button" className="wm-button" disabled={Boolean(busy) || Boolean(validationMessage)} onClick={() => { try { download(exportSvg(draft, false), "image/svg+xml;charset=utf-8", (draft.name || "地图") + ".svg"); } catch (error) { report(error, "SVG 导出失败。"); } }}><Download size={12} />图形 SVG</button><button type="button" className="wm-button" disabled={Boolean(busy) || Boolean(validationMessage)} onClick={() => { try { download(exportSvg(draft, true), "image/svg+xml;charset=utf-8", (draft.name || "地图") + "-分层.svg"); } catch (error) { report(error, "分层 SVG 导出失败。"); } }}><Layers size={12} />分层 SVG</button><button type="button" className="wm-button" disabled={Boolean(busy)} onClick={downloadDraft}>下载草稿</button></div>
           </main>
           <aside className="wm-panel wm-inspector" aria-label="地图对象详情与画布设置">
-            <div className="wm-section-heading"><div><span className="wm-eyebrow">INSPECTOR</span><h2>{selectedObject ? "选中对象" : "地图详情"}</h2></div><small>{selectedObject ? OBJECT_KINDS[selectedObject.kind] : "实时编辑"}</small></div>
+            <div className="wm-section-heading"><div><span className="wm-eyebrow">{showHistory ? "SERVER HISTORY" : "INSPECTOR"}</span><h2>{showHistory ? "服务器历史" : selectedObject ? "选中对象" : "地图详情"}</h2></div><button type="button" className="wm-button" aria-pressed={showHistory} aria-controls={gridId + "-history"} disabled={Boolean(busy)} onClick={() => setShowHistory((value) => !value)}><HistoryIcon size={12} />{showHistory ? "返回详情" : "历史"}</button></div>
+            {showHistory ? <div id={gridId + "-history"}><WorldMapHistory key={`${mapId}:${record?.revision ?? "new"}`} mapId={mapId} novelId={novelId} currentRevision={record?.revision ?? null} busy={Boolean(busy)} restoring={busy === "restore"} dirty={unsaved || Boolean(drawing)} readDocument={readDocument} onRestore={restoreVersion} onDownloadDraft={downloadDraft} /></div> : <>
             {detailError && <div className="wm-notice wm-notice-small"><span>关联资料加载失败：{detailError}</span><button type="button" className="wm-button" disabled={Boolean(busy)} onClick={() => void loadDetail()}>重试</button></div>}
             {selectedObject ? <>{locked && !busy && <p className="wm-hint">{objectLayer?.locked ? "当前图层已锁定，解锁后可编辑对象。" : "当前图层已隐藏，显示后可编辑对象。"}</p>}<ObjectInspector key={selectedObject.id} object={selectedObject} layers={document.layers} width={document.width} height={document.height} detail={detail} disabled={locked} onChange={updateObject} onDelete={deleteObject} /></> : <div className="wm-inspector-empty"><MousePointer2 size={20} /><p>选择画布区域、地点或文字，查看和编辑详情。</p><div className="wm-actions"><button type="button" className="wm-button" disabled={Boolean(busy) || !editableLayer} onClick={() => addMarkerAtDocumentCenter("marker")}><MapPin size={12} />居中放置标记</button><button type="button" className="wm-button" disabled={Boolean(busy) || !editableLayer} onClick={() => addMarkerAtDocumentCenter("label")}><Type size={12} />居中放置文字</button></div></div>}
             <div className="wm-section-heading"><strong>SVG 地图</strong><button type="button" className="wm-button" disabled={Boolean(busy) || Boolean(drawing)} onClick={() => svgInputRef.current?.click()}><ImagePlus size={12} />导入 SVG</button></div>
@@ -753,6 +791,7 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
             <input ref={imageInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importImage(file); }} />
             {document.background ? <fieldset className="wm-fields" disabled={Boolean(busy)}><div className="wm-field-grid"><NumberField label="底图 X" value={document.background.x} min={0} max={document.width - document.background.width} onChange={(x) => updateBackground({ x })} /><NumberField label="底图 Y" value={document.background.y} min={0} max={document.height - document.background.height} onChange={(y) => updateBackground({ y })} /><NumberField label="底图宽度" value={document.background.width} min={0.01} max={document.width - document.background.x} onChange={(width) => updateBackground({ width })} /><NumberField label="底图高度" value={document.background.height} min={0.01} max={document.height - document.background.y} onChange={(height) => updateBackground({ height })} /></div><label className="wm-field"><span>底图透明度 · {Math.round(document.background.opacity * 100)}%</span><input type="range" min={0} max={1} step={0.01} value={document.background.opacity} onChange={(event) => updateBackground({ opacity: Number(event.target.value) })} /></label><button type="button" className="wm-button" onClick={() => editDocument((current) => ({ ...current, background: null }))}><Trash2 size={12} />移除底图</button></fieldset> : <p className="wm-hint">支持 PNG / JPEG / WEBP；原图和编码后 data URL 均不超过 2 MiB。</p>}
             {mapId && <button type="button" className="wm-button wm-delete-map" disabled={Boolean(busy) || !record} onClick={() => void deleteMap()}><Trash2 size={12} />删除当前地图</button>}
+            </>}
           </aside>
         </> : <div className="wm-panel wm-empty wm-empty-board"><MapIcon size={29} /><h2>{busy === "load" ? "正在读取地图" : "这部作品还没有打开的地图"}</h2><p>从左侧选择已有地图，或新建地图。区域、图层和关联将独立保存。</p><CreateButton size="sm" disabled={Boolean(busy)} onClick={createMap}>新建地图</CreateButton></div>}
       </div>

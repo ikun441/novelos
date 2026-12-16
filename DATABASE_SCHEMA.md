@@ -2,17 +2,17 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-文档补录 v1.3.14 Phase 4 地图增量，数据库基线沿用 v1.2.0；Phase 1 仍进行中。写作、世界设定、人物领域和地图 CRUD 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。v1.3.13 已实现人物状态、认知、出场、关系、历史及状态建议基础记录。
+文档版本 v1.3.15（2026-12-17），补录 Phase 4 地图历史增量，数据库基线沿用 v1.2.0；Phase 1 仍进行中。写作、世界设定、人物领域和地图 CRUD/历史恢复使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。v1.3.13 已实现人物状态、认知、出场、关系、历史及状态建议基础记录。本轮地图迁移、历史、并发/回滚及备份专项测试通过；全量结果及既有失败项见 CHANGELOG。
 
 ## 当前连接和迁移
 
-SQLAlchemy 2.x Engine 管理 SQLite 连接；写作、世界设定、人物领域和地图 CRUD 使用 declarative ORM、Session、repositories 与 UnitOfWork。Alembic `0002_worldbuilding` 增加世界设定字段与版本表，`0003_character_profiles` 增加人物档案/荣格八维/八字字段，`0004_ocean_character_profile` 增加独立 OCEAN 字段，`0005_chapter_versions` 建立章节完整版本，`0006_chapter_version_order` 增加章节目录并发保护，`0007_character_domain` 建立人物动态记录与历史，`0008_character_history_ownership` 加强人物历史归属，`0009_character_analysis_runs` 关联分析执行，`0010_character_state_suggestions` 建立人物状态建议，`0011_world_maps` 建立世界地图表及绑定删除保护；应用启动自动执行至 head。旧库迁移前通过 SQLite online backup 保存副本到数据库同目录 backups 子目录，目录权限 0700、备份文件 0600。downgrade 被禁用以防数据丢失；当前迁移仅支持 SQLite，不支持 offline SQL 或自动生成迁移。
+SQLAlchemy 2.x Engine 管理 SQLite 连接；写作、世界设定、人物领域和地图 CRUD/历史恢复使用 declarative ORM、Session、repositories 与 UnitOfWork。Alembic `0002_worldbuilding` 增加世界设定字段与版本表，`0003_character_profiles` 增加人物档案/荣格八维/八字字段，`0004_ocean_character_profile` 增加独立 OCEAN 字段，`0005_chapter_versions` 建立章节完整版本，`0006_chapter_version_order` 增加章节目录并发保护，`0007_character_domain` 建立人物动态记录与历史，`0008_character_history_ownership` 加强人物历史归属，`0009_character_analysis_runs` 关联分析执行，`0010_character_state_suggestions` 建立人物状态建议，`0011_world_maps` 建立世界地图表及当前绑定删除保护，`0012_world_map_versions` 新建空的地图历史表，不回填当前地图或伪造既往历史；应用启动自动执行至 head。旧库迁移前通过 SQLite online backup 保存副本到数据库同目录 backups 子目录，目录权限 0700、备份文件 0600。downgrade 被禁用以防数据丢失；当前迁移仅支持 SQLite，不支持 offline SQL 或自动生成迁移。
 
 v1.3.5 后端 59 项测试包含迁移检查：旧库备份与数据保留、幂等升级、CLI revision、全表/seed 和 SQLite Row 兼容；目标迁移为 `0004_ocean_character_profile`。它不代表 PostgreSQL 或整个 Phase 1 完成。
 
 ## 当前表
 
-最新增量为 Alembic `0011_world_maps`：新增 `world_maps`，以作品 ID、名称、JSON 画布文档、revision 和时间戳保存地图；作品内名称唯一，JSON 结构与 revision 有数据库约束，实体/章节绑定须属于同一作品，删除仍被地图引用的目标会被阻止。地图 CRUD 使用乐观 revision，但没有地图服务器版本历史。人物状态、认知、出场、关系、历史及 Agent 状态建议已由 `0007`–`0010` 建模并提供相应的 revision/历史/采纳流程；完整剧情事件领域仍未建立。
+`0011_world_maps` 的 `world_maps` 以作品 ID、名称、JSON 画布文档、revision 和时间戳保存当前地图；作品内名称唯一，JSON 结构与 revision 有数据库约束。最新增量 `0012_world_map_versions` 记录 update/restore 所替换的状态；当前版本不进入历史列表。当前地图的实体/章节绑定须存在且属于同一作品，删除仍被当前地图引用的目标会被阻止；仅被历史引用的目标允许删除，历史文档保留原引用。人物状态、认知、出场、关系、历史及 Agent 状态建议已由 `0007`–`0010` 建模；完整剧情事件领域仍未建立。
 
 | 表 | 当前用途 | 限制 |
 | --- | --- | --- |
@@ -29,15 +29,24 @@ v1.3.5 后端 59 项测试包含迁移检查：旧库备份与数据保留、幂
 | character_relationships | 同作品人物关系、双方认知、时间范围、关联事件与 revision | 批量审批和完整关系图版本工作流未完成 |
 | character_domain_versions | 人物状态、认知、出场和关系记录的历史快照与修改原因 | 仅覆盖已建模的人物记录类型 |
 | character_state_suggestions | Agent 状态变更建议、基准 revision、状态和采纳 revision | 过期建议不能直接采纳；不等同通用批量审批 |
-| world_maps | 作品地图 JSON 文档、名称、revision 与时间戳 | 无服务器版本历史；对象绑定同作品实体/章节 |
+| world_maps | 当前作品地图 JSON 文档、名称、revision 与时间戳 | 当前对象绑定须指向同作品内有效实体/章节；历史由独立表保存 |
+| world_map_versions | 被替换状态的名称、document_json、revision、归档操作 source、恢复目标 restored_from_revision 与归档时间 | 按 map_id/revision 唯一；当前 revision 不在历史列表；允许保留已删除的绑定目标，恢复时重新校验 |
 | notes | 灵感/协作源文本，可关联作品或全局 | 阅读层渲染 Markdown；全局笔记不进入项目备份 |
 | runs/tasks | 固定角色执行记录及原始输出 | 输出展示渲染 Markdown；进程内执行，重启标记 interrupted，不会恢复 |
 | settings | Provider 地址、模型、请求格式、流式选项、目标、作者资料等 | API Key 不在此表持久化；旧库遗留值会于启动迁移到本机配置文件 |
 | writing_log | 每日字数 | 非审计日志 |
 | audit_events | 有限操作 action、target、details、时间 | 无 actor 身份列、防篡改或全量覆盖 |
-| alembic_version | 当前迁移版本 | 0001–0011；0007–0010 人物领域，0011 世界地图 |
+| alembic_version | 当前迁移版本 | 0001–0012；0007–0010 人物领域，0011 世界地图，0012 地图历史 |
 
 世界条目状态为草稿、待整理、待确认、已确认或已归档。关联目标在写入时校验属于同一作品；规则包含生效条件、适用范围、例外、关联规则和首次出现章节。更新通过 revision 做并发冲突检查；恢复版本会新增 revision。影响分析只读列出显式实体/章节及人物结构化引用，并通过独立 `map_references` 数组返回地图区域对象的实体绑定；总 count 包含地图引用，不自动修改内容，也不把正文同名当作显式引用。
+
+## 地图历史记录契约
+
+`world_map_versions` 字段为 `id`、`map_id`、`novel_id`、`name`、`document_json`、`revision`、`source`、可空 `restored_from_revision`、`created_at`。`map_id` 和 `novel_id` 分别外键关联地图与作品，删除级联；`(map_id, revision)` 唯一。revision 为正整数，document_json 必须是有效 JSON；非空 restored_from_revision 在 1 与该归档 revision 之间。source 允许 `update`、`restore`、`migration`、`import`，表示导致状态被归档的操作，并非快照内容最初创建来源；空表迁移本身不生成 migration 记录，备份导入保留已有来源。
+
+update/restore 保留被替换状态的名称、文档与原 revision，然后以当前 revision 加一写入新当前地图；历史插入、当前状态写入与 `world_map.updated`/`world_map.restored` 审计在同一事务提交或回滚。恢复目标内容不会原地覆盖历史：例如当前 r3 恢复 r1，归档 r3 的 source 为 restore、restored_from_revision 为 1，当前成为 r4。历史列表按 revision 倒序，只取小于当前 revision 的记录；before_revision 为严格小于游标的分页条件。
+
+读取历史允许保留已删除的实体/章节绑定；恢复时重新按目标类型校验其存在且属于当前作品，缺失或跨作品返回 422，过期 revision 返回 409，版本不属于该地图返回 404。校验或审计失败不会留下部分恢复。
 
 ## 遗留模板数据（非活动功能）
 
@@ -53,14 +62,16 @@ v1.2.0 的 7 种内置模板、自定义 typed schema 及字段值属于历史�
 
 ## 项目 JSON 备份
 
-novelos-project-backup version 9 包含当前已建模的作品、章节及历史、实体及历史、作品笔记、人物状态/认知/出场/关系/历史/状态建议和地图；支持旧版本兼容。JSON/ZIP/Markdown/TXT 导入上限 10 MiB；ZIP manifest 校验长度和 SHA-256，校验结构、重复 ID/JSON 键、归属和路径后为新副本重建 ID，并重映射地图对象绑定的实体/章节 ID；事务失败回滚，源作品不被覆盖。备份预览包含 `world_maps` 数量。地图服务器版本历史、完整剧情/事件/研究及媒体附件仍未实现，全域 round-trip 未完成。
+novelos-project-backup version 10 包含当前已建模的作品、章节及历史、实体及历史、作品笔记、人物状态/认知/出场/关系/历史/状态建议、`world_maps` 和 `world_map_versions`；兼容 v1–v9，旧包缺失的地图历史按空列表处理，不伪造记录。JSON/ZIP/Markdown/TXT 导入上限 10 MiB；ZIP manifest 校验长度和 SHA-256。校验结构、重复 ID/JSON 键、归属和路径后恢复为新副本，事务失败回滚。备份预览包含 `world_maps` 和 `world_map_versions` 数量；历史必须属于包内地图及作品，revision 小于该地图当前 revision，且每张地图的历史 revision 不重复。
 
-项目包不包含 API key/settings、author profile、全局笔记、runs/tasks，也不包含地图服务器版本历史、完整剧情/事件/研究域和媒体附件。它不是整库迁移备份；迁移备份可能含全部原库敏感数据。
+导入重建作品、地图、版本及绑定目标 ID；同一地图当前文档与所有历史共享 layer/object ID 映射，保持跨版本稳定，不同地图独立映射。当前地图绑定必须在包内按 entity/chapter 类型有效；历史允许目标已删除，对包内仍存在的目标映射到新副本记录，对缺失目标按 `(target_type, target_id)` 生成类型独立、实际不存在的 `archived-map-entity`/`archived-map-chapter` 引用。此类引用只保留历史，不创建实体/章节、不误连源作品或其他旧项目；以后恢复该地图历史仍须有效绑定校验，失败返回 422。
+
+项目包不包含 API key/settings、author profile、全局笔记、runs/tasks，也不包含尚未实现的完整剧情/事件/研究域和媒体附件；全域 round-trip 未完成。它不是整库迁移备份；迁移备份可能含全部原库敏感数据。
 
 ## SVG 导入与存储边界
 
-受限可编辑 SVG 导入由主线程补齐中，待合入；前端将 `polygon`、`polyline`、`path`、`rect`、文字、圆及 `translate` 转为地图文档对象，再通过既有地图 API 保存到 `world_maps`，不新增 SVG 原文件表或额外迁移。渐变、蒙版、旋转、外链不在导入支持范围内，不承诺任意 SVG 的保真往返。v9 备份覆盖已保存地图文档及对象绑定重映射，不据此宣称原始 SVG 文件或外链资源归档。服务器版本历史仍未实现。
+受限可编辑 SVG 导入已落盘；前端将 `polygon`、`polyline`、`path`、`rect`、文字、圆及 `translate` 转为地图文档对象，再通过既有地图 API 保存到 `world_maps`，不新增 SVG 原文件表或额外迁移。渐变、蒙版、旋转、外链不在导入支持范围内，不承诺任意 SVG 的保真往返。v10 备份覆盖已保存地图文档、地图历史及对象绑定重映射，不据此宣称原始 SVG 文件或外链资源归档。地图历史保存被替换的地图文档。
 
 ## 后续数据模型
 
-用户/成员 ACL、完整剧情与事件领域、世界规则一致性证据、地图服务器版本历史、批量审批、Agent/Provider/权限/团队/可恢复工作流、Proposal/Decision、研究文档/引用与未来全域备份仍未完成。已落地的人物基础领域和地图 CRUD 不代表完整需求已验收。除用户明确撤销的范围外，按 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) 分期验收。
+用户/成员 ACL、完整剧情与事件领域、世界规则一致性证据、审批批量修改、Agent/Provider/权限/团队/可恢复工作流、Proposal/Decision、研究文档/引用与未来全域备份仍未完成。已落地的人物基础领域和地图 CRUD/历史恢复不代表完整需求已验收，Phase 4 继续推进。除用户明确撤销的范围外，按 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) 分期验收。
