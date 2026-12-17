@@ -33,6 +33,7 @@ APPLICATION_TABLES = {
     "character_state_suggestions",
     "world_maps",
     "world_map_versions",
+    "world_rule_evidence",
 }
 
 

@@ -152,6 +152,25 @@ class WorldRuleDefinition(BaseModel):
         return normalized
 
 
+class WorldRuleEvidenceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapter_id: str = Field(min_length=1, max_length=120)
+    rule_revision: int = Field(ge=1, strict=True)
+    chapter_revision: int = Field(ge=1, strict=True)
+    excerpt: str = Field(min_length=1, max_length=3000)
+    quote_start: int | None = Field(default=None, ge=0, strict=True)
+    evidence_type: Literal["supports", "contradicts", "exception"]
+    note: str = Field(default="", max_length=1000)
+
+    @field_validator("excerpt")
+    @classmethod
+    def require_nonblank_excerpt(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("证据原文不能为空。")
+        return value
+
+
 class CharacterProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

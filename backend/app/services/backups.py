@@ -12,7 +12,7 @@ from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError, field_validator, model_validator
 
 from backend.app.services.audit import record_event
 from backend.app.schemas.legacy_project_types import LegacyProjectType
@@ -22,7 +22,7 @@ from backend.app.schemas.writing import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 10
+BACKUP_VERSION = 11
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -136,7 +136,14 @@ class BackupEntity(StrictModel):
     bazi: BaziProfile | None = None
     ocean: OceanProfile | None = None
     revision: StrictInt = Field(default=1, ge=1, le=10_000_000)
+    rule_revision: StrictInt | None = Field(default=None, ge=0, le=10_000_000)
     updated_at: StrictStr | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def normalize_rule_revision(self):
+        if self.rule_revision is None:
+            self.rule_revision = 1 if self.kind == "世界规则" else 0
+        return self
 
 
 class BackupEntityVersion(StrictModel):
@@ -299,9 +306,37 @@ class BackupWorldMapVersion(StrictModel):
         return value.strip()
 
 
+class BackupWorldRuleSnapshot(StrictModel):
+    name: StrictStr = Field(min_length=1, max_length=80)
+    content: StrictStr = Field(min_length=1, max_length=20_000)
+    scope: StrictStr = Field(default="", max_length=2000)
+    rule: BackupWorldRule
+
+
+class BackupWorldRuleEvidence(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    entity_id: StrictStr = Field(min_length=1, max_length=120)
+    chapter_id: StrictStr = Field(min_length=1, max_length=120)
+    rule_revision: StrictInt = Field(ge=1, le=10_000_000)
+    chapter_revision: StrictInt = Field(ge=1, le=10_000_000)
+    excerpt: StrictStr = Field(min_length=1, max_length=3000)
+    quote_start: StrictInt = Field(ge=0, le=200_000)
+    quote_end: StrictInt = Field(ge=1, le=200_000)
+    evidence_type: Literal["supports", "contradicts", "exception"]
+    note: StrictStr = Field(max_length=1000)
+    rule_snapshot: BackupWorldRuleSnapshot
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_quote_range(self):
+        if not self.excerpt.strip() or self.quote_end - self.quote_start != len(self.excerpt):
+            raise ValueError("invalid world rule evidence quote range")
+        return self
+
+
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -319,6 +354,7 @@ class BackupPackage(StrictModel):
     character_state_suggestions: list[BackupCharacterStateSuggestion] = Field(default_factory=list, max_length=100_000)
     world_maps: list[BackupWorldMap] = Field(default_factory=list, max_length=1000)
     world_map_versions: list[BackupWorldMapVersion] = Field(default_factory=list, max_length=100_000)
+    world_rule_evidence: list[BackupWorldRuleEvidence] = Field(default_factory=list, max_length=100_000)
 
 
 def _table_exists(connection, table_name):
@@ -432,7 +468,7 @@ def build_backup(connection, novel_id):
         column for column in (
             "id", "novel_id", "name", "kind", "content", "created_at", "status",
             "tags_json", "scope", "relationships_json", "notes", "rule_json", "character_profile_json",
-            "jung_json", "bazi_json", "ocean_json", "revision", "updated_at",
+            "jung_json", "bazi_json", "ocean_json", "revision", "rule_revision", "updated_at",
         ) if column in entity_columns
     ]
     entities = []
@@ -582,6 +618,39 @@ def build_backup(connection, novel_id):
             item.pop("document_json"), "世界地图历史数据损坏，无法备份。"
         )
         world_map_versions.append(item)
+    world_rule_evidence = []
+    if _table_exists(connection, "world_rule_evidence"):
+        for row in connection.execute(
+            "SELECT evidence.id,evidence.entity_id,evidence.chapter_id,evidence.rule_revision,"
+            "evidence.chapter_revision,evidence.excerpt,evidence.quote_start,evidence.quote_end,"
+            "evidence.evidence_type,evidence.note,evidence.rule_snapshot_json,evidence.created_at,"
+            "chapter.novel_id AS chapter_novel_id "
+            "FROM world_rule_evidence AS evidence "
+            "JOIN entities AS entity ON entity.id=evidence.entity_id "
+            "JOIN chapters AS chapter ON chapter.id=evidence.chapter_id "
+            "WHERE entity.novel_id=? ORDER BY evidence.entity_id,evidence.created_at,evidence.id",
+            (novel_id,),
+        ):
+            if row["chapter_novel_id"] != novel_id:
+                raise HTTPException(409, "世界规则证据引用了其他作品的章节，无法备份。")
+            try:
+                rule_snapshot = json.loads(row["rule_snapshot_json"])
+            except (TypeError, ValueError) as error:
+                raise HTTPException(409, "世界规则证据版本数据损坏，无法备份。") from error
+            world_rule_evidence.append({
+                "id": row["id"],
+                "entity_id": row["entity_id"],
+                "chapter_id": row["chapter_id"],
+                "rule_revision": row["rule_revision"],
+                "chapter_revision": row["chapter_revision"],
+                "excerpt": row["excerpt"],
+                "quote_start": row["quote_start"],
+                "quote_end": row["quote_end"],
+                "evidence_type": row["evidence_type"],
+                "note": row["note"],
+                "rule_snapshot": rule_snapshot,
+                "created_at": row["created_at"],
+            })
     package = BackupPackage.model_validate({
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
@@ -602,6 +671,7 @@ def build_backup(connection, novel_id):
         "character_state_suggestions": character_state_suggestions,
         "world_maps": world_maps,
         "world_map_versions": world_map_versions,
+        "world_rule_evidence": world_rule_evidence,
     })
     document = package.model_dump(mode="json", by_alias=True)
     try:
@@ -617,6 +687,7 @@ def build_backup(connection, novel_id):
         "entities": len(entities), "notes": len(notes),
         "world_maps": len(world_maps),
         "world_map_versions": len(world_map_versions),
+        "world_rule_evidence": len(world_rule_evidence),
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
     return document
@@ -760,13 +831,20 @@ def _validated_package(document):
         if any(snapshot.chapter_id not in chapter_ids for snapshot in package.snapshots):
             raise ValueError("snapshot ownership mismatch")
         chapter_version_revisions = set()
+        chapter_by_id = {chapter.id: chapter for chapter in package.chapters}
+        chapter_content_by_revision = {
+            (chapter.id, chapter.revision): chapter.content for chapter in package.chapters
+        }
         for version in package.chapter_versions:
             if version.chapter_id not in chapter_ids:
                 raise ValueError("chapter version ownership mismatch")
+            if version.revision > chapter_by_id[version.chapter_id].revision:
+                raise ValueError("chapter version exceeds current revision")
             revision_key = (version.chapter_id, version.revision)
             if revision_key in chapter_version_revisions:
                 raise ValueError("duplicate chapter version revision")
             chapter_version_revisions.add(revision_key)
+            chapter_content_by_revision[revision_key] = version.content
         entity_by_id = {entity.id: entity for entity in package.entities}
         for entity in package.entities:
             if entity.kind != "角色" and any((entity.character_profile, entity.jung, entity.bazi, entity.ocean)):
@@ -804,6 +882,20 @@ def _validated_package(document):
             if version_key in seen_versions:
                 raise ValueError("duplicate entity version revision")
             seen_versions.add(version_key)
+        rule_evidence_ids = set()
+        for item in package.world_rule_evidence:
+            entity = entity_by_id.get(item.entity_id)
+            chapter = chapter_by_id.get(item.chapter_id)
+            if entity is None or chapter is None or item.id in rule_evidence_ids:
+                raise ValueError("world rule evidence ownership mismatch")
+            if item.rule_revision > (entity.rule_revision or 0):
+                raise ValueError("world rule evidence revision mismatch")
+            if item.chapter_revision > chapter.revision:
+                raise ValueError("world rule evidence chapter revision mismatch")
+            quoted_content = chapter_content_by_revision.get((item.chapter_id, item.chapter_revision))
+            if quoted_content is None or quoted_content[item.quote_start:item.quote_end] != item.excerpt:
+                raise ValueError("world rule evidence quote mismatch")
+            rule_evidence_ids.add(item.id)
         character_ids = {entity.id for entity in package.entities if entity.kind == "角色"}
         character_state_ids = set()
         for state in package.character_states:
@@ -910,6 +1002,7 @@ def _validated_package(document):
         ids.extend(item.id for item in package.character_state_suggestions)
         ids.extend(item.id for item in package.world_maps)
         ids.extend(item.id for item in package.world_map_versions)
+        ids.extend(item.id for item in package.world_rule_evidence)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
         if package.novel.custom_fields and type_data is None:
@@ -959,6 +1052,8 @@ def restore_backup(connection, document):
         raise HTTPException(503, "世界地图迁移尚未完成，暂时无法恢复此备份。")
     if (package.version >= 10 or package.world_map_versions) and not _table_exists(connection, "world_map_versions"):
         raise HTTPException(503, "世界地图历史迁移尚未完成，暂时无法恢复此备份。")
+    if (package.version >= 11 or package.world_rule_evidence) and not _table_exists(connection, "world_rule_evidence"):
+        raise HTTPException(503, "世界规则证据迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -981,6 +1076,7 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("character-state-suggestion") for item in package.character_state_suggestions})
     id_map.update({item.id: _new_id("map") for item in package.world_maps})
     id_map.update({item.id: _new_id("map-version") for item in package.world_map_versions})
+    id_map.update({item.id: _new_id("rule-evidence") for item in package.world_rule_evidence})
     for version in package.character_domain_versions:
         if version.record_id not in id_map:
             prefix = {
@@ -1080,6 +1176,7 @@ def restore_backup(connection, document):
                 "bazi_json": json.dumps(entity.bazi.model_dump(mode="json"), ensure_ascii=False) if entity.bazi else None,
                 "ocean_json": json.dumps(ocean, ensure_ascii=False) if ocean else None,
                 "revision": entity.revision,
+                "rule_revision": entity.rule_revision,
                 "updated_at": entity.updated_at or entity.created_at,
             }
             columns = [key for key in entity_values if key in entity_columns]
@@ -1114,6 +1211,26 @@ def restore_backup(connection, document):
                     (id_map[version.id], id_map[version.entity_id], version.revision,
                      json.dumps(snapshot, ensure_ascii=False), version.created_at),
                 )
+        for item in package.world_rule_evidence:
+            rule_snapshot = item.rule_snapshot.model_dump()
+            rule_snapshot["rule"]["related_rule_ids"] = [
+                _mapped_backup_reference(id_map, rule_id, "archived-rule")
+                for rule_id in rule_snapshot["rule"]["related_rule_ids"]
+            ]
+            if rule_snapshot["rule"]["first_chapter_id"]:
+                rule_snapshot["rule"]["first_chapter_id"] = _mapped_backup_reference(
+                    id_map, rule_snapshot["rule"]["first_chapter_id"], "archived-chapter"
+                )
+            connection.execute(
+                "INSERT INTO world_rule_evidence (id,entity_id,chapter_id,rule_revision,chapter_revision,excerpt,quote_start,quote_end,evidence_type,note,rule_snapshot_json,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[item.id], id_map[item.entity_id], id_map[item.chapter_id],
+                    item.rule_revision, item.chapter_revision, item.excerpt, item.quote_start,
+                    item.quote_end, item.evidence_type, item.note,
+                    json.dumps(rule_snapshot, ensure_ascii=False, sort_keys=True), item.created_at,
+                ),
+            )
         for state in package.character_states:
             connection.execute(
                 "INSERT INTO character_states (id,character_id,location_entity_id,story_time,trigger_chapter_id,faction_entity_id,action,goal,mental_state,recent_event_entity_id,next_appearance_chapter_id,variables_json,revision,updated_at) "
@@ -1243,6 +1360,7 @@ def restore_backup(connection, document):
             "chapter_versions": len(package.chapter_versions),
             "world_maps": len(package.world_maps),
             "world_map_versions": len(package.world_map_versions),
+            "world_rule_evidence": len(package.world_rule_evidence),
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),
         })

@@ -21,6 +21,7 @@ from backend.app.schemas.writing import (
     NoteCreate,
     NovelCreate,
     NovelPatch,
+    WorldRuleEvidenceCreate,
 )
 from backend.app.services.editor_assist import ACTION_LABELS, build_assist_prompts, find_selection_offset, parse_assist_response
 
@@ -202,6 +203,21 @@ def writing_router(unit_of_work_factory, settings_provider=None, text_generator=
     def entity_impact(entity_id: str):
         with unit_of_work_factory() as unit_of_work:
             return unit_of_work.entities.impact(entity_id)
+
+    @router.get("/api/entities/{entity_id}/rule-evidence")
+    def list_world_rule_evidence(entity_id: str):
+        with unit_of_work_factory() as unit_of_work:
+            return unit_of_work.rule_evidence.list_for_entity(entity_id)
+
+    @router.post("/api/entities/{entity_id}/rule-evidence", status_code=201)
+    def create_world_rule_evidence(entity_id: str, payload: WorldRuleEvidenceCreate):
+        with unit_of_work_factory() as unit_of_work:
+            return unit_of_work.rule_evidence.create(entity_id, payload)
+
+    @router.delete("/api/entities/{entity_id}/rule-evidence/{evidence_id}", status_code=204)
+    def delete_world_rule_evidence(entity_id: str, evidence_id: str):
+        with unit_of_work_factory() as unit_of_work:
+            unit_of_work.rule_evidence.delete(entity_id, evidence_id)
 
     @router.delete("/api/entities/{entity_id}", status_code=204)
     def delete_entity(entity_id: str):

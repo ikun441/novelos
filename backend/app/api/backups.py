@@ -66,6 +66,7 @@ def backups_router(database_factory):
             "entity_versions": len(package.entity_versions),
             "world_maps": len(package.world_maps),
             "world_map_versions": len(package.world_map_versions),
+            "world_rule_evidence": len(package.world_rule_evidence),
             "notes": len(package.notes),
             "same_title_count": same_title_count,
             "same_title_projects": [{"id": row["id"], "title": row["title"]} for row in matches],

@@ -22,6 +22,7 @@ from backend.app.models import (
     Note,
     Novel,
     WorldMap,
+    WorldRuleEvidence,
     WritingLog,
 )
 
@@ -574,6 +575,7 @@ class EntityRepository:
             jung_json=json.dumps(values["jung"], ensure_ascii=False) if values["jung"] else None,
             bazi_json=json.dumps(values["bazi"], ensure_ascii=False) if values["bazi"] else None,
             ocean_json=json.dumps(values["ocean"], ensure_ascii=False) if values["ocean"] else None,
+            rule_revision=1 if values["rule"] else 0,
         )
         self.session.add(entity)
         self.session.flush()
@@ -588,12 +590,17 @@ class EntityRepository:
             raise HTTPException(409, "这条设定已在其他窗口更新，请重新加载后再保存。")
         values = self._values(data, entity)
         self._validate_values(entity.novel_id, values, entity.id)
+        current = self.view(entity)
         changed = any(
-            values[key] != self.view(entity)[key]
+            values[key] != current[key]
             for key in ("name", "kind", "content", "status", "tags", "scope", "relationships", "notes", "rule", "character_profile", "jung", "bazi", "ocean")
         )
         if changed:
             current_revision = entity.revision
+            rule_changed = (
+                entity.kind == "世界规则" or values["kind"] == "世界规则"
+            ) and any(values[key] != current[key] for key in ("kind", "content", "scope", "rule"))
+            next_rule_revision = entity.rule_revision + int(rule_changed)
             self._snapshot(entity)
             self.session.flush()
             result = self.session.execute(
@@ -613,13 +620,17 @@ class EntityRepository:
                     jung_json=json.dumps(values["jung"], ensure_ascii=False) if values["jung"] else None,
                     bazi_json=json.dumps(values["bazi"], ensure_ascii=False) if values["bazi"] else None,
                     ocean_json=json.dumps(values["ocean"], ensure_ascii=False) if values["ocean"] else None,
+                    rule_revision=next_rule_revision,
                     revision=current_revision + 1,
                     updated_at=self.now(),
                 )
             )
             if result.rowcount != 1:
                 raise HTTPException(409, "这条设定已在其他窗口更新，请重新加载后再保存。")
-            self.audit.record("worldbuilding.updated", "entity", entity.id, {"revision": current_revision + 1})
+            self.audit.record("worldbuilding.updated", "entity", entity.id, {
+                "revision": current_revision + 1,
+                "rule_revision": next_rule_revision,
+            })
             self.session.refresh(entity)
             self._trim_versions(entity.id)
         self.session.flush()
@@ -659,6 +670,11 @@ class EntityRepository:
         values = self._values(snapshot, entity)
         self._validate_values(entity.novel_id, values, entity.id)
         current_revision = entity.revision
+        current = self.view(entity)
+        rule_changed = (
+            entity.kind == "世界规则" or values["kind"] == "世界规则"
+        ) and any(values[key] != current[key] for key in ("kind", "content", "scope", "rule"))
+        next_rule_revision = entity.rule_revision + int(rule_changed)
         self._snapshot(entity)
         self.session.flush()
         result = self.session.execute(
@@ -678,6 +694,7 @@ class EntityRepository:
                 jung_json=json.dumps(values["jung"], ensure_ascii=False) if values["jung"] else None,
                 bazi_json=json.dumps(values["bazi"], ensure_ascii=False) if values["bazi"] else None,
                 ocean_json=json.dumps(values["ocean"], ensure_ascii=False) if values["ocean"] else None,
+                rule_revision=next_rule_revision,
                 revision=current_revision + 1,
                 updated_at=self.now(),
             )
@@ -722,6 +739,30 @@ class EntityRepository:
         if rule.get("first_chapter_id") in chapter_by_id:
             target = chapter_by_id[rule["first_chapter_id"]]
             links.append({"direction": "outgoing", "relation": "首次出现", "evidence": "", "target_type": "chapter", "target_id": target.id, "target_name": target.title, "kind": "章节"})
+        evidence_rows = self.session.execute(
+            select(WorldRuleEvidence, Chapter)
+            .join(Chapter, Chapter.id == WorldRuleEvidence.chapter_id)
+            .where(WorldRuleEvidence.entity_id == entity.id)
+            .order_by(WorldRuleEvidence.created_at.desc(), WorldRuleEvidence.id.desc())
+        )
+        for evidence, chapter in evidence_rows:
+            evidence_type = {
+                "supports": "支持证据",
+                "contradicts": "反例证据",
+                "exception": "例外证据",
+            }.get(evidence.evidence_type, "正文证据")
+            links.append({
+                "direction": "outgoing",
+                "relation": f"规则正文证据 · {evidence_type}",
+                "evidence": evidence.excerpt,
+                "target_type": "chapter",
+                "target_id": chapter.id,
+                "target_name": chapter.title,
+                "kind": "章节",
+                "rule_revision": evidence.rule_revision,
+                "chapter_revision": evidence.chapter_revision,
+                "is_stale": evidence.rule_revision != entity.rule_revision or evidence.chapter_revision != chapter.revision,
+            })
         for source in entries:
             if source.id == entity.id:
                 continue
