@@ -1,0 +1,71 @@
+"""Directed story plot graph CRUD routes."""
+from fastapi import APIRouter, Query
+from fastapi.responses import Response
+
+from backend.app.schemas.plot import (
+    PlotEdgeCreate, PlotEdgeRecord, PlotEdgeUpdate, PlotGraphRecord,
+    PlotNodeCreate, PlotNodeRecord, PlotNodeUpdate,
+)
+
+
+def plot_router(unit_of_work_factory):
+    router = APIRouter(tags=["Story plot graph"])
+
+    @router.get("/api/novels/{novel_id}/plot-graph", response_model=PlotGraphRecord)
+    def get_plot_graph(novel_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.graph(novel_id)
+
+    @router.get("/api/novels/{novel_id}/plot-nodes", response_model=list[PlotNodeRecord])
+    def list_plot_nodes(novel_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.list_nodes(novel_id)
+
+    @router.post("/api/novels/{novel_id}/plot-nodes", status_code=201, response_model=PlotNodeRecord)
+    def create_plot_node(novel_id: str, payload: PlotNodeCreate):
+        with unit_of_work_factory() as work:
+            return work.plot.create_node(novel_id, payload)
+
+    @router.get("/api/plot-nodes/{node_id}", response_model=PlotNodeRecord)
+    def get_plot_node(node_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.node_view(work.plot.get_node(node_id))
+
+    @router.put("/api/plot-nodes/{node_id}", response_model=PlotNodeRecord)
+    def update_plot_node(node_id: str, payload: PlotNodeUpdate):
+        with unit_of_work_factory() as work:
+            return work.plot.update_node(node_id, payload)
+
+    @router.delete("/api/plot-nodes/{node_id}", status_code=204)
+    def delete_plot_node(node_id: str, revision: int = Query(ge=1)):
+        with unit_of_work_factory() as work:
+            work.plot.delete_node(node_id, revision)
+        return Response(status_code=204)
+
+    @router.get("/api/novels/{novel_id}/plot-edges", response_model=list[PlotEdgeRecord])
+    def list_plot_edges(novel_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.list_edges(novel_id)
+
+    @router.post("/api/novels/{novel_id}/plot-edges", status_code=201, response_model=PlotEdgeRecord)
+    def create_plot_edge(novel_id: str, payload: PlotEdgeCreate):
+        with unit_of_work_factory() as work:
+            return work.plot.create_edge(novel_id, payload)
+
+    @router.get("/api/plot-edges/{edge_id}", response_model=PlotEdgeRecord)
+    def get_plot_edge(edge_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.edge_view(work.plot.get_edge(edge_id))
+
+    @router.put("/api/plot-edges/{edge_id}", response_model=PlotEdgeRecord)
+    def update_plot_edge(edge_id: str, payload: PlotEdgeUpdate):
+        with unit_of_work_factory() as work:
+            return work.plot.update_edge(edge_id, payload)
+
+    @router.delete("/api/plot-edges/{edge_id}", status_code=204)
+    def delete_plot_edge(edge_id: str, revision: int = Query(ge=1)):
+        with unit_of_work_factory() as work:
+            work.plot.delete_edge(edge_id, revision)
+        return Response(status_code=204)
+
+    return router

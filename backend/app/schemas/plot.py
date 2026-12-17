@@ -1,0 +1,95 @@
+"""Request and response contracts for the directed story plot graph."""
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+PlotNodeKind = Literal["开端", "转折", "冲突", "揭示", "高潮", "伏笔", "回收", "结局", "线索", "自定义"]
+PlotNodeLevel = Literal["S", "A", "B", "C", "D"]
+PlotNodeStatus = Literal["草稿", "计划中", "进行中", "已完成", "搁置"]
+PlotEdgeKind = Literal["普通", "条件", "互斥", "平行", "自定义"]
+
+
+class PlotNodePosition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    x: float = Field(ge=-1_000_000, le=1_000_000)
+    y: float = Field(ge=-1_000_000, le=1_000_000)
+
+
+class PlotNodeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=160)
+    summary: str = Field(default="", max_length=12000)
+    kind: PlotNodeKind = "自定义"
+    level: PlotNodeLevel = "C"
+    position: PlotNodePosition = Field(default_factory=lambda: PlotNodePosition(x=0, y=0))
+    status: PlotNodeStatus = "草稿"
+
+    @field_validator("title")
+    @classmethod
+    def trim_title(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("剧情节点名称不能为空。")
+        return value
+
+
+class PlotNodeUpdate(PlotNodeCreate):
+    revision: int = Field(ge=1, strict=True)
+
+
+class PlotEdgeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(min_length=1, max_length=120)
+    target: str = Field(min_length=1, max_length=120)
+    kind: PlotEdgeKind = "普通"
+    condition: str = Field(default="", max_length=4000)
+
+    @field_validator("source", "target")
+    @classmethod
+    def trim_node_ids(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("剧情连线端点不能为空。")
+        return value
+
+
+class PlotEdgeUpdate(PlotEdgeCreate):
+    revision: int = Field(ge=1, strict=True)
+
+
+class PlotNodeRecord(BaseModel):
+    id: str
+    novel_id: str
+    title: str
+    summary: str
+    kind: PlotNodeKind
+    level: PlotNodeLevel
+    position: PlotNodePosition
+    status: PlotNodeStatus
+    revision: int
+    created_at: str
+    updated_at: str
+
+
+class PlotEdgeRecord(BaseModel):
+    id: str
+    novel_id: str
+    source: str
+    target: str
+    source_title: str
+    target_title: str
+    kind: PlotEdgeKind
+    condition: str
+    revision: int
+    created_at: str
+    updated_at: str
+
+
+class PlotGraphRecord(BaseModel):
+    novel_id: str
+    nodes: list[PlotNodeRecord]
+    edges: list[PlotEdgeRecord]

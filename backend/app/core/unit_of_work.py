@@ -15,6 +15,7 @@ from backend.app.repositories.maps import WorldMapRepository
 from backend.app.repositories.world_rules import WorldRuleEvidenceRepository
 from backend.app.repositories.timelines import StoryTimelineRepository
 from backend.app.repositories.foreshadowing import ForeshadowingRepository
+from backend.app.repositories.plot import StoryPlotRepository
 from backend.app.repositories.writing import (
     AuditRepository,
     ChapterRepository,
@@ -40,6 +41,7 @@ class UnitOfWork:
         )
         self.timelines = StoryTimelineRepository(self.session, identifier, now, self.audit)
         self.foreshadowing = ForeshadowingRepository(self.session, identifier, now, self.audit)
+        self.plot = StoryPlotRepository(self.session, identifier, now, self.audit)
         self.settings = SettingsRepository(self.session)
         self.profile = ProfileRepository(self.session, self.audit)
         self.runs = RunRepository(self.session, identifier, now, self.audit)

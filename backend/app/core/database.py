@@ -40,6 +40,8 @@ APPLICATION_TABLES = {
     "story_timeline_events",
     "foreshadowings",
     "foreshadowing_links",
+    "story_plot_nodes",
+    "story_plot_edges",
 }
 
 

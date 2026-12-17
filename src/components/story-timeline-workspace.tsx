@@ -54,10 +54,13 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
   const [referenceType, setReferenceType] = useState<"entity" | "chapter">("entity");
   const [referenceTargetId, setReferenceTargetId] = useState("");
   const [referenceRelation, setReferenceRelation] = useState("关联");
+  const [referenceEvidence, setReferenceEvidence] = useState("");
   const [timelineFormOpen, setTimelineFormOpen] = useState(false);
+  const [timelineEditingId, setTimelineEditingId] = useState<string | null>(null);
   const [timelineName, setTimelineName] = useState("");
   const [timelineKind, setTimelineKind] = useState<StoryTimelineKind>("global");
   const [scopeId, setScopeId] = useState("");
+  const [timelineDescription, setTimelineDescription] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -110,20 +113,20 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
 
   function openNewEvent() {
     setEventId(""); setDraft(emptyEvent); setReferenceType("entity"); setReferenceTargetId("");
-    setReferenceRelation("关联"); setNewEvent(true); setEditorOpen(true);
+    setReferenceRelation("关联"); setReferenceEvidence(""); setNewEvent(true); setEditorOpen(true);
   }
 
   function openEvent(event: StoryEventRecord) {
     setEventId(event.id); setDraft(eventDraft(event)); setReferenceType("entity"); setReferenceTargetId("");
-    setReferenceRelation("关联"); setNewEvent(false); setEditorOpen(true);
+    setReferenceRelation("关联"); setReferenceEvidence(""); setNewEvent(false); setEditorOpen(true);
   }
 
   function addReference() {
     if (!referenceTargetId || draft.references.some((item) => item.target_type === referenceType && item.target_id === referenceTargetId)) return;
     setDraft((current) => ({ ...current, references: [...current.references, {
-      target_type: referenceType, target_id: referenceTargetId, relation: referenceRelation.trim() || "关联", evidence: "",
+      target_type: referenceType, target_id: referenceTargetId, relation: referenceRelation.trim() || "关联", evidence: referenceEvidence.trim(),
     }] }));
-    setReferenceTargetId("");
+    setReferenceTargetId(""); setReferenceEvidence("");
   }
 
   async function saveEvent() {
@@ -214,17 +217,33 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
     finally { setSaving(false); }
   }
 
+  function openNewTimeline() {
+    setTimelineEditingId(null); setTimelineName(""); setTimelineKind("global"); setScopeId("");
+    setTimelineDescription(""); setTimelineFormOpen(true);
+  }
+
+  function openTimelineEditor(timeline: StoryTimelineRecord) {
+    setTimelineEditingId(timeline.id); setTimelineName(timeline.name); setTimelineKind(timeline.kind);
+    setScopeId(timeline.scope_id ?? ""); setTimelineDescription(timeline.description); setTimelineFormOpen(true);
+  }
+
+  function closeTimelineForm() {
+    setTimelineFormOpen(false); setTimelineEditingId(null); setTimelineName(""); setScopeId("");
+    setTimelineDescription(""); setTimelineKind("global");
+  }
+
   async function createTimeline() {
     if (!timelineName.trim()) { onNotify("请填写时间线名称。"); return; }
     if (timelineKind !== "global" && timelineKind !== "parallel" && !scopeId) { onNotify("请选择这条时间线的范围对象。"); return; }
     setSaving(true);
     try {
-      const created = await api<StoryTimelineRecord>("/novels/" + novelId + "/timelines", {
-        method: "POST",
-        body: JSON.stringify({ name: timelineName.trim(), kind: timelineKind, scope_id: timelineKind === "global" || timelineKind === "parallel" ? null : scopeId, description: "" }),
-      });
-      await refresh(); setTimelineId(created.id); setTimelineName(""); setScopeId(""); setTimelineFormOpen(false); onNotify("时间线已创建。");
-    } catch (error) { onNotify(error instanceof Error ? error.message : "时间线创建失败。"); }
+      const editing = Boolean(timelineEditingId);
+      const body = { name: timelineName.trim(), kind: timelineKind, scope_id: timelineKind === "global" || timelineKind === "parallel" ? null : scopeId, description: timelineDescription.trim() };
+      const saved = timelineEditingId
+        ? await api<StoryTimelineRecord>("/timelines/" + timelineEditingId, { method: "PUT", body: JSON.stringify({ ...body, revision: activeTimeline?.revision ?? 0 }) })
+        : await api<StoryTimelineRecord>("/novels/" + novelId + "/timelines", { method: "POST", body: JSON.stringify(body) });
+      await refresh(); setTimelineId(saved.id); closeTimelineForm(); onNotify(editing ? "时间线已更新。" : "时间线已创建。");
+    } catch (error) { onNotify(error instanceof Error ? error.message : "时间线保存失败。"); }
     finally { setSaving(false); }
   }
 
@@ -250,14 +269,16 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
       {timelines.length > 0 ? <div className="story-data-timeline-bar">
         <GlassSelect label={<span className="sr-only">选择时间线</span>} value={timelineId || null} onValueChange={(value) => { if (value) { setTimelineId(value); setEventId(""); setEditorOpen(false); } }} options={timelines.map((timeline) => ({ value: timeline.id, label: timeline.name + " · " + kindLabel[timeline.kind] }))} className="novel-glass-select story-data-timeline-select" />
         <span className="planning-chip">{activeTimeline ? activeTimeline.events.length + " 个成员" : "未选时间线"}</span>
+        {activeTimeline && <button className="planning-secondary" disabled={saving} onClick={() => openTimelineEditor(activeTimeline)}>编辑时间线</button>}
         {activeTimeline && <button className="planning-icon-button" disabled={saving} aria-label="删除当前时间线" title="删除时间线" onClick={() => void removeTimeline()}><Trash2 size={14} /></button>}
-        <button className="planning-secondary" disabled={saving} onClick={() => setTimelineFormOpen((open) => !open)}>{timelineFormOpen ? "取消" : "新建时间线"}</button>
-      </div> : <div className="story-data-first-line"><span>先创建时间线，再把事件按顺序加入其中。</span><button className="planning-secondary" onClick={() => setTimelineFormOpen((open) => !open)}><Plus size={13} />新建时间线</button></div>}
+        <button className="planning-secondary" disabled={saving} onClick={() => timelineFormOpen ? closeTimelineForm() : openNewTimeline()}>{timelineFormOpen ? "取消" : "新建时间线"}</button>
+      </div> : <div className="story-data-first-line"><span>先创建时间线，再把事件按顺序加入其中。</span><button className="planning-secondary" onClick={openNewTimeline}><Plus size={13} />新建时间线</button></div>}
       {timelineFormOpen && <div className="story-data-timeline-form">
         <label><span>时间线名称</span><input className="story-data-input" maxLength={120} value={timelineName} onChange={(event) => setTimelineName(event.target.value)} placeholder="例如：主线、雾港支线" /></label>
         <label><span>类型</span><GlassSelect label={<span className="sr-only">时间线类型</span>} value={timelineKind} onValueChange={(value) => { setTimelineKind(value as StoryTimelineKind); setScopeId(""); }} options={timelineKinds.map((item) => ({ value: item.value, label: item.label }))} className="novel-glass-select" /></label>
         {timelineKind !== "global" && timelineKind !== "parallel" && <label className="story-data-scope"><span>关联范围</span><GlassSelect label={<span className="sr-only">选择范围对象</span>} value={scopeId || null} placeholder="选择作品内对象" onValueChange={(value) => value && setScopeId(value)} options={scopeOptions} className="novel-glass-select" />{scopeOptions.length === 0 && <small>当前作品没有可选的范围对象。</small>}</label>}
-        <CreateButton size="sm" disabled={saving} onClick={() => void createTimeline()}>{saving ? "保存中…" : "创建时间线"}</CreateButton>
+        <label className="story-data-timeline-description"><span>描述</span><textarea className="story-data-input story-data-textarea" rows={2} maxLength={1200} value={timelineDescription} onChange={(event) => setTimelineDescription(event.target.value)} placeholder="说明这条时间线关注的范围和用途" /></label>
+        <CreateButton size="sm" disabled={saving} onClick={() => void createTimeline()}>{saving ? "保存中…" : timelineEditingId ? "保存时间线" : "创建时间线"}</CreateButton>
       </div>}
       <div className="story-data-list-heading"><span>当前顺序</span>{activeTimeline && <small>顺序变更会立即保存</small>}</div>
       {loading ? <p className="planning-empty">正在载入作品事件…</p> : loadError ? <div className="story-data-error"><span>{loadError}</span><button className="planning-secondary" onClick={() => void refresh()}>重新载入</button></div> : visibleEvents.length === 0 ? <div className="planning-empty story-data-empty">{activeTimeline ? "这条时间线还没有事件。新建事件后会自动加入当前时间线。" : "当前作品还没有故事事件。"}</div> : <div className="story-timeline-list story-data-event-list">{visibleEvents.map((event, index) => <article key={event.id} className={"story-timeline-row story-data-event-row" + (eventId === event.id ? " is-selected" : "")}>
@@ -274,7 +295,7 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
         <label className="story-data-field"><span>事件名称</span><input autoFocus className="story-data-input" maxLength={160} value={draft.title} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} placeholder="为这段故事变化命名" /></label>
         <div className="story-data-time-fields"><label className="story-data-field"><span>故事世界时间</span><input className="story-data-input" maxLength={200} value={draft.world_time} onChange={(event) => setDraft((current) => ({ ...current, world_time: event.target.value }))} placeholder="例如：雾港纪年 04.12" /></label><label className="story-data-field"><span>叙事时间 / 顺序</span><input className="story-data-input" maxLength={200} value={draft.narrative_time} onChange={(event) => setDraft((current) => ({ ...current, narrative_time: event.target.value }))} placeholder="例如：第 3 章 · 倒叙" /></label></div>
         <label className="story-data-field"><span>事件说明</span><textarea className="story-data-input story-data-textarea" maxLength={12000} rows={4} value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} placeholder="记录发生了什么，以及它如何改变故事。" /></label>
-        <div className="story-data-reference-editor"><div><strong>关联人物、设定或章节</strong><small>保存后会进入影响分析</small></div><div className="story-data-reference-controls"><GlassSelect label={<span className="sr-only">引用目标类型</span>} value={referenceType} onValueChange={(value) => { setReferenceType(value as "entity" | "chapter"); setReferenceTargetId(""); }} options={[{ value: "entity", label: "人物 / 设定" }, { value: "chapter", label: "章节" }]} className="novel-glass-select" /><GlassSelect label={<span className="sr-only">选择引用目标</span>} value={referenceTargetId || null} placeholder="选择目标" onValueChange={(value) => value && setReferenceTargetId(value)} options={referenceOptions} className="novel-glass-select" /><input className="story-data-input" maxLength={80} value={referenceRelation} onChange={(event) => setReferenceRelation(event.target.value)} aria-label="关联关系说明" placeholder="关系" /><button className="planning-icon-button" disabled={!referenceTargetId} aria-label="添加关联" onClick={addReference}><Plus size={15} /></button></div>{draft.references.length > 0 && <div className="story-data-reference-list">{draft.references.map((reference) => <span key={reference.target_type + ":" + reference.target_id}>{referenceLabel(reference)} · {reference.relation}<button aria-label={"移除" + referenceLabel(reference) + "关联"} onClick={() => setDraft((current) => ({ ...current, references: current.references.filter((item) => item.target_type !== reference.target_type || item.target_id !== reference.target_id) }))}><X size={11} /></button></span>)}</div>}</div>
+        <div className="story-data-reference-editor"><div><strong>关联人物、设定或章节</strong><small>保存后会进入影响分析</small></div><div className="story-data-reference-controls"><GlassSelect label={<span className="sr-only">引用目标类型</span>} value={referenceType} onValueChange={(value) => { setReferenceType(value as "entity" | "chapter"); setReferenceTargetId(""); }} options={[{ value: "entity", label: "人物 / 设定" }, { value: "chapter", label: "章节" }]} className="novel-glass-select" /><GlassSelect label={<span className="sr-only">选择引用目标</span>} value={referenceTargetId || null} placeholder="选择目标" onValueChange={(value) => value && setReferenceTargetId(value)} options={referenceOptions} className="novel-glass-select" /><input className="story-data-input" maxLength={80} value={referenceRelation} onChange={(event) => setReferenceRelation(event.target.value)} aria-label="关联关系说明" placeholder="关系" /><input className="story-data-input" maxLength={2000} value={referenceEvidence} onChange={(event) => setReferenceEvidence(event.target.value)} aria-label="关联证据" placeholder="证据" /><button className="planning-icon-button" disabled={!referenceTargetId} aria-label="添加关联" onClick={addReference}><Plus size={15} /></button></div>{draft.references.length > 0 && <div className="story-data-reference-list">{draft.references.map((reference) => <span key={reference.target_type + ":" + reference.target_id} title={reference.evidence || undefined}>{referenceLabel(reference)} · {reference.relation}{reference.evidence ? " · 有证据" : ""}<button aria-label={"移除" + referenceLabel(reference) + "关联"} onClick={() => setDraft((current) => ({ ...current, references: current.references.filter((item) => item.target_type !== reference.target_type || item.target_id !== reference.target_id) }))}><X size={11} /></button></span>)}</div>}</div>
         <div className="story-data-editor-actions"><button className="planning-secondary" disabled={saving} onClick={() => setEditorOpen(false)}>取消</button><CreateButton size="sm" disabled={saving || !draft.title.trim()} onClick={() => void saveEvent()}>{saving ? "保存中…" : "保存事件"}</CreateButton></div>
       </>}</aside>
   </div>;

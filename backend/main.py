@@ -34,6 +34,7 @@ from backend.app.api.characters import characters_router
 from backend.app.api.maps import maps_router
 from backend.app.api.timelines import timelines_router
 from backend.app.api.foreshadowing import foreshadowing_router
+from backend.app.api.plot import plot_router
 from backend.app.repositories.writing import record_values
 
 DATABASE = Path(os.environ.get("NOVELOS_DATABASE", str(Path(__file__).parent / "data" / "novelos.sqlite3")))
@@ -113,6 +114,7 @@ app.include_router(characters_router(lambda: unit_of_work()))
 app.include_router(maps_router(lambda: unit_of_work()))
 app.include_router(timelines_router(lambda: unit_of_work()))
 app.include_router(foreshadowing_router(lambda: unit_of_work()))
+app.include_router(plot_router(lambda: unit_of_work()))
 app.include_router(audit_router(lambda: unit_of_work()))
 app.include_router(backups_router(lambda: database()))
 install_error_handlers(app)

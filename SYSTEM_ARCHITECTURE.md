@@ -1,10 +1,10 @@
 # NovelOS 系统架构
 
-## v1.4.2 运行路径
+## v1.4.3 运行路径
 
 写作、作者资料、模型设置、初始化读取/统计、审计查询和固定角色 Agent 生命周期使用 SQLAlchemy 仓储及 UnitOfWork。模型请求在事务之外运行；采用认领、草稿/灵感与审计原子提交，状态条件防止取消后的迟到写入。备份和种子/迁移初始化保留旧 SQL 路径；完整权限与可恢复工作流仍未实现。
 
-当前代码版本：v1.4.2；更新日期：2026-12-18。Phase 1、Phase 4 和 Phase 5 均未完成。规则正文证据在世界知识库规则详情中读写并显示过期状态；世界观冲突检查以显式选择的规则为准，只注入当前有效的作者正文依据；影响分析附显式引用来源类型、记录 ID、字段和修订号，并展示人物动态状态、认知、出场及关系的来源字段；章节正文名称命中列为待核验候选，作者确认后可整理为显式章节关联。故事事件/多时间线 API 支持世界时间、叙事时间、实体/章节引用及有序多线成员；伏笔 API 与伏笔工作台已支持独立记录、章节/段落、关联目标、回收计划和超期提示。章节历史使用 chapter_versions，项目备份使用 v13 JSON/安全 ZIP；Alembic head 为 `0015_foreshadowings`。
+当前代码版本：v1.4.3；更新日期：2026-12-18。Phase 1、Phase 4 和 Phase 5 均未完成。规则正文证据在世界知识库规则详情中读写并显示过期状态；世界观冲突检查以显式选择的规则为准，只注入当前有效的作者正文依据；影响分析附显式引用来源类型、记录 ID、字段和修订号，并展示人物动态状态、认知、出场及关系的来源字段；章节正文名称命中列为待核验候选，作者确认后可整理为显式章节关联。故事事件/多时间线 API 支持世界时间、叙事时间、实体/章节引用及有序多线成员；伏笔 API 与伏笔工作台已支持独立记录、章节/段落、关联目标、回收计划和超期提示；剧情图 API 与工作台支持节点、连线、条件文本和位置保存。章节历史使用 chapter_versions，项目备份使用 v14 JSON/安全 ZIP；Alembic head 为 `0016_story_plot_graph`。
 
 ## 本轮目标请求与数据路径
 
@@ -13,7 +13,7 @@ Next.js 桌面工作台 / 编辑器 / 备份与模型设置
      │ 共享 react-markdown + remark-gfm 阅读/预览；保存 Markdown 源文本
      │ src/lib/api.ts，同源 /api
 Next.js rewrite → FastAPI 127.0.0.1:8787
-     │ main + api/{writing,profile,backups,audit,timelines,foreshadowing}（模板活动路由退役）
+     │ main + api/{writing,profile,backups,audit,timelines,foreshadowing,plot}（模板活动路由退役）
      │ repositories / UnitOfWork / services（writing、characters、maps、world_rules、timelines、agent_runtime、model_provider）
      ▼
 core/database.py → SQLAlchemy Engine / Session（写作 CRUD）
@@ -22,11 +22,12 @@ core/database.py → SQLAlchemy Engine / Session（写作 CRUD）
 SQLite：novels / chapters / chapter_versions / snapshots / entities / notes
         runs / tasks / settings / writing_log / audit_events
         story_events / story_event_references / story_timelines / story_timeline_events
+        story_plot_nodes / story_plot_edges
         project_types / novels 模板列（仅旧备份兼容）
-        Alembic 0001_initial_schema … 0015_foreshadowings / alembic_version
+        Alembic 0001_initial_schema … 0016_story_plot_graph / alembic_version
 ~~~
 
-写作 CRUD、人物领域、地图 CRUD/历史、世界规则正文证据、故事事件/时间线和伏笔已 ORM 化并使用 repository/unit-of-work；其他 API 路由仍有 raw SQL，数据库 schema 仍由 Alembic 管理，迁移不是自动生成。事件引用、timeline scope 和伏笔关联目标在写入时检查作品归属，并由实体删除入口保护已知关联、事件删除入口清理时间线成员、伏笔删除入口保护其关联数据；章节删除 API 尚未提供。规则证据由作者手工标注，不包含自动语义一致性分析；SQLite 是唯一实现的数据后端。
+写作 CRUD、人物领域、地图 CRUD/历史、世界规则正文证据、故事事件/时间线、伏笔和剧情图已 ORM 化并使用 repository/unit-of-work；其他 API 路由仍有 raw SQL，数据库 schema 仍由 Alembic 管理，迁移不是自动生成。事件引用、timeline scope 和伏笔关联目标在写入时检查作品归属，并由实体删除入口保护已知关联、事件删除入口清理时间线成员、伏笔删除入口保护其关联数据；章节删除 API 尚未提供。规则证据由作者手工标注，不包含自动语义一致性分析；SQLite 是唯一实现的数据后端。
 
 main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆到 writing router 与 SQLAlchemy 仓储，执行逻辑在 agent_runtime，备份/审计/资料各有模块。`model_provider` 同时服务 Agent 生成与连接测试，按保存设置选择 Responses 或 Chat Completions，并处理流式与非流式响应。API Key 保存于被 Git 忽略且权限为 0600 的 `.env.local`，兼容迁移旧 SQLite Key。模板 UI、新建/修改处理和整个 `/api/project-types` 活动路由族已撤下；遗留模板数据仅供旧备份兼容。这是增量拆分，尚未达到所有领域均完整分层。
 
@@ -56,7 +57,7 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 | --- | --- | --- |
 | projects | novels/genre、归档、JSON 副本；遗留模板数据仅为兼容 | 作品复制、全量导入导出与项目隔离；不再扩展模板 |
 | editor | revision、最多 25 快照、自动/手动保存；共享 Markdown 阅读/分栏与基础工具栏待验收 | 完整来源/摘要/diff/恢复版本链、上下文 allowlist/token、选区 AI 提案 |
-| characters/world/plot | 人物领域、结构化世界规则/证据、可编辑地图及历史；故事事件、多时间线和伏笔后端 CRUD/排序、关联及影响来源；伏笔工作台支持筛选、编辑、删除和超期提示 | 剧情多前驱图/条件/画布、伏笔图与时间线可视化、创作时间语义/冲突分析、章节引用删除保护及 Agent 伏笔建议 |
+| characters/world/plot | 人物领域、结构化世界规则/证据、可编辑地图及历史；故事事件、多时间线、伏笔和剧情图后端 CRUD/排序/关联；剧情图工作台支持节点拖动保存与连线维护 | 高级条件表达式/图分析、节点跨域关联、伏笔图与时间线可视化、创作时间语义/冲突分析、章节引用删除保护及 Agent 伏笔建议 |
 | agents/collaboration | 四角色顺序执行、双协议 Provider、流式/非流式请求、run/task 查询取消采用 | 可配置团队、工具授权、提案审批、持久化 DAG/恢复、Blueprint |
 | research/analysis | 灵感及写作字数统计 | 研究文件、FTS5/向量接口、证据报告、决策、Branch/Fork/Merge |
 | storage/security | SQLite 迁移备份、项目 JSON 新副本、请求边界、写作域 ORM/事务仓储、本机密钥文件 | 其余路由 ORM 迁移、完整权限/密钥治理、恢复演练、完整资产包和安全验收 |
@@ -67,4 +68,4 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 
 scripts/serve.py 启动 loopback Next.js 2527 与 Uvicorn 8787。--dev 开启 Uvicorn --reload；Next 开发使用 .next-dev，生产 build/start 使用 .next，因此开发运行时可以构建生产产物。脚本拒绝复用已占用端口；这不表示两个完整服务实例能共享这两个端口同时启动。
 
-历史验证记录：早期版本曾通过后端测试、TypeScript 检查、生产构建及局部浏览器检查；当前 v1.4.2 已通过本轮记录的生产构建、Python 编译、Alembic head 和 diff 检查，完整测试与浏览器验收仍未运行。完整浏览器、Phase 1 和 DOCX 来源需求仍未完成。详见 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。
+历史验证记录：早期版本曾通过后端测试、TypeScript 检查、生产构建及局部浏览器检查；当前 v1.4.3 已通过本轮记录的生产构建、Python 编译、Alembic head 和 diff 检查，完整测试与浏览器验收仍未运行。完整浏览器、Phase 1 和 DOCX 来源需求仍未完成。详见 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。

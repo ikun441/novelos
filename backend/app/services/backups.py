@@ -22,7 +22,7 @@ from backend.app.schemas.writing import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 13
+BACKUP_VERSION = 14
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -346,6 +346,32 @@ class BackupStoryTimelineEvent(StrictModel):
     position: StrictInt = Field(ge=0, le=9_999)
 
 
+class BackupPlotNode(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    title: StrictStr = Field(min_length=1, max_length=160)
+    summary: StrictStr = Field(max_length=12000)
+    kind: Literal["开端", "转折", "冲突", "揭示", "高潮", "伏笔", "回收", "结局", "线索", "自定义"]
+    level: Literal["S", "A", "B", "C", "D"]
+    position_json: StrictStr = Field(min_length=1, max_length=200)
+    status: Literal["草稿", "计划中", "进行中", "已完成", "搁置"]
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupPlotEdge(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    source: StrictStr = Field(min_length=1, max_length=120)
+    target: StrictStr = Field(min_length=1, max_length=120)
+    kind: Literal["普通", "条件", "互斥", "平行", "自定义"]
+    condition: StrictStr = Field(max_length=4000)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+
 class BackupForeshadowing(StrictModel):
     id: StrictStr = Field(min_length=1, max_length=120)
     novel_id: StrictStr = Field(min_length=1, max_length=120)
@@ -404,7 +430,7 @@ class BackupWorldRuleEvidence(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -427,6 +453,8 @@ class BackupPackage(StrictModel):
     story_event_references: list[BackupStoryEventReference] = Field(default_factory=list, max_length=500_000)
     story_timelines: list[BackupStoryTimeline] = Field(default_factory=list, max_length=10_000)
     story_timeline_events: list[BackupStoryTimelineEvent] = Field(default_factory=list, max_length=500_000)
+    plot_nodes: list[BackupPlotNode] = Field(default_factory=list, max_length=100_000)
+    plot_edges: list[BackupPlotEdge] = Field(default_factory=list, max_length=200_000)
     foreshadowings: list[BackupForeshadowing] = Field(default_factory=list, max_length=100_000)
     foreshadowing_links: list[BackupForeshadowingLink] = Field(default_factory=list, max_length=500_000)
 
@@ -527,6 +555,9 @@ def build_backup(connection, novel_id):
     }
     if any(not _table_exists(connection, table) for table in story_tables):
         raise HTTPException(503, "故事时间线迁移尚未完成，暂时无法完整备份。")
+    plot_tables = {"story_plot_nodes", "story_plot_edges"}
+    if any(not _table_exists(connection, table) for table in plot_tables):
+        raise HTTPException(503, "剧情图迁移尚未完成，暂时无法完整备份。")
     chapters = [dict(row) for row in connection.execute(
         "SELECT id,novel_id,title,content,status,position,revision,created_at,updated_at FROM chapters WHERE novel_id=? ORDER BY position,id",
         (novel_id,),
@@ -751,6 +782,16 @@ def build_backup(connection, novel_id):
         "FROM story_timeline_events WHERE novel_id=? ORDER BY timeline_id,position,event_id",
         (novel_id,),
     )]
+    plot_nodes = [dict(row) for row in connection.execute(
+        "SELECT id,novel_id,title,summary,kind,level,position_json,status,revision,created_at,updated_at "
+        "FROM story_plot_nodes WHERE novel_id=? ORDER BY updated_at,id",
+        (novel_id,),
+    )]
+    plot_edges = [dict(row) for row in connection.execute(
+        "SELECT id,novel_id,source,target,kind,condition,revision,created_at,updated_at "
+        "FROM story_plot_edges WHERE novel_id=? ORDER BY updated_at,id",
+        (novel_id,),
+    )]
     foreshadowings = [dict(row) for row in connection.execute(
         "SELECT id,novel_id,title,description,setup_chapter_id,setup_paragraph,surface_meaning,true_meaning,"
         "planned_resolution_chapter_id,actual_resolution_chapter_id,status,importance,notes,revision,created_at,updated_at "
@@ -787,6 +828,8 @@ def build_backup(connection, novel_id):
         "story_event_references": story_event_references,
         "story_timelines": story_timelines,
         "story_timeline_events": story_timeline_events,
+        "plot_nodes": plot_nodes,
+        "plot_edges": plot_edges,
         "foreshadowings": foreshadowings,
         "foreshadowing_links": foreshadowing_links,
     })
@@ -807,6 +850,8 @@ def build_backup(connection, novel_id):
         "world_rule_evidence": len(world_rule_evidence),
         "story_events": len(story_events),
         "story_timelines": len(story_timelines),
+        "plot_nodes": len(plot_nodes),
+        "plot_edges": len(plot_edges),
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
     return document
@@ -899,6 +944,38 @@ def _validate_map_versions(world_maps, versions, novel_id):
         if version.restored_from_revision is not None and version.restored_from_revision > version.revision:
             raise ValueError("invalid restored map revision")
         revisions.add(key)
+
+
+def _validate_plot_graph(nodes, edges, novel_id):
+    node_ids = set()
+    for node in nodes:
+        if node.novel_id != novel_id or node.id in node_ids:
+            raise ValueError("plot node ownership or duplicate id")
+        try:
+            position = json.loads(node.position_json)
+        except (TypeError, ValueError) as error:
+            raise ValueError("plot node position is not valid JSON") from error
+        if not isinstance(position, dict) or set(position) != {"x", "y"}:
+            raise ValueError("plot node position must contain numeric x and y")
+        for coordinate in position.values():
+            if (
+                isinstance(coordinate, bool)
+                or not isinstance(coordinate, (int, float))
+                or not -1_000_000 <= coordinate <= 1_000_000
+            ):
+                raise ValueError("plot node position coordinate is out of range")
+        node_ids.add(node.id)
+    edge_ids = set()
+    for edge in edges:
+        if (
+            edge.novel_id != novel_id
+            or edge.id in edge_ids
+            or edge.source not in node_ids
+            or edge.target not in node_ids
+            or edge.source == edge.target
+        ):
+            raise ValueError("plot edge ownership or endpoint mismatch")
+        edge_ids.add(edge.id)
 
 
 def _remap_map_document(document, id_map, layer_ids, object_ids, entity_ids, chapter_ids, archived_ids):
@@ -1183,6 +1260,7 @@ def _validated_package(document):
                     raise ValueError("character state suggestion chapter reference mismatch")
         _validate_map_bindings(package.world_maps, source_id, entity_ids, chapter_ids)
         _validate_map_versions(package.world_maps, package.world_map_versions, source_id)
+        _validate_plot_graph(package.plot_nodes, package.plot_edges, source_id)
         ids = [source_id]
         ids.extend(chapter.id for chapter in package.chapters)
         ids.extend(snapshot.id for snapshot in package.snapshots)
@@ -1201,6 +1279,8 @@ def _validated_package(document):
         ids.extend(item.id for item in package.world_rule_evidence)
         ids.extend(item.id for item in package.story_events)
         ids.extend(item.id for item in package.story_timelines)
+        ids.extend(item.id for item in package.plot_nodes)
+        ids.extend(item.id for item in package.plot_edges)
         ids.extend(item.id for item in package.foreshadowings)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
@@ -1269,6 +1349,10 @@ def restore_backup(connection, document):
         not _table_exists(connection, table) for table in ("foreshadowings", "foreshadowing_links")
     ):
         raise HTTPException(503, "伏笔管理迁移尚未完成，暂时无法恢复此备份。")
+    if (package.version >= 14 or package.plot_nodes or package.plot_edges) and any(
+        not _table_exists(connection, table) for table in ("story_plot_nodes", "story_plot_edges")
+    ):
+        raise HTTPException(503, "剧情图迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -1294,6 +1378,8 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("rule-evidence") for item in package.world_rule_evidence})
     id_map.update({item.id: _new_id("story-event") for item in package.story_events})
     id_map.update({item.id: _new_id("story-timeline") for item in package.story_timelines})
+    id_map.update({item.id: _new_id("plot-node") for item in package.plot_nodes})
+    id_map.update({item.id: _new_id("plot-edge") for item in package.plot_edges})
     id_map.update({item.id: _new_id("foreshadowing") for item in package.foreshadowings})
     for version in package.character_domain_versions:
         if version.record_id not in id_map:
@@ -1599,6 +1685,24 @@ def restore_backup(connection, document):
                 "VALUES (?,?,?,?)",
                 (id_map[item.timeline_id], novel_id, id_map[item.event_id], item.position),
             )
+        for item in package.plot_nodes:
+            connection.execute(
+                "INSERT INTO story_plot_nodes (id,novel_id,title,summary,kind,level,position_json,status,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[item.id], novel_id, item.title, item.summary, item.kind, item.level,
+                    item.position_json, item.status, item.revision, item.created_at, item.updated_at,
+                ),
+            )
+        for item in package.plot_edges:
+            connection.execute(
+                "INSERT INTO story_plot_edges (id,novel_id,source,target,kind,condition,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[item.id], novel_id, id_map[item.source], id_map[item.target], item.kind,
+                    item.condition, item.revision, item.created_at, item.updated_at,
+                ),
+            )
         for item in package.foreshadowings:
             connection.execute(
                 "INSERT INTO foreshadowings (id,novel_id,title,description,setup_chapter_id,setup_paragraph,surface_meaning,true_meaning,planned_resolution_chapter_id,actual_resolution_chapter_id,status,importance,notes,revision,created_at,updated_at) "
@@ -1633,6 +1737,8 @@ def restore_backup(connection, document):
             "world_rule_evidence": len(package.world_rule_evidence),
             "story_events": len(package.story_events),
             "story_timelines": len(package.story_timelines),
+            "plot_nodes": len(package.plot_nodes),
+            "plot_edges": len(package.plot_edges),
             "foreshadowings": len(package.foreshadowings),
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),

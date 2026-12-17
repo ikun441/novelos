@@ -237,6 +237,37 @@ export type StoryTimelineRecord = {
   updated_at: string;
   events: StoryEventRecord[];
 };
+export type PlotNodeKind = "开端" | "转折" | "冲突" | "揭示" | "高潮" | "伏笔" | "回收" | "结局" | "线索" | "自定义";
+export type PlotNodeLevel = "S" | "A" | "B" | "C" | "D";
+export type PlotNodeStatus = "草稿" | "计划中" | "进行中" | "已完成" | "搁置";
+export type PlotEdgeKind = "普通" | "条件" | "互斥" | "平行" | "自定义";
+export type PlotNodeRecord = {
+  id: string;
+  novel_id: string;
+  title: string;
+  summary: string;
+  kind: PlotNodeKind;
+  level: PlotNodeLevel;
+  position: { x: number; y: number };
+  status: PlotNodeStatus;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
+export type PlotEdgeRecord = {
+  id: string;
+  novel_id: string;
+  source: string;
+  target: string;
+  source_title: string;
+  target_title: string;
+  kind: PlotEdgeKind;
+  condition: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
+export type PlotGraphRecord = { novel_id: string; nodes: PlotNodeRecord[]; edges: PlotEdgeRecord[] };
 export type ForeshadowingStatus = "open" | "partial" | "resolved" | "abandoned";
 export type ForeshadowingTarget = "entity" | "story_event" | "timeline";
 export type ForeshadowingLinkInput = {

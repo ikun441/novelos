@@ -1,0 +1,61 @@
+"""Directed story plot graph nodes and edges."""
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Integer, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.app.models import Base
+
+
+class StoryPlotNode(Base):
+    __tablename__ = "story_plot_nodes"
+    __table_args__ = (
+        UniqueConstraint("id", "novel_id", name="ux_story_plot_nodes_id_novel"),
+        CheckConstraint("length(title) BETWEEN 1 AND 160 AND length(trim(title)) >= 1", name="ck_story_plot_nodes_title"),
+        CheckConstraint("kind IN ('开端', '转折', '冲突', '揭示', '高潮', '伏笔', '回收', '结局', '线索', '自定义')", name="ck_story_plot_nodes_kind"),
+        CheckConstraint("level IN ('S', 'A', 'B', 'C', 'D')", name="ck_story_plot_nodes_level"),
+        CheckConstraint("status IN ('草稿', '计划中', '进行中', '已完成', '搁置')", name="ck_story_plot_nodes_status"),
+        CheckConstraint("json_valid(position_json) AND json_type(position_json) = 'object' AND json_type(position_json, '$.x') IN ('integer', 'real') AND json_type(position_json, '$.y') IN ('integer', 'real')", name="ck_story_plot_nodes_position"),
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_story_plot_nodes_revision"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    novel_id: Mapped[str] = mapped_column(Text, ForeignKey("novels.id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    kind: Mapped[str] = mapped_column(Text, nullable=False, default="自定义", server_default="自定义")
+    level: Mapped[str] = mapped_column(Text, nullable=False, default="C", server_default="C")
+    position_json: Mapped[str] = mapped_column(Text, nullable=False, default="{\"x\":0,\"y\":0}", server_default="{\"x\":0,\"y\":0}")
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="草稿", server_default="草稿")
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class StoryPlotEdge(Base):
+    __tablename__ = "story_plot_edges"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["source", "novel_id"],
+            ["story_plot_nodes.id", "story_plot_nodes.novel_id"],
+            ondelete="CASCADE",
+            name="fk_story_plot_edges_source_novel",
+        ),
+        ForeignKeyConstraint(
+            ["target", "novel_id"],
+            ["story_plot_nodes.id", "story_plot_nodes.novel_id"],
+            ondelete="CASCADE",
+            name="fk_story_plot_edges_target_novel",
+        ),
+        CheckConstraint("source <> target", name="ck_story_plot_edges_distinct_nodes"),
+        CheckConstraint("kind IN ('普通', '条件', '互斥', '平行', '自定义')", name="ck_story_plot_edges_kind"),
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_story_plot_edges_revision"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    novel_id: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    target: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False, default="普通", server_default="普通")
+    condition: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)

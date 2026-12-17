@@ -4470,6 +4470,42 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .plot-inspector-field span { color: #817a89; font-size: 8px; }
 .plot-inspector-field strong { color: #c9c0cf; font-size: 9px; font-weight: 550; }
 .planning-full-button { width: 100%; margin-top: 14px; }
+.plot-graph-live .plot-board { grid-template-rows: auto auto minmax(380px, 1fr) auto; }
+.plot-graph-live .plot-board-toolbar > div:last-child { display: flex; align-items: center; justify-content: flex-end; }
+.plot-canvas-live { touch-action: none; }
+.plot-canvas-live > svg { pointer-events: none; }
+.plot-canvas-message { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 10px; padding: 30px; text-align: center; }
+.plot-canvas-message .planning-empty { max-width: 280px; }
+.plot-node-live { width: clamp(126px, 15vw, 174px); padding: 11px; cursor: grab; transform: translate(-50%, -50%); user-select: none; }
+.plot-node-live:active { cursor: grabbing; }
+.plot-node-live > i { color: var(--muted); font-size: 7px; font-style: normal; }
+.plot-node-live[data-dragging="true"] { transition: none; }
+.plot-edge-line { fill: none; stroke: color-mix(in srgb, var(--control-color) 65%, var(--line)); stroke-width: .8; vector-effect: non-scaling-stroke; }
+.plot-edge-line.edge-条件 { stroke-dasharray: 4 3; }
+.plot-edge-line.edge-互斥 { stroke: color-mix(in srgb, #b8879c 72%, var(--line)); }
+.plot-edge-line.edge-平行 { stroke: color-mix(in srgb, #88aa91 72%, var(--line)); }
+.plot-edge-form { display: grid; grid-template-columns: minmax(90px, 1fr) 16px minmax(90px, 1fr) minmax(90px, .8fr) minmax(110px, 1fr) 28px; align-items: center; gap: 6px; margin: -2px 4px 10px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--surface) 48%, transparent); }
+.plot-edge-form > svg { color: var(--muted); justify-self: center; }
+.plot-edge-condition { width: 100%; min-width: 0; padding: 7px 8px; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; outline: none; background: color-mix(in srgb, var(--surface) 56%, transparent); font: inherit; font-size: 9px; }
+.plot-edge-condition:focus { border-color: color-mix(in srgb, var(--control-color) 52%, var(--line)); }
+.plot-live-inspector { display: grid; align-content: start; gap: 13px; }
+.plot-inspector-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.plot-inspector-heading h3 { margin: 3px 0 0; color: var(--ink); font-size: 12px; }
+.plot-live-field { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: 9px; }
+.plot-live-field-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.plot-position-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.plot-inspector-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
+.plot-edge-list { display: grid; gap: 7px; padding-top: 12px; border-top: 1px solid var(--line); }
+.plot-edge-list-heading { display: flex; align-items: baseline; justify-content: space-between; color: var(--ink); font-size: 9px; }
+.plot-edge-list-heading small, .plot-live-muted { color: var(--muted); font-size: 8px; }
+.plot-edge-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; padding: 6px 7px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--surface) 34%, transparent); }
+.plot-edge-row > span { display: inline-flex; min-width: 0; align-items: center; gap: 4px; overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.plot-edge-row > span svg { flex: 0 0 auto; }
+.plot-edge-row .planning-icon-button { width: 22px; height: 22px; }
+@media (max-width: 1100px) {
+  .plot-edge-form { grid-template-columns: 1fr 1fr; }
+  .plot-edge-form > svg { display: none; }
+}
 .timeline-layout { display: grid; grid-template-columns: minmax(0, 1fr) 245px; gap: 13px; }
 .timeline-main { min-height: 400px; }
 .timeline-mode-select { display: flex; gap: 5px; margin: 0 0 13px; padding: 4px; border-radius: 9px; background: rgba(16, 15, 20, 0.28); }
@@ -4495,10 +4531,11 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .story-data-timeline-select { min-width: 190px; max-width: min(390px, 56%); }
 .story-data-first-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 3px 0 15px; padding: 10px 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 11px; background: color-mix(in srgb, var(--surface) 42%, transparent); font-size: 9px; }
 .story-data-first-line .planning-secondary { display: inline-flex; align-items: center; gap: 5px; }
-.story-data-timeline-form { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(130px, .8fr) minmax(140px, 1fr) auto; align-items: end; gap: 9px; margin: -3px 0 15px; padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--surface) 48%, transparent); }
+.story-data-timeline-form { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(130px, .8fr) minmax(140px, 1fr) minmax(170px, 1.2fr) auto; align-items: end; gap: 9px; margin: -3px 0 15px; padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--surface) 48%, transparent); }
 .story-data-timeline-form > label,
 .story-data-field { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: 9px; }
 .story-data-scope { grid-column: span 1; }
+.story-data-timeline-description { min-width: 0; }
 .story-data-timeline-form > label > small { font-size: 8px; }
 .story-data-input { width: 100%; min-width: 0; padding: 8px 9px; color: var(--ink); border: 1px solid var(--line); border-radius: 9px; outline: none; background: color-mix(in srgb, var(--surface) 56%, transparent); font: inherit; font-size: 10px; transition: border-color 150ms ease, background-color 150ms ease; }
 .story-data-input:focus { border-color: color-mix(in srgb, var(--control-color) 52%, var(--line)); background: color-mix(in srgb, var(--surface) 72%, transparent); }
@@ -4542,7 +4579,7 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .story-data-reference-editor > div:first-child { display: grid; gap: 3px; }
 .story-data-reference-editor strong { color: var(--ink); font-size: 9px; }
 .story-data-reference-editor small { color: var(--muted); font-size: 8px; }
-.story-data-reference-controls { display: grid; grid-template-columns: minmax(92px, .7fr) minmax(0, 1.3fr) 70px 28px; align-items: center; gap: 5px; }
+.story-data-reference-controls { display: grid; grid-template-columns: minmax(92px, .7fr) minmax(0, 1.3fr) 70px minmax(90px, 1fr) 28px; align-items: center; gap: 5px; }
 .story-data-reference-list { display: flex; flex-wrap: wrap; gap: 5px; }
 .story-data-reference-list > span { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px 6px; color: var(--muted); border: 1px solid var(--line); border-radius: 7px; background: color-mix(in srgb, var(--surface) 40%, transparent); font-size: 8px; }
 .story-data-reference-list button { display: inline-flex; align-items: center; padding: 1px; color: var(--muted); background: transparent; }

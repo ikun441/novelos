@@ -69,6 +69,8 @@ def backups_router(database_factory):
             "world_rule_evidence": len(package.world_rule_evidence),
             "story_events": len(package.story_events),
             "story_timelines": len(package.story_timelines),
+            "plot_nodes": len(package.plot_nodes),
+            "plot_edges": len(package.plot_edges),
             "foreshadowings": len(package.foreshadowings),
             "notes": len(package.notes),
             "same_title_count": same_title_count,
