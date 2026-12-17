@@ -818,10 +818,6 @@ class EntityRepository:
                 excerpt_start = max(0, first_match - 72)
                 excerpt_end = min(len(chapter.content), first_match + len(search_term) + 72)
                 excerpt = chapter.content[excerpt_start:excerpt_end].strip()
-                if excerpt_start:
-                    excerpt = f"…{excerpt}"
-                if excerpt_end < len(chapter.content):
-                    excerpt = f"{excerpt}…"
                 links.append({
                     "direction": "incoming",
                     "relation": "正文名称提及（待核验）",

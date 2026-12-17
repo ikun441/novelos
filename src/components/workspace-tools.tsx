@@ -729,6 +729,32 @@ export function WorldView({
     });
   }
 
+  function stageImpactChapterAssociation(item: WorldImpactItem) {
+    const sourceEntity = detail?.entities.find((entity) => entity.id === impactSource?.id);
+    const chapter = detail?.chapters.find((entry) => entry.id === item.targetId);
+    if (!sourceEntity || !chapter) return;
+    const alreadyLinked = sourceEntity.relationships.some(
+      (relationship) => relationship.target_type === "chapter" && relationship.target_id === chapter.id,
+    );
+    setSection("knowledge");
+    setKind("全部");
+    setQuery("");
+    setSelectedId(sourceEntity.id);
+    edit(sourceEntity);
+    if (!alreadyLinked) {
+      setForm((current) => ({
+        ...current,
+        relationships: [...current.relationships, {
+          target_type: "chapter",
+          target_id: chapter.id,
+          relation: "正文名称命中（待作者确认）",
+          evidence: item.evidence.slice(0, 1000),
+        }],
+      }));
+    }
+    setImpactPreview(null);
+  }
+
   function setRelationshipTargets(targetType: "entity" | "chapter", targetIds: string[]) {
     const existing = form.relationships.filter((item) => item.target_type === targetType);
     const next = targetIds.map((targetId) =>
@@ -1202,6 +1228,7 @@ export function WorldView({
           {impactPreview.source.source_type === "chapter_text" && impactPreview.source.mention_count && <small className="world-impact-candidate-note">本章共命中 {impactPreview.source.mention_count} 处，下面显示首次命中的上下文。</small>}
           {impactPreview.source.source_type === "chapter_text" && impactPreviewTarget?.revision !== impactPreview.source.source_revision && <small className="world-impact-candidate-note">章节在分析后已更新，请重新运行分析以刷新候选结果。</small>}
           {impactPreview.evidence && <blockquote>{impactPreview.evidence}</blockquote>}
+          {impactPreview.source.source_type === "chapter_text" && impactPreview.targetType === "chapter" && <button type="button" className="world-quiet-action" onClick={() => stageImpactChapterAssociation(impactPreview)}>{impactSource?.relationships.some((relationship) => relationship.target_type === "chapter" && relationship.target_id === impactPreview.targetId) ? "查看并编辑现有章节关联" : "在表单中审阅章节关联"} <ArrowRight size={13} /></button>}
           {impactPreview.isStale && <small className="world-evidence-stale">这条依据引用的是旧版本，以下为当前内容。</small>}
           {impactPreviewTarget ? <>
             <div className="world-subsection-title"><span>当前{impactPreview.targetType === "chapter" ? "章节" : "条目"}</span><small>r{impactPreviewTarget.revision}</small></div>
@@ -1274,6 +1301,14 @@ export function WorldView({
                 {(detail?.chapters ?? []).map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}
               </select>
             </label>
+            {form.relationships.filter((item) => item.target_type === "chapter").map((relationship) => {
+              const chapter = detail?.chapters.find((entry) => entry.id === relationship.target_id);
+              return <div className="world-edit-reference-evidence" key={relationship.target_id}>
+                <strong>{chapter?.title ?? "已删除章节"}</strong>
+                <small>{relationship.relation}</small>
+                {relationship.evidence && <p>{relationship.evidence}</p>}
+              </div>;
+            })}
             {form.kind === "世界规则" && <>
               <label>
                 生效条件 · 每行一条

@@ -2875,6 +2875,10 @@ button:disabled {
 .world-impact-reference-detail > p,.world-impact-preview > p { margin: 0; color: var(--control-text); font-size: 10px; line-height: 1.65; overflow-wrap: anywhere; }
 .world-impact-reference-detail blockquote,.world-impact-preview blockquote { max-height: 135px; overflow-y: auto; margin: 0; padding: 7px 9px; border-left: 2px solid var(--control-edge); color: var(--muted); background: var(--control-soft); font-size: 10px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .world-impact-reference-detail .world-quiet-action { justify-self: start; }
+.world-edit-reference-evidence { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: color-mix(in srgb, var(--surface-raised) 58%, transparent); }
+.world-edit-reference-evidence strong { color: var(--control-text); font-size: 10px; font-weight: 550; }
+.world-edit-reference-evidence small { color: var(--muted); font-size: 9px; }
+.world-edit-reference-evidence p { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
 .world-impact-preview { display: grid; gap: 12px; padding: 4px 0 10px; }
 .world-impact-preview > strong { color: var(--control-text); font-size: 11px; font-weight: 550; }
 .world-impact-preview > small { color: var(--muted); font-size: 10px; line-height: 1.65; }
