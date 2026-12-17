@@ -144,6 +144,7 @@ export type WorldImpactSource = {
   rule_revision?: number;
   chapter_revision?: number;
   mention_count?: number;
+  source_details?: Record<string, string | number | boolean | null>;
 };
 export type EntityImpact = {
   entry: Entity;

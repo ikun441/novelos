@@ -724,8 +724,9 @@ class EntityRepository:
             source_id: str,
             source_field: str,
             source_revision: int,
+            source_details: dict | None = None,
         ) -> None:
-            links.append({
+            link = {
                 "direction": "incoming",
                 "relation": relation,
                 "evidence": evidence,
@@ -737,7 +738,10 @@ class EntityRepository:
                 "source_id": source_id,
                 "source_field": source_field,
                 "source_revision": source_revision,
-            })
+            }
+            if source_details is not None:
+                link["source_details"] = source_details
+            links.append(link)
 
         for index, relation in enumerate(self.view(entity)["relationships"]):
             target = entry_by_id.get(relation["target_id"]) if relation["target_type"] == "entity" else chapter_by_id.get(relation["target_id"])
@@ -799,6 +803,13 @@ class EntityRepository:
                 "source_id": evidence.id,
                 "source_field": "excerpt",
                 "source_revision": evidence.chapter_revision,
+                "source_details": {
+                    "evidence_type": evidence_type,
+                    "note": evidence.note,
+                    "chapter_title": chapter.title,
+                    "quote_start": evidence.quote_start,
+                    "quote_end": evidence.quote_end,
+                },
             })
         chapter_text_candidate_count = 0
         search_term = entity.name.strip()
@@ -869,9 +880,26 @@ class EntityRepository:
             ):
                 if getattr(state, field) == entity.id:
                     context = "；".join(value for value in (state.story_time, state.action, state.mental_state) if value)
+                    variables = self._decode(state.variables_json, [])
+                    state_details = {
+                        "story_time": state.story_time,
+                        "action": state.action,
+                        "goal": state.goal,
+                        "mental_state": state.mental_state,
+                        "location": entry_by_id.get(state.location_entity_id).name if state.location_entity_id in entry_by_id else "",
+                        "faction": entry_by_id.get(state.faction_entity_id).name if state.faction_entity_id in entry_by_id else "",
+                        "recent_event": entry_by_id.get(state.recent_event_entity_id).name if state.recent_event_entity_id in entry_by_id else "",
+                        "trigger_chapter": chapter_by_id.get(state.trigger_chapter_id).title if state.trigger_chapter_id in chapter_by_id else "",
+                        "next_appearance_chapter": chapter_by_id.get(state.next_appearance_chapter_id).title if state.next_appearance_chapter_id in chapter_by_id else "",
+                        "variables": "；".join(
+                            f"{variable.get('label') or variable.get('key')}: {variable.get('value')}"
+                            for variable in variables
+                            if isinstance(variable, dict) and (variable.get("label") or variable.get("key"))
+                        ),
+                    }
                     add_incoming(
                         character, label, context, "character_state", state.id,
-                        field, state.revision,
+                        field, state.revision, state_details,
                     )
 
         knowledge_references = self.session.execute(
@@ -885,9 +913,20 @@ class EntityRepository:
         )
         for knowledge, character in knowledge_references:
             evidence = "；".join(value for value in (knowledge.title, knowledge.description, knowledge.reason) if value)
+            source_chapter = chapter_by_id.get(knowledge.source_chapter_id)
+            target = entry_by_id.get(knowledge.target_id) if knowledge.target_type == "entity" else chapter_by_id.get(knowledge.target_id)
             add_incoming(
                 character, "人物认知关联", evidence, "character_knowledge",
-                knowledge.id, "target_id", knowledge.revision,
+                knowledge.id, "target_id", knowledge.revision, {
+                    "title": knowledge.title,
+                    "description": knowledge.description,
+                    "awareness": knowledge.awareness,
+                    "certainty": knowledge.certainty,
+                    "target": target.name if target else "",
+                    "source_chapter": source_chapter.title if source_chapter else "",
+                    "story_time": knowledge.story_time,
+                    "reason": knowledge.reason,
+                },
             )
 
         appearance_references = self.session.execute(
@@ -900,9 +939,18 @@ class EntityRepository:
         )
         for appearance, character in appearance_references:
             evidence = "；".join(value for value in (appearance.story_time, appearance.role_in_scene, appearance.summary) if value)
+            chapter = chapter_by_id.get(appearance.chapter_id)
+            event = entry_by_id.get(appearance.event_entity_id)
             add_incoming(
                 character, "人物出场关联事件", evidence, "character_appearance",
-                appearance.id, "event_entity_id", appearance.revision,
+                appearance.id, "event_entity_id", appearance.revision, {
+                    "chapter": chapter.title if chapter else "",
+                    "event": event.name if event else "",
+                    "story_time": appearance.story_time,
+                    "appearance_type": appearance.appearance_type,
+                    "role_in_scene": appearance.role_in_scene,
+                    "summary": appearance.summary,
+                },
             )
 
         relationships = self.session.scalars(
@@ -926,7 +974,20 @@ class EntityRepository:
                 add_incoming(
                     character, f"人物关系变化事件（{relationship.relation_type}）", evidence,
                     "character_relationship", relationship.id, "event_entity_id",
-                    relationship.revision,
+                    relationship.revision, {
+                        "left_character": entry_by_id.get(relationship.left_character_id).name if relationship.left_character_id in entry_by_id else "",
+                        "right_character": entry_by_id.get(relationship.right_character_id).name if relationship.right_character_id in entry_by_id else "",
+                        "relation_type": relationship.relation_type,
+                        "strength": relationship.strength,
+                        "is_public": relationship.is_public,
+                        "left_perception": relationship.left_perception,
+                        "right_perception": relationship.right_perception,
+                        "start_story_time": relationship.start_story_time,
+                        "end_story_time": relationship.end_story_time,
+                        "change_reason": relationship.change_reason,
+                        "event": entry_by_id.get(relationship.event_entity_id).name if relationship.event_entity_id in entry_by_id else "",
+                        "status": relationship.status,
+                    },
                 )
         map_references = []
         maps = self.session.scalars(

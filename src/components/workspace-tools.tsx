@@ -79,6 +79,21 @@ const impactSourceLabels: Record<WorldImpactSource["source_type"], string> = {
   chapter_text: "章节正文提及（待核验）",
 };
 
+const impactSourceDetailLabels: Record<string, string> = {
+  story_time: "故事时间", action: "行动", goal: "目标", mental_state: "心理状态",
+  location: "所在地点", faction: "所属阵营", recent_event: "最近事件",
+  trigger_chapter: "触发章节", next_appearance_chapter: "预计出场章节", variables: "自定义状态",
+  title: "认知条目", description: "认知描述", awareness: "认知状态", certainty: "确定度",
+  target: "关联目标", source_chapter: "依据章节", reason: "记录原因",
+  chapter: "关联章节", event: "关联事件", appearance_type: "出场类型",
+  role_in_scene: "场景角色", summary: "场景摘要", left_character: "关系人物一",
+  right_character: "关系人物二", relation_type: "关系类型", strength: "关系强度",
+  is_public: "双方是否知情", left_perception: "人物一认知", right_perception: "人物二认知",
+  start_story_time: "关系开始", end_story_time: "关系结束", change_reason: "关系变化原因",
+  status: "记录状态", evidence_type: "证据类型", note: "作者备注",
+  chapter_title: "证据章节", quote_start: "摘录起点", quote_end: "摘录终点",
+};
+
 function impactSourceRevisionLabel(source: WorldImpactSource): string {
   if (source.source_type === "world_rule_evidence") {
     return `章节 r${source.chapter_revision ?? source.source_revision} · 规则 r${source.rule_revision ?? "—"}`;
@@ -665,6 +680,8 @@ export function WorldView({
     : impactPreview?.targetType === "chapter"
       ? detail?.chapters.find((chapter) => chapter.id === impactPreview.targetId)
       : null;
+  const impactPreviewSourceDetails = Object.entries(impactPreview?.source.source_details ?? {})
+    .filter(([, value]) => value !== null && value !== "");
   const impactPreviewObject = impactMapPreview?.document.objects.find((object) => object.id === impactPreview?.targetId);
   useEffect(() => {
     impactRequest.current?.abort();
@@ -1228,6 +1245,7 @@ export function WorldView({
           {impactPreview.source.source_type === "chapter_text" && impactPreview.source.mention_count && <small className="world-impact-candidate-note">本章共命中 {impactPreview.source.mention_count} 处，下面显示首次命中的上下文。</small>}
           {impactPreview.source.source_type === "chapter_text" && impactPreviewTarget?.revision !== impactPreview.source.source_revision && <small className="world-impact-candidate-note">章节在分析后已更新，请重新运行分析以刷新候选结果。</small>}
           {impactPreview.evidence && <blockquote>{impactPreview.evidence}</blockquote>}
+          {impactPreviewSourceDetails.length > 0 && <dl className="world-impact-source-details">{impactPreviewSourceDetails.map(([key, value]) => <div key={key}><dt>{impactSourceDetailLabels[key] || key}</dt><dd>{typeof value === "boolean" ? value ? "是" : "否" : String(value)}</dd></div>)}</dl>}
           {impactPreview.source.source_type === "chapter_text" && impactPreview.targetType === "chapter" && <button type="button" className="world-quiet-action" onClick={() => stageImpactChapterAssociation(impactPreview)}>{impactSource?.relationships.some((relationship) => relationship.target_type === "chapter" && relationship.target_id === impactPreview.targetId) ? "查看并编辑现有章节关联" : "在表单中审阅章节关联"} <ArrowRight size={13} /></button>}
           {impactPreview.isStale && <small className="world-evidence-stale">这条依据引用的是旧版本，以下为当前内容。</small>}
           {impactPreviewTarget ? <>
