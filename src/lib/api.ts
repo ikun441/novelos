@@ -137,12 +137,13 @@ export type OceanProfile = {
   notes: string;
 };
 export type WorldImpactSource = {
-  source_type: "entity" | "character_state" | "character_knowledge" | "character_appearance" | "character_relationship" | "world_rule_evidence" | "map_object";
+  source_type: "entity" | "character_state" | "character_knowledge" | "character_appearance" | "character_relationship" | "world_rule_evidence" | "map_object" | "chapter_text";
   source_id: string;
   source_field: string;
   source_revision: number;
   rule_revision?: number;
   chapter_revision?: number;
+  mention_count?: number;
 };
 export type EntityImpact = {
   entry: Entity;
@@ -153,6 +154,7 @@ export type EntityImpact = {
     is_stale?: boolean;
   })[];
   count: number;
+  candidate_count?: number;
   mutates_data: false;
   map_references: (WorldImpactSource & { map_id: string; map_name: string; object_id: string; object_name: string; relation: string; evidence: string })[];
 };

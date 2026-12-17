@@ -709,9 +709,9 @@ class EntityRepository:
     def impact(self, entity_id: str) -> dict:
         entity = self.get(entity_id)
         entries = self.list_for_novel(entity.novel_id)
-        chapters = self.session.scalars(
+        chapters = list(self.session.scalars(
             select(Chapter).where(Chapter.novel_id == entity.novel_id).order_by(Chapter.position)
-        )
+        ))
         entry_by_id = {item.id: item for item in entries}
         chapter_by_id = {item.id: item for item in chapters}
         links = []
@@ -800,6 +800,43 @@ class EntityRepository:
                 "source_field": "excerpt",
                 "source_revision": evidence.chapter_revision,
             })
+        chapter_text_candidate_count = 0
+        search_term = entity.name.strip()
+        if search_term:
+            for chapter in chapters:
+                first_match = chapter.content.find(search_term)
+                if first_match < 0:
+                    continue
+                mention_count = 0
+                offset = 0
+                while True:
+                    match = chapter.content.find(search_term, offset)
+                    if match < 0:
+                        break
+                    mention_count += 1
+                    offset = match + 1
+                excerpt_start = max(0, first_match - 72)
+                excerpt_end = min(len(chapter.content), first_match + len(search_term) + 72)
+                excerpt = chapter.content[excerpt_start:excerpt_end].strip()
+                if excerpt_start:
+                    excerpt = f"…{excerpt}"
+                if excerpt_end < len(chapter.content):
+                    excerpt = f"{excerpt}…"
+                links.append({
+                    "direction": "incoming",
+                    "relation": "正文名称提及（待核验）",
+                    "evidence": excerpt,
+                    "target_type": "chapter",
+                    "target_id": chapter.id,
+                    "target_name": chapter.title,
+                    "kind": "章节",
+                    "source_type": "chapter_text",
+                    "source_id": chapter.id,
+                    "source_field": "content",
+                    "source_revision": chapter.revision,
+                    "mention_count": mention_count,
+                })
+                chapter_text_candidate_count += 1
         for source in entries:
             if source.id == entity.id:
                 continue
@@ -917,7 +954,9 @@ class EntityRepository:
                         })
         return {
             "entry": self.view(entity), "references": links, "map_references": map_references,
-            "count": len(links) + len(map_references), "mutates_data": False,
+            "count": len(links) + len(map_references),
+            "candidate_count": chapter_text_candidate_count,
+            "mutates_data": False,
         }
 
     def delete(self, entity_id: str) -> None:

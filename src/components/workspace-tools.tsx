@@ -76,6 +76,7 @@ const impactSourceLabels: Record<WorldImpactSource["source_type"], string> = {
   character_relationship: "人物关系",
   world_rule_evidence: "规则正文依据",
   map_object: "地图对象绑定",
+  chapter_text: "章节正文提及（待核验）",
 };
 
 function impactSourceRevisionLabel(source: WorldImpactSource): string {
@@ -1164,10 +1165,10 @@ export function WorldView({
               {currentImpact && impactItems.length === 0 && <div className="world-impact-scope-empty">当前没有可筛选的显式关联。</div>}
             </div>
             <button className="world-impact-run" disabled={!impactSource || impactBusy} onClick={() => void runImpact()}><Search size={15} />{impactBusy ? "正在分析…" : "分析引用关系"}</button>
-            <p className="world-impact-help">结果来自已保存的条目关联、人物领域记录、正文依据和地图绑定。分析只读，不会自动改写内容。</p>
+            <p className="world-impact-help">结果来自已保存的条目关联、人物领域记录、正文依据和地图绑定；章节名称命中会单独标为待核验候选。分析只读，不会自动改写内容。</p>
           </section>
           <section className="world-impact-results">
-            <div className="world-entry-list-head"><div><span className="planning-eyebrow">REFERENCE ANALYSIS</span><strong>影响结果</strong></div><span className="world-status-pill">{currentImpact ? `${visibleImpactItems.length}/${impactItems.length} 项关联` : "尚未分析"}</span></div>
+            <div className="world-entry-list-head"><div><span className="planning-eyebrow">REFERENCE ANALYSIS</span><strong>影响结果</strong></div><span className="world-status-pill">{currentImpact ? `${visibleImpactItems.length}/${impactItems.length} 项${currentImpact.candidate_count ? ` · ${currentImpact.candidate_count} 条正文提及待核验` : "关联"}` : "尚未分析"}</span></div>
             {impactSource ? <div className="world-impact-source"><span className="world-entry-glyph">{impactSource.name.slice(0, 1)}</span><span><small>当前分析对象</small><strong>{impactSource.name}</strong></span><span className="world-detail-category">{impactSource.kind}</span></div> : null}
             {!currentImpact ? <div className="world-impact-empty" role="status">{impactBusy ? <Loader2 className="spin" size={23} /> : <Globe2 size={23} />}<strong>{impactBusy ? "正在读取显式引用…" : "查看显式引用关系"}</strong><span>{impactSource ? `分析「${impactSource.name}」与人物、章节、地图区域和其他设定的关联。` : "先在世界知识库中创建设定条目。"}</span></div> : impactItems.length ? <>
               <GlassTabs<string>
@@ -1175,7 +1176,7 @@ export function WorldView({
                 orientation="vertical"
                 value={selectedImpactItem?.id ?? null}
                 onValueChange={setImpactSelectedId}
-                options={visibleImpactItems.map((item) => ({ value: item.id, label: <span className="world-impact-reference-label"><span><strong>{item.targetName}</strong><small>{worldImpactCategories.find((category) => category.value === item.category)?.label}</small></span><span className="world-impact-reference-meta"><span>{item.relation}</span><small>{item.direction === "incoming" ? "引用此设定" : "此设定引用"}{item.isStale ? " · 依据已过期" : ""}</small></span></span> }))}
+                options={visibleImpactItems.map((item) => ({ value: item.id, label: <span className="world-impact-reference-label"><span><strong>{item.targetName}</strong><small>{worldImpactCategories.find((category) => category.value === item.category)?.label}</small></span><span className="world-impact-reference-meta"><span>{item.relation}{item.source.source_type === "chapter_text" && item.source.mention_count ? ` · ${item.source.mention_count} 处` : ""}</span><small>{item.direction === "incoming" ? "引用此设定" : "此设定引用"}{item.isStale ? " · 依据已过期" : ""}</small></span></span> }))}
                 className="world-impact-list workbench-glass-tabs"
                 highlightClassName="workbench-glass-highlight"
                 size="sm"
@@ -1197,6 +1198,9 @@ export function WorldView({
           <small className="world-impact-source-path">来源记录 {impactPreview.source.source_id} · 字段 {impactPreview.source.source_field}</small>
           <p>{impactPreview.direction === "incoming" ? `${impactPreview.targetName} → ${impactSource?.name}` : `${impactSource?.name} → ${impactPreview.targetName}`}</p>
           <strong>{impactPreview.relation}</strong>
+          {impactPreview.source.source_type === "chapter_text" && <small className="world-impact-candidate-note">这是按名称匹配的正文候选，请核对上下文；系统未将其视为已确认关联。</small>}
+          {impactPreview.source.source_type === "chapter_text" && impactPreview.source.mention_count && <small className="world-impact-candidate-note">本章共命中 {impactPreview.source.mention_count} 处，下面显示首次命中的上下文。</small>}
+          {impactPreview.source.source_type === "chapter_text" && impactPreviewTarget?.revision !== impactPreview.source.source_revision && <small className="world-impact-candidate-note">章节在分析后已更新，请重新运行分析以刷新候选结果。</small>}
           {impactPreview.evidence && <blockquote>{impactPreview.evidence}</blockquote>}
           {impactPreview.isStale && <small className="world-evidence-stale">这条依据引用的是旧版本，以下为当前内容。</small>}
           {impactPreviewTarget ? <>
