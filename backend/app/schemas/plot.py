@@ -93,3 +93,14 @@ class PlotGraphRecord(BaseModel):
     novel_id: str
     nodes: list[PlotNodeRecord]
     edges: list[PlotEdgeRecord]
+
+
+class PlotGraphAnalysis(BaseModel):
+    novel_id: str
+    node_count: int
+    edge_count: int
+    root_node_ids: list[str]
+    terminal_node_ids: list[str]
+    unreachable_node_ids: list[str]
+    cycle_node_ids: list[str]
+    conditional_edges_without_text: list[str]

@@ -151,6 +151,63 @@ class StoryPlotRepository:
     def list_edges(self, novel_id: str) -> list[dict]:
         return self.graph(novel_id)["edges"]
 
+    def analysis(self, novel_id: str) -> dict:
+        graph = self.graph(novel_id)
+        node_ids = [node["id"] for node in graph["nodes"]]
+        node_id_set = set(node_ids)
+        outgoing = {node_id: [] for node_id in node_ids}
+        incoming = {node_id: [] for node_id in node_ids}
+        for edge in graph["edges"]:
+            if edge["source"] in node_id_set and edge["target"] in node_id_set:
+                outgoing[edge["source"]].append(edge["target"])
+                incoming[edge["target"]].append(edge["source"])
+
+        roots = [node_id for node_id in node_ids if not incoming[node_id]]
+        terminals = [node_id for node_id in node_ids if not outgoing[node_id]]
+        reachable = set(roots)
+        pending = list(roots)
+        while pending:
+            current = pending.pop()
+            for target in outgoing[current]:
+                if target not in reachable:
+                    reachable.add(target)
+                    pending.append(target)
+
+        visiting: set[str] = set()
+        visited: set[str] = set()
+        cycle_nodes: set[str] = set()
+
+        def visit(node_id: str, path: list[str]) -> None:
+            if node_id in visiting:
+                cycle_nodes.update(path[path.index(node_id):])
+                return
+            if node_id in visited:
+                return
+            visiting.add(node_id)
+            path.append(node_id)
+            for target in outgoing[node_id]:
+                visit(target, path)
+            path.pop()
+            visiting.remove(node_id)
+            visited.add(node_id)
+
+        for node_id in node_ids:
+            visit(node_id, [])
+
+        return {
+            "novel_id": novel_id,
+            "node_count": len(node_ids),
+            "edge_count": len(graph["edges"]),
+            "root_node_ids": roots,
+            "terminal_node_ids": terminals,
+            "unreachable_node_ids": [node_id for node_id in node_ids if node_id not in reachable],
+            "cycle_node_ids": [node_id for node_id in node_ids if node_id in cycle_nodes],
+            "conditional_edges_without_text": [
+                edge["id"] for edge in graph["edges"]
+                if edge["kind"] == "条件" and not edge["condition"].strip()
+            ],
+        }
+
     def create_edge(self, novel_id: str, payload: PlotEdgeCreate) -> dict:
         self._require_novel(novel_id)
         self._validate_edge_nodes(novel_id, payload.source, payload.target)

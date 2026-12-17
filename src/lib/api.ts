@@ -268,6 +268,16 @@ export type PlotEdgeRecord = {
   updated_at: string;
 };
 export type PlotGraphRecord = { novel_id: string; nodes: PlotNodeRecord[]; edges: PlotEdgeRecord[] };
+export type PlotGraphAnalysis = {
+  novel_id: string;
+  node_count: number;
+  edge_count: number;
+  root_node_ids: string[];
+  terminal_node_ids: string[];
+  unreachable_node_ids: string[];
+  cycle_node_ids: string[];
+  conditional_edges_without_text: string[];
+};
 export type ForeshadowingStatus = "open" | "partial" | "resolved" | "abandoned";
 export type ForeshadowingTarget = "entity" | "story_event" | "timeline";
 export type ForeshadowingLinkInput = {

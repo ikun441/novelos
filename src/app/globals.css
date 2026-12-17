@@ -4463,6 +4463,8 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .node-线索 { border-left: 2px solid #91aa9a; }
 .plot-board-footer { display: flex; align-items: center; gap: 15px; padding: 9px 4px 1px; color: #817a89; font-size: 8px; }
 .plot-board-footer > span:first-child { display: flex; align-items: center; gap: 8px; }
+.plot-analysis-ok { color: #91b7a5; }
+.plot-analysis-warning { color: #d2a67d; }
 .plot-board-footer button { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: #b9a6ca; background: transparent; font-size: 8px; }
 .plot-inspector { padding: 16px; }
 .plot-inspector p { margin: 10px 0 16px; color: #a59dab; font-size: 9px; line-height: 1.8; }
