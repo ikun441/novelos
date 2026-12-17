@@ -10,6 +10,7 @@ from backend.app.models.content import Chapter, ChapterVersion, Entity, EntityVe
 from backend.app.models.characters import CharacterAppearance, CharacterDomainVersion, CharacterKnowledge, CharacterRelationship, CharacterState, CharacterStateSuggestion
 from backend.app.models.system import AuditEvent, Run, Setting, Task, WritingLog
 from backend.app.models.maps import WorldMap, WorldMapVersion
+from backend.app.models.timelines import StoryEvent, StoryEventReference, StoryTimeline, StoryTimelineEvent
 
 __all__ = [
     "AuditEvent",
@@ -30,6 +31,10 @@ __all__ = [
     "Run",
     "Setting",
     "Snapshot",
+    "StoryEvent",
+    "StoryEventReference",
+    "StoryTimeline",
+    "StoryTimelineEvent",
     "Task",
     "WritingLog",
     "WorldMap",

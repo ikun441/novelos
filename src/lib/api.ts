@@ -137,7 +137,7 @@ export type OceanProfile = {
   notes: string;
 };
 export type WorldImpactSource = {
-  source_type: "entity" | "character_state" | "character_knowledge" | "character_appearance" | "character_relationship" | "world_rule_evidence" | "map_object" | "chapter_text";
+  source_type: "entity" | "character_state" | "character_knowledge" | "character_appearance" | "character_relationship" | "world_rule_evidence" | "map_object" | "chapter_text" | "story_event";
   source_id: string;
   source_field: string;
   source_revision: number;
@@ -148,7 +148,12 @@ export type WorldImpactSource = {
 };
 export type EntityImpact = {
   entry: Entity;
-  references: (EntityRelationship & WorldImpactSource & {
+  references: ({
+    target_type: "entity" | "chapter" | "event";
+    target_id: string;
+    relation: string;
+    evidence: string;
+  } & WorldImpactSource & {
     direction: "incoming" | "outgoing";
     target_name: string;
     kind: string;

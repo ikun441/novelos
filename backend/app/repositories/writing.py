@@ -21,6 +21,9 @@ from backend.app.models import (
     EntityVersion,
     Note,
     Novel,
+    StoryEvent,
+    StoryEventReference,
+    StoryTimeline,
     WorldMap,
     WorldRuleEvidence,
     WritingLog,
@@ -862,6 +865,41 @@ class EntityRepository:
                         f"rule.related_rule_ids[{index}]", source.revision,
                     )
 
+        event_references = self.session.execute(
+            select(StoryEventReference, StoryEvent)
+            .join(
+                StoryEvent,
+                (StoryEvent.id == StoryEventReference.event_id)
+                & (StoryEvent.novel_id == StoryEventReference.novel_id),
+            )
+            .where(
+                StoryEventReference.novel_id == entity.novel_id,
+                StoryEventReference.target_type == "entity",
+                StoryEventReference.target_id == entity.id,
+            )
+            .order_by(StoryEvent.updated_at.desc(), StoryEvent.id)
+        )
+        for reference, story_event in event_references:
+            links.append({
+                "direction": "incoming",
+                "relation": reference.relation,
+                "evidence": reference.evidence,
+                "target_type": "event",
+                "target_id": story_event.id,
+                "target_name": story_event.title,
+                "kind": "故事事件",
+                "source_type": "story_event",
+                "source_id": story_event.id,
+                "source_field": f"references.entity:{entity.id}",
+                "source_revision": story_event.revision,
+                "source_details": {
+                    "event_title": story_event.title,
+                    "event_description": story_event.description,
+                    "world_time": story_event.world_time,
+                    "narrative_time": story_event.narrative_time,
+                },
+            })
+
         state_references = self.session.execute(
             select(CharacterState, Entity)
             .join(Entity, Entity.id == CharacterState.character_id)
@@ -1025,5 +1063,27 @@ class EntityRepository:
             rule = source_view["rule"] or {}
             if any(item["target_type"] == "entity" and item["target_id"] == entity.id for item in source_view["relationships"]) or entity.id in rule.get("related_rule_ids", []):
                 raise HTTPException(409, "该设定仍被其他条目引用，请先解除关联后再删除。")
+        event_reference = self.session.scalar(
+            select(StoryEventReference.event_id)
+            .where(
+                StoryEventReference.novel_id == entity.novel_id,
+                StoryEventReference.target_type == "entity",
+                StoryEventReference.target_id == entity.id,
+            )
+            .limit(1)
+        )
+        if event_reference is not None:
+            raise HTTPException(409, "该设定仍被故事事件引用，请先解除事件关联后再删除。")
+        scoped_timeline = self.session.scalar(
+            select(StoryTimeline.id)
+            .where(
+                StoryTimeline.novel_id == entity.novel_id,
+                StoryTimeline.kind.in_(("character", "location", "plotline")),
+                StoryTimeline.scope_id == entity.id,
+            )
+            .limit(1)
+        )
+        if scoped_timeline is not None:
+            raise HTTPException(409, "该设定仍被时间线用作范围目标，请先修改或删除时间线后再删除。")
         self.audit.record("worldbuilding.deleted", "entity", entity.id, {"kind": entity.kind})
         self.session.delete(entity)

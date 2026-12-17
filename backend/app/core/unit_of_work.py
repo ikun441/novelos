@@ -13,6 +13,7 @@ from backend.app.repositories.system import (
 from backend.app.repositories.characters import CharacterRepository
 from backend.app.repositories.maps import WorldMapRepository
 from backend.app.repositories.world_rules import WorldRuleEvidenceRepository
+from backend.app.repositories.timelines import StoryTimelineRepository
 from backend.app.repositories.writing import (
     AuditRepository,
     ChapterRepository,
@@ -36,6 +37,7 @@ class UnitOfWork:
         self.rule_evidence = WorldRuleEvidenceRepository(
             self.session, identifier, now, self.audit
         )
+        self.timelines = StoryTimelineRepository(self.session, identifier, now, self.audit)
         self.settings = SettingsRepository(self.session)
         self.profile = ProfileRepository(self.session, self.audit)
         self.runs = RunRepository(self.session, identifier, now, self.audit)

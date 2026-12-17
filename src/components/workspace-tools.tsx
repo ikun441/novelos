@@ -57,7 +57,7 @@ type WorldImpactFilter = "all" | WorldImpactCategory;
 type WorldImpactItem = {
   id: string;
   category: WorldImpactCategory;
-  targetType: "entity" | "chapter" | "map";
+  targetType: "entity" | "chapter" | "map" | "event";
   targetId: string;
   mapId?: string;
   targetName: string;
@@ -77,6 +77,7 @@ const impactSourceLabels: Record<WorldImpactSource["source_type"], string> = {
   world_rule_evidence: "规则正文依据",
   map_object: "地图对象绑定",
   chapter_text: "章节正文提及（待核验）",
+  story_event: "故事事件关联",
 };
 
 const impactSourceDetailLabels: Record<string, string> = {
@@ -92,6 +93,7 @@ const impactSourceDetailLabels: Record<string, string> = {
   start_story_time: "关系开始", end_story_time: "关系结束", change_reason: "关系变化原因",
   status: "记录状态", evidence_type: "证据类型", note: "作者备注",
   chapter_title: "证据章节", quote_start: "摘录起点", quote_end: "摘录终点",
+  event_title: "事件名称", event_description: "事件描述",
 };
 
 function impactSourceRevisionLabel(source: WorldImpactSource): string {
@@ -111,6 +113,7 @@ const worldImpactCategories: { value: WorldImpactCategory; label: string }[] = [
 ];
 
 function impactCategoryForReference(reference: EntityImpact["references"][number]): WorldImpactCategory {
+  if (reference.target_type === "event") return "event";
   if (reference.target_type === "chapter") return "chapter";
   if (reference.kind === "角色") return "person";
   if (reference.kind === "事件") return "event";
@@ -1252,7 +1255,10 @@ export function WorldView({
             <div className="world-subsection-title"><span>当前{impactPreview.targetType === "chapter" ? "章节" : "条目"}</span><small>r{impactPreviewTarget.revision}</small></div>
             <MarkdownContent content={impactPreviewTarget.content} compact />
             {impactPreview.targetType === "entity" && <button type="button" className="world-quiet-action" onClick={() => { setSelectedId(impactPreview.targetId); setKind("全部"); setQuery(""); setSection("knowledge"); setImpactPreview(null); }}>打开条目 <ArrowRight size={13} /></button>}
-          </> : impactPreview.targetType === "map" ? impactPreviewError ? <p role="alert">{impactPreviewError}</p> : impactPreviewObject && impactMapPreview ? <>
+          </> : impactPreview.targetType === "event" ? <div className="world-impact-event-preview">
+            <div className="world-subsection-title"><span>当前故事事件</span><small>r{impactPreview.source.source_revision}</small></div>
+            <p>{typeof impactPreview.source.source_details?.event_description === "string" ? impactPreview.source.source_details.event_description : "尚无事件描述。"}</p>
+          </div> : impactPreview.targetType === "map" ? impactPreviewError ? <p role="alert">{impactPreviewError}</p> : impactPreviewObject && impactMapPreview ? <>
             <div className="world-subsection-title"><span>当前地图对象</span><small>r{impactMapPreview.revision}</small></div>
             <p>{impactMapPreview.document.layers.find((layer) => layer.id === impactPreviewObject.layer_id)?.name || "未命名图层"} · {impactPreviewObject.name || "未命名对象"}</p>
             {impactMapPreview.revision !== impactPreview.source.source_revision && <small>地图已更新，当前对象内容可能与分析时不同。</small>}

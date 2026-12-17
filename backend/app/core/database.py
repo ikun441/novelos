@@ -34,6 +34,10 @@ APPLICATION_TABLES = {
     "world_maps",
     "world_map_versions",
     "world_rule_evidence",
+    "story_events",
+    "story_event_references",
+    "story_timelines",
+    "story_timeline_events",
 }
 
 

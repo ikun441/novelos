@@ -22,7 +22,7 @@ from backend.app.schemas.writing import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 11
+BACKUP_VERSION = 12
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -306,6 +306,46 @@ class BackupWorldMapVersion(StrictModel):
         return value.strip()
 
 
+class BackupStoryEvent(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    title: StrictStr = Field(min_length=1, max_length=160)
+    description: StrictStr = Field(max_length=12000)
+    world_time: StrictStr = Field(max_length=200)
+    narrative_time: StrictStr = Field(max_length=200)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupStoryEventReference(StrictModel):
+    event_id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    target_type: Literal["entity", "chapter"]
+    target_id: StrictStr = Field(min_length=1, max_length=120)
+    relation: StrictStr = Field(min_length=1, max_length=80)
+    evidence: StrictStr = Field(max_length=2000)
+
+
+class BackupStoryTimeline(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    name: StrictStr = Field(min_length=1, max_length=120)
+    kind: Literal["global", "character", "location", "plotline", "event", "parallel"]
+    scope_id: StrictStr | None = Field(default=None, max_length=120)
+    description: StrictStr = Field(max_length=4000)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupStoryTimelineEvent(StrictModel):
+    timeline_id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    event_id: StrictStr = Field(min_length=1, max_length=120)
+    position: StrictInt = Field(ge=0, le=9_999)
+
+
 class BackupWorldRuleSnapshot(StrictModel):
     kind: Literal["世界规则"] = "世界规则"
     name: StrictStr = Field(min_length=1, max_length=80)
@@ -337,7 +377,7 @@ class BackupWorldRuleEvidence(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -356,6 +396,10 @@ class BackupPackage(StrictModel):
     world_maps: list[BackupWorldMap] = Field(default_factory=list, max_length=1000)
     world_map_versions: list[BackupWorldMapVersion] = Field(default_factory=list, max_length=100_000)
     world_rule_evidence: list[BackupWorldRuleEvidence] = Field(default_factory=list, max_length=100_000)
+    story_events: list[BackupStoryEvent] = Field(default_factory=list, max_length=100_000)
+    story_event_references: list[BackupStoryEventReference] = Field(default_factory=list, max_length=500_000)
+    story_timelines: list[BackupStoryTimeline] = Field(default_factory=list, max_length=10_000)
+    story_timeline_events: list[BackupStoryTimelineEvent] = Field(default_factory=list, max_length=500_000)
 
 
 def _table_exists(connection, table_name):
@@ -448,6 +492,12 @@ def build_backup(connection, novel_id):
         raise HTTPException(503, "世界地图迁移尚未完成，暂时无法完整备份。")
     if not _table_exists(connection, "world_map_versions"):
         raise HTTPException(503, "世界地图历史迁移尚未完成，暂时无法完整备份。")
+    story_tables = {
+        "story_events", "story_event_references", "story_timelines",
+        "story_timeline_events",
+    }
+    if any(not _table_exists(connection, table) for table in story_tables):
+        raise HTTPException(503, "故事时间线迁移尚未完成，暂时无法完整备份。")
     chapters = [dict(row) for row in connection.execute(
         "SELECT id,novel_id,title,content,status,position,revision,created_at,updated_at FROM chapters WHERE novel_id=? ORDER BY position,id",
         (novel_id,),
@@ -652,6 +702,26 @@ def build_backup(connection, novel_id):
                 "rule_snapshot": rule_snapshot,
                 "created_at": row["created_at"],
             })
+    story_events = [dict(row) for row in connection.execute(
+        "SELECT id,novel_id,title,description,world_time,narrative_time,revision,created_at,updated_at "
+        "FROM story_events WHERE novel_id=? ORDER BY created_at,id",
+        (novel_id,),
+    )]
+    story_event_references = [dict(row) for row in connection.execute(
+        "SELECT event_id,novel_id,target_type,target_id,relation,evidence "
+        "FROM story_event_references WHERE novel_id=? ORDER BY event_id,target_type,target_id",
+        (novel_id,),
+    )]
+    story_timelines = [dict(row) for row in connection.execute(
+        "SELECT id,novel_id,name,kind,scope_id,description,revision,created_at,updated_at "
+        "FROM story_timelines WHERE novel_id=? ORDER BY created_at,id",
+        (novel_id,),
+    )]
+    story_timeline_events = [dict(row) for row in connection.execute(
+        "SELECT timeline_id,novel_id,event_id,position "
+        "FROM story_timeline_events WHERE novel_id=? ORDER BY timeline_id,position,event_id",
+        (novel_id,),
+    )]
     package = BackupPackage.model_validate({
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
@@ -673,6 +743,10 @@ def build_backup(connection, novel_id):
         "world_maps": world_maps,
         "world_map_versions": world_map_versions,
         "world_rule_evidence": world_rule_evidence,
+        "story_events": story_events,
+        "story_event_references": story_event_references,
+        "story_timelines": story_timelines,
+        "story_timeline_events": story_timeline_events,
     })
     document = package.model_dump(mode="json", by_alias=True)
     try:
@@ -689,6 +763,8 @@ def build_backup(connection, novel_id):
         "world_maps": len(world_maps),
         "world_map_versions": len(world_map_versions),
         "world_rule_evidence": len(world_rule_evidence),
+        "story_events": len(story_events),
+        "story_timelines": len(story_timelines),
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
     return document
@@ -823,8 +899,29 @@ def _validated_package(document):
         for note in package.notes:
             if note.novel_id != source_id:
                 raise ValueError("note ownership mismatch")
+        for item in package.story_events:
+            if item.novel_id != source_id:
+                raise ValueError("story event ownership mismatch")
+        for item in package.story_event_references:
+            if item.novel_id != source_id:
+                raise ValueError("story event reference ownership mismatch")
+        for item in package.story_timelines:
+            if item.novel_id != source_id:
+                raise ValueError("story timeline ownership mismatch")
+        for item in package.story_timeline_events:
+            if item.novel_id != source_id:
+                raise ValueError("story timeline event ownership mismatch")
         chapter_ids = {chapter.id for chapter in package.chapters}
-        entity_ids = {entity.id for entity in package.entities}
+        entity_by_id = {entity.id: entity for entity in package.entities}
+        entity_ids = set(entity_by_id)
+        story_event_by_id = {item.id: item for item in package.story_events}
+        story_timeline_by_id = {item.id: item for item in package.story_timelines}
+        story_event_ids = set(story_event_by_id)
+        story_timeline_ids = set(story_timeline_by_id)
+        if len(story_event_ids) != len(package.story_events):
+            raise ValueError("duplicate story event id")
+        if len(story_timeline_ids) != len(package.story_timelines):
+            raise ValueError("duplicate story timeline id")
         if len(chapter_ids) != len(package.chapters):
             raise ValueError("duplicate chapter id")
         if len(entity_ids) != len(package.entities):
@@ -897,6 +994,41 @@ def _validated_package(document):
             if quoted_content is None or quoted_content[item.quote_start:item.quote_end] != item.excerpt:
                 raise ValueError("world rule evidence quote mismatch")
             rule_evidence_ids.add(item.id)
+        event_reference_keys = set()
+        for item in package.story_event_references:
+            key = (item.event_id, item.target_type, item.target_id)
+            target_ids = entity_ids if item.target_type == "entity" else chapter_ids
+            if item.event_id not in story_event_ids or item.target_id not in target_ids or key in event_reference_keys:
+                raise ValueError("story event reference mismatch")
+            event_reference_keys.add(key)
+        for item in package.story_timelines:
+            if item.kind in ("global", "parallel"):
+                if item.scope_id is not None:
+                    raise ValueError("unexpected story timeline scope")
+            elif item.scope_id is None:
+                raise ValueError("missing story timeline scope")
+            elif item.kind == "event":
+                if item.scope_id not in story_event_ids:
+                    raise ValueError("story event timeline scope mismatch")
+            elif item.scope_id not in entity_ids:
+                raise ValueError("story timeline scope ownership mismatch")
+            elif item.kind == "character" and entity_by_id[item.scope_id].kind != "角色":
+                raise ValueError("story character timeline scope kind mismatch")
+            elif item.kind == "location" and entity_by_id[item.scope_id].kind not in (
+                "地理", "地点", "区域", "国家", "城市"
+            ):
+                raise ValueError("story location timeline scope kind mismatch")
+        timeline_event_keys = set()
+        timeline_positions = set()
+        for item in package.story_timeline_events:
+            key = (item.timeline_id, item.event_id)
+            position_key = (item.timeline_id, item.position)
+            if item.timeline_id not in story_timeline_ids or item.event_id not in story_event_ids:
+                raise ValueError("story timeline event ownership mismatch")
+            if key in timeline_event_keys or position_key in timeline_positions:
+                raise ValueError("duplicate story timeline event position")
+            timeline_event_keys.add(key)
+            timeline_positions.add(position_key)
         character_ids = {entity.id for entity in package.entities if entity.kind == "角色"}
         character_state_ids = set()
         for state in package.character_states:
@@ -1004,6 +1136,8 @@ def _validated_package(document):
         ids.extend(item.id for item in package.world_maps)
         ids.extend(item.id for item in package.world_map_versions)
         ids.extend(item.id for item in package.world_rule_evidence)
+        ids.extend(item.id for item in package.story_events)
+        ids.extend(item.id for item in package.story_timelines)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
         if package.novel.custom_fields and type_data is None:
@@ -1055,6 +1189,18 @@ def restore_backup(connection, document):
         raise HTTPException(503, "世界地图历史迁移尚未完成，暂时无法恢复此备份。")
     if (package.version >= 11 or package.world_rule_evidence) and not _table_exists(connection, "world_rule_evidence"):
         raise HTTPException(503, "世界规则证据迁移尚未完成，暂时无法恢复此备份。")
+    story_tables = {
+        "story_events", "story_event_references", "story_timelines",
+        "story_timeline_events",
+    }
+    has_story_data = any((
+        package.story_events, package.story_event_references, package.story_timelines,
+        package.story_timeline_events,
+    ))
+    if (package.version >= 12 or has_story_data) and any(
+        not _table_exists(connection, table) for table in story_tables
+    ):
+        raise HTTPException(503, "故事时间线迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -1078,6 +1224,8 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("map") for item in package.world_maps})
     id_map.update({item.id: _new_id("map-version") for item in package.world_map_versions})
     id_map.update({item.id: _new_id("rule-evidence") for item in package.world_rule_evidence})
+    id_map.update({item.id: _new_id("story-event") for item in package.story_events})
+    id_map.update({item.id: _new_id("story-timeline") for item in package.story_timelines})
     for version in package.character_domain_versions:
         if version.record_id not in id_map:
             prefix = {
@@ -1348,6 +1496,40 @@ def restore_backup(connection, document):
                  json.dumps(map_document, ensure_ascii=False, allow_nan=False), version.revision,
                  version.source, version.restored_from_revision, version.created_at),
             )
+        for item in package.story_events:
+            connection.execute(
+                "INSERT INTO story_events (id,novel_id,title,description,world_time,narrative_time,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[item.id], novel_id, item.title, item.description, item.world_time,
+                    item.narrative_time, item.revision, item.created_at, item.updated_at,
+                ),
+            )
+        for item in package.story_timelines:
+            connection.execute(
+                "INSERT INTO story_timelines (id,novel_id,name,kind,scope_id,description,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[item.id], novel_id, item.name, item.kind,
+                    id_map[item.scope_id] if item.scope_id is not None else None,
+                    item.description, item.revision, item.created_at, item.updated_at,
+                ),
+            )
+        for item in package.story_event_references:
+            connection.execute(
+                "INSERT INTO story_event_references (event_id,novel_id,target_type,target_id,relation,evidence) "
+                "VALUES (?,?,?,?,?,?)",
+                (
+                    id_map[item.event_id], novel_id, item.target_type, id_map[item.target_id],
+                    item.relation, item.evidence,
+                ),
+            )
+        for item in package.story_timeline_events:
+            connection.execute(
+                "INSERT INTO story_timeline_events (timeline_id,novel_id,event_id,position) "
+                "VALUES (?,?,?,?)",
+                (id_map[item.timeline_id], novel_id, id_map[item.event_id], item.position),
+            )
         for note in package.notes:
             connection.execute(
                 "INSERT INTO notes (id,novel_id,title,content,tag,color,created_at) VALUES (?,?,?,?,?,?,?)",
@@ -1362,6 +1544,8 @@ def restore_backup(connection, document):
             "world_maps": len(package.world_maps),
             "world_map_versions": len(package.world_map_versions),
             "world_rule_evidence": len(package.world_rule_evidence),
+            "story_events": len(package.story_events),
+            "story_timelines": len(package.story_timelines),
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),
         })
