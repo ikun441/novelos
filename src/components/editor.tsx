@@ -108,6 +108,9 @@ export function Editor({
   const [assistOpen, setAssistOpen] = useState(false);
   const [assistBusy, setAssistBusy] = useState(false);
   const [assistError, setAssistError] = useState("");
+  const selectedWorldRule = (novel?.entities ?? []).some(
+    entity => assistEntityIds.includes(entity.id) && entity.kind === "世界规则",
+  );
   const [suggestionSelection, setSuggestionSelection] = useState<{ from: number; to: number } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<ChapterSearchResult[]>([]);
@@ -1047,7 +1050,8 @@ export function Editor({
               <textarea value={assistInstruction} maxLength={1000} rows={3} onChange={event => setAssistInstruction(event.target.value)} placeholder="可选：指定语气、叙事视角或修改边界" />
             </label>
             <fieldset className="editor-assist-references">
-              <legend>关联本书人物与设定（可选，最多 8 项）</legend>
+              <legend>{assistAction === "world" ? "选择检查规则与辅助资料（世界规则必选，最多 8 项）" : "关联本书人物与设定（可选，最多 8 项）"}</legend>
+              {assistAction === "world" && <p className="editor-assist-reference-hint">世界观冲突检查至少选择一条世界规则；会一并参考该规则当前有效的章节正文依据。</p>}
               {novel.entities.length ? <div>
                 {novel.entities.map(entity => <label key={entity.id}>
                   <input type="checkbox" checked={assistEntityIds.includes(entity.id)} disabled={!assistEntityIds.includes(entity.id) && assistEntityIds.length >= 8} onChange={event => setAssistEntityIds(ids => event.target.checked ? [...ids, entity.id].slice(0, 8) : ids.filter(id => id !== entity.id))} />
@@ -1055,7 +1059,7 @@ export function Editor({
                 </label>)}
               </div> : <p>这本作品还没有可关联的人物或设定。</p>}
             </fieldset>
-            <button type="button" className="outline-button editor-assist-generate" disabled={assistBusy} onClick={() => void generateEditorAssist()}>
+            <button type="button" className="outline-button editor-assist-generate" disabled={assistBusy || (assistAction === "world" && !selectedWorldRule)} onClick={() => void generateEditorAssist()}>
               {assistBusy ? <><Loader2 size={14} className="spin" />正在生成建议…</> : <><Sparkles size={14} />{assistDraft ? "重新生成" : "生成建议"}</>}
             </button>
             {assistError && <p className="form-error" role="alert">{assistError}</p>}

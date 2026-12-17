@@ -2880,6 +2880,7 @@ button:disabled {
 .world-impact-preview > small { color: var(--muted); font-size: 10px; line-height: 1.65; }
 .world-impact-preview > .world-impact-source-path { overflow-wrap: anywhere; color: var(--muted); font-size: 8px; }
 .world-impact-preview > .world-impact-candidate-note { color: var(--muted); font-size: 9px; }
+.editor-assist-reference-hint { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
 .world-impact-results .world-entry-list-head { flex: 0 0 auto; padding: 0 0 13px; }
 .world-impact-source { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid rgba(190, 163, 214, 0.11); border-radius: 11px; background: rgba(147, 116, 180, 0.06); }
 .world-impact-source > span:nth-child(2) { display: grid; flex: 1; gap: 4px; min-width: 0; }

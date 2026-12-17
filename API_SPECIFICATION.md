@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范补录 v1.3.19 章节正文名称提及候选，并保留 v1.3.18 世界设定影响分析来源追踪、v1.3.17 世界规则正文证据界面与备份校验、v1.3.16 规则证据 API、v1.3.15 地图历史、v1.3.14 地图编辑和 v1.3.13 人物领域接口状态。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。完整需求仍按阶段推进；本规范只描述已实现接口，不代表 Phase 4 或完整 DOCX 需求已完成。
+本规范补录 v1.3.20 选区世界观冲突检查规则上下文，并保留 v1.3.19 章节正文名称提及候选、v1.3.18 世界设定影响分析来源追踪、v1.3.17 世界规则正文证据界面与备份校验、v1.3.16 规则证据 API、v1.3.15 地图历史、v1.3.14 地图编辑和 v1.3.13 人物领域接口状态。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。完整需求仍按阶段推进；本规范只描述已实现接口，不代表 Phase 4 或完整 DOCX 需求已完成。
 
 ## 通用错误与请求限制
 
@@ -47,7 +47,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | PUT /api/novels/{id}/chapters/order；GET /api/novels/{id}/search?q=… | revision 保护章节排序；作品内章节全文搜索 |
 | GET /api/chapters/{id}/history；PUT /api/chapters/{id}/versions/{version_id}/mark；POST /api/chapters/{id}/versions/{version_id}/restore | 完整章节版本记录、标记及以新 revision 恢复 |
 | POST /api/novels/{id}/context-preview | 根据选择返回上下文来源、token/字符估算、排除项及容量校验 |
-| POST /api/chapters/{id}/assist | 对选中文字生成 AI 编辑建议；校验章节 revision 和作品内引用 |
+| POST /api/chapters/{id}/assist | 对选中文字生成 AI 编辑建议；校验章节 revision 和作品内引用。`action=world` 必须选择至少一条本作品世界规则；当前未过期的作者正文依据最多带入 4 条/规则、每条截取 800 字符；过期依据不加入模型上下文。模型仍仅返回作者审阅的 `analysis` 与 `suggestion`，不会直接修改章节 |
 | POST /api/notes；PUT/DELETE /api/notes/{id} | 笔记 CRUD |
 | POST /api/novels/{id}/entities；PUT/DELETE /api/entities/{id} | 作品内角色/地点/世界设定 CRUD；设定字段包括状态、标签、适用范围、关联、备注与结构化规则。更新可传 `revision` 做并发冲突保护 |
 | GET /api/entities/{id}/versions | 返回该设定最近 50 个先前版本及其快照 |
@@ -83,7 +83,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 
 连接测试和 Agent 生成共用当前保存的 Provider 设置。`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT` 环境变量可覆盖对应保存值；未通过 API 返回密钥。界面提交的新密钥以 0600 权限保存在仓库根 `.env.local`，不写入 SQLite 或作品备份；旧 SQLite 密钥会在初始化时迁移。
 
-FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。v1.3.13 已实现人物状态、认知、出场、关系、领域历史与状态建议；v1.3.14 增加地图持久化 CRUD、只读影响分析中的地图区域引用；v1.3.15 增加地图服务器版本历史和恢复；v1.3.16 增加作者标注的世界规则正文证据与 v11 备份；v1.3.17 将证据查看、添加、移除和过期状态接入规则详情界面，并补强备份快照结构验证及关联 ID 重映射；v1.3.18 为显式引用补充来源类型、记录、字段与修订号，并可在界面查看引用目标；v1.3.19 将章节正文中的精确名称命中列为待核验候选。正文候选与规则证据均不提供自动语义一致性判断。完整剧情/事件领域、跨领域影响图、审批批量修改及其他后续领域仍未完成；Phase 4 继续推进。
+FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。v1.3.13 已实现人物状态、认知、出场、关系、领域历史与状态建议；v1.3.14 增加地图持久化 CRUD、只读影响分析中的地图区域引用；v1.3.15 增加地图服务器版本历史和恢复；v1.3.16 增加作者标注的世界规则正文证据与 v11 备份；v1.3.17 将证据查看、添加、移除和过期状态接入规则详情界面，并补强备份快照结构验证及关联 ID 重映射；v1.3.18 为显式引用补充来源类型、记录、字段与修订号，并可在界面查看引用目标；v1.3.19 将章节正文中的精确名称命中列为待核验候选；v1.3.20 在世界观冲突检查中要求显式选择规则并注入当前有效正文依据。正文候选与规则证据均不提供自动语义一致性判断。完整剧情/事件领域、跨领域影响图、审批批量修改及其他后续领域仍未完成；Phase 4 继续推进。
 
 ## v1.3.11 事务与协作状态
 

@@ -109,16 +109,39 @@ def writing_router(unit_of_work_factory, settings_provider=None, text_generator=
             entities_by_id = {entity.id: entity for entity in entities}
             if any(entity_id not in entities_by_id for entity_id in payload.entity_ids):
                 raise HTTPException(422, "所选人物或设定不属于当前作品。")
+            selected_world_rules = [
+                entities_by_id[entity_id]
+                for entity_id in payload.entity_ids
+                if entities_by_id[entity_id].kind == "世界规则"
+            ]
+            if payload.action == "world" and not selected_world_rules:
+                raise HTTPException(422, "世界观冲突检查至少需要选择一条世界规则。")
             references = []
             for entity_id in payload.entity_ids:
                 item = unit_of_work.entities.view(entities_by_id[entity_id])
-                references.append({
+                reference = {
                     "name": item["name"], "kind": item["kind"],
                     "content": item["content"][:2500], "scope": item["scope"][:400],
                     "notes": item["notes"][:400],
                     "character_profile": item["character_profile"],
                     "world_rule": item["rule"],
-                })
+                }
+                if payload.action == "world" and entities_by_id[entity_id].kind == "世界规则":
+                    evidence_rows = unit_of_work.rule_evidence.list_for_entity(entity_id)
+                    current_evidence = [row for row in evidence_rows if not row["is_stale"]]
+                    reference["current_world_rule_evidence"] = [
+                        {
+                            "chapter": row["chapter_title"],
+                            "type": row["evidence_type"],
+                            "excerpt": row["excerpt"][:800],
+                            "note": row["note"][:200],
+                            "rule_revision": row["rule_revision"],
+                            "chapter_revision": row["chapter_revision"],
+                        }
+                        for row in current_evidence[:4]
+                    ]
+                    reference["stale_world_rule_evidence_count"] = len(evidence_rows) - len(current_evidence)
+                references.append(reference)
             context_start = max(0, location - 1500)
             context_end = min(len(chapter.content), location + len(payload.selected_text) + 1500)
             excerpt = chapter.content[context_start:context_end]
