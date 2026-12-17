@@ -39,6 +39,7 @@ import { CreateButton } from "@/components/create-button";
 import { MarkdownContent } from "@/components/markdown-content";
 import { CharacterProfilePanel } from "@/components/character-profile-panel";
 import { WorldMapPage } from "@/components/world-map-page";
+import { StoryTimelineWorkspace } from "@/components/story-timeline-workspace";
 import { api, type Chapter, type Entity, type EntityVersion, type Novel, type NovelDetail, type OceanProfile } from "@/lib/api";
 
 export type PlanningView =
@@ -373,7 +374,7 @@ export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel,
       page = <WorldMapPage key={novelId} {...common} novelId={novelId} />;
       break;
     case "plot":
-      page = <StoryStructurePage {...common} />;
+      page = <StoryStructurePage {...common} novelId={novelId} />;
       break;
     case "studio":
       page = <AgentStudioPage {...common} />;
@@ -1224,10 +1225,9 @@ function RelationshipPanel({ novelId, characterId, selectedName, characters, ent
 
 type StoryTab = "剧情图" | "时间线" | "伏笔";
 
-function StoryStructurePage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify">) {
+function StoryStructurePage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify"> & { novelId: string }) {
   const [tab, setTab] = useState<StoryTab>("剧情图");
   const [selectedNode, setSelectedNode] = useState(2);
-  const [timeMode, setTimeMode] = useState("叙事时间");
   const [foreshadowing, setForeshadowing] = useState([
     { id: 1, title: "邮戳上的日期早于邮局建成", chapter: "第 1 章 · 雨夜来信", status: "已埋下", tone: "violet" },
     { id: 2, title: "沈知遥始终不说自己的住址", chapter: "第 3 章 · 潮汐集市", status: "待回收", tone: "sand" },
@@ -1244,34 +1244,12 @@ function StoryStructurePage({ novelTitle, onNotify }: Pick<PlanningPageProps, "n
 
   return (
     <div className="planning-page">
-      <PageHeading eyebrow="STORY STRUCTURE · 剧情与时间" title="追踪故事如何一步步改变" description={`《${novelTitle}》的剧情节点、多重时间线与伏笔状态。`} action={<CreateButton onClick={() => onNotify(prototypeMessage)}>添加节点</CreateButton>} />
+      <PageHeading eyebrow="STORY STRUCTURE · 剧情与时间" title="追踪故事如何一步步改变" description={`《${novelTitle}》的剧情节点、多重时间线与伏笔状态。`} action={tab === "剧情图" ? <CreateButton onClick={() => onNotify(prototypeMessage)}>添加节点</CreateButton> : undefined} />
       <div className="story-toolbar"><GlassTabs<StoryTab> aria-label="剧情工作台分区" value={tab} onValueChange={setTab} options={[{ value: "剧情图", label: "剧情图", icon: <GitBranch size={14} /> }, { value: "时间线", label: "时间线", icon: <Clock3 size={14} /> }, { value: "伏笔", label: "伏笔追踪", icon: <Lightbulb size={14} /> }]} className="planning-tabs" size="sm" /><div className="story-toolbar-right"><span className="planning-chip">第一卷 · 草稿</span><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>版本记录 <ChevronDown size={13} /></button></div></div>
       {tab === "剧情图" && <div className="plot-layout"><Surface className="plot-board"><div className="plot-board-toolbar"><div><span className="planning-eyebrow">PLOT CANVAS</span><strong>主线 · 4 个节点</strong></div><div><button className="planning-secondary">全部节点<ChevronDown size={13} /></button><button className="planning-icon-button" aria-label="剧情图选项"><MoreHorizontal size={17} /></button></div></div><div className="plot-canvas"><svg viewBox="0 0 900 500" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="plot-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" /></marker></defs><path d="M185 160 C260 160 265 235 340 235"/><path d="M450 235 C520 235 510 150 585 150"/><path d="M680 175 C730 210 690 310 755 325"/></svg>{nodes.map((node) => <button key={node.id} className={`plot-node node-${node.kind} ${selectedNode === node.id ? "active" : ""}`} style={{ left: `${node.x}%`, top: `${node.y}%` }} onClick={() => setSelectedNode(node.id)}><span>{node.kind}</span><strong>{node.title}</strong><small>{node.summary}</small><i><MoreHorizontal size={14} /></i></button>)}</div><div className="plot-board-footer"><span><span className="planning-dot" />自动保存 · 原型</span><span>缩放 100%</span><CreateButton size="sm" onClick={() => onNotify(prototypeMessage)}>新增分支</CreateButton></div></Surface><Surface className="plot-inspector"><div className="planning-panel-title"><div><span className="planning-eyebrow">NODE INSPECTOR</span><h3>{active.title}</h3></div><button className="planning-icon-button" aria-label="节点选项"><MoreHorizontal size={17} /></button></div><span className="planning-chip">{active.kind}</span><p>{active.summary}</p><div className="plot-inspector-field"><span>前置节点</span><strong>{active.id === 1 ? "无 · 故事起点" : "雨夜来信"}</strong></div><div className="plot-inspector-field"><span>影响人物</span><strong>林深、沈知遥</strong></div><div className="plot-inspector-field"><span>世界状态</span><strong>旧邮局 · 线索出现</strong></div><button className="planning-secondary planning-full-button" onClick={() => onNotify(prototypeMessage)}>查看关联正文 <ArrowRight size={13} /></button></Surface></div>}
-      {tab === "时间线" && <TimelineView mode={timeMode} onChangeMode={setTimeMode} onNotify={onNotify} />}
+      {tab === "时间线" && <StoryTimelineWorkspace key={novelId} novelId={novelId} onNotify={onNotify} />}
       {tab === "伏笔" && <div className="foreshadow-layout"><Surface><div className="planning-panel-title"><div><span className="planning-eyebrow">FORESHADOWING</span><h3>伏笔状态</h3></div><CreateButton size="sm" onClick={() => onNotify(prototypeMessage)}>记录伏笔</CreateButton></div><div className="foreshadow-list">{foreshadowing.map((item) => <article key={item.id} className="foreshadow-item"><span className={`foreshadow-icon tone-${item.tone}`}><Lightbulb size={16} /></span><div><strong>{item.title}</strong><small>{item.chapter}</small></div><button className={`foreshadow-status status-${item.status}`} onClick={() => markForeshadow(item.id)}>{item.status}<ChevronDown size={12} /></button></article>)}</div></Surface><Surface className="foreshadow-summary"><span className="planning-eyebrow">回收节奏</span><strong>2 <small>/ 3</small></strong><p>已有 2 条伏笔完成呼应，还有 1 条等待后续章节回收。</p><div className="planning-progress"><span style={{ width: "66%" }} /></div><button className="planning-text-button" onClick={() => onNotify(prototypeMessage)}>查看伏笔关系图 <ArrowRight size={13} /></button></Surface></div>}
-      <PrototypeNote />
-    </div>
-  );
-}
-
-function TimelineView({ mode, onChangeMode, onNotify }: { mode: string; onChangeMode: (mode: string) => void; onNotify: (message: string) => void }) {
-  const items = [{ date: "04.12", title: "无名信第一次送达", type: "世界时间", tag: "主线事件" }, { date: "04.10", title: "沈知遥抵达雾港", type: "叙事时间", tag: "人物出场" }, { date: "03.28", title: "旧邮局停止营业", type: "创作时间", tag: "背景事件" }, { date: "04.14", title: "钟楼时针停在 23:17", type: "世界时间", tag: "伏笔线索" }];
-  return (
-    <div className="timeline-layout">
-      <Surface className="timeline-main">
-        <div className="planning-panel-title"><div><span className="planning-eyebrow">MULTI TIMELINE</span><h3>事件发生顺序</h3></div><CreateButton size="sm" onClick={() => onNotify(prototypeMessage)}>新建事件</CreateButton></div>
-        <GlassTabs<string>
-          aria-label="时间线模式"
-          value={mode}
-          onValueChange={onChangeMode}
-          options={["世界时间", "叙事时间", "创作时间"].map((item) => ({ value: item, label: item }))}
-          className="timeline-mode-select workbench-glass-tabs"
-          highlightClassName="workbench-glass-highlight"
-          size="sm"
-        />
-        <div className="story-timeline-list">{items.map((item, index) => <div key={item.title} className="story-timeline-row"><time>{item.date}</time><span className={`timeline-dot dot-${index}`} /><div><span className="planning-eyebrow">{item.type}</span><strong>{item.title}</strong></div><span className="planning-chip">{item.tag}</span><button className="planning-icon-button" aria-label={"查看" + item.title}><ArrowUpRight size={15} /></button></div>)}</div>
-      </Surface>
-      <Surface className="timeline-aside"><span className="planning-eyebrow">时间差异提醒</span><div className="time-alert"><Clock3 size={16} /><p>“沈知遥抵达雾港”的叙事时间早于“无名信第一次送达”，请确认这是有意安排。</p></div><div className="timeline-aside-stat"><span>已记录事件</span><strong>18</strong></div><div className="timeline-aside-stat"><span>未关联剧情线</span><strong>3</strong></div></Surface>
+      {tab !== "时间线" && <PrototypeNote />}
     </div>
   );
 }

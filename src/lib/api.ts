@@ -205,6 +205,38 @@ export type MapDocument = { width: number; height: number; layers: MapLayer[]; o
 export type MapSummary = { id: string; novel_id: string; name: string; revision: number; created_at: string; updated_at: string; object_count: number; layer_count: number };
 export type MapRecord = { id: string; novel_id: string; name: string; document: MapDocument; revision: number; created_at: string; updated_at: string };
 export type NovelDetail = Novel & { chapters: Chapter[]; entities: Entity[] };
+export type StoryTimelineKind = "global" | "character" | "location" | "plotline" | "event" | "parallel";
+export type StoryEventReferenceInput = {
+  target_type: "entity" | "chapter";
+  target_id: string;
+  relation: string;
+  evidence: string;
+};
+export type StoryEventReference = StoryEventReferenceInput & { target_name: string };
+export type StoryEventRecord = {
+  id: string;
+  novel_id: string;
+  title: string;
+  description: string;
+  world_time: string;
+  narrative_time: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  references: StoryEventReference[];
+};
+export type StoryTimelineRecord = {
+  id: string;
+  novel_id: string;
+  name: string;
+  kind: StoryTimelineKind;
+  scope_id: string | null;
+  description: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  events: StoryEventRecord[];
+};
 export type Note = {
   id: string;
   novel_id: string | null;
