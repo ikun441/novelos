@@ -40,6 +40,7 @@ import { MarkdownContent } from "@/components/markdown-content";
 import { CharacterProfilePanel } from "@/components/character-profile-panel";
 import { WorldMapPage } from "@/components/world-map-page";
 import { StoryTimelineWorkspace } from "@/components/story-timeline-workspace";
+import { ForeshadowingWorkspace } from "@/components/foreshadowing-workspace";
 import { api, type Chapter, type Entity, type EntityVersion, type Novel, type NovelDetail, type OceanProfile } from "@/lib/api";
 
 export type PlanningView =
@@ -1228,11 +1229,6 @@ type StoryTab = "剧情图" | "时间线" | "伏笔";
 function StoryStructurePage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify"> & { novelId: string }) {
   const [tab, setTab] = useState<StoryTab>("剧情图");
   const [selectedNode, setSelectedNode] = useState(2);
-  const [foreshadowing, setForeshadowing] = useState([
-    { id: 1, title: "邮戳上的日期早于邮局建成", chapter: "第 1 章 · 雨夜来信", status: "已埋下", tone: "violet" },
-    { id: 2, title: "沈知遥始终不说自己的住址", chapter: "第 3 章 · 潮汐集市", status: "待回收", tone: "sand" },
-    { id: 3, title: "修表匠认得那种信封折法", chapter: "第 5 章 · 停摆钟楼", status: "已呼应", tone: "green" },
-  ]);
   const nodes = [
     { id: 1, title: "雨夜来信", kind: "开端", summary: "无名信第一次送达旧邮局。", x: 5, y: 12 },
     { id: 2, title: "潮汐集市", kind: "转折", summary: "林深发现邮戳来自尚未建成的街区。", x: 30, y: 41 },
@@ -1240,7 +1236,6 @@ function StoryStructurePage({ novelTitle, novelId, onNotify }: Pick<PlanningPage
     { id: 4, title: "未寄出的信", kind: "高潮", summary: "主角必须决定是否拆开最后一封信。", x: 74, y: 57 },
   ];
   const active = nodes.find((node) => node.id === selectedNode) ?? nodes[0];
-  function markForeshadow(id: number) { setForeshadowing((items) => items.map((item) => item.id === id ? { ...item, status: item.status === "待回收" ? "已呼应" : "待回收" } : item)); }
 
   return (
     <div className="planning-page">
@@ -1248,7 +1243,7 @@ function StoryStructurePage({ novelTitle, novelId, onNotify }: Pick<PlanningPage
       <div className="story-toolbar"><GlassTabs<StoryTab> aria-label="剧情工作台分区" value={tab} onValueChange={setTab} options={[{ value: "剧情图", label: "剧情图", icon: <GitBranch size={14} /> }, { value: "时间线", label: "时间线", icon: <Clock3 size={14} /> }, { value: "伏笔", label: "伏笔追踪", icon: <Lightbulb size={14} /> }]} className="planning-tabs" size="sm" /><div className="story-toolbar-right"><span className="planning-chip">第一卷 · 草稿</span><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>版本记录 <ChevronDown size={13} /></button></div></div>
       {tab === "剧情图" && <div className="plot-layout"><Surface className="plot-board"><div className="plot-board-toolbar"><div><span className="planning-eyebrow">PLOT CANVAS</span><strong>主线 · 4 个节点</strong></div><div><button className="planning-secondary">全部节点<ChevronDown size={13} /></button><button className="planning-icon-button" aria-label="剧情图选项"><MoreHorizontal size={17} /></button></div></div><div className="plot-canvas"><svg viewBox="0 0 900 500" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="plot-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" /></marker></defs><path d="M185 160 C260 160 265 235 340 235"/><path d="M450 235 C520 235 510 150 585 150"/><path d="M680 175 C730 210 690 310 755 325"/></svg>{nodes.map((node) => <button key={node.id} className={`plot-node node-${node.kind} ${selectedNode === node.id ? "active" : ""}`} style={{ left: `${node.x}%`, top: `${node.y}%` }} onClick={() => setSelectedNode(node.id)}><span>{node.kind}</span><strong>{node.title}</strong><small>{node.summary}</small><i><MoreHorizontal size={14} /></i></button>)}</div><div className="plot-board-footer"><span><span className="planning-dot" />自动保存 · 原型</span><span>缩放 100%</span><CreateButton size="sm" onClick={() => onNotify(prototypeMessage)}>新增分支</CreateButton></div></Surface><Surface className="plot-inspector"><div className="planning-panel-title"><div><span className="planning-eyebrow">NODE INSPECTOR</span><h3>{active.title}</h3></div><button className="planning-icon-button" aria-label="节点选项"><MoreHorizontal size={17} /></button></div><span className="planning-chip">{active.kind}</span><p>{active.summary}</p><div className="plot-inspector-field"><span>前置节点</span><strong>{active.id === 1 ? "无 · 故事起点" : "雨夜来信"}</strong></div><div className="plot-inspector-field"><span>影响人物</span><strong>林深、沈知遥</strong></div><div className="plot-inspector-field"><span>世界状态</span><strong>旧邮局 · 线索出现</strong></div><button className="planning-secondary planning-full-button" onClick={() => onNotify(prototypeMessage)}>查看关联正文 <ArrowRight size={13} /></button></Surface></div>}
       {tab === "时间线" && <StoryTimelineWorkspace key={novelId} novelId={novelId} onNotify={onNotify} />}
-      {tab === "伏笔" && <div className="foreshadow-layout"><Surface><div className="planning-panel-title"><div><span className="planning-eyebrow">FORESHADOWING</span><h3>伏笔状态</h3></div><CreateButton size="sm" onClick={() => onNotify(prototypeMessage)}>记录伏笔</CreateButton></div><div className="foreshadow-list">{foreshadowing.map((item) => <article key={item.id} className="foreshadow-item"><span className={`foreshadow-icon tone-${item.tone}`}><Lightbulb size={16} /></span><div><strong>{item.title}</strong><small>{item.chapter}</small></div><button className={`foreshadow-status status-${item.status}`} onClick={() => markForeshadow(item.id)}>{item.status}<ChevronDown size={12} /></button></article>)}</div></Surface><Surface className="foreshadow-summary"><span className="planning-eyebrow">回收节奏</span><strong>2 <small>/ 3</small></strong><p>已有 2 条伏笔完成呼应，还有 1 条等待后续章节回收。</p><div className="planning-progress"><span style={{ width: "66%" }} /></div><button className="planning-text-button" onClick={() => onNotify(prototypeMessage)}>查看伏笔关系图 <ArrowRight size={13} /></button></Surface></div>}
+      {tab === "伏笔" && <ForeshadowingWorkspace key={novelId} novelId={novelId} novelTitle={novelTitle} onNotify={onNotify} />}
       {tab !== "时间线" && <PrototypeNote />}
     </div>
   );

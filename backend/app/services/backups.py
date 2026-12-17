@@ -22,7 +22,7 @@ from backend.app.schemas.writing import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 12
+BACKUP_VERSION = 13
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -346,6 +346,33 @@ class BackupStoryTimelineEvent(StrictModel):
     position: StrictInt = Field(ge=0, le=9_999)
 
 
+class BackupForeshadowing(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    title: StrictStr = Field(min_length=1, max_length=160)
+    description: StrictStr = Field(max_length=12000)
+    setup_chapter_id: StrictStr | None = Field(default=None, max_length=120)
+    setup_paragraph: StrictInt | None = Field(default=None, ge=1, le=200000)
+    surface_meaning: StrictStr = Field(max_length=4000)
+    true_meaning: StrictStr = Field(max_length=4000)
+    planned_resolution_chapter_id: StrictStr | None = Field(default=None, max_length=120)
+    actual_resolution_chapter_id: StrictStr | None = Field(default=None, max_length=120)
+    status: Literal["open", "partial", "resolved", "abandoned"]
+    importance: StrictInt = Field(ge=1, le=5)
+    notes: StrictStr = Field(max_length=6000)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupForeshadowingLink(StrictModel):
+    foreshadowing_id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    target_type: Literal["entity", "story_event", "timeline"]
+    target_id: StrictStr = Field(min_length=1, max_length=120)
+    relation: StrictStr = Field(min_length=1, max_length=80)
+
+
 class BackupWorldRuleSnapshot(StrictModel):
     kind: Literal["世界规则"] = "世界规则"
     name: StrictStr = Field(min_length=1, max_length=80)
@@ -377,7 +404,7 @@ class BackupWorldRuleEvidence(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -400,6 +427,8 @@ class BackupPackage(StrictModel):
     story_event_references: list[BackupStoryEventReference] = Field(default_factory=list, max_length=500_000)
     story_timelines: list[BackupStoryTimeline] = Field(default_factory=list, max_length=10_000)
     story_timeline_events: list[BackupStoryTimelineEvent] = Field(default_factory=list, max_length=500_000)
+    foreshadowings: list[BackupForeshadowing] = Field(default_factory=list, max_length=100_000)
+    foreshadowing_links: list[BackupForeshadowingLink] = Field(default_factory=list, max_length=500_000)
 
 
 def _table_exists(connection, table_name):
@@ -722,6 +751,17 @@ def build_backup(connection, novel_id):
         "FROM story_timeline_events WHERE novel_id=? ORDER BY timeline_id,position,event_id",
         (novel_id,),
     )]
+    foreshadowings = [dict(row) for row in connection.execute(
+        "SELECT id,novel_id,title,description,setup_chapter_id,setup_paragraph,surface_meaning,true_meaning,"
+        "planned_resolution_chapter_id,actual_resolution_chapter_id,status,importance,notes,revision,created_at,updated_at "
+        "FROM foreshadowings WHERE novel_id=? ORDER BY created_at,id",
+        (novel_id,),
+    )]
+    foreshadowing_links = [dict(row) for row in connection.execute(
+        "SELECT foreshadowing_id,novel_id,target_type,target_id,relation "
+        "FROM foreshadowing_links WHERE novel_id=? ORDER BY foreshadowing_id,target_type,target_id",
+        (novel_id,),
+    )]
     package = BackupPackage.model_validate({
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
@@ -747,6 +787,8 @@ def build_backup(connection, novel_id):
         "story_event_references": story_event_references,
         "story_timelines": story_timelines,
         "story_timeline_events": story_timeline_events,
+        "foreshadowings": foreshadowings,
+        "foreshadowing_links": foreshadowing_links,
     })
     document = package.model_dump(mode="json", by_alias=True)
     try:
@@ -911,6 +953,12 @@ def _validated_package(document):
         for item in package.story_timeline_events:
             if item.novel_id != source_id:
                 raise ValueError("story timeline event ownership mismatch")
+        for item in package.foreshadowings:
+            if item.novel_id != source_id:
+                raise ValueError("foreshadowing ownership mismatch")
+        for item in package.foreshadowing_links:
+            if item.novel_id != source_id:
+                raise ValueError("foreshadowing link ownership mismatch")
         chapter_ids = {chapter.id for chapter in package.chapters}
         entity_by_id = {entity.id: entity for entity in package.entities}
         entity_ids = set(entity_by_id)
@@ -1029,6 +1077,21 @@ def _validated_package(document):
                 raise ValueError("duplicate story timeline event position")
             timeline_event_keys.add(key)
             timeline_positions.add(position_key)
+        foreshadowing_by_id = {item.id: item for item in package.foreshadowings}
+        foreshadowing_ids = set(foreshadowing_by_id)
+        if len(foreshadowing_ids) != len(package.foreshadowings):
+            raise ValueError("duplicate foreshadowing id")
+        for item in package.foreshadowings:
+            for chapter_id in (item.setup_chapter_id, item.planned_resolution_chapter_id, item.actual_resolution_chapter_id):
+                if chapter_id is not None and chapter_id not in chapter_ids:
+                    raise ValueError("foreshadowing chapter reference mismatch")
+        foreshadowing_link_keys = set()
+        for item in package.foreshadowing_links:
+            key = (item.foreshadowing_id, item.target_type, item.target_id)
+            target_ids = {"entity": entity_ids, "story_event": story_event_ids, "timeline": story_timeline_ids}[item.target_type]
+            if item.foreshadowing_id not in foreshadowing_ids or item.target_id not in target_ids or key in foreshadowing_link_keys:
+                raise ValueError("foreshadowing link ownership mismatch")
+            foreshadowing_link_keys.add(key)
         character_ids = {entity.id for entity in package.entities if entity.kind == "角色"}
         character_state_ids = set()
         for state in package.character_states:
@@ -1138,6 +1201,7 @@ def _validated_package(document):
         ids.extend(item.id for item in package.world_rule_evidence)
         ids.extend(item.id for item in package.story_events)
         ids.extend(item.id for item in package.story_timelines)
+        ids.extend(item.id for item in package.foreshadowings)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
         if package.novel.custom_fields and type_data is None:
@@ -1201,6 +1265,10 @@ def restore_backup(connection, document):
         not _table_exists(connection, table) for table in story_tables
     ):
         raise HTTPException(503, "故事时间线迁移尚未完成，暂时无法恢复此备份。")
+    if (package.version >= 13 or package.foreshadowings or package.foreshadowing_links) and any(
+        not _table_exists(connection, table) for table in ("foreshadowings", "foreshadowing_links")
+    ):
+        raise HTTPException(503, "伏笔管理迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -1226,6 +1294,7 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("rule-evidence") for item in package.world_rule_evidence})
     id_map.update({item.id: _new_id("story-event") for item in package.story_events})
     id_map.update({item.id: _new_id("story-timeline") for item in package.story_timelines})
+    id_map.update({item.id: _new_id("foreshadowing") for item in package.foreshadowings})
     for version in package.character_domain_versions:
         if version.record_id not in id_map:
             prefix = {
@@ -1530,6 +1599,24 @@ def restore_backup(connection, document):
                 "VALUES (?,?,?,?)",
                 (id_map[item.timeline_id], novel_id, id_map[item.event_id], item.position),
             )
+        for item in package.foreshadowings:
+            connection.execute(
+                "INSERT INTO foreshadowings (id,novel_id,title,description,setup_chapter_id,setup_paragraph,surface_meaning,true_meaning,planned_resolution_chapter_id,actual_resolution_chapter_id,status,importance,notes,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[item.id], novel_id, item.title, item.description,
+                    id_map[item.setup_chapter_id] if item.setup_chapter_id else None,
+                    item.setup_paragraph, item.surface_meaning, item.true_meaning,
+                    id_map[item.planned_resolution_chapter_id] if item.planned_resolution_chapter_id else None,
+                    id_map[item.actual_resolution_chapter_id] if item.actual_resolution_chapter_id else None,
+                    item.status, item.importance, item.notes, item.revision, item.created_at, item.updated_at,
+                ),
+            )
+        for item in package.foreshadowing_links:
+            connection.execute(
+                "INSERT INTO foreshadowing_links (foreshadowing_id,novel_id,target_type,target_id,relation) VALUES (?,?,?,?,?)",
+                (id_map[item.foreshadowing_id], novel_id, item.target_type, id_map[item.target_id], item.relation),
+            )
         for note in package.notes:
             connection.execute(
                 "INSERT INTO notes (id,novel_id,title,content,tag,color,created_at) VALUES (?,?,?,?,?,?,?)",
@@ -1546,6 +1633,7 @@ def restore_backup(connection, document):
             "world_rule_evidence": len(package.world_rule_evidence),
             "story_events": len(package.story_events),
             "story_timelines": len(package.story_timelines),
+            "foreshadowings": len(package.foreshadowings),
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),
         })

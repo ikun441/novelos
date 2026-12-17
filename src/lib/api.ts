@@ -237,6 +237,53 @@ export type StoryTimelineRecord = {
   updated_at: string;
   events: StoryEventRecord[];
 };
+export type ForeshadowingStatus = "open" | "partial" | "resolved" | "abandoned";
+export type ForeshadowingTarget = "entity" | "story_event" | "timeline";
+export type ForeshadowingLinkInput = {
+  target_type: ForeshadowingTarget;
+  target_id: string;
+  relation: string;
+};
+export type ForeshadowingLinkRecord = ForeshadowingLinkInput & { target_name: string };
+export type ForeshadowingRecord = {
+  id: string;
+  novel_id: string;
+  title: string;
+  description: string;
+  setup_chapter_id: string | null;
+  setup_chapter_title: string | null;
+  setup_paragraph: number | null;
+  surface_meaning: string;
+  true_meaning: string;
+  planned_resolution_chapter_id: string | null;
+  planned_resolution_chapter_title: string | null;
+  actual_resolution_chapter_id: string | null;
+  actual_resolution_chapter_title: string | null;
+  status: ForeshadowingStatus;
+  importance: number;
+  notes: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  links: ForeshadowingLinkRecord[];
+  is_overdue: boolean;
+  overdue_reason: string | null;
+};
+export type ForeshadowingInput = {
+  title: string;
+  description: string;
+  setup_chapter_id: string | null;
+  setup_paragraph: number | null;
+  surface_meaning: string;
+  true_meaning: string;
+  planned_resolution_chapter_id: string | null;
+  actual_resolution_chapter_id: string | null;
+  status: ForeshadowingStatus;
+  importance: number;
+  notes: string;
+  links: ForeshadowingLinkInput[];
+};
+export type ForeshadowingUpdate = ForeshadowingInput & { revision: number };
 export type Note = {
   id: string;
   novel_id: string | null;

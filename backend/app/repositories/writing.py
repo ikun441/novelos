@@ -27,6 +27,7 @@ from backend.app.models import (
     WorldMap,
     WorldRuleEvidence,
     WritingLog,
+    ForeshadowingLink,
 )
 
 
@@ -1074,6 +1075,17 @@ class EntityRepository:
         )
         if event_reference is not None:
             raise HTTPException(409, "该设定仍被故事事件引用，请先解除事件关联后再删除。")
+        foreshadowing_reference = self.session.scalar(
+            select(ForeshadowingLink.foreshadowing_id)
+            .where(
+                ForeshadowingLink.novel_id == entity.novel_id,
+                ForeshadowingLink.target_type == "entity",
+                ForeshadowingLink.target_id == entity.id,
+            )
+            .limit(1)
+        )
+        if foreshadowing_reference is not None:
+            raise HTTPException(409, "该设定仍被伏笔引用，请先解除伏笔关联后再删除。")
         scoped_timeline = self.session.scalar(
             select(StoryTimeline.id)
             .where(

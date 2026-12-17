@@ -38,6 +38,8 @@ APPLICATION_TABLES = {
     "story_event_references",
     "story_timelines",
     "story_timeline_events",
+    "foreshadowings",
+    "foreshadowing_links",
 }
 
 

@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from backend.app.models import Chapter, Entity, Novel, StoryEvent, StoryEventReference, StoryTimeline, StoryTimelineEvent
+from backend.app.models import Chapter, Entity, ForeshadowingLink, Novel, StoryEvent, StoryEventReference, StoryTimeline, StoryTimelineEvent
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.timelines import StoryEventCreate, StoryEventUpdate, StoryTimelineCreate, StoryTimelineUpdate
 
@@ -138,6 +138,13 @@ class StoryTimelineRepository:
         ).limit(1))
         if scoped_timeline is not None:
             raise HTTPException(409, "该事件仍被时间线用作范围目标，请先修改或删除时间线后再删除。")
+        foreshadowing_reference = self.session.scalar(select(ForeshadowingLink.foreshadowing_id).where(
+            ForeshadowingLink.novel_id == event.novel_id,
+            ForeshadowingLink.target_type == "story_event",
+            ForeshadowingLink.target_id == event.id,
+        ).limit(1))
+        if foreshadowing_reference is not None:
+            raise HTTPException(409, "该事件仍被伏笔引用，请先解除伏笔关联后再删除。")
         timeline_ids = list(self.session.scalars(select(StoryTimelineEvent.timeline_id).where(
             StoryTimelineEvent.event_id == event.id,
             StoryTimelineEvent.novel_id == event.novel_id,
@@ -245,6 +252,13 @@ class StoryTimelineRepository:
 
     def delete_timeline(self, timeline_id: str, revision: int) -> None:
         timeline = self.get_timeline(timeline_id)
+        foreshadowing_reference = self.session.scalar(select(ForeshadowingLink.foreshadowing_id).where(
+            ForeshadowingLink.novel_id == timeline.novel_id,
+            ForeshadowingLink.target_type == "timeline",
+            ForeshadowingLink.target_id == timeline.id,
+        ).limit(1))
+        if foreshadowing_reference is not None:
+            raise HTTPException(409, "该时间线仍被伏笔引用，请先解除伏笔关联后再删除。")
         changed = self.session.execute(delete(StoryTimeline).where(
             StoryTimeline.id == timeline.id, StoryTimeline.novel_id == timeline.novel_id,
             StoryTimeline.revision == revision,

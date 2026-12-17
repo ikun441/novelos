@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范补录 v1.4.0 故事事件/多时间线 API 与 v12 备份，以及 v1.3.22 影响来源记录详情，并保留 v1.3.21 作者确认正文候选并转为显式章节关联的界面流程、v1.3.20 选区世界观冲突检查规则上下文、v1.3.19 章节正文名称提及候选、v1.3.18 世界设定影响分析来源追踪、v1.3.17 世界规则正文证据界面与备份校验、v1.3.16 规则证据 API、v1.3.15 地图历史、v1.3.14 地图编辑和 v1.3.13 人物领域接口状态。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。完整需求仍按阶段推进；本规范只描述已实现接口，不代表 Phase 4 或 Phase 5 完成。
+本规范补录 v1.4.2 伏笔 API/工作台、v1.4.0 故事事件/多时间线 API 与 v13 备份，以及既有影响来源记录详情等接口。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。完整需求仍按阶段推进；本规范只描述已实现接口，不代表 Phase 4 或 Phase 5 完成。
 
 ## 通用错误与请求限制
 
@@ -20,11 +20,11 @@ v1.3.0 撤下整个 `/api/project-types` 活动接口族：集合 GET/POST、资
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| GET /api/novels/{novel_id}/backup?format=json|zip | v12 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
+| GET /api/novels/{novel_id}/backup?format=json|zip | v13 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
 | POST /api/backups/preview | 校验 JSON/ZIP/Markdown/TXT 并返回作品/章节/版本/设定/地图（含地图历史与规则正文证据）/故事事件/时间线/笔记数量与同名冲突预览，不写入数据 |
 | POST /api/backups/restore | JSON/ZIP/Markdown/TXT raw body，最大 10 MiB；成功 201 恢复为新副本，不覆盖已有作品；验证失败 422，超限 413 |
 
-JSON 格式 novelos-project-backup v12，包含已实现的作品、章节及历史、实体及历史、作品笔记、人物状态/认知/出场/关系/领域历史/状态建议、当前世界地图及其历史、世界规则正文证据、故事事件/事件引用/时间线/有序成员；支持 v1–v11 旧版本兼容。ZIP manifest 记录载荷长度和 SHA-256。导入校验 schema、唯一 ID/JSON 键、作品归属及引用后恢复为新副本；故事事件引用和时间线范围/成员必须指向包内相应作品对象，并在恢复时重映射。地图历史不要求绑定目标仍存在；跨版本按地图稳定重映射 layer/object ID，实体和章节目标按类型映射，历史中已删除的目标保留为独立归档引用，不会映射到源作品记录。规则证据的章节、规则快照引用和记录 ID 在新副本中重映射；导入按证据记录的章节 revision 核对引用范围与连续原文，并验证快照字段结构；缺少对应正文版本或引用不匹配时拒绝备份包。规则快照中的关联 ID 在恢复时映射到新副本。保留导出时的规则/章节 revision，恢复后按当前 revision 标记是否过期。预览响应包含地图、规则证据、`story_events` 和 `story_timelines` 数量。当前地图仍须绑定本副本内存在的实体/章节。排除 API key/settings、author profile、全局笔记、runs/tasks 及尚未实现的未来领域/媒体附件。
+JSON 格式 novelos-project-backup v13，包含已实现的作品、章节及历史、实体及历史、作品笔记、人物状态/认知/出场/关系/领域历史/状态建议、当前世界地图及其历史、世界规则正文证据、故事事件/事件引用/时间线/有序成员、伏笔及伏笔关联；支持 v1–v12 旧版本兼容。ZIP manifest 记录载荷长度和 SHA-256。导入校验 schema、唯一 ID/JSON 键、作品归属及引用后恢复为新副本；故事事件、时间线和伏笔关联必须指向包内相应作品对象，并在恢复时重映射。地图历史不要求绑定目标仍存在；规则证据继续校验章节正文和 revision。预览响应包含地图、规则证据、`story_events`、`story_timelines` 和 `foreshadowings` 数量。排除 API key/settings、author profile、全局笔记、runs/tasks 及尚未实现的未来领域/媒体附件。
 
 ## 故事事件与多时间线
 
@@ -37,6 +37,15 @@ JSON 格式 novelos-project-backup v12，包含已实现的作品、章节及历
 | PUT `/api/timelines/{timeline_id}/events` | 以 `revision` 和有序 `event_ids` 整体替换该线的事件顺序；同一事件可加入多条时间线。 |
 
 事件字段长度上限、目标类型、作品归属和重复引用由请求校验及 repository 检查。事件/时间线更新和顺序替换使用 revision 冲突保护，写入有限审计。人物、地点和事件范围会校验同作品目标及适用的实体类型；实体删除入口保护已知事件引用和时间线范围，事件删除会清理其时间线成员，章节删除 API 尚未提供。实体/章节引用目标与时间线 `scope_id` 仍主要由业务校验，未全部建立数据库外键。当前仅有后端 API/数据模型，没有独立作者创作时间字段、剧情图、条件节点、伏笔、时间冲突分析或对应 UI。
+
+## 伏笔
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| GET/POST `/api/novels/{novel_id}/foreshadowing` | 列出/创建作品伏笔；字段包括标题、描述、埋设章节/段落、表层含义、真实含义、计划/实际回收章节、状态、重要度、备注和关联目标。 |
+| PUT/DELETE `/api/foreshadowing/{item_id}` | revision 保护更新或删除；DELETE 使用 `?revision=`。 |
+
+关联目标类型为 `entity`、`story_event`、`timeline`，均校验属于同一作品；状态为 `open`、`partial`、`resolved` 或 `abandoned`。读取会根据计划回收章节与最近完成章节返回 `is_overdue` 及原因。正式状态只能由作者通过工作台保存，当前没有 Agent 自动确认回收。
 
 ## Markdown 内容契约
 
