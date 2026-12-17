@@ -1,10 +1,10 @@
 # NovelOS 系统架构
 
-## v1.3.16 运行路径
+## v1.3.17 运行路径
 
 写作、作者资料、模型设置、初始化读取/统计、审计查询和固定角色 Agent 生命周期使用 SQLAlchemy 仓储及 UnitOfWork。模型请求在事务之外运行；采用认领、草稿/灵感与审计原子提交，状态条件防止取消后的迟到写入。备份和种子/迁移初始化保留旧 SQL 路径；完整权限与可恢复工作流仍未实现。
 
-当前代码版本：v1.3.16；更新日期：2026-12-17。Phase 1 仍进行中，Phase 4 继续开发且本增量未验收。章节历史使用 chapter_versions，项目备份使用 v11 JSON/安全 ZIP；Alembic head 为 `0013_world_rule_evidence`。
+当前代码版本：v1.3.17；更新日期：2026-12-17。Phase 1 仍进行中，Phase 4 继续开发。规则正文证据在世界知识库规则详情中读写并显示过期状态；章节历史使用 chapter_versions，项目备份使用 v11 JSON/安全 ZIP；Alembic head 为 `0013_world_rule_evidence`。
 
 ## 本轮目标请求与数据路径
 

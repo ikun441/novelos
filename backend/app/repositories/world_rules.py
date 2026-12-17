@@ -36,6 +36,8 @@ class WorldRuleEvidenceRepository:
             stale_reasons.append("rule_updated")
         if item.chapter_revision != chapter.revision:
             stale_reasons.append("chapter_updated")
+        rule_snapshot = json.loads(item.rule_snapshot_json)
+        rule_snapshot.setdefault("kind", "世界规则")
         return {
             "id": item.id,
             "entity_id": item.entity_id,
@@ -50,7 +52,7 @@ class WorldRuleEvidenceRepository:
             "quote_end": item.quote_end,
             "evidence_type": item.evidence_type,
             "note": item.note,
-            "rule_snapshot": json.loads(item.rule_snapshot_json),
+            "rule_snapshot": rule_snapshot,
             "is_stale": bool(stale_reasons),
             "stale_reasons": stale_reasons,
             "created_at": item.created_at,
@@ -99,6 +101,7 @@ class WorldRuleEvidenceRepository:
                 "first_chapter_id": None,
             }
             rule_snapshot = {
+                "kind": "世界规则",
                 "name": entity.name,
                 "content": entity.content,
                 "scope": entity.scope,

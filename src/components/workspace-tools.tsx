@@ -8,6 +8,7 @@ import {
   BookOpen,
   Check,
   Download,
+  FileText,
   Globe2,
   Layers,
   Loader2,
@@ -32,7 +33,7 @@ import {
 } from "./liquid-glass/glass-dialog";
 import { GlassTabs } from "./liquid-glass/glass-tabs";
 import { GlassSelect } from "./liquid-glass/glass-select";
-import { api, Entity, EntityImpact, EntityVersion, Note, Novel, NovelDetail } from "@/lib/api";
+import { api, Entity, EntityImpact, EntityVersion, Note, Novel, NovelDetail, WorldRuleEvidence, WorldRuleEvidenceKind } from "@/lib/api";
 import { MarkdownField } from "./markdown-field";
 import { MarkdownContent } from "./markdown-content";
 import { GenrePicker } from "./genre-picker";
@@ -44,6 +45,12 @@ const worldCategories = [
   "世界规则", "历史", "地理", "国家", "城市", "组织", "种族", "文化", "宗教",
   "技术", "魔法体系", "经济", "社会制度", "自定义设定",
 ];
+
+const evidenceKindLabels: Record<WorldRuleEvidenceKind, string> = {
+  supports: "支持",
+  contradicts: "反例",
+  exception: "例外",
+};
 
 function normalizeEntity(entity: Entity): Entity {
   const rule = entity.rule;
@@ -489,6 +496,17 @@ export function WorldView({
   const [busy, setBusy] = useState(false);
   const [impact, setImpact] = useState<EntityImpact | null>(null);
   const [impactBusy, setImpactBusy] = useState(false);
+  const [ruleEvidence, setRuleEvidence] = useState<WorldRuleEvidence[]>([]);
+  const [ruleEvidenceBusy, setRuleEvidenceBusy] = useState(false);
+  const [ruleEvidenceSaving, setRuleEvidenceSaving] = useState(false);
+  const [ruleEvidenceEditorOpen, setRuleEvidenceEditorOpen] = useState(false);
+  const [ruleEvidenceForm, setRuleEvidenceForm] = useState({
+    chapterId: "",
+    excerpt: "",
+    quoteStart: "",
+    evidenceType: "supports" as WorldRuleEvidenceKind,
+    note: "",
+  });
   const [history, setHistory] = useState<EntityVersion[]>([]);
   const [historyEntry, setHistoryEntry] = useState<Entity | null>(null);
   async function load() {
@@ -539,6 +557,23 @@ export function WorldView({
   const rules = (detail?.entities ?? []).filter((entity) => entity.kind === "世界规则");
   const selectedRule = rules.find((entity) => entity.id === selectedId) ?? rules[0];
   const impactSource = (detail?.entities ?? []).find((entity) => entity.id === selectedId) ?? detail?.entities[0];
+  const chapterRevisionKey = (detail?.chapters ?? []).map((chapter) => `${chapter.id}:${chapter.revision}`).join("|");
+  useEffect(() => {
+    let active = true;
+    if (section !== "rules" || !selectedRule) {
+      setRuleEvidence([]);
+      setRuleEvidenceBusy(false);
+      setRuleEvidenceEditorOpen(false);
+      return () => { active = false; };
+    }
+    setRuleEvidence([]);
+    setRuleEvidenceBusy(true);
+    api<WorldRuleEvidence[]>(`/entities/${selectedRule.id}/rule-evidence`)
+      .then((result) => { if (active) setRuleEvidence(result); })
+      .catch((error) => { if (active) notify((error as Error).message, true); })
+      .finally(() => { if (active) setRuleEvidenceBusy(false); });
+    return () => { active = false; };
+  }, [section, selectedRule?.id, selectedRule?.revision, chapterRevisionKey]);
   function edit(entity: Entity | "new", newKind = "地理") {
     setEditing(entity);
     const rule = entity === "new" ? null : entity.rule;
@@ -652,6 +687,66 @@ export function WorldView({
       setImpactBusy(false);
     }
   }
+
+  function openRuleEvidenceEditor() {
+    setRuleEvidenceForm({
+      chapterId: detail?.chapters[0]?.id ?? "",
+      excerpt: "",
+      quoteStart: "",
+      evidenceType: "supports",
+      note: "",
+    });
+    setRuleEvidenceEditorOpen(true);
+  }
+
+  async function saveRuleEvidence(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedRule) return;
+    const chapter = detail?.chapters.find((item) => item.id === ruleEvidenceForm.chapterId);
+    if (!chapter) {
+      notify("请先选择一章作为规则正文依据。", true);
+      return;
+    }
+    const quoteStart = ruleEvidenceForm.quoteStart.trim() === "" ? undefined : Number(ruleEvidenceForm.quoteStart);
+    if (quoteStart !== undefined && (!Number.isInteger(quoteStart) || quoteStart < 0)) {
+      notify("原文偏移需要是零或更大的整数。", true);
+      return;
+    }
+    setRuleEvidenceSaving(true);
+    try {
+      const created = await api<WorldRuleEvidence>(`/entities/${selectedRule.id}/rule-evidence`, {
+        method: "POST",
+        body: JSON.stringify({
+          chapter_id: chapter.id,
+          rule_revision: selectedRule.rule_revision,
+          chapter_revision: chapter.revision,
+          excerpt: ruleEvidenceForm.excerpt,
+          ...(quoteStart === undefined ? {} : { quote_start: quoteStart }),
+          evidence_type: ruleEvidenceForm.evidenceType,
+          note: ruleEvidenceForm.note,
+        }),
+      });
+      setRuleEvidence((current) => [created, ...current]);
+      setRuleEvidenceEditorOpen(false);
+      notify("规则正文依据已保存。");
+    } catch (error) {
+      notify((error as Error).message, true);
+    } finally {
+      setRuleEvidenceSaving(false);
+    }
+  }
+
+  async function removeRuleEvidence(item: WorldRuleEvidence) {
+    if (!selectedRule || !window.confirm("确定移除这条规则正文依据？")) return;
+    try {
+      await api(`/entities/${selectedRule.id}/rule-evidence/${item.id}`, { method: "DELETE" });
+      setRuleEvidence((current) => current.filter((evidence) => evidence.id !== item.id));
+      notify("规则正文依据已移除。");
+    } catch (error) {
+      notify((error as Error).message, true);
+    }
+  }
+
   async function remove(entity: Entity) {
     try {
       await api(`/entities/${entity.id}`, { method: "DELETE" });
@@ -845,6 +940,69 @@ export function WorldView({
                 <div><span>首次出现章节</span><small>{detail?.chapters.find((chapter) => chapter.id === selectedRule.rule?.first_chapter_id)?.title || "未指定"}</small></div>
                 <div><span>正式状态</span><small>{selectedRule.status}</small></div>
               </div>
+              <section className="world-rule-evidence" aria-labelledby="world-rule-evidence-title">
+                <div className="world-rule-evidence-heading">
+                  <div><span className="planning-eyebrow">CHAPTER EVIDENCE</span><strong id="world-rule-evidence-title">正文依据 <small>{ruleEvidence.length}</small></strong></div>
+                  <CreateButton size="sm" disabled={!detail?.chapters.length || ruleEvidenceEditorOpen} onClick={openRuleEvidenceEditor}>添加依据</CreateButton>
+                </div>
+                {ruleEvidenceEditorOpen && (
+                  <form className="world-rule-evidence-form" onSubmit={(event) => void saveRuleEvidence(event)}>
+                    <GlassSelect
+                      label="引用章节"
+                      density="compact"
+                      value={ruleEvidenceForm.chapterId || null}
+                      placeholder="选择章节"
+                      disabled={!detail?.chapters.length}
+                      onValueChange={(value) => setRuleEvidenceForm((current) => ({ ...current, chapterId: value ?? "" }))}
+                      options={(detail?.chapters ?? []).map((chapter) => ({ value: chapter.id, label: chapter.title }))}
+                      className="novel-glass-select world-evidence-chapter-select"
+                    />
+                    <label className="world-evidence-field">
+                      精确原文摘录
+                      <textarea required maxLength={3000} rows={3} value={ruleEvidenceForm.excerpt} onChange={(event) => setRuleEvidenceForm((current) => ({ ...current, excerpt: event.target.value }))} placeholder="粘贴章节中的连续原文" />
+                    </label>
+                    <div className="world-evidence-fields-row">
+                      <GlassSelect
+                        label="依据类型"
+                        density="compact"
+                        value={ruleEvidenceForm.evidenceType}
+                        onValueChange={(value) => value && setRuleEvidenceForm((current) => ({ ...current, evidenceType: value as WorldRuleEvidenceKind }))}
+                        options={(Object.entries(evidenceKindLabels) as [WorldRuleEvidenceKind, string][]).map(([value, label]) => ({ value, label }))}
+                        className="novel-glass-select world-evidence-type-select"
+                      />
+                      <label className="world-evidence-field world-evidence-offset">
+                        原文偏移 · 可选
+                        <input type="number" min={0} step={1} value={ruleEvidenceForm.quoteStart} onChange={(event) => setRuleEvidenceForm((current) => ({ ...current, quoteStart: event.target.value }))} placeholder="自动定位首次匹配" />
+                      </label>
+                    </div>
+                    <label className="world-evidence-field">
+                      作者备注 · 可选
+                      <textarea maxLength={1000} rows={2} value={ruleEvidenceForm.note} onChange={(event) => setRuleEvidenceForm((current) => ({ ...current, note: event.target.value }))} placeholder="说明这段文字如何支持、反驳或限定规则" />
+                    </label>
+                    <div className="world-rule-evidence-actions">
+                      <button type="button" className="world-quiet-action" disabled={ruleEvidenceSaving} onClick={() => setRuleEvidenceEditorOpen(false)}>取消</button>
+                      <CreateButton type="submit" size="sm" disabled={ruleEvidenceSaving || !detail?.chapters.length}>{ruleEvidenceSaving ? "保存中…" : "保存依据"}</CreateButton>
+                    </div>
+                  </form>
+                )}
+                {ruleEvidenceBusy ? <div className="world-evidence-empty"><Loader2 className="spin" size={14} />正在读取正文依据…</div> : ruleEvidence.length ? (
+                  <div className="world-rule-evidence-list">
+                    {ruleEvidence.map((item) => (
+                      <article key={item.id} className="world-rule-evidence-item">
+                        <div className="world-rule-evidence-item-head">
+                          <span className="world-evidence-type">{evidenceKindLabels[item.evidence_type]}</span>
+                          <span className="world-evidence-chapter"><FileText size={12} />{item.chapter_title}</span>
+                          {item.is_stale && <span className="world-evidence-stale">依据已过期</span>}
+                          <button type="button" className="world-evidence-remove" aria-label="移除正文依据" title="移除正文依据" onClick={() => void removeRuleEvidence(item)}><Trash2 size={13} /></button>
+                        </div>
+                        <blockquote>{item.excerpt}</blockquote>
+                        {item.note && <p>{item.note}</p>}
+                        {item.is_stale && <small className="world-evidence-stale-reason">{item.stale_reasons.map((reason) => reason === "chapter_updated" ? "章节已更新" : "规则已更新").join(" · ")}</small>}
+                      </article>
+                    ))}
+                  </div>
+                ) : <div className="world-evidence-empty">尚未关联正文依据。可从章节中摘录连续原文并标注用途。</div>}
+              </section>
               <div className="world-module-note"><Shield size={15} /><span>规则内容可检索并用于一致性分析；系统不会自动修改其他条目或章节。</span></div>
             </> : <div className="world-inline-empty world-rule-empty-detail"><Shield size={22} /><strong>规则详情</strong><span>选择一条规则查看说明，或创建新的世界规则。</span></div>}
           </section>
@@ -862,7 +1020,7 @@ export function WorldView({
           <section className="world-impact-results">
             <div className="world-entry-list-head"><div><span className="planning-eyebrow">REFERENCE ANALYSIS</span><strong>影响结果</strong></div><span className="world-status-pill">{impact ? `${impact.count} 项关联` : "尚未分析"}</span></div>
             {impactSource ? <div className="world-impact-source"><span className="world-entry-glyph">{impactSource.name.slice(0, 1)}</span><span><small>当前分析对象</small><strong>{impactSource.name}</strong></span><span className="world-detail-category">{impactSource.kind}</span></div> : null}
-            {!impact ? <div className="world-impact-empty"><Globe2 size={23} /><strong>查看显式引用关系</strong><span>{impactSource ? `分析「${impactSource.name}」被哪些设定或章节引用。` : "先在世界知识库中创建设定条目。"}</span></div> : (impact.references.length || impact.map_references?.length) ? <div className="world-impact-reference-list">{impact.references.map((reference, index) => <div key={`${reference.direction}:${reference.target_type}:${reference.target_id}:${index}`}><span className="world-detail-category">{reference.kind}</span><strong>{reference.target_name}</strong><small>{reference.direction === "incoming" ? "引用当前设定" : reference.relation}{reference.evidence ? ` · ${reference.evidence}` : ""}</small></div>)}{(impact.map_references ?? []).map((reference, index) => <div key={`${reference.map_id}:${reference.object_id}:${index}`}><span className="world-detail-category">地图区域</span><strong>{reference.map_name} · {reference.object_name || "未命名对象"}</strong><small>{reference.relation}{reference.evidence ? ` · ${reference.evidence}` : ""}</small></div>)}</div> : <div className="world-impact-empty"><Globe2 size={23} /><strong>暂时没有可展示的影响关系</strong><span>可以在条目编辑窗口中关联同一作品的设定或章节。</span><button className="world-quiet-action" onClick={() => { setSection("knowledge"); setKind("全部"); setSelectedId(impactSource?.id ?? ""); }}>打开设定详情 <ArrowRight size={13} /></button></div>}
+            {!impact ? <div className="world-impact-empty"><Globe2 size={23} /><strong>查看显式引用关系</strong><span>{impactSource ? `分析「${impactSource.name}」被哪些设定或章节引用。` : "先在世界知识库中创建设定条目。"}</span></div> : (impact.references.length || impact.map_references?.length) ? <div className="world-impact-reference-list">{impact.references.map((reference, index) => <div key={`${reference.direction}:${reference.target_type}:${reference.target_id}:${index}`}><span className="world-detail-category">{reference.kind}</span><strong>{reference.target_name}</strong><small>{reference.direction === "incoming" ? "引用当前设定" : reference.relation}{reference.evidence ? ` · ${reference.evidence}` : ""}{reference.is_stale ? " · 依据已过期" : ""}</small></div>)}{(impact.map_references ?? []).map((reference, index) => <div key={`${reference.map_id}:${reference.object_id}:${index}`}><span className="world-detail-category">地图区域</span><strong>{reference.map_name} · {reference.object_name || "未命名对象"}</strong><small>{reference.relation}{reference.evidence ? ` · ${reference.evidence}` : ""}</small></div>)}</div> : <div className="world-impact-empty"><Globe2 size={23} /><strong>暂时没有可展示的影响关系</strong><span>可以在条目编辑窗口中关联同一作品的设定或章节。</span><button className="world-quiet-action" onClick={() => { setSection("knowledge"); setKind("全部"); setSelectedId(impactSource?.id ?? ""); }}>打开设定详情 <ArrowRight size={13} /></button></div>}
           </section>
         </div>
       )}

@@ -42,6 +42,26 @@ export type WorldRuleDefinition = {
   related_rule_ids: string[];
   first_chapter_id: string | null;
 };
+export type WorldRuleEvidenceKind = "supports" | "contradicts" | "exception";
+export type WorldRuleEvidence = {
+  id: string;
+  entity_id: string;
+  chapter_id: string;
+  chapter_title: string;
+  rule_revision: number;
+  current_rule_revision: number;
+  chapter_revision: number;
+  current_chapter_revision: number;
+  excerpt: string;
+  quote_start: number;
+  quote_end: number;
+  evidence_type: WorldRuleEvidenceKind;
+  note: string;
+  rule_snapshot: { kind: "世界规则"; name: string; content: string; scope: string; rule: WorldRuleDefinition };
+  is_stale: boolean;
+  stale_reasons: ("rule_updated" | "chapter_updated")[];
+  created_at: string;
+};
 
 export type Entity = {
   id: string;
@@ -60,6 +80,7 @@ export type Entity = {
   bazi: BaziProfile | null;
   ocean: OceanProfile | null;
   revision: number;
+  rule_revision: number;
   created_at: string;
   updated_at: string;
 };
@@ -121,6 +142,9 @@ export type EntityImpact = {
     direction: "incoming" | "outgoing";
     target_name: string;
     kind: string;
+    is_stale?: boolean;
+    rule_revision?: number;
+    chapter_revision?: number;
   })[];
   count: number;
   mutates_data: false;

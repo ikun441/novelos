@@ -307,6 +307,7 @@ class BackupWorldMapVersion(StrictModel):
 
 
 class BackupWorldRuleSnapshot(StrictModel):
+    kind: Literal["世界规则"] = "世界规则"
     name: StrictStr = Field(min_length=1, max_length=80)
     content: StrictStr = Field(min_length=1, max_length=20_000)
     scope: StrictStr = Field(default="", max_length=2000)
