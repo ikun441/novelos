@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范补录 v1.3.17 世界规则正文证据界面与备份校验增量，并保留 v1.3.16 规则证据 API、v1.3.15 地图历史、v1.3.14 地图编辑和 v1.3.13 人物领域接口状态。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。完整需求仍按阶段推进；本规范只描述已实现接口，不代表 Phase 4 或完整 DOCX 需求已完成。
+本规范补录 v1.3.18 世界设定影响分析来源追踪与界面增量，并保留 v1.3.17 世界规则正文证据界面与备份校验、v1.3.16 规则证据 API、v1.3.15 地图历史、v1.3.14 地图编辑和 v1.3.13 人物领域接口状态。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。完整需求仍按阶段推进；本规范只描述已实现接口，不代表 Phase 4 或完整 DOCX 需求已完成。
 
 ## 通用错误与请求限制
 
@@ -61,7 +61,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | GET /api/maps/{map_id}/versions/{version_id} | 读取该地图的指定历史版本及完整文档；地图或版本不存在、或版本不属于该地图时返回 404 |
 | POST /api/maps/{map_id}/versions/{version_id}/restore `{"revision": N}` | 以当前 revision 做并发保护；归档被替换的当前状态并恢复目标为新 revision，审计和状态修改在同一事务中；revision 过期返回 409，恢复文档绑定目标缺失或跨作品返回 422 |
 | GET /api/maps/{map_id}/svg | 将地图安全导出为 SVG 附件 |
-| GET /api/entities/{id}/impact | 只读返回 `entry`、`references`、`map_references`、`count`、`mutates_data`；地图引用项含 `map_id`、`map_name`、`object_id`、`object_name`、`relation`、`evidence`；规则正文证据作为指向章节的引用返回并附 revision/过期状态。`count` 包含普通引用和地图引用 |
+| GET /api/entities/{id}/impact | 只读返回 `entry`、`references`、`map_references`、`count`、`mutates_data`；每条普通引用与地图引用均包含 `source_type`、`source_id`、`source_field`、`source_revision`；规则正文证据另含 `rule_revision`、`chapter_revision` 和 `is_stale`。地图引用同时含 `map_id`、`map_name`、`object_id`、`object_name`、`relation`、`evidence`。`count` 包含普通引用和地图引用，分析不修改数据 |
 | GET /api/characters/{id}/workspace；GET/PUT /api/characters/{id}/state | 读取人物工作区/状态；状态更新使用 revision 并记录历史 |
 | POST /api/characters/{id}/state-suggestions/{suggestion_id}/accept、/dismiss | 采纳或忽略结构化 Agent 状态建议；过期 revision 不可直接采纳 |
 | GET/POST /api/characters/{id}/knowledge、/appearances；GET/POST /api/novels/{id}/character-relationships；PUT/DELETE 对应记录路径 | 人物认知、出场、关系 CRUD；提供 revision 保护和历史记录/恢复端点 |
@@ -83,7 +83,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 
 连接测试和 Agent 生成共用当前保存的 Provider 设置。`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT` 环境变量可覆盖对应保存值；未通过 API 返回密钥。界面提交的新密钥以 0600 权限保存在仓库根 `.env.local`，不写入 SQLite 或作品备份；旧 SQLite 密钥会在初始化时迁移。
 
-FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。v1.3.13 已实现人物状态、认知、出场、关系、领域历史与状态建议；v1.3.14 增加地图持久化 CRUD、只读影响分析中的地图区域引用；v1.3.15 增加地图服务器版本历史和恢复；v1.3.16 增加作者标注的世界规则正文证据与 v11 备份；v1.3.17 将证据查看、添加、移除和过期状态接入规则详情界面，并补强备份快照结构验证及关联 ID 重映射。证据仍由作者手动标注，不提供自动语义一致性分析。完整剧情/事件领域、跨领域影响图、审批批量修改及其他后续领域仍未完成；Phase 4 继续推进。
+FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。v1.3.13 已实现人物状态、认知、出场、关系、领域历史与状态建议；v1.3.14 增加地图持久化 CRUD、只读影响分析中的地图区域引用；v1.3.15 增加地图服务器版本历史和恢复；v1.3.16 增加作者标注的世界规则正文证据与 v11 备份；v1.3.17 将证据查看、添加、移除和过期状态接入规则详情界面，并补强备份快照结构验证及关联 ID 重映射；v1.3.18 为显式引用补充来源类型、记录、字段与修订号，并可在界面查看引用目标。证据仍由作者手动标注，不提供自动语义一致性分析。完整剧情/事件领域、跨领域影响图、审批批量修改及其他后续领域仍未完成；Phase 4 继续推进。
 
 ## v1.3.11 事务与协作状态
 

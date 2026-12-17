@@ -136,19 +136,25 @@ export type OceanProfile = {
   neuroticism: OceanTrait;
   notes: string;
 };
+export type WorldImpactSource = {
+  source_type: "entity" | "character_state" | "character_knowledge" | "character_appearance" | "character_relationship" | "world_rule_evidence" | "map_object";
+  source_id: string;
+  source_field: string;
+  source_revision: number;
+  rule_revision?: number;
+  chapter_revision?: number;
+};
 export type EntityImpact = {
   entry: Entity;
-  references: (EntityRelationship & {
+  references: (EntityRelationship & WorldImpactSource & {
     direction: "incoming" | "outgoing";
     target_name: string;
     kind: string;
     is_stale?: boolean;
-    rule_revision?: number;
-    chapter_revision?: number;
   })[];
   count: number;
   mutates_data: false;
-  map_references: { map_id: string; map_name: string; object_id: string; object_name: string; relation: string; evidence: string }[];
+  map_references: (WorldImpactSource & { map_id: string; map_name: string; object_id: string; object_name: string; relation: string; evidence: string })[];
 };
 export type EntityVersion = {
   id: string;

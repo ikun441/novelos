@@ -716,7 +716,15 @@ class EntityRepository:
         chapter_by_id = {item.id: item for item in chapters}
         links = []
 
-        def add_incoming(character: Entity, relation: str, evidence: str) -> None:
+        def add_incoming(
+            character: Entity,
+            relation: str,
+            evidence: str,
+            source_type: str,
+            source_id: str,
+            source_field: str,
+            source_revision: int,
+        ) -> None:
             links.append({
                 "direction": "incoming",
                 "relation": relation,
@@ -725,20 +733,45 @@ class EntityRepository:
                 "target_id": character.id,
                 "target_name": character.name,
                 "kind": character.kind,
+                "source_type": source_type,
+                "source_id": source_id,
+                "source_field": source_field,
+                "source_revision": source_revision,
             })
 
-        for relation in self.view(entity)["relationships"]:
+        for index, relation in enumerate(self.view(entity)["relationships"]):
             target = entry_by_id.get(relation["target_id"]) if relation["target_type"] == "entity" else chapter_by_id.get(relation["target_id"])
             if target:
-                links.append({"direction": "outgoing", "relation": relation["relation"], "evidence": relation["evidence"], "target_type": relation["target_type"], "target_id": target.id, "target_name": target.name if relation["target_type"] == "entity" else target.title, "kind": target.kind if relation["target_type"] == "entity" else "章节"})
+                links.append({
+                    "direction": "outgoing", "relation": relation["relation"],
+                    "evidence": relation["evidence"], "target_type": relation["target_type"],
+                    "target_id": target.id,
+                    "target_name": target.name if relation["target_type"] == "entity" else target.title,
+                    "kind": target.kind if relation["target_type"] == "entity" else "章节",
+                    "source_type": "entity", "source_id": entity.id,
+                    "source_field": f"relationships[{index}]", "source_revision": entity.revision,
+                })
         rule = self._decode(entity.rule_json, {}) if entity.rule_json else {}
-        for rule_id in rule.get("related_rule_ids", []):
+        for index, rule_id in enumerate(rule.get("related_rule_ids", [])):
             target = entry_by_id.get(rule_id)
             if target:
-                links.append({"direction": "outgoing", "relation": "关联规则", "evidence": "", "target_type": "entity", "target_id": target.id, "target_name": target.name, "kind": target.kind})
+                links.append({
+                    "direction": "outgoing", "relation": "关联规则", "evidence": "",
+                    "target_type": "entity", "target_id": target.id,
+                    "target_name": target.name, "kind": target.kind,
+                    "source_type": "entity", "source_id": entity.id,
+                    "source_field": f"rule.related_rule_ids[{index}]",
+                    "source_revision": entity.revision,
+                })
         if rule.get("first_chapter_id") in chapter_by_id:
             target = chapter_by_id[rule["first_chapter_id"]]
-            links.append({"direction": "outgoing", "relation": "首次出现", "evidence": "", "target_type": "chapter", "target_id": target.id, "target_name": target.title, "kind": "章节"})
+            links.append({
+                "direction": "outgoing", "relation": "首次出现", "evidence": "",
+                "target_type": "chapter", "target_id": target.id,
+                "target_name": target.title, "kind": "章节",
+                "source_type": "entity", "source_id": entity.id,
+                "source_field": "rule.first_chapter_id", "source_revision": entity.revision,
+            })
         evidence_rows = self.session.execute(
             select(WorldRuleEvidence, Chapter)
             .join(Chapter, Chapter.id == WorldRuleEvidence.chapter_id)
@@ -762,18 +795,28 @@ class EntityRepository:
                 "rule_revision": evidence.rule_revision,
                 "chapter_revision": evidence.chapter_revision,
                 "is_stale": evidence.rule_revision != entity.rule_revision or evidence.chapter_revision != chapter.revision,
+                "source_type": "world_rule_evidence",
+                "source_id": evidence.id,
+                "source_field": "excerpt",
+                "source_revision": evidence.chapter_revision,
             })
         for source in entries:
             if source.id == entity.id:
                 continue
             source_view = self.view(source)
-            relations = list(source_view["relationships"])
-            source_rule = source_view["rule"] or {}
-            relations.extend({"target_type": "entity", "target_id": rule_id, "relation": "关联规则", "evidence": ""} for rule_id in source_rule.get("related_rule_ids", []))
-            relations.extend([{"target_type": "chapter", "target_id": source_rule.get("first_chapter_id"), "relation": "首次出现", "evidence": ""}] if source_rule.get("first_chapter_id") else [])
-            for relation in relations:
+            for index, relation in enumerate(source_view["relationships"]):
                 if relation["target_type"] == "entity" and relation["target_id"] == entity.id:
-                    links.append({"direction": "incoming", "relation": relation["relation"], "evidence": relation["evidence"], "target_type": "entity", "target_id": source.id, "target_name": source.name, "kind": source.kind})
+                    add_incoming(
+                        source, relation["relation"], relation["evidence"],
+                        "entity", source.id, f"relationships[{index}]", source.revision,
+                    )
+            source_rule = source_view["rule"] or {}
+            for index, rule_id in enumerate(source_rule.get("related_rule_ids", [])):
+                if rule_id == entity.id:
+                    add_incoming(
+                        source, "关联规则", "", "entity", source.id,
+                        f"rule.related_rule_ids[{index}]", source.revision,
+                    )
 
         state_references = self.session.execute(
             select(CharacterState, Entity)
@@ -793,7 +836,10 @@ class EntityRepository:
             ):
                 if getattr(state, field) == entity.id:
                     context = "；".join(value for value in (state.story_time, state.action, state.mental_state) if value)
-                    add_incoming(character, label, context)
+                    add_incoming(
+                        character, label, context, "character_state", state.id,
+                        field, state.revision,
+                    )
 
         knowledge_references = self.session.execute(
             select(CharacterKnowledge, Entity)
@@ -806,7 +852,10 @@ class EntityRepository:
         )
         for knowledge, character in knowledge_references:
             evidence = "；".join(value for value in (knowledge.title, knowledge.description, knowledge.reason) if value)
-            add_incoming(character, "人物认知关联", evidence)
+            add_incoming(
+                character, "人物认知关联", evidence, "character_knowledge",
+                knowledge.id, "target_id", knowledge.revision,
+            )
 
         appearance_references = self.session.execute(
             select(CharacterAppearance, Entity)
@@ -818,7 +867,10 @@ class EntityRepository:
         )
         for appearance, character in appearance_references:
             evidence = "；".join(value for value in (appearance.story_time, appearance.role_in_scene, appearance.summary) if value)
-            add_incoming(character, "人物出场关联事件", evidence)
+            add_incoming(
+                character, "人物出场关联事件", evidence, "character_appearance",
+                appearance.id, "event_entity_id", appearance.revision,
+            )
 
         relationships = self.session.scalars(
             select(CharacterRelationship).where(
@@ -838,7 +890,11 @@ class EntityRepository:
                 relationship.right_perception,
             ) if value)
             for character in characters:
-                add_incoming(character, f"人物关系变化事件（{relationship.relation_type}）", evidence)
+                add_incoming(
+                    character, f"人物关系变化事件（{relationship.relation_type}）", evidence,
+                    "character_relationship", relationship.id, "event_entity_id",
+                    relationship.revision,
+                )
         map_references = []
         maps = self.session.scalars(
             select(WorldMap).where(WorldMap.novel_id == entity.novel_id)
@@ -846,14 +902,18 @@ class EntityRepository:
         )
         for world_map in maps:
             document = self._decode(world_map.document_json, {})
-            for item in document.get("objects", []):
-                for binding in item.get("bindings", []):
+            for object_index, item in enumerate(document.get("objects", [])):
+                for binding_index, binding in enumerate(item.get("bindings", [])):
                     if binding.get("target_type") == "entity" and binding.get("target_id") == entity.id:
                         map_references.append({
                             "map_id": world_map.id, "map_name": world_map.name,
                             "object_id": item["id"], "object_name": item.get("name", ""),
                             "relation": binding.get("relation", "关联"),
                             "evidence": binding.get("evidence", ""),
+                            "source_type": "map_object",
+                            "source_id": item["id"],
+                            "source_field": f"objects[{object_index}].bindings[{binding_index}].target_id",
+                            "source_revision": world_map.revision,
                         })
         return {
             "entry": self.view(entity), "references": links, "map_references": map_references,

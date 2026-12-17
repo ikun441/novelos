@@ -1,10 +1,10 @@
 # NovelOS 系统架构
 
-## v1.3.17 运行路径
+## v1.3.18 运行路径
 
 写作、作者资料、模型设置、初始化读取/统计、审计查询和固定角色 Agent 生命周期使用 SQLAlchemy 仓储及 UnitOfWork。模型请求在事务之外运行；采用认领、草稿/灵感与审计原子提交，状态条件防止取消后的迟到写入。备份和种子/迁移初始化保留旧 SQL 路径；完整权限与可恢复工作流仍未实现。
 
-当前代码版本：v1.3.17；更新日期：2026-12-17。Phase 1 仍进行中，Phase 4 继续开发。规则正文证据在世界知识库规则详情中读写并显示过期状态；章节历史使用 chapter_versions，项目备份使用 v11 JSON/安全 ZIP；Alembic head 为 `0013_world_rule_evidence`。
+当前代码版本：v1.3.18；更新日期：2026-12-17。Phase 1 仍进行中，Phase 4 继续开发。规则正文证据在世界知识库规则详情中读写并显示过期状态；影响分析附显式引用来源类型、记录 ID、字段和修订号，并可查看关联条目、章节或地图对象；章节历史使用 chapter_versions，项目备份使用 v11 JSON/安全 ZIP；Alembic head 为 `0013_world_rule_evidence`。
 
 ## 本轮目标请求与数据路径
 
@@ -25,7 +25,7 @@ SQLite：novels / chapters / chapter_versions / snapshots / entities / notes
         Alembic 0001_initial_schema … 0013_world_rule_evidence / alembic_version
 ~~~
 
-写作 CRUD、人物领域、地图 CRUD/历史和世界规则正文证据已 ORM 化并使用 repository/unit-of-work；其他 API 路由仍有 raw SQL，数据库 schema 仍由 Alembic 管理，迁移不是自动生成。规则证据由作者手工标注，不包含自动语义一致性分析或前端工作台；SQLite 是唯一实现的数据后端。
+写作 CRUD、人物领域、地图 CRUD/历史和世界规则正文证据已 ORM 化并使用 repository/unit-of-work；其他 API 路由仍有 raw SQL，数据库 schema 仍由 Alembic 管理，迁移不是自动生成。规则证据由作者手工标注，不包含自动语义一致性分析；SQLite 是唯一实现的数据后端。
 
 main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆到 writing router 与 SQLAlchemy 仓储，执行逻辑在 agent_runtime，备份/审计/资料各有模块。`model_provider` 同时服务 Agent 生成与连接测试，按保存设置选择 Responses 或 Chat Completions，并处理流式与非流式响应。API Key 保存于被 Git 忽略且权限为 0600 的 `.env.local`，兼容迁移旧 SQLite Key。模板 UI、新建/修改处理和整个 `/api/project-types` 活动路由族已撤下；遗留模板数据仅供旧备份兼容。这是增量拆分，尚未达到所有领域均完整分层。
 

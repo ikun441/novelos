@@ -2,7 +2,7 @@
 
 ## 适用范围
 
-当前代码版本 v1.3.17，基线为 v1.2.0。NovelOS 仅支持本机桌面浏览器，不是原生 macOS/Windows 安装包。服务绑定 loopback：Next.js 2527、FastAPI 默认 8787。请从仓库根目录操作。
+当前代码版本 v1.3.18，基线为 v1.2.0。NovelOS 仅支持本机桌面浏览器，不是原生 macOS/Windows 安装包。服务绑定 loopback：Next.js 2527、FastAPI 默认 8787。请从仓库根目录操作。
 
 ## 依赖
 
@@ -41,4 +41,4 @@ Windows venv 解释器为 .venv/Scripts/python.exe；上述 shell 命令需替�
 - UI/API 无法连接时检查 2527、8787 两个 loopback 服务及端口占用；Provider 连通性失败时检查 endpoint、model、key 和网络。
 - 当前没有多用户认证或原生打包；生产公网部署不受支持，见 DEPLOYMENT.md。
 
-v1.3.17 启动时自动迁移至 Alembic head `0013_world_rule_evidence`，需要迁移时先生成 SQLite 一致性快照；作品包为 v11，兼容 v1–v10，ZIP 含 SHA-256 manifest。规则正文证据可在规则详情中手动查看和维护；备份导入校验快照结构、作品内引用及原文位置。自动语义分析、完整剧情/事件领域与审批批量修改仍未完成。
+v1.3.18 启动时自动迁移至 Alembic head `0013_world_rule_evidence`，需要迁移时先生成 SQLite 一致性快照；作品包为 v11，兼容 v1–v10，ZIP 含 SHA-256 manifest。规则正文证据可在规则详情中手动查看和维护；影响分析显示显式引用来源并可查看关联内容。备份导入校验快照结构、作品内引用及原文位置。自动语义分析、完整剧情/事件领域与审批批量修改仍未完成。

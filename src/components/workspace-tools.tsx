@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getDarkTheme, setDarkTheme, subscribeAppearance } from "@/lib/appearance";
 import {
   Archive,
@@ -33,7 +33,7 @@ import {
 } from "./liquid-glass/glass-dialog";
 import { GlassTabs } from "./liquid-glass/glass-tabs";
 import { GlassSelect } from "./liquid-glass/glass-select";
-import { api, Entity, EntityImpact, EntityVersion, Note, Novel, NovelDetail, WorldRuleEvidence, WorldRuleEvidenceKind } from "@/lib/api";
+import { api, Entity, EntityImpact, EntityVersion, MapRecord, Note, Novel, NovelDetail, WorldImpactSource, WorldRuleEvidence, WorldRuleEvidenceKind } from "@/lib/api";
 import { MarkdownField } from "./markdown-field";
 import { MarkdownContent } from "./markdown-content";
 import { GenrePicker } from "./genre-picker";
@@ -51,6 +51,56 @@ const evidenceKindLabels: Record<WorldRuleEvidenceKind, string> = {
   contradicts: "反例",
   exception: "例外",
 };
+
+type WorldImpactCategory = "person" | "place" | "chapter" | "event" | "map" | "setting";
+type WorldImpactFilter = "all" | WorldImpactCategory;
+type WorldImpactItem = {
+  id: string;
+  category: WorldImpactCategory;
+  targetType: "entity" | "chapter" | "map";
+  targetId: string;
+  mapId?: string;
+  targetName: string;
+  relation: string;
+  evidence: string;
+  isStale: boolean;
+  direction: "incoming" | "outgoing";
+  source: WorldImpactSource;
+};
+
+const impactSourceLabels: Record<WorldImpactSource["source_type"], string> = {
+  entity: "设定条目",
+  character_state: "人物动态状态",
+  character_knowledge: "人物认知",
+  character_appearance: "人物出场",
+  character_relationship: "人物关系",
+  world_rule_evidence: "规则正文依据",
+  map_object: "地图对象绑定",
+};
+
+function impactSourceRevisionLabel(source: WorldImpactSource): string {
+  if (source.source_type === "world_rule_evidence") {
+    return `章节 r${source.chapter_revision ?? source.source_revision} · 规则 r${source.rule_revision ?? "—"}`;
+  }
+  return `r${source.source_revision}`;
+}
+
+const worldImpactCategories: { value: WorldImpactCategory; label: string }[] = [
+  { value: "person", label: "人物" },
+  { value: "place", label: "地点" },
+  { value: "chapter", label: "章节" },
+  { value: "event", label: "事件" },
+  { value: "map", label: "地图区域" },
+  { value: "setting", label: "其他设定" },
+];
+
+function impactCategoryForReference(reference: EntityImpact["references"][number]): WorldImpactCategory {
+  if (reference.target_type === "chapter") return "chapter";
+  if (reference.kind === "角色") return "person";
+  if (reference.kind === "事件") return "event";
+  if (["地理", "地点", "区域", "国家", "城市"].includes(reference.kind)) return "place";
+  return "setting";
+}
 
 function normalizeEntity(entity: Entity): Entity {
   const rule = entity.rule;
@@ -496,6 +546,12 @@ export function WorldView({
   const [busy, setBusy] = useState(false);
   const [impact, setImpact] = useState<EntityImpact | null>(null);
   const [impactBusy, setImpactBusy] = useState(false);
+  const [impactFilter, setImpactFilter] = useState<WorldImpactFilter>("all");
+  const [impactSelectedId, setImpactSelectedId] = useState("");
+  const [impactPreview, setImpactPreview] = useState<WorldImpactItem | null>(null);
+  const [impactMapPreview, setImpactMapPreview] = useState<MapRecord | null>(null);
+  const [impactPreviewError, setImpactPreviewError] = useState("");
+  const impactRequest = useRef<AbortController | null>(null);
   const [ruleEvidence, setRuleEvidence] = useState<WorldRuleEvidence[]>([]);
   const [ruleEvidenceBusy, setRuleEvidenceBusy] = useState(false);
   const [ruleEvidenceSaving, setRuleEvidenceSaving] = useState(false);
@@ -557,6 +613,84 @@ export function WorldView({
   const rules = (detail?.entities ?? []).filter((entity) => entity.kind === "世界规则");
   const selectedRule = rules.find((entity) => entity.id === selectedId) ?? rules[0];
   const impactSource = (detail?.entities ?? []).find((entity) => entity.id === selectedId) ?? detail?.entities[0];
+  const currentImpact = impact?.entry.id === impactSource?.id && impact?.entry.novel_id === novelId ? impact : null;
+  const impactItems = useMemo<WorldImpactItem[]>(() => {
+    if (!currentImpact) return [];
+    const references = currentImpact.references.map((reference, index) => ({
+      id: `reference:${reference.direction}:${reference.target_type}:${reference.target_id}:${index}`,
+      category: impactCategoryForReference(reference),
+      targetType: reference.target_type,
+      targetId: reference.target_id,
+      targetName: reference.target_name,
+      relation: reference.relation,
+      evidence: reference.evidence,
+      isStale: Boolean(reference.is_stale),
+      direction: reference.direction,
+      source: reference,
+    }));
+    const mapReferences = (currentImpact.map_references ?? []).map((reference, index) => ({
+      id: `map:${reference.map_id}:${reference.object_id}:${index}`,
+      category: "map" as const,
+      targetType: "map" as const,
+      targetId: reference.object_id,
+      mapId: reference.map_id,
+      targetName: `${reference.map_name} · ${reference.object_name || "未命名对象"}`,
+      relation: reference.relation,
+      evidence: reference.evidence,
+      isStale: false,
+      direction: "incoming" as const,
+      source: reference,
+    }));
+    return [...references, ...mapReferences];
+  }, [currentImpact]);
+  const impactFilterOptions = useMemo(() => {
+    const counts = new Map<WorldImpactCategory, number>();
+    for (const item of impactItems) counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
+    return [
+      { value: "all" as const, label: <span className="world-impact-filter-label">全部<small>{impactItems.length}</small></span> },
+      ...worldImpactCategories.filter(({ value }) => counts.has(value)).map(({ value, label }) => ({
+        value,
+        label: <span className="world-impact-filter-label">{label}<small>{counts.get(value)}</small></span>,
+      })),
+    ];
+  }, [impactItems]);
+  const visibleImpactItems = useMemo(
+    () => impactFilter === "all" ? impactItems : impactItems.filter((item) => item.category === impactFilter),
+    [impactItems, impactFilter],
+  );
+  const selectedImpactItem = visibleImpactItems.find((item) => item.id === impactSelectedId) ?? visibleImpactItems[0];
+  const impactPreviewTarget = impactPreview?.targetType === "entity"
+    ? detail?.entities.find((entity) => entity.id === impactPreview.targetId)
+    : impactPreview?.targetType === "chapter"
+      ? detail?.chapters.find((chapter) => chapter.id === impactPreview.targetId)
+      : null;
+  const impactPreviewObject = impactMapPreview?.document.objects.find((object) => object.id === impactPreview?.targetId);
+  useEffect(() => {
+    impactRequest.current?.abort();
+    impactRequest.current = null;
+    setImpact(null);
+    setImpactBusy(false);
+    setImpactFilter("all");
+    setImpactSelectedId("");
+    setImpactPreview(null);
+    return () => { impactRequest.current?.abort(); };
+  }, [novelId, impactSource?.id]);
+  useEffect(() => {
+    setImpactMapPreview(null);
+    setImpactPreviewError("");
+    if (impactPreview?.targetType !== "map" || !impactPreview.mapId) return;
+    const request = new AbortController();
+    api<MapRecord>(`/maps/${encodeURIComponent(impactPreview.mapId)}`, { signal: request.signal })
+      .then((result) => {
+        if (request.signal.aborted) return;
+        if (result.novel_id !== novelId || !result.document.objects.some((object) => object.id === impactPreview.targetId)) {
+          throw new Error("地图或对象已发生变化，请重新分析引用关系。");
+        }
+        setImpactMapPreview(result);
+      })
+      .catch((error) => { if (!request.signal.aborted) setImpactPreviewError((error as Error).message); });
+    return () => { request.abort(); };
+  }, [impactPreview, novelId]);
   const chapterRevisionKey = (detail?.chapters ?? []).map((chapter) => `${chapter.id}:${chapter.revision}`).join("|");
   useEffect(() => {
     let active = true;
@@ -678,13 +812,24 @@ export function WorldView({
 
   async function runImpact() {
     if (!impactSource) return;
+    impactRequest.current?.abort();
+    const request = new AbortController();
+    impactRequest.current = request;
     setImpactBusy(true);
+    setImpact(null);
+    setImpactFilter("all");
+    setImpactSelectedId("");
+    setImpactPreview(null);
     try {
-      setImpact(await api<EntityImpact>(`/entities/${impactSource.id}/impact`));
+      const result = await api<EntityImpact>(`/entities/${impactSource.id}/impact`, { signal: request.signal });
+      if (!request.signal.aborted && impactRequest.current === request) setImpact(result);
     } catch (error) {
-      notify((error as Error).message, true);
+      if (!request.signal.aborted && impactRequest.current === request) notify((error as Error).message, true);
     } finally {
-      setImpactBusy(false);
+      if (impactRequest.current === request) {
+        impactRequest.current = null;
+        setImpactBusy(false);
+      }
     }
   }
 
@@ -1011,19 +1156,62 @@ export function WorldView({
       {section === "impact" && (
         <div className="world-impact-layout">
           <section className="world-impact-config">
-            <div className="world-module-heading"><span className="planning-eyebrow">CHANGE IMPACT</span><h2>检查设定影响范围</h2><p>选择一项世界设定，查看引用它的人物、地点、剧情节点、章节、事件与其他设定。</p></div>
-            <GlassSelect label="分析对象" value={impactSource?.id ?? null} placeholder="暂无设定" disabled={!detail?.entities.length} onValueChange={value => { setSelectedId(value || ""); setImpact(null); }} options={(detail?.entities ?? []).map(entity => ({ value: entity.id, label: `${entity.name} · ${entity.kind}` }))} className="novel-glass-select world-impact-select" />
-            <div className="world-impact-scope"><div className="world-subsection-title"><span>影响范围</span><small>6 类对象</small></div><div className="world-impact-types">{["人物", "地点", "剧情节点", "章节", "事件", "其他设定"].map((target) => <label key={target}><input type="checkbox" defaultChecked disabled /><span>{target}</span></label>)}</div></div>
+            <div className="world-module-heading"><span className="planning-eyebrow">CHANGE IMPACT</span><h2>检查设定影响范围</h2><p>查看当前作品中显式引用此设定的人物、地点、章节、事件、其他设定和地图区域。</p></div>
+            <GlassSelect label="分析对象" value={impactSource?.id ?? null} placeholder="暂无设定" disabled={!detail?.entities.length} onValueChange={value => { setSelectedId(value || ""); setImpact(null); setImpactFilter("all"); }} options={(detail?.entities ?? []).map(entity => ({ value: entity.id, label: `${entity.name} · ${entity.kind}` }))} className="novel-glass-select world-impact-select" />
+            <div className="world-impact-scope">
+              <div className="world-subsection-title"><span>影响范围</span><small>{currentImpact ? `${impactItems.length} 项显式关联` : "运行分析后可筛选"}</small></div>
+              {currentImpact && impactItems.length > 0 && <GlassTabs<WorldImpactFilter> aria-label="按引用类型筛选影响结果" orientation="vertical" value={impactFilter} onValueChange={setImpactFilter} options={impactFilterOptions} className="world-impact-filter-tabs workbench-glass-tabs" highlightClassName="workbench-glass-highlight" size="sm" />}
+              {currentImpact && impactItems.length === 0 && <div className="world-impact-scope-empty">当前没有可筛选的显式关联。</div>}
+            </div>
             <button className="world-impact-run" disabled={!impactSource || impactBusy} onClick={() => void runImpact()}><Search size={15} />{impactBusy ? "正在分析…" : "分析引用关系"}</button>
-            <p className="world-impact-help">分析只读展示显式关联的设定和章节，不会自动改写内容。</p>
+            <p className="world-impact-help">结果来自已保存的条目关联、人物领域记录、正文依据和地图绑定。分析只读，不会自动改写内容。</p>
           </section>
           <section className="world-impact-results">
-            <div className="world-entry-list-head"><div><span className="planning-eyebrow">REFERENCE ANALYSIS</span><strong>影响结果</strong></div><span className="world-status-pill">{impact ? `${impact.count} 项关联` : "尚未分析"}</span></div>
+            <div className="world-entry-list-head"><div><span className="planning-eyebrow">REFERENCE ANALYSIS</span><strong>影响结果</strong></div><span className="world-status-pill">{currentImpact ? `${visibleImpactItems.length}/${impactItems.length} 项关联` : "尚未分析"}</span></div>
             {impactSource ? <div className="world-impact-source"><span className="world-entry-glyph">{impactSource.name.slice(0, 1)}</span><span><small>当前分析对象</small><strong>{impactSource.name}</strong></span><span className="world-detail-category">{impactSource.kind}</span></div> : null}
-            {!impact ? <div className="world-impact-empty"><Globe2 size={23} /><strong>查看显式引用关系</strong><span>{impactSource ? `分析「${impactSource.name}」被哪些设定或章节引用。` : "先在世界知识库中创建设定条目。"}</span></div> : (impact.references.length || impact.map_references?.length) ? <div className="world-impact-reference-list">{impact.references.map((reference, index) => <div key={`${reference.direction}:${reference.target_type}:${reference.target_id}:${index}`}><span className="world-detail-category">{reference.kind}</span><strong>{reference.target_name}</strong><small>{reference.direction === "incoming" ? "引用当前设定" : reference.relation}{reference.evidence ? ` · ${reference.evidence}` : ""}{reference.is_stale ? " · 依据已过期" : ""}</small></div>)}{(impact.map_references ?? []).map((reference, index) => <div key={`${reference.map_id}:${reference.object_id}:${index}`}><span className="world-detail-category">地图区域</span><strong>{reference.map_name} · {reference.object_name || "未命名对象"}</strong><small>{reference.relation}{reference.evidence ? ` · ${reference.evidence}` : ""}</small></div>)}</div> : <div className="world-impact-empty"><Globe2 size={23} /><strong>暂时没有可展示的影响关系</strong><span>可以在条目编辑窗口中关联同一作品的设定或章节。</span><button className="world-quiet-action" onClick={() => { setSection("knowledge"); setKind("全部"); setSelectedId(impactSource?.id ?? ""); }}>打开设定详情 <ArrowRight size={13} /></button></div>}
+            {!currentImpact ? <div className="world-impact-empty" role="status">{impactBusy ? <Loader2 className="spin" size={23} /> : <Globe2 size={23} />}<strong>{impactBusy ? "正在读取显式引用…" : "查看显式引用关系"}</strong><span>{impactSource ? `分析「${impactSource.name}」与人物、章节、地图区域和其他设定的关联。` : "先在世界知识库中创建设定条目。"}</span></div> : impactItems.length ? <>
+              <GlassTabs<string>
+                aria-label="影响引用列表"
+                orientation="vertical"
+                value={selectedImpactItem?.id ?? null}
+                onValueChange={setImpactSelectedId}
+                options={visibleImpactItems.map((item) => ({ value: item.id, label: <span className="world-impact-reference-label"><span><strong>{item.targetName}</strong><small>{worldImpactCategories.find((category) => category.value === item.category)?.label}</small></span><span className="world-impact-reference-meta"><span>{item.relation}</span><small>{item.direction === "incoming" ? "引用此设定" : "此设定引用"}{item.isStale ? " · 依据已过期" : ""}</small></span></span> }))}
+                className="world-impact-list workbench-glass-tabs"
+                highlightClassName="workbench-glass-highlight"
+                size="sm"
+              />
+              {selectedImpactItem && <div className="world-impact-reference-detail">
+                <div className="world-subsection-title"><span>{impactSourceLabels[selectedImpactItem.source.source_type] || "显式关联"}</span><small>{impactSourceRevisionLabel(selectedImpactItem.source)}</small></div>
+                <p>{selectedImpactItem.relation}</p>
+                {selectedImpactItem.evidence && <blockquote>{selectedImpactItem.evidence}</blockquote>}
+                {selectedImpactItem.isStale && <small className="world-evidence-stale">依据已过期，请核对当前规则和章节版本。</small>}
+                <button type="button" className="world-quiet-action" onClick={() => setImpactPreview(selectedImpactItem)}>查看引用详情 <ArrowRight size={13} /></button>
+              </div>}
+            </> : <div className="world-impact-empty"><Globe2 size={23} /><strong>暂时没有可展示的影响关系</strong><span>可以为同一作品的条目或地图对象建立关联后重新分析。</span><button className="world-quiet-action" onClick={() => { setSection("knowledge"); setKind("全部"); setSelectedId(impactSource?.id ?? ""); }}>打开设定详情 <ArrowRight size={13} /></button></div>}
           </section>
         </div>
       )}
+      {impactPreview && <AppDialog title={impactPreview.targetName} description="查看引用来源、依据和当前内容" onClose={() => setImpactPreview(null)}>
+        <div className="world-impact-preview">
+          <div className="world-subsection-title"><span>{impactSourceLabels[impactPreview.source.source_type] || "显式关联"}</span><small>{impactSourceRevisionLabel(impactPreview.source)}</small></div>
+          <small className="world-impact-source-path">来源记录 {impactPreview.source.source_id} · 字段 {impactPreview.source.source_field}</small>
+          <p>{impactPreview.direction === "incoming" ? `${impactPreview.targetName} → ${impactSource?.name}` : `${impactSource?.name} → ${impactPreview.targetName}`}</p>
+          <strong>{impactPreview.relation}</strong>
+          {impactPreview.evidence && <blockquote>{impactPreview.evidence}</blockquote>}
+          {impactPreview.isStale && <small className="world-evidence-stale">这条依据引用的是旧版本，以下为当前内容。</small>}
+          {impactPreviewTarget ? <>
+            <div className="world-subsection-title"><span>当前{impactPreview.targetType === "chapter" ? "章节" : "条目"}</span><small>r{impactPreviewTarget.revision}</small></div>
+            <MarkdownContent content={impactPreviewTarget.content} compact />
+            {impactPreview.targetType === "entity" && <button type="button" className="world-quiet-action" onClick={() => { setSelectedId(impactPreview.targetId); setKind("全部"); setQuery(""); setSection("knowledge"); setImpactPreview(null); }}>打开条目 <ArrowRight size={13} /></button>}
+          </> : impactPreview.targetType === "map" ? impactPreviewError ? <p role="alert">{impactPreviewError}</p> : impactPreviewObject && impactMapPreview ? <>
+            <div className="world-subsection-title"><span>当前地图对象</span><small>r{impactMapPreview.revision}</small></div>
+            <p>{impactMapPreview.document.layers.find((layer) => layer.id === impactPreviewObject.layer_id)?.name || "未命名图层"} · {impactPreviewObject.name || "未命名对象"}</p>
+            {impactMapPreview.revision !== impactPreview.source.source_revision && <small>地图已更新，当前对象内容可能与分析时不同。</small>}
+            {impactPreviewObject.text && <p>{impactPreviewObject.text}</p>}
+            <MarkdownContent content={impactPreviewObject.notes || "尚无对象备注。"} compact />
+          </> : <p role="status"><Loader2 className="spin" size={14} /> 正在读取地图对象…</p> : <p role="status">引用目标已不可用，请重新分析。</p>}
+        </div>
+      </AppDialog>}
       {editing && (
         <AppDialog
           title={editing === "new" ? "新建世界知识条目" : "编辑知识条目"}
