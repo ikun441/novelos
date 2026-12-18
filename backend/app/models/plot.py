@@ -77,7 +77,7 @@ class StoryPlotNodeReference(Base):
             name="ux_story_plot_node_references_target",
         ),
         CheckConstraint(
-            "target_type IN ('entity', 'chapter', 'story_event')",
+            "target_type IN ('entity', 'chapter', 'story_event', 'timeline', 'foreshadowing')",
             name="ck_story_plot_node_references_target_type",
         ),
         CheckConstraint(

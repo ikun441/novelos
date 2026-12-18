@@ -23,7 +23,7 @@ from backend.app.schemas.plot import PlotCondition
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 16
+BACKUP_VERSION = 17
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -365,7 +365,7 @@ class BackupPlotNodeReference(StrictModel):
     id: StrictStr = Field(min_length=1, max_length=120)
     node_id: StrictStr = Field(min_length=1, max_length=120)
     novel_id: StrictStr = Field(min_length=1, max_length=120)
-    target_type: Literal["entity", "chapter", "story_event"]
+    target_type: Literal["entity", "chapter", "story_event", "timeline", "foreshadowing"]
     target_id: StrictStr = Field(min_length=1, max_length=120)
     relation: StrictStr = Field(min_length=1, max_length=80)
     evidence: StrictStr = Field(max_length=2000)
@@ -444,7 +444,7 @@ class BackupWorldRuleEvidence(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -1005,12 +1005,14 @@ def _validate_plot_graph(nodes, edges, novel_id):
         edge_ids.add(edge.id)
 
 
-def _validate_plot_node_references(references, nodes, entities, chapters, story_events, novel_id):
+def _validate_plot_node_references(references, nodes, entities, chapters, story_events, timelines, foreshadowings, novel_id):
     node_ids = {node.id for node in nodes}
     target_ids = {
         "entity": {item.id for item in entities},
         "chapter": {item.id for item in chapters},
         "story_event": {item.id for item in story_events},
+        "timeline": {item.id for item in timelines},
+        "foreshadowing": {item.id for item in foreshadowings},
     }
     seen_ids = set()
     seen_targets = set()
@@ -1313,7 +1315,8 @@ def _validated_package(document):
         _validate_plot_graph(package.plot_nodes, package.plot_edges, source_id)
         _validate_plot_node_references(
             package.plot_node_references, package.plot_nodes, package.entities,
-            package.chapters, package.story_events, source_id,
+            package.chapters, package.story_events, package.story_timelines,
+            package.foreshadowings, source_id,
         )
         ids = [source_id]
         ids.extend(chapter.id for chapter in package.chapters)

@@ -8,7 +8,7 @@ PlotNodeKind = Literal["开端", "转折", "冲突", "揭示", "高潮", "伏笔
 PlotNodeLevel = Literal["S", "A", "B", "C", "D"]
 PlotNodeStatus = Literal["草稿", "计划中", "进行中", "已完成", "搁置"]
 PlotEdgeKind = Literal["普通", "条件", "互斥", "平行", "自定义"]
-PlotNodeReferenceTarget = Literal["entity", "chapter", "story_event"]
+PlotNodeReferenceTarget = Literal["entity", "chapter", "story_event", "timeline", "foreshadowing"]
 PlotConditionField = Literal[
     "node.status", "node.kind", "node.level",
     "reference.exists", "reference.target_type", "reference.target_id",

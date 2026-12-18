@@ -6,7 +6,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from backend.app.models import Chapter, Entity, Novel, StoryEvent, StoryPlotEdge, StoryPlotNode, StoryPlotNodeReference
+from backend.app.models import Chapter, Entity, Foreshadowing, Novel, StoryEvent, StoryPlotEdge, StoryPlotNode, StoryPlotNodeReference, StoryTimeline
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotNodeCreate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
 
@@ -15,6 +15,8 @@ REFERENCE_MODELS = {
     "entity": Entity,
     "chapter": Chapter,
     "story_event": StoryEvent,
+    "timeline": StoryTimeline,
+    "foreshadowing": Foreshadowing,
 }
 
 
@@ -102,9 +104,15 @@ class StoryPlotRepository:
         target = self.session.get(REFERENCE_MODELS[reference.target_type], reference.target_id)
         if isinstance(target, Entity):
             target_name, target_kind = target.name, target.kind
-        elif isinstance(target, (Chapter, StoryEvent)):
+        elif isinstance(target, (Chapter, StoryEvent, Foreshadowing)):
             target_name = target.title
-            target_kind = "章节" if isinstance(target, Chapter) else "故事事件"
+            target_kind = (
+                "章节" if isinstance(target, Chapter)
+                else "故事事件" if isinstance(target, StoryEvent)
+                else "伏笔"
+            )
+        elif isinstance(target, StoryTimeline):
+            target_name, target_kind = target.name, "时间线"
         else:
             target_name, target_kind = reference.target_id, reference.target_type
         return record_values(reference) | {"target_name": target_name, "target_kind": target_kind}

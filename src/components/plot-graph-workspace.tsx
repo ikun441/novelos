@@ -19,8 +19,10 @@ import {
   type PlotNodeReferenceInput,
   type PlotNodeReferenceTarget,
   type PlotNodeStatus,
+  type ForeshadowingRecord,
   type NovelDetail,
   type StoryEventRecord,
+  type StoryTimelineRecord,
 } from "@/lib/api";
 
 type NodeDraft = {
@@ -52,6 +54,8 @@ const referenceTypes: { value: PlotNodeReferenceTarget; label: string }[] = [
   { value: "entity", label: "人物 / 设定" },
   { value: "chapter", label: "章节" },
   { value: "story_event", label: "故事事件" },
+  { value: "timeline", label: "时间线" },
+  { value: "foreshadowing", label: "伏笔" },
 ];
 const conditionModes = [
   { value: "text", label: "文本条件" },
@@ -99,6 +103,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const [analysis, setAnalysis] = useState<PlotGraphAnalysis | null>(null);
   const [detail, setDetail] = useState<NovelDetail | null>(null);
   const [events, setEvents] = useState<StoryEventRecord[]>([]);
+  const [timelines, setTimelines] = useState<StoryTimelineRecord[]>([]);
+  const [foreshadowings, setForeshadowings] = useState<ForeshadowingRecord[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [draft, setDraft] = useState<NodeDraft | null>(null);
   const [newNode, setNewNode] = useState(false);
@@ -124,16 +130,18 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   useEffect(() => { graphRef.current = graph; }, [graph]);
 
   const refresh = useCallback(async () => {
-    if (!novelId) { setGraph(null); setAnalysis(null); setDetail(null); setEvents([]); setLoading(false); return; }
+    if (!novelId) { setGraph(null); setAnalysis(null); setDetail(null); setEvents([]); setTimelines([]); setForeshadowings([]); setLoading(false); return; }
     setLoadError("");
     try {
-      const [next, nextAnalysis, nextDetail, nextEvents] = await Promise.all([
+      const [next, nextAnalysis, nextDetail, nextEvents, nextTimelines, nextForeshadowings] = await Promise.all([
         api<PlotGraphRecord>(`/novels/${novelId}/plot-graph`),
         api<PlotGraphAnalysis>(`/novels/${novelId}/plot-graph/analysis`),
         api<NovelDetail>(`/novels/${novelId}`),
         api<StoryEventRecord[]>(`/novels/${novelId}/story-events`),
+        api<StoryTimelineRecord[]>(`/novels/${novelId}/timelines`),
+        api<ForeshadowingRecord[]>(`/novels/${novelId}/foreshadowing`),
       ]);
-      setGraph(next); setAnalysis(nextAnalysis); setDetail(nextDetail); setEvents(nextEvents);
+      setGraph(next); setAnalysis(nextAnalysis); setDetail(nextDetail); setEvents(nextEvents); setTimelines(nextTimelines); setForeshadowings(nextForeshadowings);
       setSelectedId((current) => next.nodes.some((node) => node.id === current) ? current : next.nodes[0]?.id ?? "");
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "剧情图载入失败。");
@@ -151,7 +159,9 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     entity: (detail?.entities ?? []).map((entity) => ({ value: entity.id, label: entity.name + " · " + entity.kind })),
     chapter: (detail?.chapters ?? []).map((chapter) => ({ value: chapter.id, label: chapter.title })),
     story_event: events.map((event) => ({ value: event.id, label: event.title })),
-  }), [detail, events]);
+    timeline: timelines.map((timeline) => ({ value: timeline.id, label: timeline.name })),
+    foreshadowing: foreshadowings.map((item) => ({ value: item.id, label: item.title })),
+  }), [detail, events, foreshadowings, timelines]);
   const issueCount = analysis ? analysis.unreachable_node_ids.length + analysis.cycle_node_ids.length + analysis.conditional_edges_without_text.length + analysis.invalid_condition_edge_ids.length : 0;
 
   function selectNode(node: PlotNodeRecord) { setSelectedId(node.id); setDraft(null); setNewNode(false); }

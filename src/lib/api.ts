@@ -241,7 +241,7 @@ export type PlotNodeKind = "开端" | "转折" | "冲突" | "揭示" | "高潮" 
 export type PlotNodeLevel = "S" | "A" | "B" | "C" | "D";
 export type PlotNodeStatus = "草稿" | "计划中" | "进行中" | "已完成" | "搁置";
 export type PlotEdgeKind = "普通" | "条件" | "互斥" | "平行" | "自定义";
-export type PlotNodeReferenceTarget = "entity" | "chapter" | "story_event";
+export type PlotNodeReferenceTarget = "entity" | "chapter" | "story_event" | "timeline" | "foreshadowing";
 export type PlotNodeReferenceInput = {
   target_type: PlotNodeReferenceTarget;
   target_id: string;
