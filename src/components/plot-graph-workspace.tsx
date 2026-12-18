@@ -7,6 +7,8 @@ import { CreateButton } from "@/components/create-button";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import {
   api,
+  type PlotCondition,
+  type PlotConditionField,
   type PlotEdgeKind,
   type PlotEdgeRecord,
   type PlotGraphAnalysis,
@@ -51,6 +53,25 @@ const referenceTypes: { value: PlotNodeReferenceTarget; label: string }[] = [
   { value: "chapter", label: "章节" },
   { value: "story_event", label: "故事事件" },
 ];
+const conditionModes = [
+  { value: "text", label: "文本条件" },
+  { value: "declarative", label: "声明式条件" },
+];
+const conditionFields: { value: PlotConditionField; label: string }[] = [
+  { value: "node.status", label: "节点状态" },
+  { value: "node.kind", label: "节点类型" },
+  { value: "node.level", label: "节点等级" },
+  { value: "reference.exists", label: "存在关联" },
+  { value: "reference.target_type", label: "关联类型" },
+  { value: "reference.target_id", label: "关联目标 ID" },
+  { value: "story_event.world_time", label: "事件世界时间" },
+  { value: "story_event.narrative_time", label: "事件叙事时间" },
+];
+const conditionOperators = [
+  { value: "equals", label: "等于" },
+  { value: "contains", label: "包含" },
+  { value: "exists", label: "存在" },
+];
 
 function clampPosition(value: number) {
   return Math.max(6, Math.min(94, Number.isFinite(value) ? value : 50));
@@ -86,6 +107,10 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const [edgeTarget, setEdgeTarget] = useState("");
   const [edgeKind, setEdgeKind] = useState<PlotEdgeKind>("普通");
   const [edgeCondition, setEdgeCondition] = useState("");
+  const [edgeConditionMode, setEdgeConditionMode] = useState<"text" | "declarative">("text");
+  const [edgeConditionField, setEdgeConditionField] = useState<PlotConditionField>("node.status");
+  const [edgeConditionOperator, setEdgeConditionOperator] = useState<"equals" | "contains" | "exists">("equals");
+  const [edgeConditionValue, setEdgeConditionValue] = useState("");
   const [referenceType, setReferenceType] = useState<PlotNodeReferenceTarget>("entity");
   const [referenceTargetId, setReferenceTargetId] = useState("");
   const [referenceRelation, setReferenceRelation] = useState("关联剧情");
@@ -127,7 +152,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     chapter: (detail?.chapters ?? []).map((chapter) => ({ value: chapter.id, label: chapter.title })),
     story_event: events.map((event) => ({ value: event.id, label: event.title })),
   }), [detail, events]);
-  const issueCount = analysis ? analysis.unreachable_node_ids.length + analysis.cycle_node_ids.length + analysis.conditional_edges_without_text.length : 0;
+  const issueCount = analysis ? analysis.unreachable_node_ids.length + analysis.cycle_node_ids.length + analysis.conditional_edges_without_text.length + analysis.invalid_condition_edge_ids.length : 0;
 
   function selectNode(node: PlotNodeRecord) { setSelectedId(node.id); setDraft(null); setNewNode(false); }
 
@@ -135,6 +160,20 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     const index = nodes.length;
     setSelectedId(""); setNewNode(true); setReferenceTargetId(""); setReferenceRelation("关联剧情"); setReferenceEvidence("");
     setDraft({ title: "", summary: "", kind: "自定义", level: "C", status: "草稿", x: 12 + (index % 4) * 24, y: 18 + (Math.floor(index / 4) % 3) * 27, references: [] });
+  }
+
+  function resetEdgeForm() {
+    setEdgeFormOpen(false); setEdgeSource(""); setEdgeTarget(""); setEdgeCondition("");
+    setEdgeConditionMode("text"); setEdgeConditionField("node.status");
+    setEdgeConditionOperator("equals"); setEdgeConditionValue(""); setEdgeKind("普通");
+  }
+
+  function buildConditionExpression(): PlotCondition | null {
+    if (edgeConditionMode !== "declarative") return null;
+    if (edgeConditionOperator === "exists") return { op: "exists", field: edgeConditionField };
+    const value = edgeConditionValue.trim();
+    if (!value) return null;
+    return { op: edgeConditionOperator, field: edgeConditionField, value };
   }
 
   function openNodeEditor(node: PlotNodeRecord) {
@@ -180,8 +219,10 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
 
   async function createEdge() {
     if (!edgeSource || !edgeTarget || edgeSource === edgeTarget) { onNotify("请选择两个不同的剧情节点。"); return; }
+    const conditionExpression = buildConditionExpression();
+    if (edgeConditionMode === "declarative" && !conditionExpression) { onNotify("请填写声明式条件值，或选择“存在”。"); return; }
     setSaving(true);
-    try { await api<PlotEdgeRecord>(`/novels/${novelId}/plot-edges`, { method: "POST", body: JSON.stringify({ source: edgeSource, target: edgeTarget, kind: edgeKind, condition: edgeCondition.trim() }) }); setEdgeFormOpen(false); setEdgeSource(""); setEdgeTarget(""); setEdgeCondition(""); setEdgeKind("普通"); await refresh(); onNotify("剧情连线已创建。"); }
+    try { await api<PlotEdgeRecord>(`/novels/${novelId}/plot-edges`, { method: "POST", body: JSON.stringify({ source: edgeSource, target: edgeTarget, kind: edgeKind, condition: edgeCondition.trim(), condition_expression: conditionExpression }) }); resetEdgeForm(); await refresh(); onNotify("剧情连线已创建。"); }
     catch (error) { onNotify(error instanceof Error ? error.message : "剧情连线创建失败。"); }
     finally { setSaving(false); }
   }
@@ -228,7 +269,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   return <div className="plot-layout plot-graph-live">
     <section className="planning-surface plot-board">
       <header className="plot-board-toolbar"><div><span className="planning-eyebrow">PLOT CANVAS · SAVED DATA</span><strong>{nodes.length} 个节点 · {edges.length} 条连线</strong></div><div><button className="planning-secondary" disabled={saving || nodes.length < 2} onClick={() => { setEdgeFormOpen((open) => !open); setEdgeSource(selectedNode?.id ?? nodes[0]?.id ?? ""); setEdgeTarget(nodes.find((node) => node.id !== (selectedNode?.id ?? nodes[0]?.id))?.id ?? ""); }}>{edgeFormOpen ? "取消连线" : "添加连线"}</button><CreateButton size="sm" disabled={saving || !novelId} onClick={openNewNode}><Plus size={13} />添加节点</CreateButton></div></header>
-      {edgeFormOpen && <div className="plot-edge-form"><GlassSelect label={<span className="sr-only">起点节点</span>} value={edgeSource || null} placeholder="起点" onValueChange={(value) => value && setEdgeSource(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><ArrowRight size={14} /><GlassSelect label={<span className="sr-only">终点节点</span>} value={edgeTarget || null} placeholder="终点" onValueChange={(value) => value && setEdgeTarget(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">连线类型</span>} value={edgeKind} onValueChange={(value) => setEdgeKind((value ?? "普通") as PlotEdgeKind)} options={edgeKinds} density="compact" className="novel-glass-select" /><input className="plot-edge-condition" maxLength={4000} value={edgeCondition} onChange={(event) => setEdgeCondition(event.target.value)} placeholder="条件（可选）" /><button className="planning-icon-button" disabled={saving} aria-label="保存连线" onClick={() => void createEdge()}><Check size={14} /></button></div>}
+      {edgeFormOpen && <div className="plot-edge-form"><div className="plot-edge-form-row"><GlassSelect label={<span className="sr-only">起点节点</span>} value={edgeSource || null} placeholder="起点" onValueChange={(value) => value && setEdgeSource(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><ArrowRight size={14} /><GlassSelect label={<span className="sr-only">终点节点</span>} value={edgeTarget || null} placeholder="终点" onValueChange={(value) => value && setEdgeTarget(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">连线类型</span>} value={edgeKind} onValueChange={(value) => setEdgeKind((value ?? "普通") as PlotEdgeKind)} options={edgeKinds} density="compact" className="novel-glass-select" /></div><div className="plot-edge-condition-row"><GlassSelect label={<span className="sr-only">条件模式</span>} value={edgeConditionMode} onValueChange={(value) => setEdgeConditionMode((value ?? "text") as "text" | "declarative")} options={conditionModes} density="compact" className="novel-glass-select" /><input className="plot-edge-condition" maxLength={4000} value={edgeCondition} onChange={(event) => setEdgeCondition(event.target.value)} placeholder="条件说明（可选）" />{edgeConditionMode === "declarative" && <><GlassSelect label={<span className="sr-only">条件字段</span>} value={edgeConditionField} onValueChange={(value) => setEdgeConditionField((value ?? "node.status") as PlotConditionField)} options={conditionFields} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">条件操作</span>} value={edgeConditionOperator} onValueChange={(value) => setEdgeConditionOperator((value ?? "equals") as "equals" | "contains" | "exists")} options={conditionOperators} density="compact" className="novel-glass-select" />{edgeConditionOperator !== "exists" && <input className="plot-edge-condition" maxLength={240} value={edgeConditionValue} onChange={(event) => setEdgeConditionValue(event.target.value)} placeholder="条件值" />}</>}<button className="planning-icon-button" disabled={saving} aria-label="保存连线" onClick={() => void createEdge()}><Check size={14} /></button></div></div>}
       <div ref={boardRef} className="plot-canvas plot-canvas-live" onPointerDown={handleBoardPointerDown} onPointerMove={handleBoardPointerMove} onPointerUp={(event) => void handleBoardPointerUp(event)}>
         {loading ? <p className="planning-empty plot-canvas-message">正在载入剧情图…</p> : loadError ? <div className="plot-canvas-message"><p className="planning-empty">{loadError}</p><button className="planning-secondary" onClick={() => void refresh()}>重新载入</button></div> : nodes.length === 0 ? <div className="plot-canvas-message"><p className="planning-empty">还没有剧情节点。先添加一个节点，开始建立主线与分支。</p><CreateButton size="sm" onClick={openNewNode}><Plus size={13} />添加首个节点</CreateButton></div> : <><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="plot-arrow-live" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" /></marker></defs>{edges.map((edge) => { const source = nodeById.get(edge.source); const target = nodeById.get(edge.target); if (!source || !target) return null; return <line key={edge.id} x1={source.position.x} y1={source.position.y} x2={target.position.x} y2={target.position.y} className={`plot-edge-line edge-${edge.kind}`} markerEnd="url(#plot-arrow-live)" />; })}</svg>{nodes.map((node) => <button key={node.id} type="button" data-plot-node={node.id} className={`plot-node plot-node-live${selectedId === node.id ? " active" : ""}`} style={nodePosition(node)} onClick={() => selectNode(node)} onDoubleClick={() => openNodeEditor(node)}><span>{node.kind} · {node.level}</span><strong>{node.title}</strong><small>{node.summary || "尚无节点说明"}</small><i>{node.status}</i></button>)}</>}
       </div>

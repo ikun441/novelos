@@ -1,5 +1,11 @@
 # NovelOS 实施计划
 
+## v1.4.6 剧情连线声明式条件（2026-12-18）
+
+- 新增 Alembic `0018_plot_condition_expressions`，为剧情连线增加可选 `condition_json`；白名单字段支持 `equals`、`contains`、`exists`，组合节点支持 `all`、`any`、`not`，服务端只校验和保存。
+- 连线创建面板加入紧凑条件模式选择器，旧文本条件继续兼容；作品备份升至 v16，导出、导入和恢复重新校验条件树。
+- 本轮通过 `npm run build`、后端 Python `compileall` 和隔离 SQLite head 迁移；完整测试和浏览器验收仍待执行。下一阶段完善组合条件编辑、时间线/伏笔联动与一致性报告。
+
 ## v1.4.5 剧情节点跨域关联（2026-12-18）
 
 - 新增 Alembic `0017_plot_node_references` 与节点关联模型，剧情节点可关联同作品人物/设定、章节和故事事件，并保存关系说明与原文证据；删除节点或目标时清理关联。

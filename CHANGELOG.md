@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.4.6] - 2026-12-18（开发中）
+
+### Added
+- 新增 Alembic `0018_plot_condition_expressions`，剧情连线支持受限声明式条件表达式；固定字段支持 `equals`、`contains`、`exists`，并可组合 `all`、`any`、`not`。
+- 连线创建工作台加入紧凑条件模式选择器，保留旧文本条件；声明式条件经过 Pydantic 白名单校验后保存到 `condition_json`，不执行任意表达式。
+- 作品备份升级为 v16，保存声明式条件并兼容 v1–v15；恢复时重新校验条件结构。
+
+### Scope / Validation
+- 本轮通过 `npm run build`、后端 Python `compileall` 和隔离 SQLite head 迁移；完整测试和浏览器验收仍待执行。
+- 下一阶段继续完善条件组合编辑、时间线/伏笔联动和条件一致性报告。
+
 ## [1.4.5] - 2026-12-18（开发中）
 
 ### Added

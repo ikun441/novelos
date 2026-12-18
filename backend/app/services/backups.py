@@ -12,17 +12,18 @@ from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, TypeAdapter, ValidationError, field_validator, model_validator
 
 from backend.app.services.audit import record_event
 from backend.app.schemas.legacy_project_types import LegacyProjectType
 from backend.app.schemas.writing import (
     BaziProfile, CharacterProfile, CharacterStateSuggestionChanges, JungProfile, OceanProfile, WorldMapDocument,
 )
+from backend.app.schemas.plot import PlotCondition
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 15
+BACKUP_VERSION = 16
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -379,6 +380,7 @@ class BackupPlotEdge(StrictModel):
     target: StrictStr = Field(min_length=1, max_length=120)
     kind: Literal["普通", "条件", "互斥", "平行", "自定义"]
     condition: StrictStr = Field(max_length=4000)
+    condition_json: StrictStr | None = Field(default=None, max_length=12000)
     revision: StrictInt = Field(ge=1, le=10_000_000)
     created_at: StrictStr = Field(min_length=1, max_length=64)
     updated_at: StrictStr = Field(min_length=1, max_length=64)
@@ -442,7 +444,7 @@ class BackupWorldRuleEvidence(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -801,7 +803,7 @@ def build_backup(connection, novel_id):
         (novel_id,),
     )]
     plot_edges = [dict(row) for row in connection.execute(
-        "SELECT id,novel_id,source,target,kind,condition,revision,created_at,updated_at "
+        "SELECT id,novel_id,source,target,kind,condition,condition_json,revision,created_at,updated_at "
         "FROM story_plot_edges WHERE novel_id=? ORDER BY updated_at,id",
         (novel_id,),
     )]
@@ -995,6 +997,11 @@ def _validate_plot_graph(nodes, edges, novel_id):
             or edge.source == edge.target
         ):
             raise ValueError("plot edge ownership or endpoint mismatch")
+        if edge.condition_json is not None:
+            try:
+                TypeAdapter(PlotCondition).validate_json(edge.condition_json)
+            except (TypeError, ValueError) as error:
+                raise ValueError("plot edge condition is not a supported declarative expression") from error
         edge_ids.add(edge.id)
 
 
@@ -1403,6 +1410,8 @@ def restore_backup(connection, document):
         raise HTTPException(503, "剧情图迁移尚未完成，暂时无法恢复此备份。")
     if (package.version >= 15 or package.plot_node_references) and not _table_exists(connection, "story_plot_node_references"):
         raise HTTPException(503, "剧情图关联迁移尚未完成，暂时无法恢复此备份。")
+    if (package.version >= 16 or any(item.condition_json is not None for item in package.plot_edges)) and "condition_json" not in _columns(connection, "story_plot_edges"):
+        raise HTTPException(503, "剧情图条件迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -1757,11 +1766,11 @@ def restore_backup(connection, document):
             )
         for item in package.plot_edges:
             connection.execute(
-                "INSERT INTO story_plot_edges (id,novel_id,source,target,kind,condition,revision,created_at,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO story_plot_edges (id,novel_id,source,target,kind,condition,condition_json,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     id_map[item.id], novel_id, id_map[item.source], id_map[item.target], item.kind,
-                    item.condition, item.revision, item.created_at, item.updated_at,
+                    item.condition, item.condition_json, item.revision, item.created_at, item.updated_at,
                 ),
             )
         for item in package.foreshadowings:

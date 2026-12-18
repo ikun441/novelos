@@ -1,10 +1,10 @@
 # NovelOS 系统架构
 
-## v1.4.5 运行路径
+## v1.4.6 运行路径
 
 写作、作者资料、模型设置、初始化读取/统计、审计查询和固定角色 Agent 生命周期使用 SQLAlchemy 仓储及 UnitOfWork。模型请求在事务之外运行；采用认领、草稿/灵感与审计原子提交，状态条件防止取消后的迟到写入。备份和种子/迁移初始化保留旧 SQL 路径；完整权限与可恢复工作流仍未实现。
 
-当前代码版本：v1.4.5；更新日期：2026-12-18。Phase 1、Phase 4 和 Phase 5 均未完成。规则正文证据在世界知识库规则详情中读写并显示过期状态；世界观冲突检查以显式选择的规则为准，只注入当前有效的作者正文依据；影响分析附显式引用来源类型、记录 ID、字段和修订号，并展示人物动态状态、认知、出场及关系的来源字段；章节正文名称命中列为待核验候选，作者确认后可整理为显式章节关联。故事事件/多时间线 API 支持世界时间、叙事时间、实体/章节引用及有序多线成员；伏笔 API 与伏笔工作台已支持独立记录、章节/段落、关联目标、回收计划和超期提示；剧情图 API 与工作台支持节点、连线、条件文本、位置保存、结构分析提示及人物/设定、章节、故事事件跨域关联。章节历史使用 chapter_versions，项目备份使用 v15 JSON/安全 ZIP；Alembic head 为 `0017_plot_node_references`。
+当前代码版本：v1.4.6；更新日期：2026-12-18。Phase 1、Phase 4 和 Phase 5 均未完成。规则正文证据在世界知识库规则详情中读写并显示过期状态；世界观冲突检查以显式选择的规则为准，只注入当前有效的作者正文依据；影响分析附显式引用来源类型、记录 ID、字段和修订号，并展示人物动态状态、认知、出场及关系的来源字段；章节正文名称命中列为待核验候选，作者确认后可整理为显式章节关联。故事事件/多时间线 API 支持世界时间、叙事时间、实体/章节引用及有序多线成员；伏笔 API 与伏笔工作台已支持独立记录、章节/段落、关联目标、回收计划和超期提示；剧情图 API 与工作台支持节点、连线、声明式条件、位置保存、结构分析提示及人物/设定、章节、故事事件跨域关联。章节历史使用 chapter_versions，项目备份使用 v16 JSON/安全 ZIP；Alembic head 为 `0018_plot_condition_expressions`。
 
 ## 本轮目标请求与数据路径
 
@@ -24,7 +24,7 @@ SQLite：novels / chapters / chapter_versions / snapshots / entities / notes
         story_events / story_event_references / story_timelines / story_timeline_events
         story_plot_nodes / story_plot_edges / story_plot_node_references
         project_types / novels 模板列（仅旧备份兼容）
-        Alembic 0001_initial_schema … 0017_plot_node_references / alembic_version
+        Alembic 0001_initial_schema … 0018_plot_condition_expressions / alembic_version
 ~~~
 
 写作 CRUD、人物领域、地图 CRUD/历史、世界规则正文证据、故事事件/时间线、伏笔和剧情图已 ORM 化并使用 repository/unit-of-work；其他 API 路由仍有 raw SQL，数据库 schema 仍由 Alembic 管理，迁移不是自动生成。事件引用、timeline scope 和伏笔关联目标在写入时检查作品归属，并由实体删除入口保护已知关联、事件删除入口清理时间线成员、伏笔删除入口保护其关联数据；章节删除 API 尚未提供。规则证据由作者手工标注，不包含自动语义一致性分析；SQLite 是唯一实现的数据后端。
@@ -57,7 +57,7 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 | --- | --- | --- |
 | projects | novels/genre、归档、JSON 副本；遗留模板数据仅为兼容 | 作品复制、全量导入导出与项目隔离；不再扩展模板 |
 | editor | revision、最多 25 快照、自动/手动保存；共享 Markdown 阅读/分栏与基础工具栏待验收 | 完整来源/摘要/diff/恢复版本链、上下文 allowlist/token、选区 AI 提案 |
-| characters/world/plot | 人物领域、结构化世界规则/证据、可编辑地图及历史；故事事件、多时间线、伏笔和剧情图后端 CRUD/排序/关联；剧情图工作台支持节点拖动保存、连线维护和跨域关联 | 高级条件表达式、自动布局、撤销/重做、伏笔图与时间线可视化、创作时间语义/冲突分析、章节引用删除保护及 Agent 伏笔建议 |
+| characters/world/plot | 人物领域、结构化世界规则/证据、可编辑地图及历史；故事事件、多时间线、伏笔和剧情图后端 CRUD/排序/关联；剧情图工作台支持节点拖动保存、连线维护、跨域关联和声明式条件保存 | 条件执行/一致性推理、自动布局、撤销/重做、伏笔图与时间线可视化、创作时间语义/冲突分析、章节引用删除保护及 Agent 伏笔建议 |
 | agents/collaboration | 四角色顺序执行、双协议 Provider、流式/非流式请求、run/task 查询取消采用 | 可配置团队、工具授权、提案审批、持久化 DAG/恢复、Blueprint |
 | research/analysis | 灵感及写作字数统计 | 研究文件、FTS5/向量接口、证据报告、决策、Branch/Fork/Merge |
 | storage/security | SQLite 迁移备份、项目 JSON 新副本、请求边界、写作域 ORM/事务仓储、本机密钥文件 | 其余路由 ORM 迁移、完整权限/密钥治理、恢复演练、完整资产包和安全验收 |
@@ -68,4 +68,4 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 
 scripts/serve.py 启动 loopback Next.js 2527 与 Uvicorn 8787。--dev 开启 Uvicorn --reload；Next 开发使用 .next-dev，生产 build/start 使用 .next，因此开发运行时可以构建生产产物。脚本拒绝复用已占用端口；这不表示两个完整服务实例能共享这两个端口同时启动。
 
-历史验证记录：早期版本曾通过后端测试、TypeScript 检查、生产构建及局部浏览器检查；当前 v1.4.5 已通过本轮记录的生产构建、Python 编译、隔离数据库迁移和 diff 检查，完整测试与浏览器验收仍未运行。完整浏览器、Phase 1 和 DOCX 来源需求仍未完成。详见 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。
+历史验证记录：早期版本曾通过后端测试、TypeScript 检查、生产构建及局部浏览器检查；当前 v1.4.6 已通过本轮记录的生产构建、Python 编译和隔离数据库迁移，完整测试与浏览器验收仍未运行。完整浏览器、Phase 1 和 DOCX 来源需求仍未完成。详见 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。

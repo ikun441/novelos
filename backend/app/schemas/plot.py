@@ -1,7 +1,7 @@
 """Request and response contracts for the directed story plot graph."""
-from typing import Literal
+from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 PlotNodeKind = Literal["开端", "转折", "冲突", "揭示", "高潮", "伏笔", "回收", "结局", "线索", "自定义"]
@@ -9,6 +9,12 @@ PlotNodeLevel = Literal["S", "A", "B", "C", "D"]
 PlotNodeStatus = Literal["草稿", "计划中", "进行中", "已完成", "搁置"]
 PlotEdgeKind = Literal["普通", "条件", "互斥", "平行", "自定义"]
 PlotNodeReferenceTarget = Literal["entity", "chapter", "story_event"]
+PlotConditionField = Literal[
+    "node.status", "node.kind", "node.level",
+    "reference.exists", "reference.target_type", "reference.target_id",
+    "story_event.world_time", "story_event.narrative_time",
+]
+PlotConditionValue = str | int | float | bool
 
 
 class PlotNodePosition(BaseModel):
@@ -49,6 +55,7 @@ class PlotEdgeCreate(BaseModel):
     target: str = Field(min_length=1, max_length=120)
     kind: PlotEdgeKind = "普通"
     condition: str = Field(default="", max_length=4000)
+    condition_expression: "PlotCondition | None" = None
 
     @field_validator("source", "target")
     @classmethod
@@ -57,6 +64,44 @@ class PlotEdgeCreate(BaseModel):
         if not value:
             raise ValueError("剧情连线端点不能为空。")
         return value
+
+
+class PlotConditionPredicate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["equals", "contains", "exists"]
+    field: PlotConditionField
+    value: PlotConditionValue | None = None
+
+    @model_validator(mode="after")
+    def validate_value(self):
+        if self.op == "exists" and self.value is not None:
+            raise ValueError("exists 条件不能包含 value。")
+        if self.op in {"equals", "contains"} and self.value is None:
+            raise ValueError("比较条件必须包含 value。")
+        if self.op == "contains" and not isinstance(self.value, str):
+            raise ValueError("contains 条件的 value 必须是文本。")
+        return self
+
+
+class PlotConditionGroup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["all", "any"]
+    items: list["PlotCondition"] = Field(min_length=1, max_length=20)
+
+
+class PlotConditionNot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["not"]
+    item: "PlotCondition"
+
+
+PlotCondition = Annotated[
+    Union[PlotConditionPredicate, PlotConditionGroup, PlotConditionNot],
+    Field(discriminator="op"),
+]
 
 
 class PlotEdgeUpdate(PlotEdgeCreate):
@@ -112,6 +157,7 @@ class PlotEdgeRecord(BaseModel):
     target_title: str
     kind: PlotEdgeKind
     condition: str
+    condition_expression: PlotCondition | None = None
     revision: int
     created_at: str
     updated_at: str
@@ -132,3 +178,4 @@ class PlotGraphAnalysis(BaseModel):
     unreachable_node_ids: list[str]
     cycle_node_ids: list[str]
     conditional_edges_without_text: list[str]
+    invalid_condition_edge_ids: list[str]

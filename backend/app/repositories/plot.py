@@ -2,12 +2,13 @@
 import json
 
 from fastapi import HTTPException
+from pydantic import TypeAdapter
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.models import Chapter, Entity, Novel, StoryEvent, StoryPlotEdge, StoryPlotNode, StoryPlotNodeReference
 from backend.app.repositories.writing import AuditRepository, record_values
-from backend.app.schemas.plot import PlotEdgeCreate, PlotEdgeUpdate, PlotNodeCreate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
+from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotNodeCreate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
 
 
 REFERENCE_MODELS = {
@@ -18,6 +19,8 @@ REFERENCE_MODELS = {
 
 
 class StoryPlotRepository:
+    _condition_adapter = TypeAdapter(PlotCondition)
+
     def __init__(self, session: Session, identifier, now, audit: AuditRepository):
         self.session = session
         self.identifier = identifier
@@ -52,6 +55,21 @@ class StoryPlotRepository:
             return PlotNodePosition.model_validate_json(node.position_json)
         except (TypeError, ValueError) as error:
             raise HTTPException(422, "已保存的剧情节点位置数据损坏，无法读取。") from error
+
+    @staticmethod
+    def _encode_condition(condition: PlotCondition | None) -> str | None:
+        if condition is None:
+            return None
+        return json.dumps(condition.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
+
+    @staticmethod
+    def _decode_condition(edge: StoryPlotEdge) -> PlotCondition | None:
+        if not edge.condition_json:
+            return None
+        try:
+            return StoryPlotRepository._condition_adapter.validate_json(edge.condition_json)
+        except (TypeError, ValueError) as error:
+            raise HTTPException(422, "已保存的剧情连线条件数据损坏，无法读取。") from error
 
     def _validate_references(self, novel_id: str, references: list[PlotNodeReferenceInput]) -> None:
         seen = set()
@@ -112,6 +130,10 @@ class StoryPlotRepository:
         ))
         result["source_title"] = source.title if source else edge.source
         result["target_title"] = target.title if target else edge.target
+        result["condition_expression"] = (
+            self._decode_condition(edge).model_dump(mode="json")
+            if edge.condition_json else None
+        )
         return result
 
     def graph(self, novel_id: str) -> dict:
@@ -260,6 +282,7 @@ class StoryPlotRepository:
                 edge["id"] for edge in graph["edges"]
                 if edge["kind"] == "条件" and not edge["condition"].strip()
             ],
+            "invalid_condition_edge_ids": [],
         }
 
     def create_edge(self, novel_id: str, payload: PlotEdgeCreate) -> dict:
@@ -269,7 +292,8 @@ class StoryPlotRepository:
         edge = StoryPlotEdge(
             id=self.identifier("plot-edge"), novel_id=novel_id,
             source=payload.source, target=payload.target, kind=payload.kind,
-            condition=payload.condition, revision=1, created_at=stamp, updated_at=stamp,
+            condition=payload.condition, condition_json=self._encode_condition(payload.condition_expression),
+            revision=1, created_at=stamp, updated_at=stamp,
         )
         self.session.add(edge)
         self.session.flush()
@@ -287,7 +311,8 @@ class StoryPlotRepository:
             StoryPlotEdge.revision == payload.revision,
         ).values(
             source=payload.source, target=payload.target, kind=payload.kind,
-            condition=payload.condition, revision=StoryPlotEdge.revision + 1,
+            condition=payload.condition, condition_json=self._encode_condition(payload.condition_expression),
+            revision=StoryPlotEdge.revision + 1,
             updated_at=self.now(),
         ).execution_options(synchronize_session=False))
         if changed.rowcount != 1:

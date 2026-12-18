@@ -47,6 +47,7 @@ class StoryPlotEdge(Base):
         ),
         CheckConstraint("source <> target", name="ck_story_plot_edges_distinct_nodes"),
         CheckConstraint("kind IN ('普通', '条件', '互斥', '平行', '自定义')", name="ck_story_plot_edges_kind"),
+        CheckConstraint("condition_json IS NULL OR (json_valid(condition_json) AND json_type(condition_json) = 'object')", name="ck_story_plot_edges_condition_json"),
         CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_story_plot_edges_revision"),
     )
 
@@ -56,6 +57,7 @@ class StoryPlotEdge(Base):
     target: Mapped[str] = mapped_column(Text, nullable=False)
     kind: Mapped[str] = mapped_column(Text, nullable=False, default="普通", server_default="普通")
     condition: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    condition_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)

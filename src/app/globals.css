@@ -4486,8 +4486,11 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .plot-edge-line.edge-条件 { stroke-dasharray: 4 3; }
 .plot-edge-line.edge-互斥 { stroke: color-mix(in srgb, #b8879c 72%, var(--line)); }
 .plot-edge-line.edge-平行 { stroke: color-mix(in srgb, #88aa91 72%, var(--line)); }
-.plot-edge-form { display: grid; grid-template-columns: minmax(90px, 1fr) 16px minmax(90px, 1fr) minmax(90px, .8fr) minmax(110px, 1fr) 28px; align-items: center; gap: 6px; margin: -2px 4px 10px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--surface) 48%, transparent); }
-.plot-edge-form > svg { color: var(--muted); justify-self: center; }
+.plot-edge-form { display: grid; gap: 6px; margin: -2px 4px 10px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--surface) 48%, transparent); }
+.plot-edge-form-row,
+.plot-edge-condition-row { display: grid; grid-template-columns: minmax(90px, 1fr) 16px minmax(90px, 1fr) minmax(90px, .8fr); align-items: center; gap: 6px; min-width: 0; }
+.plot-edge-condition-row { grid-template-columns: minmax(90px, .7fr) minmax(110px, 1fr) minmax(90px, 1fr) minmax(86px, .8fr) minmax(110px, 1fr) 28px; }
+.plot-edge-form-row > svg { color: var(--muted); justify-self: center; }
 .plot-edge-condition { width: 100%; min-width: 0; padding: 7px 8px; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; outline: none; background: color-mix(in srgb, var(--surface) 56%, transparent); font: inherit; font-size: 9px; }
 .plot-edge-condition:focus { border-color: color-mix(in srgb, var(--control-color) 52%, var(--line)); }
 .plot-live-inspector { display: grid; align-content: start; gap: 13px; }
@@ -4511,8 +4514,9 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .plot-node-reference-row small { overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .plot-node-reference-editor { margin-top: 2px; }
 @media (max-width: 1100px) {
-  .plot-edge-form { grid-template-columns: 1fr 1fr; }
-  .plot-edge-form > svg { display: none; }
+  .plot-edge-form-row,
+  .plot-edge-condition-row { grid-template-columns: 1fr 1fr; }
+  .plot-edge-form-row > svg { display: none; }
 }
 .timeline-layout { display: grid; grid-template-columns: minmax(0, 1fr) 245px; gap: 13px; }
 .timeline-main { min-height: 400px; }

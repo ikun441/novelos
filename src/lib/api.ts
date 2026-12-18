@@ -278,10 +278,25 @@ export type PlotEdgeRecord = {
   target_title: string;
   kind: PlotEdgeKind;
   condition: string;
+  condition_expression: PlotCondition | null;
   revision: number;
   created_at: string;
   updated_at: string;
 };
+export type PlotConditionField =
+  | "node.status"
+  | "node.kind"
+  | "node.level"
+  | "reference.exists"
+  | "reference.target_type"
+  | "reference.target_id"
+  | "story_event.world_time"
+  | "story_event.narrative_time";
+export type PlotCondition =
+  | { op: "equals" | "contains"; field: PlotConditionField; value: string | number | boolean }
+  | { op: "exists"; field: PlotConditionField }
+  | { op: "all" | "any"; items: PlotCondition[] }
+  | { op: "not"; item: PlotCondition };
 export type PlotGraphRecord = { novel_id: string; nodes: PlotNodeRecord[]; edges: PlotEdgeRecord[] };
 export type PlotGraphAnalysis = {
   novel_id: string;
@@ -292,6 +307,7 @@ export type PlotGraphAnalysis = {
   unreachable_node_ids: string[];
   cycle_node_ids: string[];
   conditional_edges_without_text: string[];
+  invalid_condition_edge_ids: string[];
 };
 export type ForeshadowingStatus = "open" | "partial" | "resolved" | "abandoned";
 export type ForeshadowingTarget = "entity" | "story_event" | "timeline";
