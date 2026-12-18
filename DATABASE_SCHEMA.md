@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-文档版本 v1.4.7（2026-12-18，开发中），记录 Alembic `0019_plot_reference_targets`、剧情图时间线/伏笔关联、声明式条件、v17 备份、故事事件/多时间线和伏笔数据模型。Phase 1 与 Phase 5 仍进行中。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔及剧情图使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+文档版本 v1.4.8（2026-12-18，开发中），记录 Alembic `0019_plot_reference_targets`、剧情图条件组合编辑与跨域一致性报告、时间线/伏笔关联、声明式条件、v17 备份、故事事件/多时间线和伏笔数据模型。Phase 1 与 Phase 5 仍进行中。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔及剧情图使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
 
 ## 当前连接和迁移
 
@@ -16,7 +16,7 @@ v1.3.5 后端 59 项测试包含迁移检查：旧库备份与数据保留、幂
 
 Alembic `0016_story_plot_graph` 新增 `story_plot_nodes` 与 `story_plot_edges`。节点字段为 `id`、`novel_id`、`title`、`summary`、`kind`、`level`、`position_json`、`status`、`revision`、`created_at`、`updated_at`；连线字段为 `id`、`novel_id`、`source`、`target`、`kind`、`condition`、可空 `condition_json`、`revision`、`created_at`、`updated_at`。节点位置是含数值 `x`/`y` 的 JSON 对象，连线端点通过复合外键绑定同作品节点并禁止自环，节点删除级联删除连线。`condition_json` 只接受固定字段与白名单操作符组成的声明式树，不执行任意表达式。`0017_plot_node_references` 新增 `story_plot_node_references`，保存节点的 `target_type`、`target_id`、`relation`、`evidence` 和时间戳；节点删除级联清理，目标实体/章节/故事事件删除通过迁移触发器清理关联。
 
-剧情图 API 和工作台已支持整图读取、节点/连线基础 CRUD、位置保存、跨域关联选择与保存、声明式条件编辑、作品归属校验和 revision 乐观锁。条件表达式只校验和保存，不执行；自动布局和撤销/重做仍未实现。
+剧情图 API 和工作台已支持整图读取、节点/连线基础 CRUD、位置保存、跨域关联选择与保存、嵌套声明式条件编辑、已有连线修改、作品归属校验、revision 乐观锁和跨域一致性报告。条件表达式只校验和保存，不执行；自动布局和撤销/重做仍未实现。
 
 `0011_world_maps` 的 `world_maps` 以作品 ID、名称、JSON 画布文档、revision 和时间戳保存当前地图；作品内名称唯一，JSON 结构与 revision 有数据库约束。`0012_world_map_versions` 记录 update/restore 所替换的状态；当前版本不进入历史列表。`0013_world_rule_evidence` 为全部世界规则（含尚无结构化条款的旧规则）增加 `rule_revision`，并将作者标注的连续正文证据保存在独立表；证据同时引用规则、章节及两者 revision，并保存规则快照和原文偏移。章节或规则实质内容更新后读取时标记证据过期，不自动推断语义矛盾。`0014_story_events_timelines` 新增 `story_events`、`story_event_references`、`story_timelines`、`story_timeline_events`：事件保存世界时间、叙事时间、文本、revision 和时间戳；引用记录保存实体/章节目标类型、关系与证据；时间线保存六类 kind、可选范围 ID、说明和 revision；成员表保存事件在每条线中的 position，同一事件可进入多条线。`0015_foreshadowings` 新增 `foreshadowings`：记录标题、描述、埋设章节/段落、计划/实际回收章节/段落、表层与真实含义、状态、重要度、作者备注、实体/故事事件/时间线关联、revision 和时间戳。状态为 `open`、`partial`、`resolved`、`abandoned`；服务端按章节序号计算计划回收超期，并在删除关联目标时阻止遗留引用。作品归属由迁移外键约束到作品；事件引用、时间线范围和伏笔关联目标由 repository 在写入时校验。人物状态、认知、出场、关系、历史及 Agent 状态建议已由 `0007`–`0010` 建模。
 

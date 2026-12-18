@@ -6,7 +6,10 @@ from pydantic import TypeAdapter
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from backend.app.models import Chapter, Entity, Foreshadowing, Novel, StoryEvent, StoryPlotEdge, StoryPlotNode, StoryPlotNodeReference, StoryTimeline
+from backend.app.models import (
+    Chapter, Entity, Foreshadowing, ForeshadowingLink, Novel, StoryEvent, StoryEventReference,
+    StoryPlotEdge, StoryPlotNode, StoryPlotNodeReference, StoryTimeline, StoryTimelineEvent,
+)
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotNodeCreate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
 
@@ -291,6 +294,185 @@ class StoryPlotRepository:
                 if edge["kind"] == "条件" and not edge["condition"].strip()
             ],
             "invalid_condition_edge_ids": [],
+        }
+
+    @staticmethod
+    def _condition_predicates(condition: dict | None) -> list[dict]:
+        if not condition:
+            return []
+        op = condition.get("op")
+        if op in {"equals", "contains", "exists"}:
+            return [condition]
+        if op in {"all", "any"}:
+            predicates = []
+            for item in condition.get("items", []):
+                predicates.extend(StoryPlotRepository._condition_predicates(item))
+            return predicates
+        if op == "not":
+            return StoryPlotRepository._condition_predicates(condition.get("item"))
+        return []
+
+    @staticmethod
+    def _issue(code: str, severity: str, source_type: str, source_id: str, message: str, related_type: str | None = None, related_id: str | None = None) -> dict:
+        return {
+            "code": code, "severity": severity, "source_type": source_type,
+            "source_id": source_id, "message": message,
+            "related_type": related_type, "related_id": related_id,
+        }
+
+    def consistency(self, novel_id: str) -> dict:
+        self._require_novel(novel_id)
+        graph = self.graph(novel_id)
+        issues: list[dict] = []
+        target_ids = {
+            target_type: set(self.session.scalars(select(model.id).where(model.novel_id == novel_id)))
+            for target_type, model in REFERENCE_MODELS.items()
+        }
+
+        for node in graph["nodes"]:
+            for reference in node["references"]:
+                model = REFERENCE_MODELS[reference["target_type"]]
+                target = self.session.get(model, reference["target_id"])
+                if target is None:
+                    issues.append(self._issue(
+                        "missing_reference_target", "error", "node", node["id"],
+                        f"节点“{node['title']}”关联的{reference['target_kind']}已不存在。",
+                        reference["target_type"], reference["target_id"],
+                    ))
+                elif target.novel_id != novel_id:
+                    issues.append(self._issue(
+                        "cross_novel_reference", "error", "node", node["id"],
+                        f"节点“{node['title']}”关联了其他作品的数据。",
+                        reference["target_type"], reference["target_id"],
+                    ))
+
+        node_by_id = {node["id"]: node for node in graph["nodes"]}
+        all_reference_ids = {
+            reference["target_id"]
+            for node in graph["nodes"]
+            for reference in node["references"]
+        }
+        for edge in graph["edges"]:
+            if edge["source"] not in node_by_id or edge["target"] not in node_by_id:
+                issues.append(self._issue(
+                    "missing_edge_endpoint", "error", "edge", edge["id"],
+                    "剧情连线的起点或终点节点已不存在。",
+                ))
+            has_text = bool(edge["condition"].strip())
+            has_expression = edge["condition_expression"] is not None
+            if edge["kind"] == "条件" and not has_text and not has_expression:
+                issues.append(self._issue(
+                    "condition_without_definition", "error", "edge", edge["id"],
+                    "条件连线没有文本条件或声明式条件。",
+                ))
+            if edge["kind"] != "条件" and (has_text or has_expression):
+                issues.append(self._issue(
+                    "condition_on_plain_edge", "warning", "edge", edge["id"],
+                    "普通连线保存了条件内容，建议将连线类型改为“条件”。",
+                ))
+            for predicate in self._condition_predicates(edge["condition_expression"]):
+                field = predicate.get("field")
+                value = predicate.get("value")
+                if field == "reference.target_type" and predicate.get("op") != "exists" and value not in REFERENCE_MODELS:
+                    issues.append(self._issue(
+                        "invalid_reference_type_condition", "error", "edge", edge["id"],
+                        f"声明式条件引用了未知关联类型“{value}”。",
+                    ))
+                if field == "reference.target_id" and predicate.get("op") == "equals" and isinstance(value, str) and value not in all_reference_ids:
+                    issues.append(self._issue(
+                        "unresolved_reference_condition", "warning", "edge", edge["id"],
+                        f"声明式条件引用的目标 ID“{value}”没有出现在当前剧情节点关联中。",
+                        "reference", value,
+                    ))
+                if field in {"story_event.world_time", "story_event.narrative_time"} and not any(
+                    reference["target_type"] == "story_event"
+                    for node_id in (edge["source"], edge["target"])
+                    if (node := node_by_id.get(node_id))
+                    for reference in node["references"]
+                ):
+                    issues.append(self._issue(
+                        "event_condition_without_event_reference", "info", "edge", edge["id"],
+                        "条件读取故事事件时间，但连线两端没有关联故事事件。",
+                    ))
+
+        for event in self.session.scalars(select(StoryEvent).where(StoryEvent.novel_id == novel_id)):
+            if not event.world_time.strip() and not event.narrative_time.strip():
+                issues.append(self._issue(
+                    "event_without_time", "info", "event", event.id,
+                    f"故事事件“{event.title}”尚未填写世界时间或叙事时间。",
+                ))
+            for reference in self.session.scalars(select(StoryEventReference).where(
+                StoryEventReference.event_id == event.id, StoryEventReference.novel_id == novel_id,
+            )):
+                model = Entity if reference.target_type == "entity" else Chapter
+                target = self.session.get(model, reference.target_id)
+                if target is None or target.novel_id != novel_id:
+                    issues.append(self._issue(
+                        "missing_event_reference_target", "error", "event", event.id,
+                        f"故事事件“{event.title}”的关联目标已不存在或不属于当前作品。",
+                        reference.target_type, reference.target_id,
+                    ))
+
+        for timeline in self.session.scalars(select(StoryTimeline).where(StoryTimeline.novel_id == novel_id)):
+            if timeline.kind in ("global", "parallel"):
+                scope_target = None
+            elif timeline.kind == "event":
+                scope_target = self.session.get(StoryEvent, timeline.scope_id)
+            else:
+                scope_target = self.session.get(Entity, timeline.scope_id)
+            if timeline.kind not in ("global", "parallel") and (scope_target is None or scope_target.novel_id != novel_id):
+                issues.append(self._issue(
+                    "invalid_timeline_scope", "error", "timeline", timeline.id,
+                    f"时间线“{timeline.name}”的范围目标已不存在或不属于当前作品。",
+                    "scope", timeline.scope_id,
+                ))
+            for membership in self.session.scalars(select(StoryTimelineEvent).where(
+                StoryTimelineEvent.timeline_id == timeline.id, StoryTimelineEvent.novel_id == novel_id,
+            )):
+                event = self.session.get(StoryEvent, membership.event_id)
+                if event is None or event.novel_id != novel_id:
+                    issues.append(self._issue(
+                        "missing_timeline_event", "error", "timeline", timeline.id,
+                        f"时间线“{timeline.name}”包含不存在的故事事件。",
+                        "story_event", membership.event_id,
+                    ))
+
+        for foreshadowing in self.session.scalars(select(Foreshadowing).where(Foreshadowing.novel_id == novel_id)):
+            for field_name in ("setup_chapter_id", "planned_resolution_chapter_id", "actual_resolution_chapter_id"):
+                chapter_id = getattr(foreshadowing, field_name)
+                if chapter_id is not None:
+                    chapter = self.session.get(Chapter, chapter_id)
+                    if chapter is None or chapter.novel_id != novel_id:
+                        issues.append(self._issue(
+                            "missing_foreshadowing_chapter", "error", "foreshadowing", foreshadowing.id,
+                            f"伏笔“{foreshadowing.title}”的{field_name}已不存在或不属于当前作品。",
+                            "chapter", chapter_id,
+                        ))
+            if foreshadowing.status == "resolved" and foreshadowing.actual_resolution_chapter_id is None:
+                issues.append(self._issue(
+                    "resolved_foreshadowing_without_chapter", "warning", "foreshadowing", foreshadowing.id,
+                    f"伏笔“{foreshadowing.title}”已标记为已回收，但没有实际回收章节。",
+                ))
+            for link in self.session.scalars(select(ForeshadowingLink).where(
+                ForeshadowingLink.foreshadowing_id == foreshadowing.id, ForeshadowingLink.novel_id == novel_id,
+            )):
+                target = self.session.get({"entity": Entity, "story_event": StoryEvent, "timeline": StoryTimeline}[link.target_type], link.target_id)
+                if target is None or target.novel_id != novel_id:
+                    issues.append(self._issue(
+                        "missing_foreshadowing_link_target", "error", "foreshadowing", foreshadowing.id,
+                        f"伏笔“{foreshadowing.title}”的关联目标已不存在或不属于当前作品。",
+                        link.target_type, link.target_id,
+                    ))
+
+        severity_order = {"error": 0, "warning": 1, "info": 2}
+        issues.sort(key=lambda issue: (severity_order[issue["severity"]], issue["source_type"], issue["source_id"], issue["code"]))
+        return {
+            "novel_id": novel_id,
+            "issue_count": len(issues),
+            "error_count": sum(issue["severity"] == "error" for issue in issues),
+            "warning_count": sum(issue["severity"] == "warning" for issue in issues),
+            "info_count": sum(issue["severity"] == "info" for issue in issues),
+            "issues": issues,
         }
 
     def create_edge(self, novel_id: str, payload: PlotEdgeCreate) -> dict:

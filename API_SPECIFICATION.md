@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范记录 v1.4.7 开发中的剧情图时间线/伏笔关联、声明式条件、跨域关联 API/工作台与 v17 备份，并保留 v1.4.6 条件、v1.4.5 节点关联、v1.4.4 结构分析、v1.4.2 伏笔、v1.4.0 故事事件/多时间线及既有影响来源接口。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。完整需求仍按阶段推进，本规范不表示 Phase 4 或 Phase 5 已完成。
+本规范记录 v1.4.8 剧情条件组合与跨域一致性报告、v1.4.7 时间线/伏笔关联、声明式条件、跨域关联 API/工作台与 v17 备份，并保留 v1.4.6 条件、v1.4.5 节点关联、v1.4.4 结构分析、v1.4.2 伏笔、v1.4.0 故事事件/多时间线及既有影响来源接口。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。完整需求仍按阶段推进，本规范不表示 Phase 4 或 Phase 5 已完成。
 
 ## 通用错误与请求限制
 
@@ -38,18 +38,19 @@ JSON 格式 novelos-project-backup v17，包含已实现的作品、章节及历
 
 事件字段长度上限、目标类型、作品归属和重复引用由请求校验及 repository 检查。事件/时间线更新和顺序替换使用 revision 冲突保护，写入有限审计。人物、地点和事件范围会校验同作品目标及适用的实体类型；实体删除入口保护已知事件引用和时间线范围，事件/时间线/伏笔删除会清理剧情节点关联，章节删除 API 尚未提供。实体/章节引用目标与时间线 `scope_id` 仍主要由业务校验，未全部建立数据库外键。v1.4.4 增加剧情图结构分析 API/工作台提示，v1.4.5 增加剧情节点跨域关联，v1.4.6 增加声明式条件保存与校验，v1.4.7 增加时间线/伏笔目标关联（见下节），但尚无条件执行、独立作者创作时间字段或时间冲突分析。
 
-## 剧情图（v1.4.7 开发中）
+## 剧情图（v1.4.8）
 
 | 方法与路径 | 行为 |
 | --- | --- |
 | GET `/api/novels/{novel_id}/plot-graph` | 返回作品剧情图及节点、连线；连线记录同时返回 `source_title` 与 `target_title`。 |
 | GET `/api/novels/{novel_id}/plot-graph/analysis` | 分析起点、终点、从起点不可达节点、循环节点，以及缺少条件文本的条件连线；返回 `invalid_condition_edge_ids` 保留未来坏数据诊断字段。 |
+| GET `/api/novels/{novel_id}/plot-graph/consistency` | 只读检查节点关联目标、连线端点与条件、故事事件引用、时间线范围/成员和伏笔章节/关联目标；返回按 error、warning、info 分类的问题摘要与明细。 |
 | GET/POST `/api/novels/{novel_id}/plot-nodes` | 列出/创建节点；字段为 `title`、`summary`、`kind`、`level`、`position: {x, y}`、`status` 和 `references`，创建返回 201。 |
 | GET/PUT/DELETE `/api/plot-nodes/{node_id}` | 读取/更新/删除节点；PUT 需提交当前 `revision` 和完整 `references`，DELETE 通过 `?revision=` 提交。删除节点会级联移除相连边和节点关联。 |
 | GET/POST `/api/novels/{novel_id}/plot-edges` | 列出/创建连线；字段为 `source`、`target`、`kind`、`condition` 和可选 `condition_expression`，创建返回 201。 |
-| GET/PUT/DELETE `/api/plot-edges/{edge_id}` | 读取/更新/删除连线；PUT 需提交当前 `revision`，DELETE 通过 `?revision=` 提交。 |
+| GET/PUT/DELETE `/api/plot-edges/{edge_id}` | 读取/更新/删除连线；PUT 需提交当前 `revision`，DELETE 通过 `?revision=` 提交。工作台支持嵌套声明式条件树的编辑。 |
 
-节点类型为 `开端`、`转折`、`冲突`、`揭示`、`高潮`、`伏笔`、`回收`、`结局`、`线索`、`自定义`；等级为 S/A/B/C/D；状态为 `草稿`、`计划中`、`进行中`、`已完成`、`搁置`。连线类型为 `普通`、`条件`、`互斥`、`平行`、`自定义`。节点 `references` 的目标类型为 `entity`、`chapter`、`story_event`、`timeline`、`foreshadowing`，每个节点不能重复关联同一目标，目标必须属于当前作品，关系和证据随节点保存。更新使用 revision 乐观锁；跨作品/不存在端点与自环会拒绝，节点和连线均校验作品归属。`condition_expression` 是可选声明式树：叶子为 `equals`、`contains`、`exists`，字段只能是 `node.status`、`node.kind`、`node.level`、`reference.exists`、`reference.target_type`、`reference.target_id`、`story_event.world_time`、`story_event.narrative_time`；组合节点为 `all`、`any`、`not`，最多 20 个子条件。服务端只校验并保存，不执行表达式。结构分析只读，不修改作品数据；尚无条件执行、自动布局或撤销/重做。作品备份 v17 已包含图数据、节点关联和条件表达式。
+节点类型为 `开端`、`转折`、`冲突`、`揭示`、`高潮`、`伏笔`、`回收`、`结局`、`线索`、`自定义`；等级为 S/A/B/C/D；状态为 `草稿`、`计划中`、`进行中`、`已完成`、`搁置`。连线类型为 `普通`、`条件`、`互斥`、`平行`、`自定义`。节点 `references` 的目标类型为 `entity`、`chapter`、`story_event`、`timeline`、`foreshadowing`，每个节点不能重复关联同一目标，目标必须属于当前作品，关系和证据随节点保存。更新使用 revision 乐观锁；跨作品/不存在端点与自环会拒绝，节点和连线均校验作品归属。`condition_expression` 是可选声明式树：叶子为 `equals`、`contains`、`exists`，字段只能是 `node.status`、`node.kind`、`node.level`、`reference.exists`、`reference.target_type`、`reference.target_id`、`story_event.world_time`、`story_event.narrative_time`；组合节点为 `all`、`any`、`not`，最多 20 个子条件。工作台支持条件树新增、嵌套、移除和已有连线编辑。服务端只校验并保存，不执行表达式。一致性报告只读，不修改作品数据；尚无条件执行、自动布局或撤销/重做。作品备份 v17 已包含图数据、节点关联和条件表达式。
 
 ## 伏笔
 

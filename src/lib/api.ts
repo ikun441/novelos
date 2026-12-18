@@ -309,6 +309,23 @@ export type PlotGraphAnalysis = {
   conditional_edges_without_text: string[];
   invalid_condition_edge_ids: string[];
 };
+export type PlotConsistencyIssue = {
+  code: string;
+  severity: "error" | "warning" | "info";
+  source_type: "node" | "edge" | "event" | "timeline" | "foreshadowing";
+  source_id: string;
+  message: string;
+  related_type: string | null;
+  related_id: string | null;
+};
+export type PlotConsistencyReport = {
+  novel_id: string;
+  issue_count: number;
+  error_count: number;
+  warning_count: number;
+  info_count: number;
+  issues: PlotConsistencyIssue[];
+};
 export type ForeshadowingStatus = "open" | "partial" | "resolved" | "abandoned";
 export type ForeshadowingTarget = "entity" | "story_event" | "timeline";
 export type ForeshadowingLinkInput = {

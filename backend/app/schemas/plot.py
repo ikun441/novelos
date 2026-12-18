@@ -179,3 +179,24 @@ class PlotGraphAnalysis(BaseModel):
     cycle_node_ids: list[str]
     conditional_edges_without_text: list[str]
     invalid_condition_edge_ids: list[str]
+
+
+class PlotConsistencyIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=1, max_length=80)
+    severity: Literal["error", "warning", "info"]
+    source_type: Literal["node", "edge", "event", "timeline", "foreshadowing"]
+    source_id: str = Field(min_length=1, max_length=120)
+    message: str = Field(min_length=1, max_length=500)
+    related_type: str | None = Field(default=None, max_length=80)
+    related_id: str | None = Field(default=None, max_length=120)
+
+
+class PlotConsistencyReport(BaseModel):
+    novel_id: str
+    issue_count: int
+    error_count: int
+    warning_count: int
+    info_count: int
+    issues: list[PlotConsistencyIssue] = Field(max_length=10000)
