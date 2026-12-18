@@ -10,6 +10,7 @@ import {
   type PlotCondition,
   type PlotConditionField,
   type PlotConsistencyReport,
+  type PlotGraphEvaluationReport,
   type PlotEdgeKind,
   type PlotEdgeRecord,
   type PlotGraphAnalysis,
@@ -208,6 +209,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const [graph, setGraph] = useState<PlotGraphRecord | null>(null);
   const [analysis, setAnalysis] = useState<PlotGraphAnalysis | null>(null);
   const [consistency, setConsistency] = useState<PlotConsistencyReport | null>(null);
+  const [evaluation, setEvaluation] = useState<PlotGraphEvaluationReport | null>(null);
   const [detail, setDetail] = useState<NovelDetail | null>(null);
   const [events, setEvents] = useState<StoryEventRecord[]>([]);
   const [timelines, setTimelines] = useState<StoryTimelineRecord[]>([]);
@@ -236,19 +238,20 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   useEffect(() => { graphRef.current = graph; }, [graph]);
 
   const refresh = useCallback(async () => {
-    if (!novelId) { setGraph(null); setAnalysis(null); setConsistency(null); setDetail(null); setEvents([]); setTimelines([]); setForeshadowings([]); setLoading(false); return; }
+    if (!novelId) { setGraph(null); setAnalysis(null); setConsistency(null); setEvaluation(null); setDetail(null); setEvents([]); setTimelines([]); setForeshadowings([]); setLoading(false); return; }
     setLoadError("");
     try {
-      const [next, nextAnalysis, nextConsistency, nextDetail, nextEvents, nextTimelines, nextForeshadowings] = await Promise.all([
+      const [next, nextAnalysis, nextConsistency, nextEvaluation, nextDetail, nextEvents, nextTimelines, nextForeshadowings] = await Promise.all([
         api<PlotGraphRecord>(`/novels/${novelId}/plot-graph`),
         api<PlotGraphAnalysis>(`/novels/${novelId}/plot-graph/analysis`),
         api<PlotConsistencyReport>(`/novels/${novelId}/plot-graph/consistency`),
+        api<PlotGraphEvaluationReport>(`/novels/${novelId}/plot-graph/evaluation`),
         api<NovelDetail>(`/novels/${novelId}`),
         api<StoryEventRecord[]>(`/novels/${novelId}/story-events`),
         api<StoryTimelineRecord[]>(`/novels/${novelId}/timelines`),
         api<ForeshadowingRecord[]>(`/novels/${novelId}/foreshadowing`),
       ]);
-      setGraph(next); setAnalysis(nextAnalysis); setConsistency(nextConsistency); setDetail(nextDetail); setEvents(nextEvents); setTimelines(nextTimelines); setForeshadowings(nextForeshadowings);
+      setGraph(next); setAnalysis(nextAnalysis); setConsistency(nextConsistency); setEvaluation(nextEvaluation); setDetail(nextDetail); setEvents(nextEvents); setTimelines(nextTimelines); setForeshadowings(nextForeshadowings);
       setSelectedId((current) => next.nodes.some((node) => node.id === current) ? current : next.nodes[0]?.id ?? "");
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "剧情图载入失败。");
@@ -262,6 +265,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const selectedNode = nodes.find((node) => node.id === selectedId) ?? null;
   const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
   const nodeOptions = nodes.map((node) => ({ value: node.id, label: node.title }));
+  const evaluationByEdgeId = useMemo(() => new Map((evaluation?.evaluations ?? []).map((item) => [item.edge_id, item])), [evaluation]);
   const referenceOptions = useMemo<Record<PlotNodeReferenceTarget, TargetOption[]>>(() => ({
     entity: (detail?.entities ?? []).map((entity) => ({ value: entity.id, label: entity.name + " · " + entity.kind })),
     chapter: (detail?.chapters ?? []).map((chapter) => ({ value: chapter.id, label: chapter.title })),
@@ -404,7 +408,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       <header className="plot-board-toolbar"><div><span className="planning-eyebrow">PLOT CANVAS · SAVED DATA</span><strong>{nodes.length} 个节点 · {edges.length} 条连线</strong></div><div><button className="planning-secondary" disabled={saving || nodes.length < 2} onClick={() => edgeFormOpen ? resetEdgeForm() : openNewEdge()}>{edgeFormOpen ? "取消编辑" : "添加连线"}</button><CreateButton size="sm" disabled={saving || !novelId} onClick={openNewNode}><Plus size={13} />添加节点</CreateButton></div></header>
       {edgeFormOpen && <div className="plot-edge-form"><div className="plot-edge-form-row"><GlassSelect label={<span className="sr-only">起点节点</span>} value={edgeSource || null} placeholder="起点" onValueChange={(value) => value && setEdgeSource(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><ArrowRight size={14} /><GlassSelect label={<span className="sr-only">终点节点</span>} value={edgeTarget || null} placeholder="终点" onValueChange={(value) => value && setEdgeTarget(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">连线类型</span>} value={edgeKind} onValueChange={(value) => setEdgeKind((value ?? "普通") as PlotEdgeKind)} options={edgeKinds} density="compact" className="novel-glass-select" /></div><div className="plot-edge-condition-row"><GlassSelect label={<span className="sr-only">条件模式</span>} value={edgeConditionMode} onValueChange={(value) => setEdgeConditionMode((value ?? "text") as "text" | "declarative")} options={conditionModes} density="compact" className="novel-glass-select" /><input className="plot-edge-condition" maxLength={4000} value={edgeCondition} onChange={(event) => setEdgeCondition(event.target.value)} placeholder="条件说明（可选）" /><button className="planning-icon-button" disabled={saving} aria-label="保存连线" onClick={() => void saveEdge()}><Check size={14} /></button></div>{edgeConditionMode === "declarative" && <div className="plot-condition-editor"><div className="plot-condition-editor-heading"><span>组合条件</span><small>可嵌套全部满足、任一满足与否定条件</small><div><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createGroupDraft())}>添加组合</button><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createNotDraft())}>添加否定</button></div></div><ConditionEditor draft={edgeConditionDraft} onChange={setEdgeConditionDraft} /></div>}</div>}
       <div ref={boardRef} className="plot-canvas plot-canvas-live" onPointerDown={handleBoardPointerDown} onPointerMove={handleBoardPointerMove} onPointerUp={(event) => void handleBoardPointerUp(event)}>
-        {loading ? <p className="planning-empty plot-canvas-message">正在载入剧情图…</p> : loadError ? <div className="plot-canvas-message"><p className="planning-empty">{loadError}</p><button className="planning-secondary" onClick={() => void refresh()}>重新载入</button></div> : nodes.length === 0 ? <div className="plot-canvas-message"><p className="planning-empty">还没有剧情节点。先添加一个节点，开始建立主线与分支。</p><CreateButton size="sm" onClick={openNewNode}><Plus size={13} />添加首个节点</CreateButton></div> : <><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="plot-arrow-live" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" /></marker></defs>{edges.map((edge) => { const source = nodeById.get(edge.source); const target = nodeById.get(edge.target); if (!source || !target) return null; return <line key={edge.id} x1={source.position.x} y1={source.position.y} x2={target.position.x} y2={target.position.y} className={`plot-edge-line edge-${edge.kind}`} markerEnd="url(#plot-arrow-live)" />; })}</svg>{nodes.map((node) => <button key={node.id} type="button" data-plot-node={node.id} className={`plot-node plot-node-live${selectedId === node.id ? " active" : ""}`} style={nodePosition(node)} onClick={() => selectNode(node)} onDoubleClick={() => openNodeEditor(node)}><span>{node.kind} · {node.level}</span><strong>{node.title}</strong><small>{node.summary || "尚无节点说明"}</small><i>{node.status}</i></button>)}</>}
+        {loading ? <p className="planning-empty plot-canvas-message">正在载入剧情图…</p> : loadError ? <div className="plot-canvas-message"><p className="planning-empty">{loadError}</p><button className="planning-secondary" onClick={() => void refresh()}>重新载入</button></div> : nodes.length === 0 ? <div className="plot-canvas-message"><p className="planning-empty">还没有剧情节点。先添加一个节点，开始建立主线与分支。</p><CreateButton size="sm" onClick={openNewNode}><Plus size={13} />添加首个节点</CreateButton></div> : <><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="plot-arrow-live" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" /></marker></defs>{edges.map((edge) => { const source = nodeById.get(edge.source); const target = nodeById.get(edge.target); if (!source || !target) return null; const result = evaluationByEdgeId.get(edge.id); return <line key={edge.id} x1={source.position.x} y1={source.position.y} x2={target.position.x} y2={target.position.y} className={`plot-edge-line edge-${edge.kind} edge-condition-${result?.satisfied === true ? "satisfied" : result?.satisfied === false ? "blocked" : "unknown"}`} markerEnd="url(#plot-arrow-live)" />; })}</svg>{nodes.map((node) => <button key={node.id} type="button" data-plot-node={node.id} className={`plot-node plot-node-live${selectedId === node.id ? " active" : ""}`} style={nodePosition(node)} onClick={() => selectNode(node)} onDoubleClick={() => openNodeEditor(node)}><span>{node.kind} · {node.level}</span><strong>{node.title}</strong><small>{node.summary || "尚无节点说明"}</small><i>{node.status}</i></button>)}</>}
       </div>
       <footer className="plot-board-footer"><span><span className="planning-dot" />拖动节点后自动保存</span><span>节点 revision 受并发保护</span>{analysis && <span className={issueCount ? "plot-analysis-warning" : "plot-analysis-ok"}>{issueCount ? "发现 " + issueCount + " 项需要检查" : "结构检查通过"}</span>}</footer>
     </section>

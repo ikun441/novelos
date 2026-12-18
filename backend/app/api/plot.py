@@ -3,7 +3,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
 from backend.app.schemas.plot import (
-    PlotConsistencyReport, PlotEdgeCreate, PlotEdgeRecord, PlotEdgeUpdate, PlotGraphAnalysis, PlotGraphRecord,
+    PlotConsistencyReport, PlotEdgeCreate, PlotEdgeRecord, PlotEdgeUpdate, PlotGraphAnalysis, PlotGraphEvaluationReport, PlotGraphRecord,
     PlotNodeCreate, PlotNodeRecord, PlotNodeUpdate,
 )
 
@@ -25,6 +25,11 @@ def plot_router(unit_of_work_factory):
     def check_plot_consistency(novel_id: str):
         with unit_of_work_factory() as work:
             return work.plot.consistency(novel_id)
+
+    @router.get("/api/novels/{novel_id}/plot-graph/evaluation", response_model=PlotGraphEvaluationReport)
+    def evaluate_plot_conditions(novel_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.evaluate_conditions(novel_id)
 
     @router.get("/api/novels/{novel_id}/plot-nodes", response_model=list[PlotNodeRecord])
     def list_plot_nodes(novel_id: str):

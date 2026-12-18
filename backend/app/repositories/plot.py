@@ -475,6 +475,82 @@ class StoryPlotRepository:
             "issues": issues,
         }
 
+    @staticmethod
+    def _condition_values(field: str, node: dict, references: list[dict], events: dict[str, StoryEvent]) -> list[object]:
+        if field == "node.status":
+            return [node["status"]]
+        if field == "node.kind":
+            return [node["kind"]]
+        if field == "node.level":
+            return [node["level"]]
+        if field == "reference.exists":
+            return [bool(references)]
+        if field == "reference.target_type":
+            return [reference["target_type"] for reference in references]
+        if field == "reference.target_id":
+            return [reference["target_id"] for reference in references]
+        if field in {"story_event.world_time", "story_event.narrative_time"}:
+            attribute = field.rsplit(".", 1)[1]
+            return [getattr(events[reference["target_id"]], attribute) for reference in references
+                    if reference["target_type"] == "story_event" and reference["target_id"] in events]
+        return []
+
+    @classmethod
+    def _evaluate_condition(cls, condition: dict, node: dict, references: list[dict], events: dict[str, StoryEvent]) -> tuple[bool, str]:
+        op = condition.get("op")
+        if op in {"all", "any"}:
+            results = [cls._evaluate_condition(item, node, references, events) for item in condition.get("items", [])]
+            passed = all(result[0] for result in results) if op == "all" else any(result[0] for result in results)
+            label = "全部条件" if op == "all" else "任一条件"
+            return passed, f"{label}{'满足' if passed else '未满足'}。"
+        if op == "not":
+            passed, _ = cls._evaluate_condition(condition.get("item", {}), node, references, events)
+            return not passed, f"否定条件{'满足' if not passed else '未满足'}。"
+        field = condition.get("field", "")
+        values = cls._condition_values(field, node, references, events)
+        if op == "exists":
+            passed = bool(values[0]) if field == "reference.exists" and values else bool(values)
+            return passed, f"{field} {'存在' if passed else '不存在'}。"
+        expected = condition.get("value")
+        if op == "contains":
+            passed = any(isinstance(value, str) and isinstance(expected, str) and expected in value for value in values)
+        else:
+            passed = any(value == expected for value in values)
+        return passed, f"{field}{'匹配' if passed else '不匹配'}条件值。"
+
+    def evaluate_conditions(self, novel_id: str) -> dict:
+        self._require_novel(novel_id)
+        graph = self.graph(novel_id)
+        node_by_id = {node["id"]: node for node in graph["nodes"]}
+        events = {event.id: event for event in self.session.scalars(select(StoryEvent).where(StoryEvent.novel_id == novel_id))}
+        evaluations = []
+        for edge in graph["edges"]:
+            expression = edge["condition_expression"]
+            if expression is None:
+                evaluations.append({
+                    "edge_id": edge["id"], "source": edge["source"], "target": edge["target"],
+                    "has_condition": bool(edge["condition"].strip()), "satisfied": None,
+                    "reason": "当前连线使用文本条件，未执行自动判断。" if edge["condition"].strip() else "当前连线没有声明式条件。",
+                })
+                continue
+            source = node_by_id.get(edge["source"])
+            if source is None:
+                evaluations.append({
+                    "edge_id": edge["id"], "source": edge["source"], "target": edge["target"],
+                    "has_condition": True, "satisfied": None, "reason": "起点节点不存在，无法判断条件。",
+                })
+                continue
+            try:
+                parsed = self._condition_adapter.validate_python(expression).model_dump(mode="json")
+                satisfied, reason = self._evaluate_condition(parsed, source, source["references"], events)
+            except (TypeError, ValueError, KeyError) as error:
+                satisfied, reason = None, f"声明式条件无法执行：{error}。"
+            evaluations.append({
+                "edge_id": edge["id"], "source": edge["source"], "target": edge["target"],
+                "has_condition": True, "satisfied": satisfied, "reason": reason,
+            })
+        return {"novel_id": novel_id, "evaluations": evaluations}
+
     def create_edge(self, novel_id: str, payload: PlotEdgeCreate) -> dict:
         self._require_novel(novel_id)
         self._validate_edge_nodes(novel_id, payload.source, payload.target)

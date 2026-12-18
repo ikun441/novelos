@@ -4486,6 +4486,9 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .plot-edge-line.edge-条件 { stroke-dasharray: 4 3; }
 .plot-edge-line.edge-互斥 { stroke: color-mix(in srgb, #b8879c 72%, var(--line)); }
 .plot-edge-line.edge-平行 { stroke: color-mix(in srgb, #88aa91 72%, var(--line)); }
+.plot-edge-line.edge-condition-satisfied { stroke: color-mix(in srgb, #8fb99a 82%, var(--line)); }
+.plot-edge-line.edge-condition-blocked { stroke: color-mix(in srgb, #c98d8d 78%, var(--line)); stroke-dasharray: 2 4; }
+.plot-edge-line.edge-condition-unknown { opacity: .72; }
 .plot-edge-form { display: grid; gap: 6px; margin: -2px 4px 10px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--surface) 48%, transparent); }
 .plot-edge-form-row,
 .plot-edge-condition-row { display: grid; grid-template-columns: minmax(90px, 1fr) 16px minmax(90px, 1fr) minmax(90px, .8fr); align-items: center; gap: 6px; min-width: 0; }

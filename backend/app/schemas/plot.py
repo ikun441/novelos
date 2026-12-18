@@ -200,3 +200,17 @@ class PlotConsistencyReport(BaseModel):
     warning_count: int
     info_count: int
     issues: list[PlotConsistencyIssue] = Field(max_length=10000)
+
+
+class PlotEdgeEvaluation(BaseModel):
+    edge_id: str
+    source: str
+    target: str
+    has_condition: bool
+    satisfied: bool | None
+    reason: str
+
+
+class PlotGraphEvaluationReport(BaseModel):
+    novel_id: str
+    evaluations: list[PlotEdgeEvaluation] = Field(max_length=10000)

@@ -326,6 +326,18 @@ export type PlotConsistencyReport = {
   info_count: number;
   issues: PlotConsistencyIssue[];
 };
+export type PlotEdgeEvaluation = {
+  edge_id: string;
+  source: string;
+  target: string;
+  has_condition: boolean;
+  satisfied: boolean | null;
+  reason: string;
+};
+export type PlotGraphEvaluationReport = {
+  novel_id: string;
+  evaluations: PlotEdgeEvaluation[];
+};
 export type ForeshadowingStatus = "open" | "partial" | "resolved" | "abandoned";
 export type ForeshadowingTarget = "entity" | "story_event" | "timeline";
 export type ForeshadowingLinkInput = {
