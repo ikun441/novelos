@@ -5,9 +5,16 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from backend.app.models import Novel, StoryPlotEdge, StoryPlotNode
+from backend.app.models import Chapter, Entity, Novel, StoryEvent, StoryPlotEdge, StoryPlotNode, StoryPlotNodeReference
 from backend.app.repositories.writing import AuditRepository, record_values
-from backend.app.schemas.plot import PlotEdgeCreate, PlotEdgeUpdate, PlotNodeCreate, PlotNodePosition, PlotNodeUpdate
+from backend.app.schemas.plot import PlotEdgeCreate, PlotEdgeUpdate, PlotNodeCreate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
+
+
+REFERENCE_MODELS = {
+    "entity": Entity,
+    "chapter": Chapter,
+    "story_event": StoryEvent,
+}
 
 
 class StoryPlotRepository:
@@ -46,10 +53,53 @@ class StoryPlotRepository:
         except (TypeError, ValueError) as error:
             raise HTTPException(422, "已保存的剧情节点位置数据损坏，无法读取。") from error
 
+    def _validate_references(self, novel_id: str, references: list[PlotNodeReferenceInput]) -> None:
+        seen = set()
+        for reference in references:
+            key = (reference.target_type, reference.target_id)
+            if key in seen:
+                raise HTTPException(422, "剧情节点不能重复关联同一个目标。")
+            seen.add(key)
+            model = REFERENCE_MODELS[reference.target_type]
+            target = self.session.get(model, reference.target_id)
+            if target is None or target.novel_id != novel_id:
+                raise HTTPException(422, "剧情节点关联目标不存在，或不属于当前作品。")
+
+    def _replace_references(self, node: StoryPlotNode, references: list[PlotNodeReferenceInput]) -> None:
+        self._validate_references(node.novel_id, references)
+        self.session.execute(delete(StoryPlotNodeReference).where(
+            StoryPlotNodeReference.node_id == node.id,
+            StoryPlotNodeReference.novel_id == node.novel_id,
+        ))
+        stamp = self.now()
+        for reference in references:
+            self.session.add(StoryPlotNodeReference(
+                id=self.identifier("plot-reference"), node_id=node.id, novel_id=node.novel_id,
+                target_type=reference.target_type, target_id=reference.target_id,
+                relation=reference.relation, evidence=reference.evidence,
+                created_at=stamp, updated_at=stamp,
+            ))
+
+    def _reference_view(self, reference: StoryPlotNodeReference) -> dict:
+        target = self.session.get(REFERENCE_MODELS[reference.target_type], reference.target_id)
+        if isinstance(target, Entity):
+            target_name, target_kind = target.name, target.kind
+        elif isinstance(target, (Chapter, StoryEvent)):
+            target_name = target.title
+            target_kind = "章节" if isinstance(target, Chapter) else "故事事件"
+        else:
+            target_name, target_kind = reference.target_id, reference.target_type
+        return record_values(reference) | {"target_name": target_name, "target_kind": target_kind}
+
     def node_view(self, node: StoryPlotNode) -> dict:
         result = record_values(node)
         result.pop("position_json")
         result["position"] = self._decode_position(node).model_dump(mode="json")
+        references = self.session.scalars(select(StoryPlotNodeReference).where(
+            StoryPlotNodeReference.node_id == node.id,
+            StoryPlotNodeReference.novel_id == node.novel_id,
+        ).order_by(StoryPlotNodeReference.target_type, StoryPlotNodeReference.target_id))
+        result["references"] = [self._reference_view(reference) for reference in references]
         return result
 
     def edge_view(self, edge: StoryPlotEdge) -> dict:
@@ -83,6 +133,7 @@ class StoryPlotRepository:
 
     def create_node(self, novel_id: str, payload: PlotNodeCreate) -> dict:
         self._require_novel(novel_id)
+        self._validate_references(novel_id, payload.references)
         stamp = self.now()
         node = StoryPlotNode(
             id=self.identifier("plot-node"), novel_id=novel_id,
@@ -92,6 +143,7 @@ class StoryPlotRepository:
         )
         self.session.add(node)
         self.session.flush()
+        self._replace_references(node, payload.references)
         self.audit.record("story_plot_node.created", "story_plot_node", node.id, {
             "novel_id": novel_id, "revision": node.revision,
         })
@@ -112,6 +164,8 @@ class StoryPlotRepository:
             raise HTTPException(409, "剧情节点已在其他窗口更新，请重新加载后再保存。")
         self.session.flush()
         self.session.refresh(node)
+        self._replace_references(node, payload.references)
+        self.session.flush()
         self.audit.record("story_plot_node.updated", "story_plot_node", node.id, {
             "novel_id": node.novel_id, "revision": node.revision,
         })

@@ -4504,6 +4504,12 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .plot-edge-row > span { display: inline-flex; min-width: 0; align-items: center; gap: 4px; overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .plot-edge-row > span svg { flex: 0 0 auto; }
 .plot-edge-row .planning-icon-button { width: 22px; height: 22px; }
+.plot-node-reference-list { display: grid; gap: 7px; padding-top: 12px; border-top: 1px solid var(--line); }
+.plot-node-reference-row { display: flex; min-width: 0; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--surface) 34%, transparent); }
+.plot-node-reference-row > span { display: grid; min-width: 0; gap: 3px; }
+.plot-node-reference-row strong { overflow: hidden; color: var(--ink); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.plot-node-reference-row small { overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.plot-node-reference-editor { margin-top: 2px; }
 @media (max-width: 1100px) {
   .plot-edge-form { grid-template-columns: 1fr 1fr; }
   .plot-edge-form > svg { display: none; }

@@ -1,5 +1,5 @@
 """Directed story plot graph nodes and edges."""
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Integer, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.models import Base
@@ -57,5 +57,43 @@ class StoryPlotEdge(Base):
     kind: Mapped[str] = mapped_column(Text, nullable=False, default="普通", server_default="普通")
     condition: Mapped[str] = mapped_column(Text, nullable=False, default="")
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class StoryPlotNodeReference(Base):
+    __tablename__ = "story_plot_node_references"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["node_id", "novel_id"],
+            ["story_plot_nodes.id", "story_plot_nodes.novel_id"],
+            ondelete="CASCADE",
+            name="fk_story_plot_node_references_node_novel",
+        ),
+        UniqueConstraint(
+            "node_id", "novel_id", "target_type", "target_id",
+            name="ux_story_plot_node_references_target",
+        ),
+        CheckConstraint(
+            "target_type IN ('entity', 'chapter', 'story_event')",
+            name="ck_story_plot_node_references_target_type",
+        ),
+        CheckConstraint(
+            "length(relation) BETWEEN 1 AND 80 AND length(trim(relation)) >= 1",
+            name="ck_story_plot_node_references_relation",
+        ),
+        Index(
+            "ix_story_plot_node_references_novel_target",
+            "novel_id", "target_type", "target_id",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    node_id: Mapped[str] = mapped_column(Text, nullable=False)
+    novel_id: Mapped[str] = mapped_column(Text, nullable=False)
+    target_type: Mapped[str] = mapped_column(Text, nullable=False)
+    target_id: Mapped[str] = mapped_column(Text, nullable=False)
+    relation: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)

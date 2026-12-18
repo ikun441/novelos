@@ -8,6 +8,7 @@ PlotNodeKind = Literal["开端", "转折", "冲突", "揭示", "高潮", "伏笔
 PlotNodeLevel = Literal["S", "A", "B", "C", "D"]
 PlotNodeStatus = Literal["草稿", "计划中", "进行中", "已完成", "搁置"]
 PlotEdgeKind = Literal["普通", "条件", "互斥", "平行", "自定义"]
+PlotNodeReferenceTarget = Literal["entity", "chapter", "story_event"]
 
 
 class PlotNodePosition(BaseModel):
@@ -26,6 +27,7 @@ class PlotNodeCreate(BaseModel):
     level: PlotNodeLevel = "C"
     position: PlotNodePosition = Field(default_factory=lambda: PlotNodePosition(x=0, y=0))
     status: PlotNodeStatus = "草稿"
+    references: list["PlotNodeReferenceInput"] = Field(default_factory=list, max_length=50)
 
     @field_validator("title")
     @classmethod
@@ -61,6 +63,23 @@ class PlotEdgeUpdate(PlotEdgeCreate):
     revision: int = Field(ge=1, strict=True)
 
 
+class PlotNodeReferenceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_type: PlotNodeReferenceTarget
+    target_id: str = Field(min_length=1, max_length=120)
+    relation: str = Field(min_length=1, max_length=80)
+    evidence: str = Field(default="", max_length=2000)
+
+    @field_validator("target_id", "relation")
+    @classmethod
+    def trim_reference_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("剧情节点关联目标和关系不能为空。")
+        return value
+
+
 class PlotNodeRecord(BaseModel):
     id: str
     novel_id: str
@@ -71,6 +90,15 @@ class PlotNodeRecord(BaseModel):
     position: PlotNodePosition
     status: PlotNodeStatus
     revision: int
+    created_at: str
+    updated_at: str
+    references: list["PlotNodeReferenceRecord"] = Field(default_factory=list)
+
+
+class PlotNodeReferenceRecord(PlotNodeReferenceInput):
+    id: str
+    target_name: str
+    target_kind: str
     created_at: str
     updated_at: str
 

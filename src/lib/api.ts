@@ -241,6 +241,20 @@ export type PlotNodeKind = "开端" | "转折" | "冲突" | "揭示" | "高潮" 
 export type PlotNodeLevel = "S" | "A" | "B" | "C" | "D";
 export type PlotNodeStatus = "草稿" | "计划中" | "进行中" | "已完成" | "搁置";
 export type PlotEdgeKind = "普通" | "条件" | "互斥" | "平行" | "自定义";
+export type PlotNodeReferenceTarget = "entity" | "chapter" | "story_event";
+export type PlotNodeReferenceInput = {
+  target_type: PlotNodeReferenceTarget;
+  target_id: string;
+  relation: string;
+  evidence: string;
+};
+export type PlotNodeReferenceRecord = PlotNodeReferenceInput & {
+  id: string;
+  target_name: string;
+  target_kind: string;
+  created_at: string;
+  updated_at: string;
+};
 export type PlotNodeRecord = {
   id: string;
   novel_id: string;
@@ -253,6 +267,7 @@ export type PlotNodeRecord = {
   revision: number;
   created_at: string;
   updated_at: string;
+  references: PlotNodeReferenceRecord[];
 };
 export type PlotEdgeRecord = {
   id: string;
