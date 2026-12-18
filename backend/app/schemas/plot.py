@@ -24,6 +24,13 @@ class PlotNodePosition(BaseModel):
     y: float = Field(ge=-1_000_000, le=1_000_000)
 
 
+class PlotGraphLayout(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    algorithm: Literal["layered"] = "layered"
+    node_revisions: dict[Annotated[str, Field(min_length=1, max_length=120)], Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=10000)
+
+
 class PlotNodeCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

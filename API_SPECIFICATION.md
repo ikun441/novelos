@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范记录 v1.4.10 剧情条件只读评估、v1.4.9 剧情图时间线/伏笔可视化联动、v1.4.8 条件组合与跨域一致性报告、v1.4.7 时间线/伏笔关联、声明式条件、跨域关联 API/工作台与 v17 备份，并保留 v1.4.6 条件、v1.4.5 节点关联、v1.4.4 结构分析、v1.4.2 伏笔、v1.4.0 故事事件/多时间线及既有影响来源接口。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。完整需求仍按阶段推进，本规范不表示 Phase 4 或 Phase 5 已完成。
+本规范记录 v1.4.11 已实现的时间语义与时间线冲突分析，以及 v1.4.10 剧情条件只读评估、v1.4.9 剧情图时间线/伏笔可视化联动、v1.4.8 条件组合与跨域一致性报告、v1.4.7 时间线/伏笔关联、声明式条件、跨域关联 API/工作台与 v18 备份，并保留更早版本接口说明。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 4/Phase 5 仍按追踪矩阵标注部分完成。
 
 ## 通用错误与请求限制
 
@@ -20,23 +20,24 @@ v1.3.0 撤下整个 `/api/project-types` 活动接口族：集合 GET/POST、资
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| GET /api/novels/{novel_id}/backup?format=json|zip | v17 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
+| GET /api/novels/{novel_id}/backup?format=json|zip | 当前 v18 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
 | POST /api/backups/preview | 校验 JSON/ZIP/Markdown/TXT 并返回作品/章节/版本/设定/地图（含地图历史与规则正文证据）/故事事件/时间线/剧情节点/连线/笔记数量与同名冲突预览，不写入数据 |
 | POST /api/backups/restore | JSON/ZIP/Markdown/TXT raw body，最大 10 MiB；成功 201 恢复为新副本，不覆盖已有作品；验证失败 422，超限 413 |
 
-JSON 格式 novelos-project-backup v17，包含已实现的作品、章节及历史、实体及历史、作品笔记、人物状态/认知/出场/关系/领域历史/状态建议、当前世界地图及其历史、世界规则正文证据、故事事件/事件引用/时间线/有序成员、剧情图 `plot_nodes`/`plot_edges`/`plot_node_references` 及连线 `condition_json`、伏笔及伏笔关联；兼容 v1–v16。剧情节点关联支持人物/设定、章节、故事事件、时间线和伏笔，声明式条件只接受固定字段与白名单操作符，导入侧校验同作品目标、条件结构并重映射节点、目标及关联 ID。备份预览包含剧情节点关联数量。其余已实现领域按现有校验和恢复路径导入为新副本；排除 API key/settings、author profile、全局笔记、runs/tasks 及尚未实现的未来领域/媒体附件。
+JSON 格式当前为 novelos-project-backup v18，纳入故事事件的 `author_time`、`narrative_mode`、`world_time_order`、`narrative_order`，兼容 v1–v17；旧备份缺失新增字段时恢复为空或 `linear`，并由冲突分析报告缺失结构化时间字段。其余已实现领域按现有校验和恢复路径导入为新副本；排除 API key/settings、author profile、全局笔记、runs/tasks 及尚未实现的未来领域/媒体附件。
 
 ## 故事事件与多时间线
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| GET/POST `/api/novels/{novel_id}/story-events` | 列出/创建作品事件；创建返回 201。事件含标题、说明、`world_time`、`narrative_time` 及可选实体/章节引用。 |
+| GET/POST `/api/novels/{novel_id}/story-events` | 列出/创建作品事件；事件含标题、说明、`world_time`、`narrative_time`、`author_time`、`narrative_mode`、`world_time_order`、`narrative_order` 及可选实体/章节引用。 |
 | GET/PUT/DELETE `/api/story-events/{event_id}` | 读取、revision 保护更新或删除事件；PUT 提交 revision，DELETE 使用 `?revision=`。 |
+| GET `/api/novels/{novel_id}/timeline-conflicts` | 只读分析时间线成员顺序与事件世界时间顺序、章节目录/叙事顺序与事件叙事顺序、重复秩序值及缺失结构化时间字段；返回冲突类别、严重程度、涉及对象、当前值和建议字段。接口不自动修改、猜测或重排数据。 |
 | GET/POST `/api/novels/{novel_id}/timelines` | 列出/创建作品时间线；类型为 `global`、`character`、`location`、`plotline`、`event`、`parallel`。全局/平行线的 `scope_id` 必须为空，其余类型须传同作品目标 ID。 |
 | GET/PUT/DELETE `/api/timelines/{timeline_id}` | 读取、revision 保护更新或删除时间线；DELETE 使用 `?revision=`。 |
 | PUT `/api/timelines/{timeline_id}/events` | 以 `revision` 和有序 `event_ids` 整体替换该线的事件顺序；同一事件可加入多条时间线。 |
 
-事件字段长度上限、目标类型、作品归属和重复引用由请求校验及 repository 检查。事件/时间线更新和顺序替换使用 revision 冲突保护，写入有限审计。人物、地点和事件范围会校验同作品目标及适用的实体类型；实体删除入口保护已知事件引用和时间线范围，事件/时间线/伏笔删除会清理剧情节点关联，章节删除 API 尚未提供。实体/章节引用目标与时间线 `scope_id` 仍主要由业务校验，未全部建立数据库外键。v1.4.4 增加剧情图结构分析 API/工作台提示，v1.4.5 增加剧情节点跨域关联，v1.4.6 增加声明式条件保存与校验，v1.4.7 增加时间线/伏笔目标关联（见下节），但尚无条件执行、独立作者创作时间字段或时间冲突分析。
+事件字段长度上限、目标类型、作品归属和重复引用由请求校验及 repository 检查。事件/时间线更新和顺序替换使用 revision 冲突保护，写入有限审计。人物、地点和事件范围会校验同作品目标及适用的实体类型；实体删除入口保护已知事件引用和时间线范围，事件/时间线/伏笔删除会清理剧情节点关联，章节删除 API 尚未提供。实体/章节引用目标与时间线 `scope_id` 仍主要由业务校验，未全部建立数据库外键。时间冲突报告只读，不自动重排内容；完整人物/地点时间约束和 Phase 5 验收仍未完成。
 
 ## 剧情图（v1.4.8）
 

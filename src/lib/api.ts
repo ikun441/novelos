@@ -220,6 +220,10 @@ export type StoryEventRecord = {
   description: string;
   world_time: string;
   narrative_time: string;
+  author_time: string;
+  narrative_mode: "linear" | "flashback" | "foreshadow" | "jump" | "parallel";
+  world_time_order: number | null;
+  narrative_order: number | null;
   revision: number;
   created_at: string;
   updated_at: string;
@@ -236,6 +240,24 @@ export type StoryTimelineRecord = {
   created_at: string;
   updated_at: string;
   events: StoryEventRecord[];
+};
+export type TimelineConflict = {
+  severity: "error" | "warning" | "info";
+  code: string;
+  message: string;
+  event_ids: string[];
+  chapter_ids: string[];
+  timeline_ids: string[];
+  evidence: string[];
+  current_values: Record<string, string>;
+  suggested_fields: string[];
+};
+export type TimelineConflictReport = {
+  novel_id: string;
+  generated_at: string;
+  conflicts: TimelineConflict[];
+  summary: { errors: number; warnings: number; infos: number; total: number };
+  truncated: boolean;
 };
 export type PlotNodeKind = "开端" | "转折" | "冲突" | "揭示" | "高潮" | "伏笔" | "回收" | "结局" | "线索" | "自定义";
 export type PlotNodeLevel = "S" | "A" | "B" | "C" | "D";

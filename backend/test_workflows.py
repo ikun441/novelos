@@ -261,7 +261,7 @@ class NovelOSWorkflows(unittest.TestCase):
         self.assertEqual(restored.json()["revision"], 3)
         backup = self.client.get("/api/novels/novel-moon/backup")
         self.assertEqual(backup.status_code, 200, backup.text)
-        self.assertEqual(backup.json()["version"], 10)
+        self.assertEqual(backup.json()["version"], 18)
         imported = self.client.post("/api/backups/restore", json=backup.json())
         self.assertEqual(imported.status_code, 201, imported.text)
         duplicate = next(entity for entity in self.client.get(f"/api/novels/{imported.json()['id']}").json()["entities"] if entity["name"] == original["name"])
@@ -473,12 +473,15 @@ class NovelOSWorkflows(unittest.TestCase):
                 prompt="【人物状态建议】检查当前行动", roles=["editor"],
                 context=RunContextSelection(mode="selected", entity_ids=[character["id"]]),
             ), "model")
-            saved = work.characters.capture_state_suggestion(run["id"], character["id"], json.dumps({
+            proposal = json.dumps({
                 "base_revision": 0,
                 "changes": {"action": "追查信件来源"},
                 "reason": "线索推动人物采取行动",
                 "evidence": "人物读完信后立即离开邮局。",
-            }))
+            }, ensure_ascii=False)
+            saved = work.characters.capture_state_suggestion(
+                run["id"], character["id"], f"```novelos-state-proposal\n{proposal}\n```",
+            )
         changed = self.client.put(f"/api/characters/{character['id']}/state", json={
             "revision": 0, "action": "作者刚写入的行动",
         })

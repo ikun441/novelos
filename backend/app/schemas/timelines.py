@@ -28,6 +28,10 @@ class StoryEventCreate(BaseModel):
     description: str = Field(default="", max_length=12000)
     world_time: str = Field(default="", max_length=200)
     narrative_time: str = Field(default="", max_length=200)
+    author_time: str = Field(default="", max_length=200)
+    narrative_mode: Literal["linear", "flashback", "foreshadow", "jump", "parallel"] = "linear"
+    world_time_order: int | None = Field(default=None, ge=-10_000_000, le=10_000_000, strict=True)
+    narrative_order: int | None = Field(default=None, ge=0, le=10_000_000, strict=True)
     references: list[StoryEventReferenceInput] = Field(default_factory=list, max_length=200)
 
     @field_validator("title")
@@ -37,6 +41,11 @@ class StoryEventCreate(BaseModel):
         if not value:
             raise ValueError("事件名称不能为空。")
         return value
+
+    @field_validator("world_time", "narrative_time", "author_time")
+    @classmethod
+    def trim_time_labels(cls, value: str) -> str:
+        return value.strip()
 
     @model_validator(mode="after")
     def unique_references(self):
@@ -61,10 +70,34 @@ class StoryEventRecord(BaseModel):
     description: str
     world_time: str
     narrative_time: str
+    author_time: str
+    narrative_mode: Literal["linear", "flashback", "foreshadow", "jump", "parallel"]
+    world_time_order: int | None
+    narrative_order: int | None
     revision: int
     created_at: str
     updated_at: str
     references: list[StoryEventReferenceRecord]
+
+
+class TimelineConflictRecord(BaseModel):
+    severity: Literal["error", "warning", "info"]
+    code: str
+    message: str
+    event_ids: list[str] = Field(default_factory=list, max_length=20)
+    chapter_ids: list[str] = Field(default_factory=list, max_length=20)
+    timeline_ids: list[str] = Field(default_factory=list, max_length=20)
+    evidence: list[str] = Field(default_factory=list, max_length=20)
+    current_values: dict[str, str] = Field(default_factory=dict)
+    suggested_fields: list[str] = Field(default_factory=list, max_length=20)
+
+
+class TimelineConflictReport(BaseModel):
+    novel_id: str
+    generated_at: str
+    conflicts: list[TimelineConflictRecord]
+    summary: dict[str, int]
+    truncated: bool = False
 
 
 class StoryTimelineCreate(BaseModel):

@@ -23,7 +23,7 @@ from backend.app.schemas.plot import PlotCondition
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 17
+BACKUP_VERSION = 18
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -312,8 +312,12 @@ class BackupStoryEvent(StrictModel):
     novel_id: StrictStr = Field(min_length=1, max_length=120)
     title: StrictStr = Field(min_length=1, max_length=160)
     description: StrictStr = Field(max_length=12000)
-    world_time: StrictStr = Field(max_length=200)
-    narrative_time: StrictStr = Field(max_length=200)
+    world_time: StrictStr = Field(default="", max_length=200)
+    narrative_time: StrictStr = Field(default="", max_length=200)
+    author_time: StrictStr = Field(default="", max_length=200)
+    narrative_mode: Literal["linear", "flashback", "foreshadow", "jump", "parallel"] = "linear"
+    world_time_order: StrictInt | None = Field(default=None, ge=-10_000_000, le=10_000_000)
+    narrative_order: StrictInt | None = Field(default=None, ge=0, le=10_000_000)
     revision: StrictInt = Field(ge=1, le=10_000_000)
     created_at: StrictStr = Field(min_length=1, max_length=64)
     updated_at: StrictStr = Field(min_length=1, max_length=64)
@@ -444,7 +448,7 @@ class BackupWorldRuleEvidence(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -777,8 +781,16 @@ def build_backup(connection, novel_id):
                 "rule_snapshot": rule_snapshot,
                 "created_at": row["created_at"],
             })
+    story_event_columns = _columns(connection, "story_events")
+    story_event_time_columns = [
+        "author_time", "narrative_mode", "world_time_order", "narrative_order",
+    ]
+    story_event_select = "id,novel_id,title,description,world_time,narrative_time," + ",".join(
+        column if column in story_event_columns else ("'linear' AS narrative_mode" if column == "narrative_mode" else "'' AS author_time" if column == "author_time" else "NULL AS " + column)
+        for column in story_event_time_columns
+    ) + ",revision,created_at,updated_at"
     story_events = [dict(row) for row in connection.execute(
-        "SELECT id,novel_id,title,description,world_time,narrative_time,revision,created_at,updated_at "
+        f"SELECT {story_event_select} "
         "FROM story_events WHERE novel_id=? ORDER BY created_at,id",
         (novel_id,),
     )]
@@ -1716,11 +1728,12 @@ def restore_backup(connection, document):
             )
         for item in package.story_events:
             connection.execute(
-                "INSERT INTO story_events (id,novel_id,title,description,world_time,narrative_time,revision,created_at,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO story_events (id,novel_id,title,description,world_time,narrative_time,author_time,narrative_mode,world_time_order,narrative_order,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     id_map[item.id], novel_id, item.title, item.description, item.world_time,
-                    item.narrative_time, item.revision, item.created_at, item.updated_at,
+                    item.narrative_time, item.author_time, item.narrative_mode, item.world_time_order,
+                    item.narrative_order, item.revision, item.created_at, item.updated_at,
                 ),
             )
         for item in package.story_timelines:

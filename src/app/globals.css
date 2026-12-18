@@ -4613,6 +4613,19 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .story-data-input::placeholder { color: var(--muted); opacity: .72; }
 .story-data-list-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 2px 3px; color: var(--ink); font-size: 9px; }
 .story-data-list-heading small { color: var(--muted); font-size: 8px; }
+.story-time-audit { display: grid; gap: 6px; margin: 0 0 7px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--surface-raised) 62%, transparent); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--control-text) 5%, transparent); backdrop-filter: blur(12px) saturate(1.12); -webkit-backdrop-filter: blur(12px) saturate(1.12); }
+.story-time-audit-heading { display: flex; align-items: center; justify-content: space-between; gap: 9px; color: var(--muted); font-size: 8px; }
+.story-time-audit-heading > span:first-child { display: inline-flex; align-items: center; gap: 5px; color: var(--control-text); font-size: 9px; font-weight: 600; }
+.story-time-audit-heading > span:last-child { display: inline-flex; align-items: center; gap: 5px; }
+.story-time-audit ul { display: grid; gap: 4px; max-height: 115px; overflow-y: auto; margin: 0; padding: 0; list-style: none; scrollbar-width: thin; }
+.story-time-audit li { display: flex; align-items: flex-start; gap: 6px; color: var(--muted); font-size: 8px; line-height: 1.5; }
+.story-time-audit li > svg { flex: 0 0 auto; margin-top: 1px; color: var(--control-accent); }
+.story-time-audit li[data-severity="error"] > svg { color: #c87979; }
+.story-time-audit li[data-severity="warning"] > svg { color: #c1a36f; }
+.story-time-audit li > span { display: grid; gap: 2px; }
+.story-time-audit li small { color: var(--muted); font-size: 7px; }
+.story-time-audit > p { margin: 0; color: var(--muted); font-size: 8px; }
+.story-time-audit-spin { animation: spin 900ms linear infinite; }
 .story-data-event-row { grid-template-columns: 30px 12px minmax(0, 1fr) auto auto; gap: 9px; padding: 4px 5px; border-radius: 10px; transition: background-color 160ms ease, border-color 160ms ease; }
 .story-data-event-row.is-selected { border-bottom-color: transparent; background: color-mix(in srgb, var(--control-color) 10%, transparent); }
 .story-data-order { color: var(--muted); font-size: 9px; font-variant-numeric: tabular-nums; text-align: center; }

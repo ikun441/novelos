@@ -6,6 +6,7 @@ from backend.app.schemas.timelines import (
     StoryEventCreate, StoryEventRecord, StoryEventUpdate,
     StoryTimelineCreate, StoryTimelineEventOrder, StoryTimelineRecord,
     StoryTimelineUpdate,
+    TimelineConflictReport,
 )
 
 
@@ -44,6 +45,11 @@ def timelines_router(unit_of_work_factory):
     def list_timelines(novel_id: str):
         with unit_of_work_factory() as work:
             return work.timelines.list_timelines(novel_id)
+
+    @router.get("/api/novels/{novel_id}/timeline-conflicts", response_model=TimelineConflictReport)
+    def timeline_conflicts(novel_id: str):
+        with unit_of_work_factory() as work:
+            return work.timelines.timeline_conflicts(novel_id)
 
     @router.post("/api/novels/{novel_id}/timelines", status_code=201, response_model=StoryTimelineRecord)
     def create_timeline(novel_id: str, payload: StoryTimelineCreate):

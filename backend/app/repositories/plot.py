@@ -1,5 +1,6 @@
 """Transactional directed story plot graph persistence."""
 import json
+from heapq import heappop, heappush
 
 from fastapi import HTTPException
 from pydantic import TypeAdapter
@@ -11,7 +12,7 @@ from backend.app.models import (
     StoryPlotEdge, StoryPlotNode, StoryPlotNodeReference, StoryTimeline, StoryTimelineEvent,
 )
 from backend.app.repositories.writing import AuditRepository, record_values
-from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotNodeCreate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
+from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotNodeCreate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
 
 
 REFERENCE_MODELS = {
@@ -21,6 +22,79 @@ REFERENCE_MODELS = {
     "timeline": StoryTimeline,
     "foreshadowing": Foreshadowing,
 }
+
+
+def _layered_plot_positions(node_ids: list[str], edges: list[tuple[str, str]]) -> dict[str, PlotNodePosition]:
+    outgoing = {node_id: set() for node_id in sorted(node_ids)}
+    incoming = {node_id: set() for node_id in sorted(node_ids)}
+    for source, target in edges:
+        if source in outgoing and target in incoming:
+            outgoing[source].add(target)
+            incoming[target].add(source)
+    visited: set[str] = set()
+    finished: list[str] = []
+    for start in outgoing:
+        if start in visited:
+            continue
+        pending = [(start, False)]
+        while pending:
+            current, expanded = pending.pop()
+            if expanded:
+                finished.append(current)
+            elif current not in visited:
+                visited.add(current)
+                pending.append((current, True))
+                pending.extend((target, False) for target in sorted(outgoing[current], reverse=True) if target not in visited)
+    component_by_node: dict[str, int] = {}
+    components: list[list[str]] = []
+    for start in reversed(finished):
+        if start in component_by_node:
+            continue
+        component_id = len(components)
+        members: list[str] = []
+        pending_nodes = [start]
+        component_by_node[start] = component_id
+        while pending_nodes:
+            current = pending_nodes.pop()
+            members.append(current)
+            for source in sorted(incoming[current], reverse=True):
+                if source not in component_by_node:
+                    component_by_node[source] = component_id
+                    pending_nodes.append(source)
+        components.append(sorted(members))
+    successors = {component_id: set() for component_id in range(len(components))}
+    indegrees = {component_id: 0 for component_id in successors}
+    for source, targets in outgoing.items():
+        source_component = component_by_node[source]
+        for target in targets:
+            target_component = component_by_node[target]
+            if source_component != target_component and target_component not in successors[source_component]:
+                successors[source_component].add(target_component)
+                indegrees[target_component] += 1
+    ready: list[tuple[str, int]] = []
+    ranks = {component_id: 0 for component_id in successors}
+    for component_id, indegree in indegrees.items():
+        if not indegree:
+            heappush(ready, (components[component_id][0], component_id))
+    while ready:
+        _, current = heappop(ready)
+        for target in sorted(successors[current]):
+            ranks[target] = max(ranks[target], ranks[current] + 1)
+            indegrees[target] -= 1
+            if not indegrees[target]:
+                heappush(ready, (components[target][0], target))
+    layers: dict[int, list[str]] = {}
+    for component_id in sorted(successors, key=lambda component_id: components[component_id][0]):
+        layers.setdefault(ranks[component_id], []).extend(components[component_id])
+    maximum_rank = max(layers, default=0)
+    return {
+        node_id: PlotNodePosition(
+            x=12 + 76 * rank / maximum_rank if maximum_rank else 50,
+            y=12 + 76 * index / (len(members) - 1) if len(members) > 1 else 50,
+        )
+        for rank, members in layers.items()
+        for index, node_id in enumerate(members)
+    }
 
 
 class StoryPlotRepository:
@@ -163,6 +237,39 @@ class StoryPlotRepository:
 
     def list_nodes(self, novel_id: str) -> list[dict]:
         return self.graph(novel_id)["nodes"]
+
+    def layout(self, novel_id: str, payload: PlotGraphLayout) -> dict:
+        locked = self.session.execute(update(Novel).where(Novel.id == novel_id).values(id=Novel.id))
+        if locked.rowcount != 1:
+            raise HTTPException(404, "作品不存在，或已被删除。")
+        nodes = list(self.session.scalars(select(StoryPlotNode).where(
+            StoryPlotNode.novel_id == novel_id,
+        ).order_by(StoryPlotNode.id)))
+        revisions = {node.id: node.revision for node in nodes}
+        if payload.node_revisions != revisions:
+            raise HTTPException(409, "剧情节点清单或版本已变化，请重新加载后再布局。")
+        edges = list(self.session.execute(select(StoryPlotEdge.source, StoryPlotEdge.target).where(
+            StoryPlotEdge.novel_id == novel_id,
+        )))
+        positions = _layered_plot_positions(list(revisions), edges)
+        stamp = self.now()
+        for node in nodes:
+            changed = self.session.execute(update(StoryPlotNode).where(
+                StoryPlotNode.id == node.id, StoryPlotNode.novel_id == novel_id,
+                StoryPlotNode.revision == revisions[node.id],
+            ).values(
+                position_json=self._encode_position(positions[node.id]),
+                revision=StoryPlotNode.revision + 1, updated_at=stamp,
+            ).execution_options(synchronize_session=False))
+            if changed.rowcount != 1:
+                raise HTTPException(409, "剧情节点版本已变化，本轮布局未保存，请重新加载。")
+        if nodes:
+            self.audit.record("story_plot_graph.layout", "novel", novel_id, {
+                "novel_id": novel_id, "algorithm": payload.algorithm, "node_count": len(nodes),
+            })
+        self.session.flush()
+        self.session.expire_all()
+        return self.graph(novel_id)
 
     def create_node(self, novel_id: str, payload: PlotNodeCreate) -> dict:
         self._require_novel(novel_id)

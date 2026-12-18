@@ -1,4 +1,7 @@
 """Transactional story event and timeline persistence."""
+from collections import defaultdict
+from datetime import datetime, timezone
+
 from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
@@ -91,6 +94,8 @@ class StoryTimelineRepository:
             id=self.identifier("story-event"), novel_id=novel_id,
             title=payload.title, description=payload.description,
             world_time=payload.world_time, narrative_time=payload.narrative_time,
+            author_time=payload.author_time, narrative_mode=payload.narrative_mode,
+            world_time_order=payload.world_time_order, narrative_order=payload.narrative_order,
             revision=1, created_at=stamp, updated_at=stamp,
         )
         self.session.add(event)
@@ -108,12 +113,20 @@ class StoryTimelineRepository:
         if event.revision != payload.revision:
             raise HTTPException(409, "故事事件已在其他窗口更新，请重新加载后再保存。")
         self._validate_references(event.novel_id, payload.references)
+        values = {
+            "title": payload.title,
+            "description": payload.description,
+            "world_time": payload.world_time,
+            "narrative_time": payload.narrative_time,
+        }
+        for field in ("author_time", "narrative_mode", "world_time_order", "narrative_order"):
+            if field in payload.model_fields_set:
+                values[field] = getattr(payload, field)
         changed = self.session.execute(update(StoryEvent).where(
             StoryEvent.id == event.id, StoryEvent.novel_id == event.novel_id,
             StoryEvent.revision == payload.revision,
         ).values(
-            title=payload.title, description=payload.description,
-            world_time=payload.world_time, narrative_time=payload.narrative_time,
+            **values,
             revision=StoryEvent.revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
         if changed.rowcount != 1:
@@ -211,6 +224,175 @@ class StoryTimelineRepository:
             StoryTimeline.novel_id == novel_id
         ).order_by(StoryTimeline.kind, StoryTimeline.name, StoryTimeline.id))
         return [self.timeline_view(timeline) for timeline in timelines]
+
+    def timeline_conflicts(self, novel_id: str) -> dict:
+        self._require_novel(novel_id)
+        events = list(self.session.scalars(select(StoryEvent).where(
+            StoryEvent.novel_id == novel_id,
+        ).order_by(StoryEvent.id)))
+        timelines = list(self.session.scalars(select(StoryTimeline).where(
+            StoryTimeline.novel_id == novel_id,
+        ).order_by(StoryTimeline.id)))
+        memberships = list(self.session.scalars(select(StoryTimelineEvent).where(
+            StoryTimelineEvent.novel_id == novel_id,
+        ).order_by(StoryTimelineEvent.timeline_id, StoryTimelineEvent.position, StoryTimelineEvent.event_id)))
+        conflicts: list[dict] = []
+        truncated = False
+
+        def add(
+            severity: str,
+            code: str,
+            message: str,
+            event_ids=(),
+            timeline_ids=(),
+            evidence=(),
+            chapter_ids=(),
+            current_values=None,
+            suggested_fields=(),
+        ):
+            nonlocal truncated
+            if len(conflicts) >= 2500:
+                truncated = True
+                return
+            conflicts.append({
+                "severity": severity, "code": code, "message": message,
+                "event_ids": list(event_ids)[:20], "chapter_ids": list(chapter_ids)[:20],
+                "timeline_ids": list(timeline_ids)[:20],
+                "evidence": list(evidence),
+                "current_values": {str(key): str(value) for key, value in (current_values or {}).items()},
+                "suggested_fields": list(suggested_fields)[:20],
+            })
+
+        events_by_id = {event.id: event for event in events}
+        chapters_by_id = {chapter.id: chapter for chapter in self.session.scalars(
+            select(Chapter).where(Chapter.novel_id == novel_id)
+        )}
+        chapter_events: dict[str, dict[str, StoryEvent]] = defaultdict(dict)
+        event_chapter_ids: dict[str, list[str]] = defaultdict(list)
+        chapter_references = self.session.scalars(select(StoryEventReference).where(
+            StoryEventReference.novel_id == novel_id,
+            StoryEventReference.target_type == "chapter",
+        ).order_by(StoryEventReference.target_id, StoryEventReference.event_id))
+        for reference in chapter_references:
+            chapter = chapters_by_id.get(reference.target_id)
+            event = events_by_id.get(reference.event_id)
+            if chapter is not None and event is not None:
+                chapter_events[chapter.id][event.id] = event
+                event_chapter_ids[event.id].append(chapter.id)
+
+        for chapter_id, chapter_event_map in chapter_events.items():
+            chapter = chapters_by_id[chapter_id]
+            ordered_events = sorted(chapter_event_map.values(), key=lambda event: (event.narrative_order is None, event.narrative_order or 0, event.id))
+            order_events: dict[int, list[str]] = defaultdict(list)
+            for event in ordered_events:
+                if event.narrative_order is not None:
+                    order_events[event.narrative_order].append(event.id)
+            for order, event_ids in order_events.items():
+                if len(event_ids) > 1:
+                    add(
+                        "warning", "duplicate_chapter_narrative_order",
+                        f"章节“{chapter.title}”中有 {len(event_ids)} 个事件使用叙事顺序值 {order}。",
+                        event_ids, evidence=[str(order)], chapter_ids=[chapter_id],
+                        current_values={"narrative_order": order},
+                    )
+
+        ordered_chapters = sorted(
+            (chapter for chapter_id, chapter in chapters_by_id.items() if chapter_id in chapter_events),
+            key=lambda chapter: (chapter.position, chapter.id),
+        )
+        highest_chapter_order: tuple[int, StoryEvent, Chapter] | None = None
+        for chapter in ordered_chapters:
+            chapter_orders = [event for event in chapter_events[chapter.id].values() if event.narrative_order is not None]
+            if not chapter_orders:
+                continue
+            current_lowest = min(chapter_orders, key=lambda event: (event.narrative_order, event.id))
+            current_highest = max(chapter_orders, key=lambda event: (event.narrative_order, event.id))
+            if highest_chapter_order is not None and current_lowest.narrative_order < highest_chapter_order[0]:
+                previous_order, previous_event, previous_chapter = highest_chapter_order
+                if previous_event.id != current_lowest.id:
+                    add(
+                        "warning", "chapter_narrative_order",
+                        f"章节“{previous_chapter.title}”早于“{chapter.title}”，但关联事件的读者叙事顺序倒置。",
+                        [previous_event.id, current_lowest.id],
+                        evidence=[f"{previous_order} > {current_lowest.narrative_order}"],
+                        chapter_ids=[previous_chapter.id, chapter.id],
+                        current_values={"earlier_chapter_narrative_order": previous_order, "later_chapter_narrative_order": current_lowest.narrative_order},
+                    )
+            if highest_chapter_order is None or current_highest.narrative_order > highest_chapter_order[0]:
+                highest_chapter_order = (current_highest.narrative_order, current_highest, chapter)
+
+        members_by_timeline: dict[str, list[StoryTimelineEvent]] = defaultdict(list)
+        for membership in memberships:
+            members_by_timeline[membership.timeline_id].append(membership)
+        for timeline in timelines:
+            members = sorted(members_by_timeline[timeline.id], key=lambda item: (item.position, item.event_id))
+            duplicate_orders: dict[int, list[str]] = defaultdict(list)
+            duplicate_world_orders: dict[int, list[str]] = defaultdict(list)
+            for member in members:
+                event = events_by_id.get(member.event_id)
+                if event is None:
+                    add("error", "missing_event", f"时间线“{timeline.name}”包含不存在的事件。", timeline_ids=[timeline.id], evidence=[member.event_id])
+                    continue
+                if event.narrative_order is not None:
+                    duplicate_orders[event.narrative_order].append(event.id)
+                if event.world_time_order is not None:
+                    duplicate_world_orders[event.world_time_order].append(event.id)
+            for order, event_ids in duplicate_orders.items():
+                if len(event_ids) > 1:
+                    add("warning", "duplicate_narrative_order", f"时间线“{timeline.name}”有 {len(event_ids)} 个事件使用叙事顺序 {order}。", event_ids, [timeline.id], [str(order)], current_values={"narrative_order": order})
+            for order, event_ids in duplicate_world_orders.items():
+                if len(event_ids) > 1:
+                    add("info", "duplicate_world_time_order", f"时间线“{timeline.name}”有 {len(event_ids)} 个事件使用世界时间排序值 {order}，请确认这些事件是否同时发生。", event_ids, [timeline.id], [str(order)], current_values={"world_time_order": order})
+            valid_members = [
+                (member, events_by_id.get(member.event_id))
+                for member in members
+                if events_by_id.get(member.event_id) is not None
+            ]
+            for previous, current in zip(valid_members, valid_members[1:]):
+                previous_membership, previous_event = previous
+                current_membership, current_event = current
+                if previous_event.narrative_mode == "flashback" and current_event.narrative_mode == "linear":
+                    add("info", "flashback_boundary", f"时间线“{timeline.name}”从闪回切回线性叙事，请确认切换点。", [previous_event.id, current_event.id], [timeline.id])
+            known_world_members = [(member, event) for member, event in valid_members if event.world_time_order is not None]
+            for (previous, previous_event), (current, current_event) in zip(known_world_members, known_world_members[1:]):
+                if previous_event.world_time_order > current_event.world_time_order:
+                    add(
+                        "error", "world_time_order", f"时间线“{timeline.name}”的事件顺序与故事世界时间相反。",
+                        [previous_event.id, current_event.id], [timeline.id],
+                        [f"{previous_event.world_time_order} > {current_event.world_time_order}"],
+                        current_values={"earlier_member_world_time_order": previous_event.world_time_order, "later_member_world_time_order": current_event.world_time_order},
+                    )
+            known_narrative_members = [(member, event) for member, event in valid_members if event.narrative_order is not None]
+            for (previous, previous_event), (current, current_event) in zip(known_narrative_members, known_narrative_members[1:]):
+                if previous_event.narrative_order > current_event.narrative_order:
+                    add(
+                        "warning", "narrative_order", f"时间线“{timeline.name}”的事件顺序与读者叙事顺序不一致。",
+                        [previous_event.id, current_event.id], [timeline.id],
+                        [f"{previous_event.narrative_order} > {current_event.narrative_order}"],
+                        current_values={"earlier_member_narrative_order": previous_event.narrative_order, "later_member_narrative_order": current_event.narrative_order},
+                    )
+        timelines_by_event: dict[str, list[str]] = defaultdict(list)
+        for membership in memberships:
+            timelines_by_event[membership.event_id].append(membership.timeline_id)
+        for event in events:
+            scoped_timeline_ids = timelines_by_event.get(event.id, [])
+            scoped_chapter_ids = event_chapter_ids.get(event.id, [])
+            if event.narrative_mode in ("flashback", "foreshadow", "jump") and not event.narrative_time.strip():
+                add("warning", "missing_narrative_semantics", f"事件“{event.title}”标记为{event.narrative_mode}，但没有填写叙事时间说明。", [event.id], scoped_timeline_ids, chapter_ids=scoped_chapter_ids, suggested_fields=["narrative_time"])
+            if event.world_time_order is None:
+                suggested = ["world_time_order"]
+                if not event.world_time.strip():
+                    suggested.insert(0, "world_time")
+                add("info", "missing_world_time_order", f"事件“{event.title}”缺少结构化故事世界顺序值，无法与同线事件进行顺序校验。", [event.id], scoped_timeline_ids, chapter_ids=scoped_chapter_ids, current_values={"world_time": event.world_time or "未填写"}, suggested_fields=suggested)
+            if event.narrative_order is None:
+                add("info", "missing_narrative_order", f"事件“{event.title}”缺少读者叙事顺序值，无法与其他事件或章节进行顺序校验。", [event.id], scoped_timeline_ids, chapter_ids=scoped_chapter_ids, current_values={"narrative_mode": event.narrative_mode}, suggested_fields=["narrative_order"])
+            if not event.author_time.strip():
+                add("info", "missing_author_time", f"事件“{event.title}”尚未记录作者创作时间。", [event.id], scoped_timeline_ids, chapter_ids=scoped_chapter_ids, suggested_fields=["author_time"])
+
+        summary = {"errors": 0, "warnings": 0, "infos": 0, "total": len(conflicts)}
+        for conflict in conflicts:
+            summary[{"error": "errors", "warning": "warnings", "info": "infos"}[conflict["severity"]]] += 1
+        return {"novel_id": novel_id, "generated_at": datetime.now(timezone.utc).isoformat(), "conflicts": conflicts, "summary": summary, "truncated": truncated}
 
     def create_timeline(self, novel_id: str, payload: StoryTimelineCreate) -> StoryTimeline:
         self._validate_scope(novel_id, payload)
