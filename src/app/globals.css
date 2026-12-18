@@ -4528,6 +4528,25 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .plot-consistency-issue.error > span { color: #d49393; }
 .plot-consistency-issue.warning > span { color: #d2a67d; }
 .plot-consistency-issue.info > span { color: var(--control-color); }
+.plot-cross-domain-panel { display: grid; gap: 8px; padding-top: 13px; border-top: 1px solid var(--line); }
+.plot-cross-domain-panel .plot-edge-list-heading > span { display: inline-flex; align-items: center; gap: 5px; }
+.plot-cross-domain-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.plot-cross-domain-column { display: grid; align-content: start; gap: 5px; min-width: 0; }
+.plot-cross-domain-column-heading { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 8px; }
+.plot-cross-domain-column-heading svg { color: var(--control-color); }
+.plot-cross-domain-item { display: grid; gap: 5px; min-width: 0; padding: 7px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--surface) 34%, transparent); text-align: left; transition: border-color 150ms ease, background 150ms ease, transform 150ms ease; }
+.plot-cross-domain-item:hover, .plot-cross-domain-item.is-active { border-color: var(--control-edge); background: color-mix(in srgb, var(--control-color) 8%, var(--surface)); transform: translateY(-1px); }
+.plot-cross-domain-item-top { display: flex; align-items: center; justify-content: space-between; gap: 5px; min-width: 0; }
+.plot-cross-domain-item-top strong { overflow: hidden; color: var(--ink); font-size: 8px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.plot-cross-domain-item-top small, .plot-cross-domain-item-meta { color: var(--muted); font-size: 7px; }
+.plot-cross-domain-item-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plot-cross-domain-track { display: block; height: 3px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--line) 76%, transparent); }
+.plot-cross-domain-track i { display: block; height: 100%; border-radius: inherit; background: var(--control-color); opacity: .7; transition: width 220ms ease; }
+.plot-cross-domain-track i.is-resolved { background: #8fb99a; opacity: .88; }
+.plot-foreshadow-status { flex: 0 0 auto; padding: 2px 4px; border-radius: 999px; background: color-mix(in srgb, var(--control-color) 10%, transparent); }
+.plot-foreshadow-status.resolved { color: #8fb99a; background: color-mix(in srgb, #8fb99a 12%, transparent); }
+.plot-foreshadow-status.partial { color: #d2b982; background: color-mix(in srgb, #d2b982 12%, transparent); }
+.plot-foreshadow-status.abandoned { color: var(--muted); }
 .plot-live-inspector { display: grid; align-content: start; gap: 13px; }
 .plot-inspector-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .plot-inspector-heading h3 { margin: 3px 0 0; color: var(--ink); font-size: 12px; }
@@ -4552,6 +4571,7 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
   .plot-edge-form-row,
   .plot-edge-condition-row,
   .plot-condition-row { grid-template-columns: 1fr 1fr; }
+  .plot-cross-domain-grid { grid-template-columns: 1fr; }
   .plot-edge-form-row > svg { display: none; }
 }
 .timeline-layout { display: grid; grid-template-columns: minmax(0, 1fr) 245px; gap: 13px; }
