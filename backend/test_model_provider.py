@@ -17,7 +17,7 @@ def settings(api_format="responses", streaming=True):
 
 
 class ModelProviderTests(unittest.IsolatedAsyncioTestCase):
-    async def generate(self, payload, response, api_format="responses", streaming=True):
+    async def generate(self, payload, response, api_format="responses", streaming=True, model_params=None):
         requests = []
 
         async def handle(request):
@@ -25,7 +25,9 @@ class ModelProviderTests(unittest.IsolatedAsyncioTestCase):
             return response
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-            output = await generate_text(client, settings(api_format, streaming), "system", "prompt", 32)
+            output = await generate_text(
+                client, settings(api_format, streaming), "system", "prompt", 32, model_params,
+            )
         return output, requests
 
     async def test_responses_api_stream_collects_deltas_without_sending_provider_secrets_in_body(self):
@@ -80,6 +82,37 @@ class ModelProviderTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(output, "chat reply")
+
+    async def test_profile_model_parameters_use_each_api_format_contract(self):
+        parameters = {
+            "temperature": 0.35,
+            "top_p": 0.8,
+            "reasoning_effort": "medium",
+        }
+        output, responses_requests = await self.generate(
+            None,
+            httpx.Response(200, json={"output_text": "response"}),
+            streaming=False,
+            model_params=parameters,
+        )
+        self.assertEqual(output, "response")
+        responses_payload = json.loads(responses_requests[0].content)
+        self.assertEqual(responses_payload["temperature"], 0.35)
+        self.assertEqual(responses_payload["top_p"], 0.8)
+        self.assertEqual(responses_payload["reasoning"], {"effort": "medium"})
+
+        output, chat_requests = await self.generate(
+            None,
+            httpx.Response(200, json={"choices": [{"message": {"content": "chat"}}]}),
+            api_format="chat_completions",
+            streaming=False,
+            model_params=parameters,
+        )
+        self.assertEqual(output, "chat")
+        chat_payload = json.loads(chat_requests[0].content)
+        self.assertEqual(chat_payload["temperature"], 0.35)
+        self.assertEqual(chat_payload["top_p"], 0.8)
+        self.assertEqual(chat_payload["reasoning_effort"], "medium")
 
     async def test_empty_output_is_rejected(self):
         with self.assertRaises(ModelProviderError):

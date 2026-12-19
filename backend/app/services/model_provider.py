@@ -38,7 +38,10 @@ def _response_text(payload: dict, api_format: str) -> str:
     return _content_text(message.get("content")) if isinstance(message, dict) else ""
 
 
-def _request_payload(settings: dict, system_prompt: str, user_prompt: str, max_tokens: int) -> tuple[str, dict]:
+def _request_payload(
+    settings: dict, system_prompt: str, user_prompt: str, max_tokens: int, model_params: dict | None = None,
+) -> tuple[str, dict]:
+    model_params = model_params or {}
     api_format = settings["api_format"]
     endpoint = "/responses" if api_format == "responses" else "/chat/completions"
     common = {"model": settings["model"], "stream": settings["streaming"]}
@@ -53,6 +56,7 @@ def _request_payload(settings: dict, system_prompt: str, user_prompt: str, max_t
             "max_output_tokens": max_tokens,
             "store": False,
         }
+        reasoning_key = "reasoning"
     else:
         payload = {
             **common,
@@ -62,6 +66,15 @@ def _request_payload(settings: dict, system_prompt: str, user_prompt: str, max_t
             ],
             "max_tokens": max_tokens,
         }
+        reasoning_key = "reasoning_effort"
+    for key in ("temperature", "top_p"):
+        if model_params.get(key) is not None:
+            payload[key] = model_params[key]
+    if model_params.get("reasoning_effort") is not None:
+        payload[reasoning_key] = (
+            {"effort": model_params["reasoning_effort"]}
+            if api_format == "responses" else model_params["reasoning_effort"]
+        )
     return endpoint, payload
 
 
@@ -71,8 +84,9 @@ async def generate_text(
     system_prompt: str,
     user_prompt: str,
     max_tokens: int,
+    model_params: dict | None = None,
 ) -> str:
-    endpoint, payload = _request_payload(settings, system_prompt, user_prompt, max_tokens)
+    endpoint, payload = _request_payload(settings, system_prompt, user_prompt, max_tokens, model_params)
     headers = {"Authorization": f"Bearer {settings['api_key']}"}
     base_url = settings["base_url"].rstrip("/")
 

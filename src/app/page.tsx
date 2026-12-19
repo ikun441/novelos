@@ -86,6 +86,7 @@ type View =
   | PlanningView;
 
 type AgentHubSection = "collaboration" | "studio";
+type AgentProfileOption = { id: string; name: string; role: string; enabled: boolean };
 
 const viewLabels: Record<View, string> = {
   dashboard: "工作台",
@@ -1119,6 +1120,9 @@ function AgentWorkspace({
     "writer",
     "editor",
   ]);
+  const [agentProfiles, setAgentProfiles] = useState<AgentProfileOption[]>([]);
+  const [agentProfileIds, setAgentProfileIds] = useState<Partial<Record<AgentRole, string>>>({});
+  const [agentProfileError, setAgentProfileError] = useState("");
   const [prompt, setPrompt] = useState(
     "依据当前作品的最新章节和世界观设定，梳理下一章的冲突，检查人物与规则的一致性，并创作一段延续原文风格的正文。结尾留下一条可以回收的线索。",
   );
@@ -1155,6 +1159,15 @@ function AgentWorkspace({
     }, 120);
     return () => { active = false; window.clearTimeout(timerId); };
   }, [novelId, contextSelection]);
+  useEffect(() => {
+    let active = true;
+    void api<AgentProfileOption[]>("/agent-studio/agents").then((items) => {
+      if (active) setAgentProfiles(items);
+    }).catch((error) => {
+      if (active) setAgentProfileError((error as Error).message);
+    });
+    return () => { active = false; };
+  }, []);
   useEffect(() => {
     setRun(latest || null);
   }, [latest?.id, latest?.applied]);
@@ -1206,6 +1219,9 @@ function AgentWorkspace({
           novel_id: novel.id,
           prompt: prompt.trim(),
           roles,
+          agent_profile_ids: Object.fromEntries(
+            roles.flatMap((role) => agentProfileIds[role] ? [[role, agentProfileIds[role]]] : []),
+          ),
           context: contextSelection,
         }),
       });
@@ -1343,6 +1359,25 @@ function AgentWorkspace({
             </button>
           ))}
         </div>
+        {roles.length > 0 && <div className="agent-profile-run-selectors" aria-label="选择已保存的 Agent 档案">
+          <div><strong>本轮角色配置</strong><small>可为选中的固定角色加载已启用档案；档案内容会在启动时冻结为任务快照。</small></div>
+          {agentProfileError ? <p role="status">暂时无法读取 Agent 档案：{agentProfileError}</p> : agentProfiles.filter((item) => item.enabled).length === 0 ? <p>暂无已启用档案，可在 Agent 工作室中新建。</p> : roles.map((role) => {
+            const selected = agents.find((item) => item.role === role);
+            return <label key={role}><span>{selected?.name ?? role}</span><GlassSelect
+              label={<span className="sr-only">为{selected?.name ?? role}选择配置</span>}
+              value={agentProfileIds[role] ?? null}
+              placeholder="使用内置角色"
+              options={[{ value: "__builtin__", label: "使用内置角色" }, ...agentProfiles.filter((item) => item.enabled).map((item) => ({ value: item.id, label: `${item.name} · ${item.role}` }))]}
+              onValueChange={(value) => setAgentProfileIds((current) => {
+                const next = { ...current };
+                if (!value || value === "__builtin__") delete next[role];
+                else next[role] = value;
+                return next;
+              })}
+              className="novel-glass-select agent-profile-run-glass-select"
+            /></label>;
+          })}
+        </div>}
         <section className="agent-context-manager" aria-label="选择 Agent 创作上下文">
           <div className="agent-context-heading">
             <div><span className="section-kicker">CONTEXT MANAGER</span><h3>本轮参考资料</h3><p>默认只提供当前章节；你可以明确添加其他内容。</p></div>
@@ -1465,7 +1500,12 @@ function AgentWorkspace({
             </div> : null}
             <div className="task-grid">
               {run.tasks.map((task) => {
-                const agent = agents.find((item) => item.role === task.role)!;
+                const defaultAgent = agents.find((item) => item.role === task.role);
+                const agent = {
+                  name: task.agent_profile?.name ?? defaultAgent?.name ?? task.role,
+                  color: defaultAgent?.color ?? "blue",
+                  letter: task.agent_profile?.name.slice(0, 1) ?? defaultAgent?.letter ?? "A",
+                };
                 return (
                   <button
                     className={`task-card task-${task.status} ${selectedTask === task.id ? "selected" : ""}`}
@@ -1505,7 +1545,7 @@ function AgentWorkspace({
               <div className="active-task-line">
                 <span className="pulse-dot" />
                 {
-                  agents.find((agent) => agent.role === activeTask.role)?.name
+                  activeTask.agent_profile?.name ?? agents.find((agent) => agent.role === activeTask.role)?.name
                 }{" "}
                 {activeTask.status === "running" ? "正在整理材料…" : "即将开始"}
               </div>
@@ -1556,14 +1596,20 @@ function TaskOutput({
   onClose: () => void;
 }) {
   const task = run.tasks.find((item) => item.id === taskId);
-  const agent = agents.find((item) => item.role === task?.role);
-  if (!task || !agent) return null;
+  const defaultAgent = agents.find((item) => item.role === task?.role);
+  if (!task) return null;
+  const agent = {
+    name: task.agent_profile?.name ?? defaultAgent?.name ?? task.role,
+    color: defaultAgent?.color ?? "blue",
+    letter: task.agent_profile?.name.slice(0, 1) ?? defaultAgent?.letter ?? "A",
+    subtitle: defaultAgent?.subtitle ?? task.role,
+  };
   return (
     <div className="task-output">
       <div className="task-output-head">
         <div className={`task-avatar ${agent.color}`}>{agent.letter}</div>
         <div>
-          <span className="section-kicker">{agent.subtitle}</span>
+          <span className="section-kicker">{task.agent_profile ? `${agent.subtitle} · 配置 revision ${task.agent_profile.revision}` : agent.subtitle}</span>
           <h3>{agent.name}</h3>
         </div>
         <button className="icon-button" onClick={onClose} aria-label="关闭输出">

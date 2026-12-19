@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.4.18] - 2026-12-20
+
+### Added
+- 协作任务可为固定角色选择已启用的 Agent 档案；启动时将系统指令、模型、参数及失败策略冻结到任务快照，并在 run 详情中展示档案名称与 revision。
+- Agent 模型覆盖及 temperature、top_p、推理强度和最大输出长度接入 Responses 与 Chat Completions 请求；失败策略支持停止后续任务、最多三次重试，或跳过失败任务继续协作。
+- 新增 `0024_run_agent_profiles`，保留配置档案后续编辑前的运行快照；审计只记录档案标识和 revision。
+
+### Verification
+- 后端全量 142 项、`npm run typecheck`、`npm run build`、Python `compileall`、剧情布局 5 项回归和 `git diff --check` 通过；本机 2527 前端与同源 API 均返回 200。
+
+### Scope / Status
+- Phase 6 仍在进行。档案沿用全局 Provider 和密钥，尚无用户身份、团队/作品绑定、RBAC/capability、Agent 依赖并行、分层记忆或进程重启恢复。
+- 作品备份维持 v20；全局 Agent 配置及运行记录不进入单作品备份。
+
 ## [1.4.17] - 2026-12-20
 
 ### Added

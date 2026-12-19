@@ -426,6 +426,7 @@ export type Task = {
   error: string | null;
   started_at: string | null;
   finished_at: string | null;
+  agent_profile?: { id: string; name: string; role: string; revision: number };
 };
 export type Run = {
   id: string;

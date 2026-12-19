@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范当前对应 v1.4.17；Agent Studio 档案 CRUD 已持久化至数据库并连接页面。新增作品级独立剧情线管理、节点多线归属和 v20 备份支持。后端契约继续包括剧情图批量位置恢复、章节删除影响预览/归档恢复、事件时间语义和只读时间线冲突分析。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 4/Phase 5 仍按追踪矩阵标注部分完成。
+本规范当前对应 v1.4.18；Agent Studio 配置档案已连接固定角色 run，并在任务创建时冻结模型配置和失败策略。Responses 与 Chat Completions 均支持档案模型参数。作品备份维持 v20，仍不包含全局档案及 run/task。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 4–7 仍按追踪矩阵标注部分完成。
 
 ## 通用错误与请求限制
 
@@ -119,10 +119,10 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | POST /api/characters/{id}/state-suggestions/{suggestion_id}/accept、/dismiss | 采纳或忽略结构化 Agent 状态建议；过期 revision 不可直接采纳 |
 | GET/POST /api/characters/{id}/knowledge、/appearances；GET/POST /api/novels/{id}/character-relationships；PUT/DELETE 对应记录路径 | 人物认知、出场、关系 CRUD；提供 revision 保护和历史记录/恢复端点 |
 | PUT /api/settings；POST /api/settings/test | 模型设置及连通性测试；设置包括 `base_url`、`model`、`api_format`、`streaming`、`daily_goal`，API Key 单独保存 |
-| POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply | 固定角色 run 管理；非可配置 Agent、Proposal 审批或恢复 DAG |
+| POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply | 顺序创建、查询、取消并采用角色任务。请求 `agent_profile_ids` 是固定角色名到已启用档案 ID 的映射；档案运行需要已配置的模型 API。返回任务只含档案 ID/name/role/revision，完整 prompt/model 参数仅保存在任务快照并供服务执行；run 仍是进程内工作者，不支持 Proposal 审批、DAG 或重启恢复 |
 | GET /api/novels/{id}/export | Markdown 正文导出，不是备份 |
 
-## Agent Studio 配置档案（v1.4.17）
+## Agent Studio 配置档案（v1.4.18）
 
 | 方法与路径 | 行为 |
 | --- | --- |
@@ -132,7 +132,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | PUT `/api/agent-studio/agents/{profile_id}` | 替换档案字段并提交当前 `revision`；成功递增 revision，过期 revision 返回 409。 |
 | DELETE `/api/agent-studio/agents/{profile_id}?revision=N` | 仅按当前 revision 删除；过期 revision 返回 409。 |
 
-`model_params` 仅接受 `temperature` 0–2、`top_p` 0–1、`max_output_tokens` 1–64000 和列举的 `reasoning_effort`。未知字段（包括 `api_key`）拒绝；数据库审计只记录角色与 revision，不记录系统指令。档案不绑定作品、团队或 Provider 密钥；API 不宣称实现 ACL/capability。此版本的 UI 已连接读取、创建、编辑、启停和删除；已保存的系统指令、模型参数与失败策略**尚未**接入固定角色 run 执行路径。
+`model_params` 仅接受 `temperature` 0–2、`top_p` 0–1、`max_output_tokens` 1–64000 和列举的 `reasoning_effort`；Responses 将推理强度发为 `reasoning.effort`，Chat Completions 发为 `reasoning_effort`。未知字段（包括 `api_key`）拒绝；数据库审计只记录角色与 revision，不记录系统指令。创建 run 前，`agent_profile_ids` 仅可指向本次 `roles` 中的角色，所选档案必须存在且已启用；档案名、固定角色及 revision 随任务返回，完整快照仅供内部执行读取。档案不绑定作品、团队或 Provider 密钥；API 不宣称实现 ACL/capability。失败策略 `stop` 终止后续任务，`retry` 最多执行三次，`continue` 记录失败并继续；至少一个任务产出内容后 run 才能完成。
 
 ## 地图编辑与 SVG 导入边界
 

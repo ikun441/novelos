@@ -287,6 +287,8 @@ def local_analysis(role, novel, chapters, entities, prompt, character_domains=No
 async def create_run(payload: RunCreate):
     with unit_of_work() as work:
         mode = "model" if settings_data(work.settings.values())["api_key"] else "local"
+        if payload.agent_profile_ids and mode != "model":
+            raise HTTPException(400, "使用 Agent 档案运行前，请先在设置中配置并测试模型服务。")
         result = work.runs.create(payload, mode)
     worker = asyncio.create_task(execute_run(
         result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text
@@ -367,7 +369,8 @@ def cancel_run(run_id: str):
 def apply_run(run_id: str):
     with unit_of_work() as work:
         run = work.runs.claim_apply(run_id)
-        writer = next((task for task in run["tasks"] if task["role"] == "writer"), None)
+        writer = next((task for task in run["tasks"] if task["role"] == "writer"
+                       and task["status"] == "completed" and task["output"]), None)
         if run["mode"] == "model" and writer:
             chapter = work.chapters.create(run["novel_id"], ChapterCreate(
                 title=f"协作草稿 · {run['prompt'][:30]}", content=writer["output"],
@@ -376,7 +379,10 @@ def apply_run(run_id: str):
             result = {"kind": "chapter", "id": chapter.id}
         else:
             content = "\n\n---\n\n".join(
-                ROLES[task["role"]]["name"] + "\n\n" + task["output"] for task in run["tasks"]
+                (task.get("agent_profile", {}).get("name") or ROLES[task["role"]]["name"])
+                + "\n\n" + task["output"]
+                for task in run["tasks"]
+                if task["status"] == "completed" and task["output"]
             )
             if len(content) > 20000:
                 raise HTTPException(409, "协作记录超过灵感字数上限，请从任务详情分别复制保存；原始产物已保留。")

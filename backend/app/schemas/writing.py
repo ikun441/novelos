@@ -666,7 +666,15 @@ class RunCreate(BaseModel):
     character_id: str | None = Field(default=None, max_length=120)
     prompt: str = Field(min_length=1, max_length=6000)
     roles: list[Literal["planner", "world", "writer", "editor"]] = Field(default=["planner", "world", "writer", "editor"], min_length=1, max_length=4)
+    agent_profile_ids: dict[Literal["planner", "world", "writer", "editor"], str] = Field(default_factory=dict, max_length=4)
     context: RunContextSelection = Field(default_factory=RunContextSelection)
+
+    @field_validator("agent_profile_ids")
+    @classmethod
+    def validate_agent_profile_ids(cls, values: dict[str, str]) -> dict[str, str]:
+        if any(not profile_id.strip() or len(profile_id) > 120 for profile_id in values.values()):
+            raise ValueError("Agent 档案标识无效。")
+        return values
 
 
 class CharacterAnalysisRequest(BaseModel):

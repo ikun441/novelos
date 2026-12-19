@@ -6,7 +6,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import selectinload
 
-from backend.app.models import Chapter, Entity, Novel, Run, Setting, Task, WritingLog
+from backend.app.models import AgentProfile, Chapter, Entity, Novel, Run, Setting, Task, WritingLog
 from backend.app.repositories.writing import record_values
 from backend.app.services.profile import DEFAULT_PROFILE
 from backend.app.services.run_context import resolve_run_context
@@ -83,8 +83,24 @@ class RunRepository:
         result["context"] = preview if isinstance(preview, dict) and preview.get("selected") else None
         if include_context_payload:
             result["_context_payload"] = context_data.get("included", [])
+        tasks = []
+        for task in sorted(run.tasks, key=lambda item: item.position):
+            task_data = record_values(task)
+            snapshot_json = task_data.pop("agent_profile_snapshot_json", None)
+            if snapshot_json:
+                try:
+                    snapshot = json.loads(snapshot_json)
+                except (TypeError, ValueError):
+                    snapshot = None
+                if isinstance(snapshot, dict):
+                    task_data["agent_profile"] = {
+                        key: snapshot.get(key) for key in ("id", "name", "role", "revision")
+                    }
+                    if include_context_payload:
+                        task_data["_agent_profile_config"] = snapshot
+            tasks.append(task_data)
         return result | {
-            "tasks": [record_values(task) for task in sorted(run.tasks, key=lambda task: task.position)]
+            "tasks": tasks
         }
 
     def recent(self, limit=30):
@@ -123,11 +139,39 @@ class RunRepository:
             raise HTTPException(409, "该作品已有协作进行中，请等待完成或取消。")
         stamp = self.now()
         roles = list(dict.fromkeys(payload.roles))
+        profile_ids = payload.agent_profile_ids
+        if set(profile_ids) - set(roles):
+            raise HTTPException(422, "只能为本次参与的角色指定 Agent 档案。")
+        profiles = self.session.scalars(select(AgentProfile).where(AgentProfile.id.in_(set(profile_ids.values())))).all() if profile_ids else []
+        profiles_by_id = {profile.id: profile for profile in profiles}
+        if set(profiles_by_id) != set(profile_ids.values()):
+            raise HTTPException(422, "所选 Agent 档案不存在。")
+        if any(not profile.enabled for profile in profiles):
+            raise HTTPException(422, "已停用的 Agent 档案不能用于新任务。")
+        profile_snapshots = {}
+        for task_role, profile_id in profile_ids.items():
+            profile = profiles_by_id[profile_id]
+            profile_snapshots[task_role] = {
+                "id": profile.id,
+                "name": profile.name,
+                "role": profile.role,
+                "revision": profile.revision,
+                "system_prompt": profile.system_prompt,
+                "model": profile.model,
+                "model_params": json.loads(profile.model_params_json),
+                "failure_policy": profile.failure_policy,
+            }
         run = Run(id=self.identifier("run"), novel_id=payload.novel_id, character_id=character_id,
                   prompt=payload.prompt,
                   mode=mode, status="queued", created_at=stamp, updated_at=stamp,
                   context_json=json.dumps({"included": context["included"], "preview": context["preview"]}, ensure_ascii=False, separators=(",", ":")),
-                  tasks=[Task(id=self.identifier("task"), role=role, position=position, status="queued")
+                  tasks=[Task(
+                      id=self.identifier("task"), role=role, position=position, status="queued",
+                      agent_profile_snapshot_json=(
+                          json.dumps(profile_snapshots[role], ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+                          if role in profile_snapshots else None
+                      ),
+                  )
                          for position, role in enumerate(roles)])
         self.session.add(run)
         self.session.flush()
@@ -136,6 +180,10 @@ class RunRepository:
             "character_id": character_id,
             "context_items": len(context["preview"]["selected"]),
             "estimated_tokens": context["preview"]["estimated_tokens"],
+            "agent_profiles": [
+                {"role": task_role, "profile_id": profile["id"], "revision": profile["revision"]}
+                for task_role, profile in profile_snapshots.items()
+            ],
         })
         return self.view(run)
 
@@ -168,7 +216,17 @@ class RunRepository:
         self.session.expire_all()
         return bool(changed)
 
-    def fail_task(self, run_id, task_id, message):
+    def fail_task(self, run_id, task_id, message, continue_run=False):
+        if continue_run:
+            changed = self.session.execute(update(Task).where(
+                Task.id == task_id, Task.run_id == run_id, Task.status == "running", self._running(run_id)
+            ).values(status="failed", error=message, finished_at=self.now())
+              .execution_options(synchronize_session=False)).rowcount
+            if changed != 1:
+                return False
+            self.audit.record("run.task_failed_continued", "run", run_id, {"task_id": task_id})
+            self.session.expire_all()
+            return True
         if not self._transition(run_id, ("running",), "failed", "run.failed"):
             return False
         stamp = self.now()
@@ -181,16 +239,23 @@ class RunRepository:
         self.session.expire_all()
         return True
 
-    def complete(self, run_id):
-        pending = select(Task.id).where(Task.run_id == run_id, Task.status != "completed").exists()
+    def complete(self, run_id, allow_task_errors=False):
+        pending = select(Task.id).where(Task.run_id == run_id, Task.status.in_(("queued", "running"))).exists()
+        failed = select(Task.id).where(Task.run_id == run_id, Task.status == "failed").exists()
+        completed = select(Task.id).where(Task.run_id == run_id, Task.status == "completed").exists()
         has_tasks = select(Task.id).where(Task.run_id == run_id).exists()
+        failure_condition = True if allow_task_errors else ~failed
         changed = self.session.execute(update(Run).where(
-            Run.id == run_id, Run.status == "running", ~pending, has_tasks
+            Run.id == run_id, Run.status == "running", ~pending, has_tasks, completed,
+            failure_condition,
         ).values(status="completed", updated_at=self.now()).execution_options(synchronize_session=False)).rowcount
         self.session.expire_all()
         if changed:
             self.audit.record("run.completed", "run", run_id)
         return bool(changed)
+
+    def fail_run_without_output(self, run_id):
+        return self._transition(run_id, ("running",), "failed", "run.failed")
 
     def cancel(self, run_id):
         self.get(run_id)

@@ -1,5 +1,12 @@
 # NovelOS 实施计划
 
+## v1.4.18 Agent 档案接入固定角色运行（2026-12-20）
+
+- 协作页可为参与角色选择已启用档案；run 创建时校验角色选择、档案存在与启用状态，并冻结档案指令、模型、参数和失败策略，结果只向 run 的任务详情暴露名称/角色/revision。
+- 模型覆盖和受限采样/推理参数接入 Responses 与 Chat Completions。`stop` 终止后续任务，`retry` 最多三次，`continue` 记录失败并运行后续角色；局部失败情况下只有至少一个角色产出结果才完成 run。
+- `0024_run_agent_profiles` 保留历史任务快照；使用档案的 run 需要已配置模型服务，不回退到本地演示分析。档案仍是全局记录，不提供 Provider 密钥引用、访问控制或团队/作品绑定。
+- Phase 6 未完成；接下来补权限/所有者边界、Provider 选择与密钥引用，并设计工具 capability 检查和重启恢复。
+
 ## v1.4.17 Agent Studio 配置档案（2026-12-20）
 
 - 新增全局 Agent 配置档案表、严格请求 schema、revision 乐观锁 CRUD、有限审计和 `0023_agent_profiles` 迁移。
@@ -252,9 +259,9 @@ Phase 0 文档基线已建立；**Phase 1 进行中，完整 DOCX 来源需求�
 
 已建立故事事件和多时间线后端模型/API：世界时间、叙事时间、实体/章节引用、全局/人物/地点/剧情线/事件/平行时间线及事件有序成员；同一事件可进入多线，写入校验 revision 和作品归属。v1.4.11 增加作者创作时间、叙事模式、世界/叙事排序字段与只读冲突报告；v1.4.12 增加章节删除影响预览、确认保护、完整归档和恢复；v1.4.16 修复剧情线时间线的独立范围绑定与备份 ID 重映射，兼容旧版实体范围。仍待节点/连线完整撤销、人物/地点时间约束、伏笔 Agent 建议及阶段验收。现阶段不宣称 Phase 5 完成。
 
-## Phase 6 — Agent 工作室（进行中；v1.4.17 档案 CRUD 切片已交付）
+## Phase 6 — Agent 工作室（进行中；v1.4.17 档案 CRUD 与 v1.4.18 固定角色运行接入已交付）
 
-可配置 Agent/Provider/密钥引用/模型参数/角色 prompt/失败策略/分层记忆和能力，明确任务输入/输出/最小 context；团队职责与依赖；以 RBAC + 每个工具调用 server-side capability checks 实现权限；真实 API、持久化读取和越权测试。Mock/local fallback 只能标注为测试或本地演示，不能当 production 模型运行。
+可配置 Agent/Provider/密钥引用/模型参数/角色 prompt/失败策略/分层记忆和能力，明确任务输入/输出/最小 context；团队职责与依赖；以 RBAC + 每个工具调用 server-side capability checks 实现权限；真实 API、持久化读取和越权测试。已交付全局档案 CRUD、角色选择、执行快照、有限模型参数及 stop/retry/continue；尚无身份认证、所有者/团队/作品隔离、Provider 密钥引用、工具 capability、Agent 依赖/并行、分层记忆和重启恢复。Mock/local fallback 只能标注为测试或本地演示，不能当 production 模型运行。
 
 ## Phase 7 — 审批与工作流
 

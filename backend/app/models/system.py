@@ -38,6 +38,7 @@ class Task(Base):
         Text, ForeignKey("runs.id", ondelete="CASCADE")
     )
     role: Mapped[str] = mapped_column(Text)
+    agent_profile_snapshot_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     position: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(Text)
     output: Mapped[str] = mapped_column(Text, default="")
