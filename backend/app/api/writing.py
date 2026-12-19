@@ -93,6 +93,43 @@ def writing_router(unit_of_work_factory, settings_provider=None, text_generator=
         with unit_of_work_factory() as unit_of_work:
             return record_values(unit_of_work.chapters.update(chapter_id, payload))
 
+    @router.get("/api/chapters/{chapter_id}/deletion-impact")
+    def chapter_deletion_impact(chapter_id: str):
+        with unit_of_work_factory() as unit_of_work:
+            return unit_of_work.chapters.deletion_impact(chapter_id)
+
+    @router.delete("/api/chapters/{chapter_id}", status_code=204)
+    def delete_chapter(
+        chapter_id: str,
+        revision: int = Query(ge=1),
+        structure_revision: int = Query(ge=1),
+        confirmed: bool = Query(default=False),
+        policy: Literal["unlink_archive"] = Query(default="unlink_archive"),
+        impact_token: str = Query(min_length=64, max_length=64),
+    ):
+        with unit_of_work_factory() as unit_of_work:
+            unit_of_work.chapters.delete(chapter_id, revision, structure_revision, confirmed, policy, impact_token)
+        return Response(status_code=204)
+
+    @router.get("/api/novels/{novel_id}/chapter-archives")
+    def list_chapter_archives(novel_id: str):
+        with unit_of_work_factory() as unit_of_work:
+            return unit_of_work.chapters.list_archives(novel_id)
+
+    @router.get("/api/chapter-archives/{archive_id}")
+    def get_chapter_archive(archive_id: str):
+        with unit_of_work_factory() as unit_of_work:
+            return unit_of_work.chapters.get_archive(archive_id)
+
+    @router.post("/api/chapter-archives/{archive_id}/restore")
+    def restore_chapter_archive(
+        archive_id: str,
+        confirmed: bool = Query(default=False),
+        structure_revision: int = Query(ge=1),
+    ):
+        with unit_of_work_factory() as unit_of_work:
+            return unit_of_work.chapters.restore_archive(archive_id, confirmed, structure_revision)
+
     @router.post("/api/chapters/{chapter_id}/assist")
     async def assist_with_chapter_selection(chapter_id: str, payload: ChapterAssistRequest):
         if settings_provider is None or text_generator is None:

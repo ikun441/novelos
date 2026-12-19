@@ -23,7 +23,7 @@ from backend.app.schemas.plot import PlotCondition
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 18
+BACKUP_VERSION = 19
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -102,6 +102,15 @@ class BackupChapterVersion(StrictModel):
     summary: StrictStr = Field(max_length=500)
     label: StrictStr | None = Field(default=None, max_length=80)
     created_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupChapterDeletionArchive(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    original_chapter_id: StrictStr = Field(min_length=1, max_length=120)
+    chapter_title: StrictStr = Field(min_length=1, max_length=120)
+    deleted_at: StrictStr = Field(min_length=1, max_length=64)
+    archive: dict[str, Any]
 
 
 class BackupEntityRelationship(StrictModel):
@@ -448,13 +457,14 @@ class BackupWorldRuleEvidence(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
     chapters: list[BackupChapter] = Field(max_length=10_000)
     snapshots: list[BackupSnapshot] = Field(max_length=100_000)
     chapter_versions: list[BackupChapterVersion] = Field(default_factory=list, max_length=100_000)
+    chapter_archives: list[BackupChapterDeletionArchive] = Field(default_factory=list, max_length=10_000)
     entities: list[BackupEntity] = Field(max_length=10_000)
     entity_versions: list[BackupEntityVersion] = Field(default_factory=list, max_length=100_000)
     notes: list[BackupNote] = Field(max_length=10_000)
@@ -499,6 +509,16 @@ def _json_object(value, message):
     except (TypeError, ValueError) as error:
         raise HTTPException(409, message) from error
     if not isinstance(parsed, dict):
+        raise HTTPException(409, message)
+    return parsed
+
+
+def _json_array(value, message):
+    try:
+        parsed = json.loads(value or "[]") if isinstance(value, str) else value
+    except (TypeError, ValueError) as error:
+        raise HTTPException(409, message) from error
+    if not isinstance(parsed, list):
         raise HTTPException(409, message)
     return parsed
 
@@ -557,6 +577,8 @@ def build_backup(connection, novel_id):
         }
     if not _table_exists(connection, "chapters") or not _table_exists(connection, "snapshots") or not _table_exists(connection, "entities") or not _table_exists(connection, "notes"):
         raise HTTPException(503, "作品数据迁移尚未完成，暂时无法备份。")
+    if not _table_exists(connection, "chapter_deletion_archives"):
+        raise HTTPException(503, "章节归档迁移尚未完成，暂时无法备份。")
     character_tables = {
         "character_states", "character_knowledge", "character_appearances",
         "character_relationships", "character_domain_versions",
@@ -593,6 +615,24 @@ def build_backup(connection, novel_id):
             "WHERE c.novel_id=? ORDER BY v.chapter_id,v.revision",
             (novel_id,),
         )]
+    chapter_archives = []
+    for row in connection.execute(
+        "SELECT id,novel_id,original_chapter_id,chapter_title,deleted_at,archive_json "
+        "FROM chapter_deletion_archives WHERE novel_id=? ORDER BY deleted_at,id",
+        (novel_id,),
+    ):
+        try:
+            archived_content = json.loads(row["archive_json"])
+        except (TypeError, ValueError) as error:
+            raise HTTPException(409, "章节归档数据损坏，无法备份。") from error
+        if not isinstance(archived_content, dict):
+            raise HTTPException(409, "章节归档数据损坏，无法备份。")
+        chapter_archives.append({
+            "id": row["id"], "novel_id": row["novel_id"],
+            "original_chapter_id": row["original_chapter_id"],
+            "chapter_title": row["chapter_title"], "deleted_at": row["deleted_at"],
+            "archive": archived_content,
+        })
     entity_columns = _columns(connection, "entities")
     entity_select = [
         column for column in (
@@ -844,6 +884,7 @@ def build_backup(connection, novel_id):
         "chapters": chapters,
         "snapshots": snapshots,
         "chapter_versions": chapter_versions,
+        "chapter_archives": chapter_archives,
         "entities": entities,
         "entity_versions": entity_versions,
         "notes": notes,
@@ -1062,6 +1103,149 @@ def _remap_map_document(document, id_map, layer_ids, object_ids, entity_ids, cha
     return result
 
 
+def _remap_chapter_archive(archive, novel_id, id_map, map_layer_ids, map_object_ids, archived_map_ids, entity_ids, chapter_ids):
+    result = json.loads(json.dumps(archive, ensure_ascii=False))
+    chapter_id = result["chapter"]["id"]
+    result["chapter"]["id"] = id_map[chapter_id]
+    result["chapter"]["novel_id"] = novel_id
+    for version in result.get("versions", []):
+        version["id"] = _mapped_backup_reference(id_map, version["id"], "chapter-version")
+        version["chapter_id"] = id_map[chapter_id]
+    for snapshot in result.get("snapshots", []):
+        snapshot["id"] = _mapped_backup_reference(id_map, snapshot["id"], "snapshot")
+        snapshot["chapter_id"] = id_map[chapter_id]
+    references = result.get("references", {})
+    references["summary"] = [{
+        **item,
+        "ids": [
+            _mapped_backup_reference(id_map, record_id, {
+                "story_event": "archived-story-event",
+                "plot_node": "archived-plot-node",
+                "world_rule_evidence": "rule-evidence",
+                "character_knowledge": "character-knowledge",
+                "character_appearance": "character-appearance",
+                "character_state": "character-state",
+                "foreshadowing": "foreshadowing",
+                "entity": "archived-entity",
+                "world_rule": "archived-entity",
+                "ocean_evidence": "archived-entity",
+                "character_state_suggestion": "character-state-suggestion",
+                "world_map": "archived-map",
+                "agent_context": "archived-run",
+            }.get(item["type"], "archived-reference"))
+            for record_id in item.get("ids", [])
+        ],
+    } for item in references.get("summary", [])]
+    for item in references.get("story_event_references", []):
+        item["event_id"] = _mapped_backup_reference(id_map, item["event_id"], "archived-story-event")
+        item["target_id"] = id_map[chapter_id]
+        item["novel_id"] = novel_id
+    for item in references.get("plot_node_references", []):
+        item["id"] = _mapped_backup_reference(id_map, item["id"], "plot-reference")
+        item["node_id"] = _mapped_backup_reference(id_map, item["node_id"], "archived-plot-node")
+        item["target_id"] = id_map[chapter_id]
+        item["novel_id"] = novel_id
+    for item in references.get("world_rule_evidence", []):
+        item["id"] = _mapped_backup_reference(id_map, item["id"], "rule-evidence")
+        item["entity_id"] = _mapped_backup_reference(id_map, item["entity_id"], "archived-entity")
+        item["chapter_id"] = id_map[chapter_id]
+        rule_snapshot = json.loads(item.get("rule_snapshot_json") or "{}")
+        if not isinstance(rule_snapshot, dict) or not isinstance(rule_snapshot.get("rule"), dict):
+            raise ValueError("invalid archived world rule evidence snapshot")
+        first_chapter = rule_snapshot["rule"].get("first_chapter_id")
+        if first_chapter:
+            rule_snapshot["rule"]["first_chapter_id"] = _mapped_backup_reference(id_map, first_chapter, "archived-chapter")
+        rule_snapshot["rule"]["related_rule_ids"] = [
+            _mapped_backup_reference(id_map, rule_id, "archived-rule")
+            for rule_id in rule_snapshot["rule"].get("related_rule_ids", [])
+        ]
+        item["rule_snapshot_json"] = json.dumps(rule_snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    for item in references.get("character_knowledge", []):
+        item["id"] = _mapped_backup_reference(id_map, item["id"], "character-knowledge")
+        item["character_id"] = _mapped_backup_reference(id_map, item["character_id"], "archived-character")
+        if item.get("target_id"):
+            prefix = "archived-entity" if item.get("target_type") == "entity" else "archived-chapter"
+            item["target_id"] = _mapped_backup_reference(id_map, item["target_id"], prefix)
+        if item.get("target_type") == "chapter":
+            item["target_id"] = id_map[chapter_id]
+        if item.get("source_chapter_id"):
+            item["source_chapter_id"] = _mapped_backup_reference(id_map, item["source_chapter_id"], "archived-chapter")
+    for item in references.get("character_appearances", []):
+        item["id"] = _mapped_backup_reference(id_map, item["id"], "character-appearance")
+        item["character_id"] = _mapped_backup_reference(id_map, item["character_id"], "archived-character")
+        item["chapter_id"] = id_map[chapter_id]
+        item["event_entity_id"] = _mapped_backup_reference(id_map, item.get("event_entity_id"), "archived-entity")
+    for item in references.get("character_states", []):
+        item["id"] = _mapped_backup_reference(id_map, item["id"], "character-state")
+        item["character_id"] = _mapped_backup_reference(id_map, item["character_id"], "archived-character")
+        item["trigger_chapter_id"] = _mapped_backup_reference(id_map, item.get("trigger_chapter_id"), "archived-chapter")
+        item["next_appearance_chapter_id"] = _mapped_backup_reference(id_map, item.get("next_appearance_chapter_id"), "archived-chapter")
+        item["variables"] = json.loads(item.pop("variables_json") or "[]")
+        for field in ("trigger_chapter_id", "next_appearance_chapter_id"):
+            if item.get(field) == id_map[chapter_id]:
+                item[field] = id_map[chapter_id]
+    for item in references.get("foreshadowings", []):
+        item["id"] = _mapped_backup_reference(id_map, item["id"], "foreshadowing")
+        item["novel_id"] = novel_id
+        for field in ("setup_chapter_id", "planned_resolution_chapter_id", "actual_resolution_chapter_id"):
+            item[field] = id_map[chapter_id] if item.get(field) == chapter_id else _mapped_backup_reference(id_map, item.get(field), "archived-chapter")
+    for item in references.get("entities", []):
+        item["id"] = _mapped_backup_reference(id_map, item["id"], "archived-entity")
+        relationships = json.loads(item.get("relationships_json") or "[]")
+        for relation in relationships:
+            if relation.get("target_type") == "chapter":
+                relation["target_id"] = id_map[chapter_id]
+            else:
+                relation["target_id"] = _mapped_backup_reference(id_map, relation["target_id"], "archived-entity")
+        item["relationships_json"] = json.dumps(relationships, ensure_ascii=False, separators=(",", ":"))
+        rule = json.loads(item.get("rule_json") or "{}")
+        if rule.get("first_chapter_id") == chapter_id:
+            rule["first_chapter_id"] = id_map[chapter_id]
+        rule["related_rule_ids"] = [_mapped_backup_reference(id_map, rule_id, "archived-rule") for rule_id in rule.get("related_rule_ids", [])]
+        item["rule_json"] = json.dumps(rule, ensure_ascii=False, separators=(",", ":")) if item.get("rule_json") else None
+        ocean = json.loads(item.get("ocean_json") or "{}")
+        for trait in ocean.values():
+            if isinstance(trait, dict) and trait.get("chapter_id") == chapter_id:
+                trait["chapter_id"] = id_map[chapter_id]
+        item["ocean_json"] = json.dumps(ocean, ensure_ascii=False, separators=(",", ":")) if item.get("ocean_json") else None
+    for item in references.get("maps", []):
+        source_map_id = item["id"]
+        item["id"] = _mapped_backup_reference(id_map, source_map_id, "archived-map")
+        document = WorldMapDocument.model_validate_json(item["document_json"])
+        layer_ids = map_layer_ids.setdefault(source_map_id, {})
+        object_ids = map_object_ids.setdefault(source_map_id, {})
+        item["document_json"] = json.dumps(_remap_map_document(
+            document, id_map, layer_ids, object_ids, entity_ids, chapter_ids, archived_map_ids,
+        ), ensure_ascii=False, separators=(",", ":"))
+    for item in references.get("suggestions", []):
+        item["id"] = _mapped_backup_reference(id_map, item["id"], "character-state-suggestion")
+        item["character_id"] = _mapped_backup_reference(id_map, item["character_id"], "archived-character")
+        changes = json.loads(item["changes_json"])
+        for field in ("trigger_chapter_id", "next_appearance_chapter_id"):
+            if changes.get(field) == chapter_id:
+                changes[field] = id_map[chapter_id]
+        item["changes_json"] = json.dumps(changes, ensure_ascii=False, separators=(",", ":"))
+    for item in references.get("runs", []):
+        item["id"] = _mapped_backup_reference(id_map, item["id"], "archived-run")
+        context = json.loads(item.get("context_json") or "{}")
+        for entry in context.get("included", []):
+            if isinstance(entry, dict) and entry.get("type") == "chapter" and entry.get("id") == chapter_id:
+                entry["id"] = id_map[chapter_id]
+        preview = context.get("preview")
+        if isinstance(preview, dict):
+            for key in ("selected", "excluded"):
+                for entry in preview.get(key, []):
+                    if isinstance(entry, dict) and entry.get("type") == "chapter" and entry.get("id") == chapter_id:
+                        entry["id"] = id_map[chapter_id]
+            selection = preview.get("selection")
+            if isinstance(selection, dict):
+                if selection.get("anchor_chapter_id") == chapter_id:
+                    selection["anchor_chapter_id"] = id_map[chapter_id]
+                selection["chapter_ids"] = [id_map[chapter_id] if value == chapter_id else _mapped_backup_reference(id_map, value, "archived-chapter") for value in selection.get("chapter_ids", [])]
+        item["context_json"] = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
+    return result
+
+
 def _validated_package(document):
     try:
         package = BackupPackage.model_validate(document)
@@ -1100,7 +1284,95 @@ def _validated_package(document):
         for item in package.foreshadowing_links:
             if item.novel_id != source_id:
                 raise ValueError("foreshadowing link ownership mismatch")
+        for item in package.chapter_archives:
+            if item.novel_id != source_id:
+                raise ValueError("chapter archive ownership mismatch")
+            archived = item.archive
+            if archived.get("schema_version") != 1:
+                raise ValueError("unsupported chapter archive schema")
+            chapter = BackupChapter.model_validate(archived.get("chapter"))
+            if chapter.id != item.original_chapter_id or chapter.novel_id != source_id or chapter.title != item.chapter_title:
+                raise ValueError("chapter archive identity mismatch")
+            for version in archived.get("versions", []):
+                checked = BackupChapterVersion.model_validate(version)
+                if checked.chapter_id != chapter.id or checked.revision > chapter.revision:
+                    raise ValueError("chapter archive version ownership mismatch")
+            for snapshot in archived.get("snapshots", []):
+                if BackupSnapshot.model_validate(snapshot).chapter_id != chapter.id:
+                    raise ValueError("chapter archive snapshot ownership mismatch")
+            references = archived.get("references")
+            if not isinstance(references, dict):
+                raise ValueError("chapter archive references are invalid")
+            reference_limits = {
+                "summary": 40, "story_event_references": 100_000,
+                "plot_node_references": 100_000, "world_rule_evidence": 100_000,
+                "character_knowledge": 100_000, "character_appearances": 100_000,
+                "character_states": 10_000, "foreshadowings": 100_000,
+                "entities": 10_000, "maps": 1000, "suggestions": 100_000,
+                "runs": 100_000,
+            }
+            for key, limit in reference_limits.items():
+                values = references.get(key, [])
+                if not isinstance(values, list) or len(values) > limit:
+                    raise ValueError("chapter archive reference list is invalid")
+                if any(not isinstance(value, dict) for value in values):
+                    raise ValueError("chapter archive reference entry is invalid")
+            for reference in references.get("story_event_references", []):
+                BackupStoryEventReference.model_validate(reference)
+            for reference in references.get("plot_node_references", []):
+                BackupPlotNodeReference.model_validate(reference)
+            for reference in references.get("world_rule_evidence", []):
+                evidence = dict(reference)
+                evidence["rule_snapshot"] = _json_object(
+                    evidence.pop("rule_snapshot_json", None),
+                    "章节归档中的世界规则证据版本数据损坏。",
+                )
+                BackupWorldRuleEvidence.model_validate(evidence)
+            for reference in references.get("character_knowledge", []):
+                BackupCharacterKnowledge.model_validate(reference)
+            for reference in references.get("character_appearances", []):
+                BackupCharacterAppearance.model_validate(reference)
+            for reference in references.get("character_states", []):
+                state = dict(reference)
+                try:
+                    state["variables"] = json.loads(state.pop("variables_json") or "[]")
+                except (TypeError, ValueError) as error:
+                    raise ValueError("chapter archive character state is invalid") from error
+                BackupCharacterState.model_validate(state)
+            for reference in references.get("foreshadowings", []):
+                BackupForeshadowing.model_validate(reference)
+            for reference in references.get("entities", []):
+                if (not isinstance(reference.get("id"), str) or type(reference.get("revision")) is not int
+                        or reference["revision"] < 1):
+                    raise ValueError("chapter archive entity reference is invalid")
+                for field in ("relationships_json", "rule_json", "ocean_json"):
+                    if reference.get(field) is not None:
+                        validator = _json_array if field == "relationships_json" else _json_object
+                        validator(reference[field], "章节归档中的设定关联数据损坏。")
+            for reference in references.get("maps", []):
+                try:
+                    document = WorldMapDocument.model_validate_json(reference["document_json"])
+                except (KeyError, TypeError, ValueError, ValidationError) as error:
+                    raise ValueError("chapter archive map reference is invalid") from error
+                if not isinstance(reference.get("id"), str) or type(reference.get("revision")) is not int:
+                    raise ValueError("chapter archive map identity is invalid")
+            for reference in references.get("suggestions", []):
+                try:
+                    suggestion_changes = json.loads(reference["changes_json"])
+                except (KeyError, TypeError, ValueError) as error:
+                    raise ValueError("chapter archive state suggestion is invalid") from error
+                if not isinstance(suggestion_changes, dict):
+                    raise ValueError("chapter archive state suggestion is invalid")
+            for reference in references.get("runs", []):
+                try:
+                    context = json.loads(reference["context_json"] or "{}")
+                except (KeyError, TypeError, ValueError) as error:
+                    raise ValueError("chapter archive Agent context is invalid") from error
+                if not isinstance(context, dict):
+                    raise ValueError("chapter archive Agent context is invalid")
         chapter_ids = {chapter.id for chapter in package.chapters}
+        archived_chapter_ids = {item.original_chapter_id for item in package.chapter_archives}
+        historical_chapter_ids = chapter_ids | archived_chapter_ids
         entity_by_id = {entity.id: entity for entity in package.entities}
         entity_ids = set(entity_by_id)
         story_event_by_id = {item.id: item for item in package.story_events}
@@ -1163,7 +1435,7 @@ def _validated_package(document):
                 raise ValueError("OCEAN data on non-character entity version")
             if version.snapshot.ocean:
                 for trait in version.snapshot.ocean.model_dump().values():
-                    if isinstance(trait, dict) and trait.get("chapter_id") and trait["chapter_id"] not in chapter_ids:
+                    if isinstance(trait, dict) and trait.get("chapter_id") and trait["chapter_id"] not in historical_chapter_ids:
                         raise ValueError("OCEAN evidence chapter ownership mismatch")
             version_key = (version.entity_id, version.revision)
             if version_key in seen_versions:
@@ -1320,7 +1592,7 @@ def _validated_package(document):
                 if suggestion.changes.get(field) is not None and suggestion.changes[field] not in entity_ids:
                     raise ValueError("character state suggestion entity reference mismatch")
             for field in ("trigger_chapter_id", "next_appearance_chapter_id"):
-                if suggestion.changes.get(field) is not None and suggestion.changes[field] not in chapter_ids:
+                if suggestion.changes.get(field) is not None and suggestion.changes[field] not in historical_chapter_ids:
                     raise ValueError("character state suggestion chapter reference mismatch")
         _validate_map_bindings(package.world_maps, source_id, entity_ids, chapter_ids)
         _validate_map_versions(package.world_maps, package.world_map_versions, source_id)
@@ -1381,6 +1653,8 @@ def restore_backup(connection, document):
         row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
     }):
         raise HTTPException(503, "作品数据迁移尚未完成，暂时无法恢复。")
+    if (package.version >= 19 or package.chapter_archives) and not _table_exists(connection, "chapter_deletion_archives"):
+        raise HTTPException(503, "章节归档迁移尚未完成，暂时无法恢复此备份。")
     character_tables = {
         "character_states", "character_knowledge", "character_appearances",
         "character_relationships", "character_domain_versions",
@@ -1456,6 +1730,18 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("plot-reference") for item in package.plot_node_references})
     id_map.update({item.id: _new_id("plot-edge") for item in package.plot_edges})
     id_map.update({item.id: _new_id("foreshadowing") for item in package.foreshadowings})
+    for archive in package.chapter_archives:
+        id_map.setdefault(archive.id, _new_id("chapter-archive"))
+        id_map.setdefault(archive.original_chapter_id, _new_id("chapter"))
+        for version in archive.archive.get("versions", []):
+            id_map.setdefault(version["id"], _new_id("chapter-version"))
+        for snapshot in archive.archive.get("snapshots", []):
+            id_map.setdefault(snapshot["id"], _new_id("snapshot"))
+        references = archive.archive.get("references", {})
+        for evidence in references.get("world_rule_evidence", []):
+            id_map.setdefault(evidence["id"], _new_id("rule-evidence"))
+        for reference in references.get("plot_node_references", []):
+            id_map.setdefault(reference["id"], _new_id("plot-reference"))
     for version in package.character_domain_versions:
         if version.record_id not in id_map:
             prefix = {
@@ -1699,7 +1985,9 @@ def restore_backup(connection, document):
         map_object_ids = {}
         archived_map_ids = {}
         map_entity_ids = {item.id for item in package.entities}
-        map_chapter_ids = {item.id for item in package.chapters}
+        map_chapter_ids = {item.id for item in package.chapters} | {
+            item.original_chapter_id for item in package.chapter_archives
+        }
         for world_map in package.world_maps:
             map_layer_ids[world_map.id] = {}
             map_object_ids[world_map.id] = {}
@@ -1812,12 +2100,27 @@ def restore_backup(connection, document):
                 "INSERT INTO notes (id,novel_id,title,content,tag,color,created_at) VALUES (?,?,?,?,?,?,?)",
                 (id_map[note.id], novel_id, note.title, note.content, note.tag, note.color, note.created_at),
             )
+        for archive in package.chapter_archives:
+            archived_content = _remap_chapter_archive(
+                archive.archive, novel_id, id_map, map_layer_ids, map_object_ids,
+                archived_map_ids, map_entity_ids, map_chapter_ids,
+            )
+            connection.execute(
+                "INSERT INTO chapter_deletion_archives (id,novel_id,original_chapter_id,chapter_title,deleted_at,archive_json) "
+                "VALUES (?,?,?,?,?,?)",
+                (
+                    id_map[archive.id], novel_id, id_map[archive.original_chapter_id],
+                    archive.chapter_title, archive.deleted_at,
+                    json.dumps(archived_content, ensure_ascii=False, separators=(",", ":")),
+                ),
+            )
         _audit(connection, "backup.restored", novel_id, {
             "source_novel_id": package.novel.id,
             "project_type_id": type_id,
             "chapters": len(package.chapters), "snapshots": len(package.snapshots),
             "entities": len(package.entities), "notes": len(package.notes),
             "chapter_versions": len(package.chapter_versions),
+            "chapter_archives": len(package.chapter_archives),
             "world_maps": len(package.world_maps),
             "world_map_versions": len(package.world_map_versions),
             "world_rule_evidence": len(package.world_rule_evidence),

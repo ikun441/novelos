@@ -1,6 +1,7 @@
 """Transactional repositories for writing workspace records."""
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -12,19 +13,28 @@ from sqlalchemy.orm import Session
 from backend.app.models import (
     AuditEvent,
     Chapter,
+    ChapterDeletionArchive,
     ChapterVersion,
     CharacterAppearance,
+    CharacterDomainVersion,
     CharacterKnowledge,
     CharacterRelationship,
     CharacterState,
+    CharacterStateSuggestion,
     Entity,
     EntityVersion,
+    Foreshadowing,
     Note,
     Novel,
+    Run,
+    Snapshot,
     StoryEvent,
     StoryEventReference,
+    StoryPlotNode,
+    StoryPlotNodeReference,
     StoryTimeline,
     WorldMap,
+    WorldMapVersion,
     WorldRuleEvidence,
     WritingLog,
     ForeshadowingLink,
@@ -298,6 +308,758 @@ class ChapterRepository:
                 select(Chapter).where(Chapter.novel_id == novel_id).order_by(Chapter.position)
             )
         )
+
+    def deletion_impact(self, chapter_id: str) -> dict:
+        chapter = self.get(chapter_id)
+        references = []
+        fingerprints = []
+
+        def add_reference(reference_type: str, label: str, rows) -> None:
+            items = sorted(set(rows))
+            if items:
+                fingerprints.append({"type": reference_type, "ids": items})
+                references.append({
+                    "type": reference_type,
+                    "label": label,
+                    "count": len(items),
+                    "ids": items[:50],
+                })
+
+        add_reference(
+            "story_event", "故事事件",
+            self.session.scalars(select(StoryEventReference.event_id).where(
+                StoryEventReference.novel_id == chapter.novel_id,
+                StoryEventReference.target_type == "chapter",
+                StoryEventReference.target_id == chapter.id,
+            )).all(),
+        )
+        add_reference(
+            "plot_node", "剧情节点",
+            self.session.scalars(select(StoryPlotNodeReference.node_id).where(
+                StoryPlotNodeReference.novel_id == chapter.novel_id,
+                StoryPlotNodeReference.target_type == "chapter",
+                StoryPlotNodeReference.target_id == chapter.id,
+            )).all(),
+        )
+        add_reference(
+            "world_rule_evidence", "世界规则正文证据",
+            self.session.scalars(select(WorldRuleEvidence.id).where(
+                WorldRuleEvidence.chapter_id == chapter.id,
+            )).all(),
+        )
+        add_reference(
+            "character_knowledge", "人物认知来源或目标",
+            self.session.scalars(select(CharacterKnowledge.id).where(
+                (CharacterKnowledge.source_chapter_id == chapter.id) |
+                ((CharacterKnowledge.target_type == "chapter") & (CharacterKnowledge.target_id == chapter.id)),
+            )).all(),
+        )
+        add_reference(
+            "character_appearance", "人物出场记录",
+            self.session.scalars(select(CharacterAppearance.id).where(
+                CharacterAppearance.chapter_id == chapter.id,
+            )).all(),
+        )
+        add_reference(
+            "character_state", "人物状态锚点",
+            self.session.scalars(select(CharacterState.id).where(
+                (CharacterState.trigger_chapter_id == chapter.id) |
+                (CharacterState.next_appearance_chapter_id == chapter.id),
+            )).all(),
+        )
+        add_reference(
+            "foreshadowing", "伏笔埋设或回收",
+            self.session.scalars(select(Foreshadowing.id).where(
+                (Foreshadowing.setup_chapter_id == chapter.id) |
+                (Foreshadowing.planned_resolution_chapter_id == chapter.id) |
+                (Foreshadowing.actual_resolution_chapter_id == chapter.id),
+            )).all(),
+        )
+        def decode(value, expected_type):
+            try:
+                parsed = json.loads(value) if value else expected_type()
+            except (TypeError, ValueError) as error:
+                raise HTTPException(409, "作品关联数据损坏，无法安全确认章节删除影响。") from error
+            if not isinstance(parsed, expected_type):
+                raise HTTPException(409, "作品关联数据格式无效，无法安全确认章节删除影响。")
+            return parsed
+
+        def ocean_references_chapter(ocean):
+            return any(
+                isinstance(trait, dict) and trait.get("chapter_id") == chapter.id
+                for trait in ocean.values()
+            )
+
+        entity_ids = []
+        rule_ids = []
+        ocean_ids = []
+        for entity in self.session.scalars(select(Entity).where(Entity.novel_id == chapter.novel_id)):
+            relationships = decode(entity.relationships_json, list)
+            if any(
+                item.get("target_type") == "chapter" and item.get("target_id") == chapter.id
+                for item in relationships if isinstance(item, dict)
+            ):
+                entity_ids.append(entity.id)
+            if decode(entity.rule_json, dict).get("first_chapter_id") == chapter.id:
+                rule_ids.append(entity.id)
+            if ocean_references_chapter(decode(entity.ocean_json, dict)):
+                ocean_ids.append(entity.id)
+        add_reference("entity", "设定章节关联", entity_ids)
+        add_reference("world_rule", "世界规则首次出现章节", rule_ids)
+        add_reference("ocean_evidence", "人物人格证据", ocean_ids)
+
+        suggestion_ids = []
+        for suggestion in self.session.scalars(select(CharacterStateSuggestion).join(
+            Entity, Entity.id == CharacterStateSuggestion.character_id,
+        ).where(Entity.novel_id == chapter.novel_id)):
+            changes = decode(suggestion.changes_json, dict)
+            if any(
+                changes.get(field) == chapter.id for field in ("trigger_chapter_id", "next_appearance_chapter_id")
+            ):
+                suggestion_ids.append(suggestion.id)
+        add_reference("character_state_suggestion", "人物状态建议及审批记录", suggestion_ids)
+
+        map_ids = []
+        for world_map in self.session.scalars(select(WorldMap).where(WorldMap.novel_id == chapter.novel_id)):
+            document = decode(world_map.document_json, dict)
+            if any(
+                binding.get("target_type") == "chapter" and binding.get("target_id") == chapter.id
+                for item in document.get("objects", []) if isinstance(item, dict)
+                for binding in item.get("bindings", []) if isinstance(binding, dict)
+            ):
+                map_ids.append(world_map.id)
+        add_reference("world_map", "地图区域绑定", map_ids)
+
+        run_ids = []
+        for run in self.session.scalars(select(Run).where(Run.novel_id == chapter.novel_id)):
+            context = decode(run.context_json, dict)
+            preview = context.get("preview")
+            selection = preview.get("selection") if isinstance(preview, dict) else None
+            selected_chapters = selection.get("chapter_ids", []) if isinstance(selection, dict) else []
+            if (any(isinstance(item, dict) and item.get("type") == "chapter" and item.get("id") == chapter.id
+                    for item in context.get("included", []))
+                    or isinstance(preview, dict) and any(
+                        isinstance(item, dict) and item.get("type") == "chapter" and item.get("id") == chapter.id
+                for item in (preview.get("selected", []) if isinstance(preview.get("selected", []), list) else [])
+                + (preview.get("excluded", []) if isinstance(preview.get("excluded", []), list) else [])
+                    )
+                    or isinstance(selection, dict) and (
+                        selection.get("anchor_chapter_id") == chapter.id
+                        or isinstance(selected_chapters, list) and chapter.id in selected_chapters
+                    )):
+                run_ids.append(run.id)
+        add_reference("agent_context", "Agent 执行上下文", run_ids)
+
+        archive_preview = self._archive_payload(chapter, references)
+        impact_token = hashlib.sha256(json.dumps(
+            archive_preview, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str,
+        ).encode("utf-8")).hexdigest()
+        return {
+            "chapter_id": chapter.id,
+            "novel_id": chapter.novel_id,
+            "chapter_title": chapter.title,
+            "revision": chapter.revision,
+            "structure_revision": self.session.get(Novel, chapter.novel_id).structure_revision,
+            "has_references": bool(references),
+            "references": references,
+            "summary": {"reference_groups": len(references), "reference_count": sum(item["count"] for item in references)},
+            "can_delete": True,
+            "archive_required": True,
+            "impact_token": impact_token,
+        }
+
+    @staticmethod
+    def _decode_reference_json(value: str | None, expected_type, message: str):
+        try:
+            parsed = json.loads(value) if value else expected_type()
+        except (TypeError, ValueError) as error:
+            raise HTTPException(409, message) from error
+        if not isinstance(parsed, expected_type):
+            raise HTTPException(409, message)
+        return parsed
+
+    def _archive_payload(self, chapter: Chapter, references: list[dict]) -> dict:
+        chapter_id = chapter.id
+        entities = list(self.session.scalars(select(Entity).where(Entity.novel_id == chapter.novel_id)))
+        impacted_entities = []
+        for entity in entities:
+            relationships = self._decode_reference_json(entity.relationships_json, list, "设定关联数据损坏，无法安全归档。")
+            rule = self._decode_reference_json(entity.rule_json, dict, "世界规则数据损坏，无法安全归档。")
+            ocean = self._decode_reference_json(entity.ocean_json, dict, "人物人格数据损坏，无法安全归档。")
+            if (any(isinstance(item, dict) and item.get("target_type") == "chapter" and item.get("target_id") == chapter_id for item in relationships)
+                    or rule.get("first_chapter_id") == chapter_id
+                    or any(isinstance(item, dict) and item.get("chapter_id") == chapter_id for item in ocean.values())):
+                impacted_entities.append({
+                    "id": entity.id, "revision": entity.revision,
+                    "relationships_json": entity.relationships_json, "rule_json": entity.rule_json,
+                    "ocean_json": entity.ocean_json,
+                })
+
+        maps = []
+        for world_map in self.session.scalars(select(WorldMap).where(WorldMap.novel_id == chapter.novel_id)):
+            document = self._decode_reference_json(world_map.document_json, dict, "地图数据损坏，无法安全归档。")
+            if any(isinstance(binding, dict) and binding.get("target_type") == "chapter" and binding.get("target_id") == chapter_id
+                   for item in document.get("objects", []) if isinstance(item, dict)
+                   for binding in item.get("bindings", []) if isinstance(binding, dict)):
+                maps.append({"id": world_map.id, "revision": world_map.revision, "document_json": world_map.document_json})
+
+        suggestions = []
+        for suggestion in self.session.scalars(select(CharacterStateSuggestion).join(
+            Entity, Entity.id == CharacterStateSuggestion.character_id,
+        ).where(Entity.novel_id == chapter.novel_id)):
+            changes = self._decode_reference_json(suggestion.changes_json, dict, "人物状态建议数据损坏，无法安全归档。")
+            if any(changes.get(field) == chapter_id for field in ("trigger_chapter_id", "next_appearance_chapter_id")):
+                suggestions.append(record_values(suggestion))
+
+        runs = []
+        for run in self.session.scalars(select(Run).where(Run.novel_id == chapter.novel_id)):
+            context = self._decode_reference_json(run.context_json, dict, "Agent 执行上下文损坏，无法安全归档。")
+            preview = context.get("preview")
+            has_reference = any(isinstance(item, dict) and item.get("type") == "chapter" and item.get("id") == chapter_id
+                                for item in context.get("included", []))
+            if isinstance(preview, dict):
+                has_reference = has_reference or any(
+                    isinstance(item, dict) and item.get("type") == "chapter" and item.get("id") == chapter_id
+                    for item in preview.get("selected", []) + preview.get("excluded", [])
+                )
+                selection = preview.get("selection")
+                if isinstance(selection, dict):
+                    has_reference = has_reference or selection.get("anchor_chapter_id") == chapter_id
+                    selected_chapters = selection.get("chapter_ids", [])
+                    has_reference = has_reference or isinstance(selected_chapters, list) and chapter_id in selected_chapters
+            if has_reference:
+                runs.append({"id": run.id, "context_json": run.context_json})
+
+        return {
+            "schema_version": 1,
+            "chapter": record_values(chapter),
+            "versions": [record_values(item) for item in self.session.scalars(
+                select(ChapterVersion).where(ChapterVersion.chapter_id == chapter_id).order_by(ChapterVersion.revision, ChapterVersion.id)
+            )],
+            "snapshots": [record_values(item) for item in self.session.scalars(
+                select(Snapshot).where(Snapshot.chapter_id == chapter_id).order_by(Snapshot.created_at, Snapshot.id)
+            )],
+            "references": {
+                "summary": references,
+                "story_event_references": [record_values(item) for item in self.session.scalars(select(StoryEventReference).where(
+                    StoryEventReference.novel_id == chapter.novel_id, StoryEventReference.target_type == "chapter", StoryEventReference.target_id == chapter_id,
+                ))],
+                "plot_node_references": [record_values(item) for item in self.session.scalars(select(StoryPlotNodeReference).where(
+                    StoryPlotNodeReference.novel_id == chapter.novel_id, StoryPlotNodeReference.target_type == "chapter", StoryPlotNodeReference.target_id == chapter_id,
+                ))],
+                "world_rule_evidence": [record_values(item) for item in self.session.scalars(select(WorldRuleEvidence).where(
+                    WorldRuleEvidence.chapter_id == chapter_id,
+                ))],
+                "character_knowledge": [record_values(item) for item in self.session.scalars(select(CharacterKnowledge).join(
+                    Entity, Entity.id == CharacterKnowledge.character_id,
+                ).where(Entity.novel_id == chapter.novel_id, (CharacterKnowledge.source_chapter_id == chapter_id) |
+                        ((CharacterKnowledge.target_type == "chapter") & (CharacterKnowledge.target_id == chapter_id))))],
+                "character_appearances": [record_values(item) for item in self.session.scalars(select(CharacterAppearance).join(
+                    Entity, Entity.id == CharacterAppearance.character_id,
+                ).where(Entity.novel_id == chapter.novel_id, CharacterAppearance.chapter_id == chapter_id))],
+                "character_states": [record_values(item) for item in self.session.scalars(select(CharacterState).join(
+                    Entity, Entity.id == CharacterState.character_id,
+                ).where(Entity.novel_id == chapter.novel_id, (CharacterState.trigger_chapter_id == chapter_id) |
+                        (CharacterState.next_appearance_chapter_id == chapter_id)))],
+                "foreshadowings": [record_values(item) for item in self.session.scalars(select(Foreshadowing).where(
+                    Foreshadowing.novel_id == chapter.novel_id, (Foreshadowing.setup_chapter_id == chapter_id) |
+                    (Foreshadowing.planned_resolution_chapter_id == chapter_id) | (Foreshadowing.actual_resolution_chapter_id == chapter_id)))],
+                "entities": impacted_entities, "maps": maps,
+                "suggestions": suggestions, "runs": runs,
+            },
+        }
+
+    def delete(self, chapter_id: str, revision: int, structure_revision: int, confirmed: bool, policy: str, impact_token: str) -> str:
+        chapter = self.get(chapter_id)
+        if chapter.revision != revision:
+            raise HTTPException(409, "章节已在其他窗口更新，请刷新后再删除。")
+        if not confirmed:
+            raise HTTPException(428, "删除章节需要明确确认，请先查看删除影响后再次提交。")
+        if policy != "unlink_archive":
+            raise HTTPException(422, "请明确选择“解除关联并归档”后再删除章节。")
+        preview_impact = self.deletion_impact(chapter_id)
+        if preview_impact["impact_token"] != impact_token:
+            raise HTTPException(409, "章节引用已变化，请重新查看影响后确认。")
+        stamp = self.now()
+        structure_change = self.session.execute(update(Novel).where(
+            Novel.id == chapter.novel_id, Novel.structure_revision == structure_revision,
+        ).values(structure_revision=Novel.structure_revision + 1, updated_at=stamp))
+        if structure_change.rowcount != 1:
+            raise HTTPException(409, "章节目录已在其他窗口变更，请重新查看删除影响。")
+        impact = self.deletion_impact(chapter_id)
+        if impact["impact_token"] != impact_token:
+            raise HTTPException(409, "章节引用已变化，请重新查看影响后确认。")
+        archive_id = self.identifier("chapter-archive")
+        archive_payload = self._archive_payload(chapter, impact["references"])
+        self.session.add(ChapterDeletionArchive(
+            id=archive_id, novel_id=chapter.novel_id, original_chapter_id=chapter.id,
+            chapter_title=chapter.title, deleted_at=stamp,
+            archive_json=json.dumps(archive_payload, ensure_ascii=False, separators=(",", ":")),
+        ))
+
+        for entity in self.session.scalars(select(Entity).where(Entity.novel_id == chapter.novel_id)):
+            relationships = self._decode_reference_json(entity.relationships_json, list, "设定关联数据损坏，无法安全解除。")
+            rule = self._decode_reference_json(entity.rule_json, dict, "世界规则数据损坏，无法安全解除。")
+            ocean = self._decode_reference_json(entity.ocean_json, dict, "人物人格数据损坏，无法安全解除。")
+            filtered_relationships = [item for item in relationships if not (
+                isinstance(item, dict) and item.get("target_type") == "chapter" and item.get("target_id") == chapter.id
+            )]
+            changed_entity = filtered_relationships != relationships
+            if rule.get("first_chapter_id") == chapter.id:
+                rule["first_chapter_id"] = None
+                changed_entity = True
+            for trait in ocean.values():
+                if isinstance(trait, dict) and trait.get("chapter_id") == chapter.id:
+                    trait["chapter_id"] = None
+                    changed_entity = True
+            if changed_entity:
+                current_view = {
+                    "id": entity.id, "novel_id": entity.novel_id, "name": entity.name, "kind": entity.kind,
+                    "content": entity.content, "created_at": entity.created_at, "updated_at": entity.updated_at,
+                    "status": entity.status, "revision": entity.revision, "rule_revision": entity.rule_revision,
+                    "tags": self._decode_reference_json(entity.tags_json, list, "人物标签数据损坏。"),
+                    "scope": entity.scope, "relationships": relationships, "notes": entity.notes,
+                    "rule": self._decode_reference_json(entity.rule_json, dict, "世界规则数据损坏。") if entity.rule_json else None,
+                    "character_profile": self._decode_reference_json(entity.character_profile_json, dict, "人物档案数据损坏。") if entity.character_profile_json else None,
+                    "jung": self._decode_reference_json(entity.jung_json, dict, "人物心理数据损坏。") if entity.jung_json else None,
+                    "bazi": self._decode_reference_json(entity.bazi_json, dict, "人物八字数据损坏。") if entity.bazi_json else None,
+                    "ocean": self._decode_reference_json(entity.ocean_json, dict, "人物人格数据损坏。") if entity.ocean_json else None,
+                }
+                self.session.add(EntityVersion(
+                    id=self.identifier("entity-version"), entity_id=entity.id, revision=entity.revision,
+                    snapshot_json=json.dumps(current_view, ensure_ascii=False), created_at=stamp,
+                ))
+                entity.relationships_json = json.dumps(filtered_relationships, ensure_ascii=False)
+                entity.rule_json = json.dumps(rule, ensure_ascii=False) if entity.rule_json else None
+                entity.ocean_json = json.dumps(ocean, ensure_ascii=False) if entity.ocean_json else None
+                entity.revision += 1
+                entity.updated_at = stamp
+
+        for record in self.session.scalars(select(CharacterKnowledge).join(
+            Entity, Entity.id == CharacterKnowledge.character_id,
+        ).where(Entity.novel_id == chapter.novel_id, (CharacterKnowledge.source_chapter_id == chapter.id) |
+                ((CharacterKnowledge.target_type == "chapter") & (CharacterKnowledge.target_id == chapter.id)))):
+            if record.source_chapter_id == chapter.id:
+                record.source_chapter_id = None
+            if record.target_type == "chapter" and record.target_id == chapter.id:
+                record.target_type, record.target_id = None, None
+            record.revision += 1
+            record.updated_at = stamp
+            self.session.add(CharacterDomainVersion(
+                id=self.identifier("character-version"), character_id=record.character_id,
+                record_type="knowledge", record_id=record.id, revision=record.revision,
+                snapshot_json=json.dumps(record_values(record), ensure_ascii=False),
+                reason="刪除章节并解除关联", created_at=stamp,
+            ))
+        for record in self.session.scalars(select(CharacterAppearance).join(
+            Entity, Entity.id == CharacterAppearance.character_id,
+        ).where(Entity.novel_id == chapter.novel_id, CharacterAppearance.chapter_id == chapter.id)):
+            record.chapter_id = None
+            record.revision += 1
+            record.updated_at = stamp
+            self.session.add(CharacterDomainVersion(
+                id=self.identifier("character-version"), character_id=record.character_id,
+                record_type="appearance", record_id=record.id, revision=record.revision,
+                snapshot_json=json.dumps(record_values(record), ensure_ascii=False),
+                reason="删除章节并解除关联", created_at=stamp,
+            ))
+        for record in self.session.scalars(select(CharacterState).join(
+            Entity, Entity.id == CharacterState.character_id,
+        ).where(Entity.novel_id == chapter.novel_id, (CharacterState.trigger_chapter_id == chapter.id) |
+                (CharacterState.next_appearance_chapter_id == chapter.id))):
+            record.trigger_chapter_id = None if record.trigger_chapter_id == chapter.id else record.trigger_chapter_id
+            record.next_appearance_chapter_id = None if record.next_appearance_chapter_id == chapter.id else record.next_appearance_chapter_id
+            record.revision += 1
+            record.updated_at = stamp
+            state_snapshot = record_values(record)
+            state_snapshot["variables"] = self._decode_reference_json(state_snapshot.pop("variables_json"), list, "人物状态变量数据损坏。")
+            self.session.add(CharacterDomainVersion(
+                id=self.identifier("character-version"), character_id=record.character_id,
+                record_type="state", record_id=record.id, revision=record.revision,
+                snapshot_json=json.dumps(state_snapshot, ensure_ascii=False),
+                reason="删除章节并解除关联", created_at=stamp,
+            ))
+        for record in self.session.scalars(select(Foreshadowing).where(
+            Foreshadowing.novel_id == chapter.novel_id, (Foreshadowing.setup_chapter_id == chapter.id) |
+            (Foreshadowing.planned_resolution_chapter_id == chapter.id) | (Foreshadowing.actual_resolution_chapter_id == chapter.id))):
+            for field in ("setup_chapter_id", "planned_resolution_chapter_id", "actual_resolution_chapter_id"):
+                if getattr(record, field) == chapter.id:
+                    setattr(record, field, None)
+            record.revision += 1
+            record.updated_at = stamp
+
+        for suggestion in self.session.scalars(select(CharacterStateSuggestion).join(
+            Entity, Entity.id == CharacterStateSuggestion.character_id,
+        ).where(Entity.novel_id == chapter.novel_id)):
+            changes = self._decode_reference_json(suggestion.changes_json, dict, "人物状态建议数据损坏，无法安全解除。")
+            changed_suggestion = False
+            for field in ("trigger_chapter_id", "next_appearance_chapter_id"):
+                if changes.get(field) == chapter.id:
+                    changes[field] = None
+                    changed_suggestion = True
+            if changed_suggestion:
+                suggestion.changes_json = json.dumps(changes, ensure_ascii=False)
+                suggestion.updated_at = stamp
+        for world_map in self.session.scalars(select(WorldMap).where(WorldMap.novel_id == chapter.novel_id)):
+            document = self._decode_reference_json(world_map.document_json, dict, "地图数据损坏，无法安全解除。")
+            changed_map = False
+            for item in document.get("objects", []):
+                if not isinstance(item, dict) or not isinstance(item.get("bindings"), list):
+                    continue
+                bindings = item["bindings"]
+                retained = [binding for binding in bindings if not (
+                    isinstance(binding, dict) and binding.get("target_type") == "chapter" and binding.get("target_id") == chapter.id
+                )]
+                if retained != bindings:
+                    item["bindings"] = retained
+                    changed_map = True
+            if changed_map:
+                self.session.add(WorldMapVersion(
+                    id=self.identifier("map-version"), map_id=world_map.id, novel_id=world_map.novel_id,
+                    name=world_map.name, document_json=world_map.document_json, revision=world_map.revision,
+                    source="update", restored_from_revision=None, created_at=stamp,
+                ))
+                world_map.document_json = json.dumps(document, ensure_ascii=False, separators=(",", ":"))
+                world_map.revision += 1
+                world_map.updated_at = stamp
+        for run in self.session.scalars(select(Run).where(Run.novel_id == chapter.novel_id)):
+            context = self._decode_reference_json(run.context_json, dict, "Agent 执行上下文损坏，无法安全解除。")
+            preview = context.get("preview")
+            changed_context = False
+            if isinstance(context.get("included"), list):
+                included = [item for item in context["included"] if not (
+                    isinstance(item, dict) and item.get("type") == "chapter" and item.get("id") == chapter.id
+                )]
+                changed_context = changed_context or len(included) != len(context["included"])
+                context["included"] = included
+            if isinstance(preview, dict):
+                for key in ("selected", "excluded"):
+                    if isinstance(preview.get(key), list):
+                        items = [item for item in preview[key] if not (
+                            isinstance(item, dict) and item.get("type") == "chapter" and item.get("id") == chapter.id
+                        )]
+                        changed_context = changed_context or len(items) != len(preview[key])
+                        preview[key] = items
+                selection = preview.get("selection")
+                if isinstance(selection, dict):
+                    if selection.get("anchor_chapter_id") == chapter.id:
+                        selection["anchor_chapter_id"] = None
+                        changed_context = True
+                    if isinstance(selection.get("chapter_ids"), list):
+                        ids = [item for item in selection["chapter_ids"] if item != chapter.id]
+                        changed_context = changed_context or len(ids) != len(selection["chapter_ids"])
+                        selection["chapter_ids"] = ids
+            if changed_context:
+                run.context_json = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
+
+        self.session.execute(delete(StoryEventReference).where(
+            StoryEventReference.novel_id == chapter.novel_id,
+            StoryEventReference.target_type == "chapter", StoryEventReference.target_id == chapter.id,
+        ))
+        self.session.execute(delete(StoryPlotNodeReference).where(
+            StoryPlotNodeReference.novel_id == chapter.novel_id,
+            StoryPlotNodeReference.target_type == "chapter", StoryPlotNodeReference.target_id == chapter.id,
+        ))
+        changed = self.session.execute(delete(Chapter).where(
+            Chapter.id == chapter.id, Chapter.novel_id == chapter.novel_id, Chapter.revision == revision,
+        ).execution_options(synchronize_session=False))
+        if changed.rowcount != 1:
+            raise HTTPException(409, "章节已在其他窗口更新，请刷新后再删除。")
+        remaining = list(self.session.scalars(
+            select(Chapter).where(Chapter.novel_id == chapter.novel_id).order_by(Chapter.position, Chapter.id)
+        ))
+        for position, remaining_chapter in enumerate(remaining):
+            if remaining_chapter.position != position:
+                remaining_chapter.position = position
+        self.audit.record("chapter.deleted", "chapter", chapter.id, {
+            "novel_id": chapter.novel_id, "revision": revision,
+            "structure_revision": structure_revision + 1,
+            "archive_id": archive_id, "unlinked_reference_count": impact["summary"]["reference_count"],
+        })
+        self.session.flush()
+        return archive_id
+
+    def list_archives(self, novel_id: str) -> list[dict]:
+        if self.session.get(Novel, novel_id) is None:
+            raise HTTPException(404, "作品不存在，或已被删除。")
+        archives = self.session.scalars(select(ChapterDeletionArchive).where(
+            ChapterDeletionArchive.novel_id == novel_id,
+        ).order_by(ChapterDeletionArchive.deleted_at.desc(), ChapterDeletionArchive.id.desc()))
+        result = []
+        for archive in archives:
+            payload = self._decode_reference_json(archive.archive_json, dict, "章节归档数据损坏。")
+            summary = payload.get("references", {}).get("summary", [])
+            result.append({
+                "id": archive.id, "novel_id": archive.novel_id,
+                "original_chapter_id": archive.original_chapter_id,
+                "chapter_title": archive.chapter_title, "deleted_at": archive.deleted_at,
+                "revision_count": len(payload.get("versions", [])),
+                "snapshot_count": len(payload.get("snapshots", [])),
+                "reference_count": sum(item.get("count", 0) for item in summary if isinstance(item, dict)),
+                "restorable": self.session.get(Chapter, archive.original_chapter_id) is None,
+            })
+        return result
+
+    def get_archive(self, archive_id: str) -> dict:
+        archive = self.session.get(ChapterDeletionArchive, archive_id)
+        if archive is None:
+            raise HTTPException(404, "章节归档不存在，或已被移除。")
+        payload = self._decode_reference_json(archive.archive_json, dict, "章节归档数据损坏，无法读取。")
+        chapter = payload.get("chapter")
+        if not isinstance(chapter, dict) or chapter.get("id") != archive.original_chapter_id:
+            raise HTTPException(409, "章节归档缺少有效正文，无法读取。")
+        novel = self.session.get(Novel, archive.novel_id)
+        if novel is None:
+            raise HTTPException(404, "作品不存在，或已被删除。")
+        return {
+            "id": archive.id, "novel_id": archive.novel_id,
+            "original_chapter_id": archive.original_chapter_id,
+            "chapter_title": archive.chapter_title, "deleted_at": archive.deleted_at,
+            "chapter": chapter,
+            "versions": payload.get("versions", []),
+            "snapshots": payload.get("snapshots", []),
+            "references": payload.get("references", {}).get("summary", []),
+            "restorable": self.session.get(Chapter, archive.original_chapter_id) is None,
+            "structure_revision": novel.structure_revision,
+        }
+
+    def restore_archive(self, archive_id: str, confirmed: bool, structure_revision: int) -> dict:
+        archive = self.session.get(ChapterDeletionArchive, archive_id)
+        if archive is None:
+            raise HTTPException(404, "章节归档不存在，或已被移除。")
+        if not confirmed:
+            raise HTTPException(428, "恢复章节归档需要再次确认。")
+        if self.session.get(Chapter, archive.original_chapter_id) is not None:
+            raise HTTPException(409, "此归档对应的章节已存在，请先移除正文目录中的同一章节。")
+        payload = self._decode_reference_json(archive.archive_json, dict, "章节归档数据损坏，无法恢复。")
+        chapter_data = payload.get("chapter")
+        if not isinstance(chapter_data, dict) or chapter_data.get("id") != archive.original_chapter_id:
+            raise HTTPException(409, "章节归档缺少有效正文，无法恢复。")
+        novel = self.session.get(Novel, archive.novel_id)
+        if novel is None:
+            raise HTTPException(404, "作品不存在，或已被删除。")
+        structure_change = self.session.execute(update(Novel).where(
+            Novel.id == archive.novel_id, Novel.structure_revision == structure_revision,
+        ).values(
+            structure_revision=Novel.structure_revision + 1, updated_at=self.now(),
+        ).execution_options(synchronize_session=False))
+        if structure_change.rowcount != 1:
+            raise HTTPException(409, "章节目录已在其他窗口变更，请重新检查归档后再恢复。")
+        novel.structure_revision = structure_revision + 1
+        chapter_data = dict(chapter_data)
+        chapter_data["position"] = self.session.scalar(select(func.max(Chapter.position)).where(
+            Chapter.novel_id == archive.novel_id,
+        ))
+        chapter_data["position"] = 0 if chapter_data["position"] is None else chapter_data["position"] + 1
+        self.session.add(Chapter(**chapter_data))
+        self.session.flush()
+        restoration_warnings = []
+        for item in payload.get("versions", []):
+            self.session.add(ChapterVersion(**item))
+        for item in payload.get("snapshots", []):
+            self.session.add(Snapshot(**item))
+        references = payload.get("references", {})
+        for item in references.get("story_event_references", []):
+            event = self.session.get(StoryEvent, item.get("event_id"))
+            if event is not None and event.novel_id == archive.novel_id:
+                self.session.add(StoryEventReference(**item))
+            else:
+                restoration_warnings.append("原故事事件已不存在或已移出本作品，未恢复该事件关联。")
+        for item in references.get("plot_node_references", []):
+            node = self.session.get(StoryPlotNode, item.get("node_id"))
+            if node is not None and node.novel_id == archive.novel_id:
+                self.session.add(StoryPlotNodeReference(**item))
+            else:
+                restoration_warnings.append("原剧情节点已不存在或已移出本作品，未恢复该节点关联。")
+        for group, model, fields in (
+            ("character_knowledge", CharacterKnowledge, ("source_chapter_id", "target_type", "target_id")),
+            ("character_appearances", CharacterAppearance, ("chapter_id",)),
+            ("character_states", CharacterState, ("trigger_chapter_id", "next_appearance_chapter_id")),
+        ):
+            for item in references.get(group, []):
+                current = self.session.get(model, item.get("id"))
+                if current is None:
+                    restoration_warnings.append("部分人物认知、出场或状态记录已移除，未恢复其章节关联。")
+                    continue
+                owner = self.session.get(Entity, current.character_id)
+                if owner is None or owner.novel_id != archive.novel_id:
+                    restoration_warnings.append("部分人物记录已移出本作品，未恢复其章节关联。")
+                    continue
+                changed_record = False
+                for field in fields:
+                    previous = item.get(field)
+                    if previous is None:
+                        continue
+                    value = getattr(current, field)
+                    if value is None:
+                        setattr(current, field, previous)
+                        changed_record = True
+                    elif value != previous:
+                        raise HTTPException(409, "关联记录已在章节删除后更新，无法安全恢复原关联。")
+                if changed_record:
+                    current.revision += 1
+                    if hasattr(current, "updated_at"):
+                        current.updated_at = self.now()
+                    record_snapshot = record_values(current)
+                    if hasattr(current, "variables_json"):
+                        record_snapshot["variables"] = self._decode_reference_json(
+                            record_snapshot.pop("variables_json"), list, "人物状态变量数据损坏。"
+                        )
+                    record_type = {
+                        "character_knowledge": "knowledge",
+                        "character_appearances": "appearance",
+                        "character_states": "state",
+                    }.get(group)
+                    if record_type:
+                        self.session.add(CharacterDomainVersion(
+                            id=self.identifier("character-version"), character_id=current.character_id,
+                            record_type=record_type, record_id=current.id, revision=current.revision,
+                            snapshot_json=json.dumps(record_snapshot, ensure_ascii=False),
+                            reason="恢复章节归档并重新关联", created_at=self.now(),
+                        ))
+        for item in references.get("foreshadowings", []):
+            record = self.session.get(Foreshadowing, item.get("id"))
+            if record is None:
+                restoration_warnings.append("部分伏笔记录已移除，未恢复其章节关联。")
+                continue
+            if record.novel_id != archive.novel_id:
+                restoration_warnings.append("部分伏笔记录已移出本作品，未恢复其章节关联。")
+                continue
+            changed_record = False
+            for field in ("setup_chapter_id", "planned_resolution_chapter_id", "actual_resolution_chapter_id"):
+                previous = item.get(field)
+                if previous != archive.original_chapter_id:
+                    continue
+                current = getattr(record, field)
+                if current is None:
+                    setattr(record, field, previous)
+                    changed_record = True
+                elif current != previous:
+                    raise HTTPException(409, "伏笔章节关联已在删除后更新，无法安全恢复原关联。")
+            if changed_record:
+                record.revision += 1
+                record.updated_at = self.now()
+        for item in references.get("world_rule_evidence", []):
+            entity = self.session.get(Entity, item.get("entity_id"))
+            if entity is not None and entity.novel_id == archive.novel_id:
+                existing_evidence = self.session.get(WorldRuleEvidence, item.get("id"))
+                if existing_evidence is None:
+                    self.session.add(WorldRuleEvidence(**item))
+            else:
+                restoration_warnings.append("原世界规则已不存在或已移出本作品，未恢复对应正文证据。")
+        for item in references.get("entities", []):
+            entity = self.session.get(Entity, item.get("id"))
+            if entity is None:
+                restoration_warnings.append("部分设定记录已移除，未恢复其章节关联。")
+                continue
+            if entity.novel_id != archive.novel_id:
+                restoration_warnings.append("部分设定记录已移出本作品，未恢复其章节关联。")
+                continue
+            before_relationships = self._decode_reference_json(item.get("relationships_json"), list, "归档中的设定关联数据损坏。")
+            current_relationships = self._decode_reference_json(entity.relationships_json, list, "设定关联数据损坏，无法恢复。")
+            merged_relationships = current_relationships + [entry for entry in before_relationships if entry not in current_relationships and entry.get("target_type") == "chapter" and entry.get("target_id") == archive.original_chapter_id]
+            before_rule = self._decode_reference_json(item.get("rule_json"), dict, "归档中的世界规则数据损坏。")
+            current_rule = self._decode_reference_json(entity.rule_json, dict, "世界规则数据损坏，无法恢复。")
+            if before_rule.get("first_chapter_id") == archive.original_chapter_id and current_rule.get("first_chapter_id") is None:
+                current_rule["first_chapter_id"] = archive.original_chapter_id
+            before_ocean = self._decode_reference_json(item.get("ocean_json"), dict, "归档中的人物人格数据损坏。")
+            current_ocean = self._decode_reference_json(entity.ocean_json, dict, "人物人格数据损坏，无法恢复。")
+            previous_ocean = self._decode_reference_json(entity.ocean_json, dict, "人物人格数据损坏，无法恢复。")
+            for key, trait in before_ocean.items():
+                if isinstance(trait, dict) and trait.get("chapter_id") == archive.original_chapter_id and isinstance(current_ocean.get(key), dict) and current_ocean[key].get("chapter_id") is None:
+                    current_ocean[key]["chapter_id"] = archive.original_chapter_id
+            entity_view = {
+                "id": entity.id, "novel_id": entity.novel_id, "name": entity.name, "kind": entity.kind,
+                "content": entity.content, "created_at": entity.created_at, "updated_at": entity.updated_at,
+                "status": entity.status, "revision": entity.revision, "rule_revision": entity.rule_revision,
+                "tags": self._decode_reference_json(entity.tags_json, list, "人物标签数据损坏。"),
+                "scope": entity.scope, "relationships": current_relationships, "notes": entity.notes,
+                "rule": self._decode_reference_json(entity.rule_json, dict, "世界规则数据损坏。") if entity.rule_json else None,
+                "character_profile": self._decode_reference_json(entity.character_profile_json, dict, "人物档案数据损坏。") if entity.character_profile_json else None,
+                "jung": self._decode_reference_json(entity.jung_json, dict, "人物心理数据损坏。") if entity.jung_json else None,
+                "bazi": self._decode_reference_json(entity.bazi_json, dict, "人物八字数据损坏。") if entity.bazi_json else None,
+                "ocean": previous_ocean if entity.ocean_json else None,
+            }
+            self.session.add(EntityVersion(
+                id=self.identifier("entity-version"), entity_id=entity.id, revision=entity.revision,
+                snapshot_json=json.dumps(entity_view, ensure_ascii=False), created_at=self.now(),
+            ))
+            entity.relationships_json = json.dumps(merged_relationships, ensure_ascii=False)
+            entity.rule_json = json.dumps(current_rule, ensure_ascii=False) if entity.rule_json else None
+            entity.ocean_json = json.dumps(current_ocean, ensure_ascii=False) if entity.ocean_json else None
+            entity.revision += 1
+            entity.updated_at = self.now()
+        for item in references.get("maps", []):
+            world_map = self.session.get(WorldMap, item.get("id"))
+            if world_map is None:
+                restoration_warnings.append("原地图已移除，未恢复地图区域关联。")
+                continue
+            if world_map.novel_id != archive.novel_id:
+                restoration_warnings.append("原地图已移出本作品，未恢复地图区域关联。")
+                continue
+            original = self._decode_reference_json(item.get("document_json"), dict, "归档中的地图数据损坏。")
+            current = self._decode_reference_json(world_map.document_json, dict, "地图数据损坏，无法恢复。")
+            original_bindings = {
+                (obj.get("id"), json.dumps(binding, sort_keys=True, ensure_ascii=False))
+                for obj in original.get("objects", []) if isinstance(obj, dict)
+                for binding in obj.get("bindings", []) if isinstance(binding, dict)
+                and binding.get("target_type") == "chapter" and binding.get("target_id") == archive.original_chapter_id
+            }
+            current_objects = {obj.get("id"): obj for obj in current.get("objects", []) if isinstance(obj, dict)}
+            added = False
+            for object_id, binding_json in original_bindings:
+                target_object = current_objects.get(object_id)
+                if target_object is None:
+                    restoration_warnings.append("部分地图区域已移除，未恢复对应区域关联。")
+                    continue
+                binding = json.loads(binding_json)
+                target_object.setdefault("bindings", [])
+                if binding not in target_object["bindings"]:
+                    target_object["bindings"].append(binding)
+                    added = True
+            if added:
+                self.session.add(WorldMapVersion(
+                    id=self.identifier("map-version"), map_id=world_map.id, novel_id=world_map.novel_id,
+                    name=world_map.name, document_json=world_map.document_json, revision=world_map.revision,
+                    source="restore", restored_from_revision=None, created_at=self.now(),
+                ))
+                world_map.document_json = json.dumps(current, ensure_ascii=False, separators=(",", ":"))
+                world_map.revision += 1
+                world_map.updated_at = self.now()
+        for item in references.get("suggestions", []):
+            suggestion = self.session.get(CharacterStateSuggestion, item.get("id"))
+            if suggestion is None:
+                restoration_warnings.append("部分人物状态建议已移除，未恢复其章节关联。")
+                continue
+            owner = self.session.get(Entity, suggestion.character_id)
+            if owner is None or owner.novel_id != archive.novel_id:
+                restoration_warnings.append("部分人物状态建议已移出本作品，未恢复其章节关联。")
+                continue
+            old_changes = self._decode_reference_json(item.get("changes_json"), dict, "归档中的人物建议数据损坏。")
+            changes = self._decode_reference_json(suggestion.changes_json, dict, "人物建议数据损坏，无法恢复。")
+            for field in ("trigger_chapter_id", "next_appearance_chapter_id"):
+                if old_changes.get(field) == archive.original_chapter_id and changes.get(field) is None:
+                    changes[field] = archive.original_chapter_id
+            suggestion.changes_json = json.dumps(changes, ensure_ascii=False)
+            suggestion.updated_at = self.now()
+        for item in references.get("runs", []):
+            run = self.session.get(Run, item.get("id"))
+            if run is not None and run.novel_id == archive.novel_id:
+                run.context_json = item.get("context_json", run.context_json)
+            else:
+                restoration_warnings.append("原 Agent 执行记录已不存在，未恢复其章节上下文。")
+        novel.updated_at = self.now()
+        self.audit.record("chapter.archive_restored", "chapter", archive.original_chapter_id, {
+            "novel_id": archive.novel_id, "archive_id": archive.id,
+            "revision": chapter_data["revision"], "structure_revision": structure_revision + 1,
+        })
+        self.session.flush()
+        return {
+            "chapter_id": archive.original_chapter_id,
+            "archive_id": archive.id,
+            "title": archive.chapter_title,
+            "restoration_warnings": list(dict.fromkeys(restoration_warnings)),
+        }
 
     def history(self, chapter_id: str) -> list[ChapterVersion]:
         self.get(chapter_id)

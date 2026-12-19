@@ -15,6 +15,7 @@ APPLICATION_TABLES = {
     "novels",
     "chapters",
     "chapter_versions",
+    "chapter_deletion_archives",
     "snapshots",
     "entities",
     "entity_versions",

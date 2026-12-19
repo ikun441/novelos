@@ -158,7 +158,7 @@ class BackupApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         package = response.json()
         self.assertEqual(package["format"], "novelos-project-backup")
-        self.assertEqual(package["version"], 18)
+        self.assertEqual(package["version"], 19)
         self.assertEqual(package["novel"]["title"], "雾港")
         self.assertEqual(package["chapters"][0]["content"], "正文片段")
         self.assertEqual(package["snapshots"][0]["content"], "旧正文")
@@ -170,6 +170,51 @@ class BackupApiTests(unittest.TestCase):
         self.assertNotIn("profile-private", response.text)
         self.assertNotIn("settings", package)
         self.assertNotIn("api_key", package)
+
+    def test_chapter_deletion_archives_roundtrip_with_new_chapter_and_history_ids(self):
+        archived_chapter = {
+            "id": "chapter-archived-source", "novel_id": "novel-source",
+            "title": "归档章节", "content": "归档正文", "status": "写作中",
+            "position": 1, "revision": 2, "created_at": "2026-01-01",
+            "updated_at": "2026-01-02",
+        }
+        archive = {
+            "schema_version": 1, "chapter": archived_chapter,
+            "versions": [{
+                "id": "chapter-archive-version-source", "chapter_id": archived_chapter["id"],
+                "revision": 2, "title": "归档章节", "content": "归档正文",
+                "status": "写作中", "source": "editor", "summary": "保存章节",
+                "label": None, "created_at": "2026-01-02",
+            }],
+            "snapshots": [{
+                "id": "chapter-archive-snapshot-source", "chapter_id": archived_chapter["id"],
+                "title": "旧标题", "content": "更早正文", "created_at": "2026-01-01",
+            }],
+            "references": {"summary": []},
+        }
+        with self.database_factory() as connection:
+            connection.execute(
+                "INSERT INTO chapter_deletion_archives (id,novel_id,original_chapter_id,chapter_title,deleted_at,archive_json) "
+                "VALUES (?,?,?,?,?,?)",
+                ("chapter-archive-source", "novel-source", archived_chapter["id"],
+                 archived_chapter["title"], "2026-01-03", json.dumps(archive, ensure_ascii=False)),
+            )
+
+        package = self.export_package()
+        self.assertEqual(len(package["chapter_archives"]), 1)
+        restored = self.client.post("/api/backups/restore", json=package)
+        self.assertEqual(restored.status_code, 201, restored.text)
+        with self.database_factory() as connection:
+            row = connection.execute(
+                "SELECT original_chapter_id,archive_json FROM chapter_deletion_archives WHERE novel_id=?",
+                (restored.json()["id"],),
+            ).fetchone()
+        self.assertNotEqual(row[0], archived_chapter["id"])
+        restored_archive = json.loads(row[1])
+        self.assertEqual(restored_archive["chapter"]["id"], row[0])
+        self.assertEqual(restored_archive["chapter"]["content"], "归档正文")
+        self.assertNotEqual(restored_archive["versions"][0]["id"], "chapter-archive-version-source")
+        self.assertNotEqual(restored_archive["snapshots"][0]["id"], "chapter-archive-snapshot-source")
 
     def test_state_suggestion_backup_roundtrip_remaps_character_and_story_references(self):
         with self.database_factory() as connection:

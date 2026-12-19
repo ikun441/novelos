@@ -30,6 +30,7 @@ import {
   Save,
   Search,
   Sparkles,
+  Trash2,
   Undo2,
   X,
 } from "lucide-react";
@@ -39,6 +40,7 @@ import { CreateButton } from "@/components/create-button";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { MarkdownContent } from "@/components/markdown-content";
 import { MarkdownEditor, type MarkdownEditorHandle } from "@/components/markdown-editor";
+import { ChapterArchives } from "@/components/chapter-archives";
 import { AppDialog } from "@/components/workspace-tools";
 import { formatMarkdown, type MarkdownAction } from "@/lib/markdown-edit";
 import {
@@ -65,6 +67,37 @@ type EditorProps = {
 
 type EditorSelectionTarget = { text: string; from: number; to: number; surface: "rich" | "text" };
 type EditorAssistDraft = ChapterAssistResult & { target: EditorSelectionTarget; revision: number; chapterId: string; baseContent: string };
+type ChapterDeletionImpact = {
+  chapter_id: string;
+  novel_id: string;
+  chapter_title: string;
+  revision: number;
+  structure_revision: number;
+  impact_token: string;
+  can_delete: boolean;
+  references: { type: string; label: string; count: number; ids: string[] }[];
+  summary: { reference_groups: number; reference_count: number };
+};
+type ChapterDeletion = {
+  chapterId: string;
+  title: string;
+  phase: "preview" | "confirm" | "deleted";
+  impact: ChapterDeletionImpact | null;
+  error: string;
+  previousIndex?: number;
+};
+
+function deletionReferenceCount(impact: ChapterDeletionImpact) {
+  return Math.max(impact.summary.reference_count, impact.references.reduce((total, reference) => total + reference.count, 0));
+}
+
+function deletionReferenceGroupCount(impact: ChapterDeletionImpact) {
+  return Math.max(impact.summary.reference_groups, impact.references.filter(reference => reference.count > 0 || reference.ids.length > 0).length);
+}
+
+function hasDeletionReferences(impact: ChapterDeletionImpact) {
+  return deletionReferenceCount(impact) > 0 || impact.references.some(reference => reference.ids.length > 0);
+}
 
 const assistActions: { value: ChapterAssistAction; label: string }[] = [
   { value: "continue", label: "续写" }, { value: "expand", label: "扩写" },
@@ -117,6 +150,14 @@ export function Editor({
   const [pendingSearch, setPendingSearch] = useState<{ chapterId: string; start: number; length: number; title: boolean } | null>(null);
   const [dragChapterId, setDragChapterId] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
+  const [chapterBusy, setChapterBusy] = useState(false);
+  const [deletion, setDeletion] = useState<ChapterDeletion | null>(null);
+  const deletionRef = useRef<ChapterDeletion | null>(null);
+  const deletionRequestRef = useRef(0);
+  const chapterActionRef = useRef<"switch" | "add" | "reorder" | "preview" | "delete" | "refresh" | "restore" | null>(null);
+  const novelIdRef = useRef(novelId);
+  const editorSessionRef = useRef(0);
+  novelIdRef.current = novelId;
   const chapterRef = useRef<Chapter | null>(null);
   const savedRef = useRef<Chapter | null>(null);
   const savingRef = useRef<Promise<boolean> | null>(null);
@@ -136,16 +177,27 @@ export function Editor({
 
   useEffect(() => {
     let active = true;
+    editorSessionRef.current += 1;
+    chapterActionRef.current = null;
+    savingRef.current = null;
+    deletionRequestRef.current += 1;
+    updateDeletion(null);
+    selectChapter(null);
+    setNovel(null);
+    setLoading(true);
+    setLoadError("");
+    setChapterBusy(false);
+    setReordering(false);
+    setSearchQuery("");
+    setSearchResults([]);
     api<NovelDetail>(`/novels/${novelId}`)
       .then((data) => {
-        if (!active) return;
+        if (!active || novelIdRef.current !== novelId) return;
         setNovel(data);
         const current =
           data.chapters.find((item) => item.id === data.last_chapter_id) ||
-          data.chapters[0];
-        chapterRef.current = current;
-        savedRef.current = current;
-        setChapter(current);
+          data.chapters[0] || null;
+        selectChapter(current);
         setLoading(false);
       })
       .catch((error) => {
@@ -156,16 +208,22 @@ export function Editor({
       });
     return () => {
       active = false;
+      editorSessionRef.current += 1;
     };
   }, [novelId]);
 
   const save = useCallback(async (source: "editor" | "manual" | "agent" = "editor", force = false, summary = ""): Promise<boolean> => {
+    const session = editorSessionRef.current;
+    const requestedNovelId = novelIdRef.current;
+    if (chapterActionRef.current === "delete" || chapterActionRef.current === "refresh") return false;
     if (savingRef.current) {
       const success = await savingRef.current;
       if (!success) return false;
     }
+    if (!isActiveSession(session, requestedNovelId)) return false;
     const current = chapterRef.current;
     const saved = savedRef.current;
+    if (current && (current.novel_id !== requestedNovelId || saved?.id !== current.id)) return false;
     if (
       !current ||
       !saved ||
@@ -189,6 +247,7 @@ export function Editor({
             summary: summary || (source === "manual" ? "手动保存版本" : ""),
           }),
         });
+        if (!isActiveSession(session, requestedNovelId) || chapterRef.current?.id !== current.id) return false;
         savedRef.current = updated;
         const latest = chapterRef.current;
         if (latest?.id === updated.id) {
@@ -213,6 +272,7 @@ export function Editor({
         onSavedRef.current();
         return true;
       } catch (error) {
+        if (!isActiveSession(session, requestedNovelId)) return false;
         setSaveStatus("error");
         notifyRef.current((error as Error).message, true);
         return false;
@@ -220,7 +280,8 @@ export function Editor({
     })();
     savingRef.current = operation;
     const success = await operation;
-    savingRef.current = null;
+    if (savingRef.current === operation) savingRef.current = null;
+    if (!isActiveSession(session, requestedNovelId)) return false;
     if (!success) return false;
     const latest = chapterRef.current;
     const baseline = savedRef.current;
@@ -236,7 +297,7 @@ export function Editor({
   }, []);
 
   useEffect(() => {
-    navigationGuard.current = save;
+    navigationGuard.current = async () => !chapterActionRef.current && await save();
     return () => {
       navigationGuard.current = null;
     };
@@ -304,9 +365,38 @@ export function Editor({
     };
   }, [save]);
 
+  function isActiveSession(session: number, requestedNovelId: string) {
+    return editorSessionRef.current === session && novelIdRef.current === requestedNovelId;
+  }
+
+  function updateDeletion(next: ChapterDeletion | null) {
+    deletionRef.current = next;
+    setDeletion(next);
+  }
+
+  function selectChapter(selected: Chapter | null) {
+    chapterRef.current = selected;
+    savedRef.current = selected;
+    setChapter(selected);
+    undoRef.current = [];
+    redoRef.current = [];
+    setHistoryTick(value => value + 1);
+    setRichHistory({ undo: false, redo: false });
+    setSaveStatus("saved");
+    setMobileChapters(false);
+    setSelectedSnapshot(null);
+    setHistory(null);
+    setPendingSearch(null);
+    setEditorSelection(null);
+    assistRequestRef.current += 1;
+    setAssistOpen(false);
+    setAssistBusy(false);
+    setAssistDraft(null);
+  }
+
   function edit(patch: Partial<Chapter>, record = true) {
     const current = chapterRef.current;
-    if (!current) return;
+    if (!current || current.novel_id !== novelIdRef.current || chapterActionRef.current === "delete" || chapterActionRef.current === "refresh" || chapterActionRef.current === "restore") return;
     if (
       record &&
       patch.content !== undefined &&
@@ -438,63 +528,297 @@ export function Editor({
   }
 
   async function switchChapter(next: Chapter): Promise<boolean> {
-    if (!(await save())) return false;
-    const fresh = await api<NovelDetail>(`/novels/${novelId}`).catch(
-      (error) => {
-        notify(error.message, true);
-        return null;
-      },
-    );
-    if (!fresh) return false;
-    const selected = fresh.chapters.find((item) => item.id === next.id);
-    if (!selected) return false;
-    setNovel(fresh);
-    chapterRef.current = selected;
-    savedRef.current = selected;
-    setChapter(selected);
-    undoRef.current = [];
-    redoRef.current = [];
-    setHistoryTick((value) => value + 1);
-    setSaveStatus("saved");
-    setMobileChapters(false);
-    setSelectedSnapshot(null);
-    setHistory(null);
-    return true;
+    if (chapterActionRef.current || deletionRef.current || next.novel_id !== novelIdRef.current) return false;
+    const session = editorSessionRef.current;
+    chapterActionRef.current = "switch";
+    setChapterBusy(true);
+    try {
+      if (!(await save()) || !isActiveSession(session, novelId)) return false;
+      const fresh = await api<NovelDetail>(`/novels/${novelId}`);
+      if (!isActiveSession(session, novelId) || !(await save()) || !isActiveSession(session, novelId)) return false;
+      const selected = next.id === chapterRef.current?.id ? chapterRef.current : fresh.chapters.find(item => item.id === next.id);
+      if (!selected) return false;
+      setNovel(fresh);
+      selectChapter(selected);
+      return true;
+    } catch (error) {
+      if (isActiveSession(session, novelId)) notifyRef.current((error as Error).message, true);
+      return false;
+    } finally {
+      if (isActiveSession(session, novelId)) {
+        chapterActionRef.current = null;
+        setChapterBusy(false);
+      }
+    }
   }
 
   async function addChapter() {
-    if (!(await save())) return;
+    if (chapterActionRef.current || deletionRef.current) return;
+    const session = editorSessionRef.current;
+    chapterActionRef.current = "add";
+    setChapterBusy(true);
     try {
+      if (!(await save()) || !isActiveSession(session, novelId)) return;
       const next = await api<Chapter>(`/novels/${novelId}/chapters`, {
         method: "POST",
         body: JSON.stringify({
           title: `第 ${(novel?.chapters.length || 0) + 1} 章 · 未命名章节`,
         }),
       });
-      await switchChapter(next);
-      onSaved();
-      notify("新章节已创建，让故事继续。");
+      if (!isActiveSession(session, novelId)) return;
+      onSavedRef.current();
+      const fresh = await api<NovelDetail>(`/novels/${novelId}`);
+      if (!isActiveSession(session, novelId) || !(await save()) || !isActiveSession(session, novelId)) return;
+      setNovel(fresh);
+      selectChapter(fresh.chapters.find(item => item.id === next.id) || null);
+      notifyRef.current("新章节已创建，让故事继续。");
     } catch (error) {
-      notify((error as Error).message, true);
+      if (isActiveSession(session, novelId)) notifyRef.current((error as Error).message, true);
+    } finally {
+      if (isActiveSession(session, novelId)) {
+        chapterActionRef.current = null;
+        setChapterBusy(false);
+      }
     }
   }
 
   async function reorderChapters(chapterIds: string[]) {
-    if (!novel || reordering) return;
+    if (!novel || chapterActionRef.current || deletionRef.current) return;
+    const session = editorSessionRef.current;
+    chapterActionRef.current = "reorder";
     setReordering(true);
+    setChapterBusy(true);
     try {
       const result = await api<{ structure_revision: number; chapters: Chapter[] }>(`/novels/${novel.id}/chapters/order`, {
         method: "PUT",
         body: JSON.stringify({ structure_revision: novel.structure_revision, chapter_ids: chapterIds }),
       });
+      if (!isActiveSession(session, novelId)) return;
       setNovel(current => current ? { ...current, structure_revision: result.structure_revision, chapters: result.chapters } : current);
       onSavedRef.current();
     } catch (error) {
+      if (!isActiveSession(session, novelId)) return;
       notifyRef.current((error as Error).message, true);
-      try { setNovel(await api<NovelDetail>(`/novels/${novelId}`)); } catch {}
+      try {
+        const fresh = await api<NovelDetail>(`/novels/${novelId}`);
+        if (isActiveSession(session, novelId)) setNovel(fresh);
+      } catch {}
     } finally {
-      setReordering(false);
-      setDragChapterId(null);
+      if (isActiveSession(session, novelId)) {
+        chapterActionRef.current = null;
+        setChapterBusy(false);
+        setReordering(false);
+        setDragChapterId(null);
+      }
+    }
+  }
+
+  function closeDeletion() {
+    deletionRequestRef.current += 1;
+    updateDeletion(null);
+  }
+
+  async function previewDeletion() {
+    const current = chapterRef.current;
+    if (!current || current.novel_id !== novelId || chapterActionRef.current) return;
+    const session = editorSessionRef.current;
+    const request = ++deletionRequestRef.current;
+    chapterActionRef.current = "preview";
+    setChapterBusy(true);
+    updateDeletion({ chapterId: current.id, title: current.title, phase: "preview", impact: null, error: "" });
+    try {
+      if (!(await save())) {
+        if (isActiveSession(session, novelId) && request === deletionRequestRef.current) {
+          updateDeletion({ chapterId: current.id, title: current.title, phase: "preview", impact: null, error: "当前编辑尚未保存，已停止删除。请保存成功后重新检查。" });
+        }
+        return;
+      }
+      if (!isActiveSession(session, novelId) || request !== deletionRequestRef.current) return;
+      const impact = await api<ChapterDeletionImpact>(`/chapters/${current.id}/deletion-impact`);
+      if (!isActiveSession(session, novelId) || request !== deletionRequestRef.current) return;
+      if (impact.novel_id !== novelId || impact.chapter_id !== chapterRef.current?.id) throw new Error("章节已变化，请重新检查删除影响。");
+      if (impact.revision !== savedRef.current?.revision || impact.structure_revision !== novel?.structure_revision) {
+        if (!isActiveSession(session, novelId) || request !== deletionRequestRef.current || !(await save())) return;
+        const fresh = await api<NovelDetail>("/novels/" + novelId);
+        if (!isActiveSession(session, novelId) || request !== deletionRequestRef.current) return;
+        const canonicalChapter = fresh.chapters.find(item => item.id === current.id);
+        setNovel(fresh);
+        if (!canonicalChapter) {
+          const fallback = fresh.chapters.find(item => item.id === fresh.last_chapter_id) || fresh.chapters[0] || null;
+          selectChapter(fallback);
+          closeDeletion();
+          notifyRef.current("此章节已在其他位置移出目录，已重新加载作品。");
+          return;
+        }
+        selectChapter(canonicalChapter);
+        updateDeletion({ chapterId: canonicalChapter.id, title: canonicalChapter.title, phase: "preview", impact: null, error: "作品或章节已在其他位置更新；已载入最新内容，请重新检查删除影响。" });
+        return;
+      }
+      updateDeletion({ chapterId: current.id, title: impact.chapter_title, phase: "preview", impact, error: "" });
+    } catch (error) {
+      if (isActiveSession(session, novelId) && request === deletionRequestRef.current) {
+        updateDeletion({ chapterId: current.id, title: current.title, phase: "preview", impact: null, error: (error as Error).message });
+      }
+    } finally {
+      if (isActiveSession(session, novelId)) {
+        chapterActionRef.current = null;
+        setChapterBusy(false);
+      }
+    }
+  }
+
+  async function refreshAfterDeletion(target: ChapterDeletion, previousIndex: number) {
+    const session = editorSessionRef.current;
+    chapterActionRef.current = "refresh";
+    setChapterBusy(true);
+    try {
+      const fresh = await api<NovelDetail>(`/novels/${novelId}`);
+      if (!isActiveSession(session, novelId)) return;
+      if (fresh.chapters.some(item => item.id === target.chapterId)) throw new Error("章节目录尚未同步，请稍后重试。");
+      setNovel(fresh);
+      selectChapter(fresh.chapters[Math.min(Math.max(previousIndex, 0), fresh.chapters.length - 1)] || null);
+      setSearchResults([]);
+      closeDeletion();
+      notifyRef.current("章节已移出正文目录，正文与完整版本历史已归档。");
+    } catch (error) {
+      if (isActiveSession(session, novelId)) {
+        updateDeletion({ ...target, phase: "deleted", error: `章节已删除，但目录刷新失败：${(error as Error).message} 请重试刷新，不会再次删除。` });
+      }
+    } finally {
+      if (isActiveSession(session, novelId)) {
+        chapterActionRef.current = null;
+        setChapterBusy(false);
+      }
+    }
+  }
+
+  async function deleteChapter() {
+    const target = deletionRef.current;
+    const impact = target?.impact;
+    if (!target || target.phase !== "confirm" || !impact || chapterActionRef.current) return;
+    const session = editorSessionRef.current;
+    const request = deletionRequestRef.current;
+    chapterActionRef.current = "preview";
+    setChapterBusy(true);
+    try {
+      if (!(await save())) throw new Error("当前编辑尚未保存，已停止删除。");
+      if (!isActiveSession(session, novelId) || request !== deletionRequestRef.current) return;
+      if (impact.novel_id !== novelId || chapterRef.current?.id !== target.chapterId) throw new Error("当前章节已变化，请重新检查删除影响。");
+      if (savedRef.current?.revision !== impact.revision || novel?.structure_revision !== impact.structure_revision) {
+        throw new Error("正文或章节顺序已更新，请重新检查删除影响后确认。");
+      }
+      chapterActionRef.current = "delete";
+      const params = new URLSearchParams({ revision: String(impact.revision), structure_revision: String(impact.structure_revision), impact_token: impact.impact_token, policy: "unlink_archive", confirmed: "true" });
+      await api<void>(`/chapters/${target.chapterId}?${params}`, { method: "DELETE" });
+      if (!isActiveSession(session, novelId)) return;
+      const previousIndex = novel?.chapters.findIndex(item => item.id === target.chapterId) ?? 0;
+      selectChapter(null);
+      setNovel(previous => previous ? { ...previous, chapters: previous.chapters.filter(item => item.id !== target.chapterId) } : previous);
+      setSearchResults([]);
+      updateDeletion({ ...target, phase: "deleted", error: "", previousIndex });
+      onSavedRef.current();
+      await refreshAfterDeletion(deletionRef.current || target, previousIndex);
+    } catch (error) {
+      if (!isActiveSession(session, novelId)) return;
+      if (request === deletionRequestRef.current) {
+        updateDeletion({ ...target, phase: "preview", impact: null, error: `${(error as Error).message} 请重新检查后再确认。` });
+      } else {
+        notifyRef.current((error as Error).message, true);
+      }
+    } finally {
+      if (isActiveSession(session, novelId)) {
+        chapterActionRef.current = null;
+        setChapterBusy(false);
+      }
+    }
+  }
+
+  async function prepareArchiveRestore() {
+    if (chapterActionRef.current) throw new Error("编辑器正在处理其他操作，请稍后再试。");
+    const session = editorSessionRef.current;
+    chapterActionRef.current = "restore";
+    setChapterBusy(true);
+    try {
+      if (chapterRef.current && !(await save())) throw new Error("当前编辑尚未保存，已停止恢复。请保存成功后重试。");
+      if (!isActiveSession(session, novelId)) throw new Error("作品已切换，请重新打开章节归档。");
+    } finally {
+      if (isActiveSession(session, novelId)) {
+        chapterActionRef.current = null;
+        setChapterBusy(false);
+      }
+    }
+  }
+
+  async function restoreArchivedChapter(archiveId: string, structureRevision: number) {
+    if (chapterActionRef.current) throw new Error("编辑器正在处理其他操作，请稍后再试。");
+    const session = editorSessionRef.current;
+    const requestedNovelId = novelId;
+    chapterActionRef.current = "restore";
+    setChapterBusy(true);
+    try {
+      if (chapterRef.current && !(await save())) throw new Error("当前编辑尚未保存，已停止恢复。请保存成功后重试。");
+      if (!isActiveSession(session, requestedNovelId)) throw new Error("作品已切换，已取消本次恢复。");
+
+      const refreshForConflict = async () => {
+        const fresh = await api<NovelDetail>(`/novels/${requestedNovelId}`);
+        if (!isActiveSession(session, requestedNovelId)) return;
+        const activeChapterId = chapterRef.current?.id;
+        const selected = fresh.chapters.find(item => item.id === activeChapterId) ||
+          fresh.chapters.find(item => item.id === fresh.last_chapter_id) || fresh.chapters[0] || null;
+        setNovel(fresh);
+        selectChapter(selected);
+      };
+
+      if (novel?.structure_revision !== structureRevision) {
+        await refreshForConflict();
+        throw Object.assign(new Error("章节目录已变化，作品已刷新。请重新打开归档并确认恢复。"), { status: 409 });
+      }
+
+      const response = await fetch(`/api/chapter-archives/${encodeURIComponent(archiveId)}/restore?confirmed=true&structure_revision=${encodeURIComponent(String(structureRevision))}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = typeof payload?.error?.message === "string" ? payload.error.message
+          : typeof payload?.detail === "string" ? payload.detail
+            : response.status === 409 ? "章节目录已变化，作品已刷新。请重新打开归档并确认恢复。"
+              : "暂时无法恢复章节，请稍后重试。";
+        if (response.status === 409) await refreshForConflict();
+        throw Object.assign(new Error(message), { status: response.status });
+      }
+
+      const restored = payload as { chapter_id: string; archive_id: string; title: string };
+      if (!isActiveSession(session, requestedNovelId)) throw new Error("作品已切换，已停止更新当前编辑器。");
+      onSavedRef.current();
+      let fresh: NovelDetail;
+      try {
+        fresh = await api<NovelDetail>(`/novels/${requestedNovelId}`);
+      } catch (error) {
+        if (isActiveSession(session, requestedNovelId)) {
+          notifyRef.current(`章节已恢复，但作品目录刷新失败：${(error as Error).message} 请重新打开作品查看。`, true);
+        }
+        return;
+      }
+      if (!isActiveSession(session, requestedNovelId)) throw new Error("作品已切换，已停止更新当前编辑器。");
+      const restoredChapter = fresh.chapters.find(item => item.id === restored.chapter_id);
+      setNovel(fresh);
+      if (restoredChapter) {
+        selectChapter(restoredChapter);
+      } else {
+        const fallback = fresh.chapters.find(item => item.id === fresh.last_chapter_id) || fresh.chapters[0] || null;
+        selectChapter(fallback);
+        notifyRef.current("章节恢复已完成，作品目录暂未返回恢复章节；请重新打开作品确认。", true);
+        return;
+      }
+      setSearchResults([]);
+      notifyRef.current("章节正文、版本与快照已恢复到目录末尾；系统已尽可能安全重建原关联，未恢复项请对照归档引用清单核对。");
+    } finally {
+      if (isActiveSession(session, requestedNovelId)) {
+        chapterActionRef.current = null;
+        setChapterBusy(false);
+      }
     }
   }
 
@@ -511,16 +835,20 @@ export function Editor({
 
   async function searchNovel(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (chapterActionRef.current || deletionRef.current) return;
+    const session = editorSessionRef.current;
     const query = searchQuery.trim();
     if (!query) { setSearchResults([]); return; }
     try {
       const result = await api<{ results: ChapterSearchResult[] }>(`/novels/${novelId}/search?q=${encodeURIComponent(query)}`);
+      if (!isActiveSession(session, novelId) || chapterActionRef.current || deletionRef.current) return;
       setSearchResults(result.results);
       if (!result.results.length) notify("没有找到匹配内容。");
-    } catch (error) { notify((error as Error).message, true); }
+    } catch (error) { if (isActiveSession(session, novelId)) notifyRef.current((error as Error).message, true); }
   }
 
   async function openSearchResult(result: ChapterSearchResult) {
+    if (chapterActionRef.current || deletionRef.current) return;
     const target = novel?.chapters.find(item => item.id === result.chapter_id);
     if (!target) return;
     if (target.id !== chapter?.id && !(await switchChapter(target))) return;
@@ -594,20 +922,88 @@ export function Editor({
     }
   }
 
-  if (loading)
+  const deletionDialog = deletion && (
+    <AppDialog
+      title={deletion.phase === "confirm" ? "确认归档并删除章节" : deletion.phase === "deleted" ? "章节已归档" : "删除章节 · 影响预览"}
+      description={deletion.phase === "confirm"
+        ? deletion.impact && hasDeletionReferences(deletion.impact)
+          ? "请复核引用清理范围；确认后章节从本书目录移除，正文与完整历史归档。"
+          : "未发现活动引用；仍需确认归档章节并从本书目录移除。"
+        : deletion.phase === "deleted"
+          ? "归档已完成，正在重新读取作品目录。"
+          : "当前章节已先保存。检查本书中引用后，再选择取消或解除关联并归档。"}
+      onClose={closeDeletion}
+      footer={<>
+        <button type="button" className="quiet-button" disabled={chapterBusy} onClick={closeDeletion}>{deletion.phase === "deleted" ? "关闭" : "取消"}</button>
+        {deletion.phase === "deleted" ? (
+          <GlassButton size="sm" material="tinted" className="glass-secondary" disabled={chapterBusy} onClick={() => { if (!chapterActionRef.current) void refreshAfterDeletion(deletion, deletion.previousIndex ?? 0); }}>重新加载目录</GlassButton>
+        ) : deletion.impact ? (
+          <GlassButton size="sm" material="tinted" className="glass-primary chapter-delete-confirm" disabled={chapterBusy} icon={chapterBusy ? <Loader2 className="spin" /> : <Trash2 />} onClick={() => {
+            if (deletion.phase === "confirm") return deleteChapter();
+            if (!chapterActionRef.current) updateDeletion({ ...deletion, phase: "confirm" });
+          }}>{chapterBusy ? (deletion.phase === "confirm" ? "正在归档…" : "正在检查…") : deletion.phase === "confirm" ? hasDeletionReferences(deletion.impact) ? "确认解除关联并归档" : "确认归档并移除" : hasDeletionReferences(deletion.impact) ? "解除关联并归档" : "继续并确认归档"}</GlassButton>
+        ) : (
+          <GlassButton size="sm" material="tinted" className="glass-secondary" disabled={chapterBusy} onClick={() => previewDeletion()}>{chapterBusy ? "正在检查…" : "重新检查"}</GlassButton>
+        )}
+      </>}
+    >
+      <div className="chapter-delete-dialog grid gap-3 text-[var(--control-text)]" aria-busy={chapterBusy}>
+        <div className="chapter-delete-target flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--control-soft)] px-3 py-2.5 text-xs"><FileText size={16} /><strong>{deletion.title || "未命名章节"}</strong></div>
+        {chapterBusy && <p className="chapter-delete-progress m-0 flex items-center gap-2 text-[11px] text-[var(--muted)]" role="status"><Loader2 size={14} className="spin" />{deletion.phase === "deleted" ? "正在刷新作品目录…" : deletion.phase === "confirm" ? "正在保存并归档章节…" : "正在保存当前编辑并检查引用…"}</p>}
+        {deletion.error && <p className="form-error" role="alert">{deletion.error}</p>}
+        {deletion.phase === "deleted" && <p className="chapter-delete-warning m-0 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-3 py-2.5 text-[11px] leading-relaxed">正文、全部快照和完整版本历史已归档；重新加载后可继续编辑其他章节，或新增章节。</p>}
+        {deletion.impact && <>
+          <div className="chapter-delete-impact-summary flex flex-wrap gap-2 text-[10px] text-[var(--muted)]">
+            <span className="rounded-lg bg-[var(--control-soft)] px-2 py-1">引用来源 <strong className="text-[var(--control-text)]">{formatNumber(deletionReferenceGroupCount(deletion.impact))}</strong> 组</span>
+            <span className="rounded-lg bg-[var(--control-soft)] px-2 py-1">活动引用 <strong className="text-[var(--control-text)]">{formatNumber(deletionReferenceCount(deletion.impact))}</strong> 处</span>
+            <span className="rounded-lg bg-[var(--control-soft)] px-2 py-1">正文版本 <strong className="text-[var(--control-text)]">v{deletion.impact.revision}</strong></span>
+          </div>
+          {hasDeletionReferences(deletion.impact) ? <>
+            <p className="chapter-delete-warning m-0 rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2.5 text-[11px] leading-relaxed">{deletion.phase === "deleted" ? <>已解除 {formatNumber(deletionReferenceCount(deletion.impact))} 处活动引用；章节标题、正文、全部快照和完整版本历史已归档。</> : deletion.phase === "confirm" ? <>确认处理结果：将解除 {formatNumber(deletionReferenceCount(deletion.impact))} 处活动引用，并保留章节标题、正文、全部快照和完整版本历史。</> : "归档将解除以下活动引用，并保留章节标题、正文、全部快照和完整版本历史。"}</p>
+          </> : <p className="chapter-delete-warning m-0 rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2.5 text-[11px] leading-relaxed">{deletion.phase === "deleted" ? "未发现需要解除的活动引用；正文、全部快照和完整版本历史已归档。" : "未发现需要解除的活动引用。确认后章节会从本书目录移除，正文、全部快照和完整版本历史会归档保留。"}</p>}
+          <div className="chapter-delete-references grid max-h-64 gap-1.5 overflow-auto" aria-label="章节引用来源及关联 ID">
+            {deletion.impact.references.length ? deletion.impact.references.map((reference, index) => <details className="chapter-delete-reference" key={reference.type + "-" + index}>
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--control-soft)] px-2.5 py-2 text-[11px]"><span className="grid min-w-0 gap-1"><span className="truncate">{reference.label}</span><small className="text-[9px] text-[var(--muted)]">{formatNumber(reference.count)} 处 · {formatNumber(reference.ids.length)} 个 ID 可核对</small></span><ChevronDown size={14} /></summary>
+              {reference.ids.length > 0 ? <div className="chapter-delete-reference-ids mt-2 flex flex-wrap gap-1.5">{reference.ids.map(id => <code className="break-all rounded bg-[var(--control-soft)] px-1.5 py-1 text-[9px]" key={id}>{id}</code>)}{reference.count > reference.ids.length && <small className="w-full text-[9px] text-[var(--muted)]">还有 {formatNumber(reference.count - reference.ids.length)} 个未在预览中展开</small>}</div> : <p className="m-0 px-2 py-1.5 text-[10px] text-[var(--muted)]">此组未返回关联 ID。</p>}
+            </details>) : <p>没有关联来源。</p>}
+          </div>
+          {deletion.phase === "confirm" && <p className="chapter-delete-note m-0 text-[10px] leading-relaxed text-[var(--muted)]">确认后活动章节记录将移除，归档中可复核正文与版本历史。其余章节会保留并整理顺序；删除最后一章后仍可新增章节。</p>}
+        </>}
+      </div>
+    </AppDialog>
+  );
+
+  if (loading || (novel && novel.id !== novelId))
     return (
       <div className="loading-state">
         <Loader2 className="spin" />
         <p>正在打开你的故事…</p>
       </div>
     );
-  if (loadError || !novel || !chapter)
+  if (loadError || !novel)
     return (
       <div className="empty-state">
         <BookOpen />
         <h2>暂时无法打开作品</h2>
         <p>{loadError}</p>
         <GlassButton onClick={onExit}>返回工作台</GlassButton>
+      </div>
+    );
+  if (!chapter)
+    return (
+      <div className="editor-workspace">
+        <div className="editor-topbar"><button type="button" className="quiet-button" disabled={chapterBusy} onClick={onExit}><ArrowLeft size={16} /><span>{novel.title}</span></button></div>
+        <div className="empty-state chapter-empty-state">
+          {chapterBusy ? <Loader2 className="spin" /> : <Feather />}
+          <h2>{chapterBusy ? "正在整理章节…" : novel.chapters.length ? "重新打开你的故事" : "下一章，从这里开始"}</h2>
+          <p>{novel.chapters.length ? "章节已更新，重新加载目录后继续写作。" : "这本作品暂时没有章节，添加一章就能继续写作。"}</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            {novel.chapters.length ? <GlassButton size="sm" material="tinted" className="glass-secondary" disabled={chapterBusy || !!deletion} onClick={() => { if (!chapterActionRef.current) void refreshAfterDeletion({ chapterId: "", title: "", phase: "deleted", impact: null, error: "" }, 0); }}>重新加载目录</GlassButton> : <CreateButton size="sm" disabled={chapterBusy || !!deletion} onClick={() => addChapter()}>添加新章节</CreateButton>}
+            <ChapterArchives key={novelId} novelId={novelId} disabled={chapterBusy || !!deletion} onPrepareRestore={prepareArchiveRestore} onRestore={restoreArchivedChapter} />
+          </div>
+          {deletion?.phase === "deleted" && deletion.error && <p className="form-error" role="alert">{deletion.error}</p>}
+        </div>
+        {deletionDialog}
       </div>
     );
 
@@ -620,7 +1016,7 @@ export function Editor({
   return (
     <div className={`editor-workspace ${focus ? "focus-mode" : ""} ${tab === "split" ? "editor-split" : ""}`}>
       <div className="editor-topbar">
-        <button className="quiet-button" onClick={onExit}>
+        <button className="quiet-button" disabled={chapterBusy} onClick={onExit}>
           <ArrowLeft size={16} />
           <span>{novel.title}</span>
         </button>
@@ -654,7 +1050,7 @@ export function Editor({
                   ? "保存失败"
                   : "未保存"}
           </span>
-          <button className="icon-button" aria-label="手动保存版本" title="手动保存一个版本" disabled={saveStatus === "saving"} onClick={() => void save("manual", true)}>
+          <button className="icon-button" aria-label="手动保存版本" title="手动保存一个版本" disabled={saveStatus === "saving" || chapterBusy || !!deletion} onClick={() => void save("manual", true)}>
             <Save size={16} />
           </button>
           <button
@@ -690,9 +1086,11 @@ export function Editor({
             <CreateButton
               size="sm"
               className="chapter-create-icon !h-7 !w-7 !px-0"
+              disabled={chapterBusy || !!deletion}
               onClick={() => void addChapter()}
               aria-label="新增章节"
             />
+            <ChapterArchives key={novelId} novelId={novelId} disabled={chapterBusy || !!deletion} onPrepareRestore={prepareArchiveRestore} onRestore={restoreArchivedChapter} />
           </div>
           <form className="chapter-search-form" onSubmit={event => void searchNovel(event)}>
             <Search size={14} />
@@ -710,7 +1108,7 @@ export function Editor({
               <div
                 key={item.id}
                 className={`chapter-item-row ${dragChapterId === item.id ? "dragging" : ""}`}
-                draggable={!reordering}
+                draggable={!chapterBusy && !deletion}
                 onDragStart={event => { setDragChapterId(item.id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", item.id); }}
                 onDragOver={event => event.preventDefault()}
                 onDrop={event => { event.preventDefault(); const dragged = event.dataTransfer.getData("text/plain") || dragChapterId; if (dragged) moveChapter(dragged, item.id); }}
@@ -719,6 +1117,7 @@ export function Editor({
                 <button
                   type="button"
                   className={`chapter-item ${item.id === chapter.id ? "active" : ""}`}
+                  disabled={chapterBusy || !!deletion}
                   onClick={() => void switchChapter(item)}
                   aria-current={item.id === chapter.id ? "page" : undefined}
                   title="拖动排序；也可用右侧箭头调整"
@@ -732,14 +1131,15 @@ export function Editor({
                   </span>
                 </button>
                 <span className="chapter-order-actions">
-                  <button type="button" aria-label={`上移${item.title}`} title="上移章节" disabled={index === 0 || reordering} onClick={() => moveChapter(item.id, novel.chapters[index - 1]?.id)}><ArrowUp size={12} /></button>
-                  <button type="button" aria-label={`下移${item.title}`} title="下移章节" disabled={index === novel.chapters.length - 1 || reordering} onClick={() => moveChapter(item.id, novel.chapters[index + 1]?.id)}><ArrowDown size={12} /></button>
+                  <button type="button" aria-label={`上移${item.title}`} title="上移章节" disabled={index === 0 || reordering || chapterBusy || !!deletion} onClick={() => moveChapter(item.id, novel.chapters[index - 1]?.id)}><ArrowUp size={12} /></button>
+                  <button type="button" aria-label={`下移${item.title}`} title="下移章节" disabled={index === novel.chapters.length - 1 || reordering || chapterBusy || !!deletion} onClick={() => moveChapter(item.id, novel.chapters[index + 1]?.id)}><ArrowDown size={12} /></button>
                 </span>
               </div>
             ))}
           </div>
           <CreateButton
             className="chapter-create-action w-full justify-center"
+            disabled={chapterBusy || !!deletion}
             onClick={() => void addChapter()}
           >
             添加新章节
@@ -765,7 +1165,7 @@ export function Editor({
             </span>
           </div>
         </aside>
-        <section className="manuscript-panel">
+          <section className="manuscript-panel" inert={chapterActionRef.current === "delete" || chapterActionRef.current === "refresh" || chapterActionRef.current === "restore"}>
           <div className="writing-toolbar">
             <div>
               <button
@@ -812,6 +1212,7 @@ export function Editor({
               >
                 <History size={16} />
               </button>
+              <GlassButton size="sm" material="tinted" className="chapter-delete-trigger !h-7 !w-7 !min-w-7 !gap-0 !px-0 !rounded-lg" aria-label="删除当前章节" title="删除当前章节" disabled={chapterBusy || !!deletion} onClick={() => previewDeletion()}><Trash2 size={14} /></GlassButton>
             </div>
           </div>
           {tab !== "preview" && <div className="markdown-toolbar" role="toolbar" aria-label="Markdown 格式">
@@ -1074,6 +1475,7 @@ export function Editor({
           </div>
         </AppDialog>
       )}
+      {deletionDialog}
     </div>
   );
 }

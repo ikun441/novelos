@@ -267,7 +267,7 @@ class WorldMapApiTests(unittest.TestCase):
         changed = self.update_map(record, "新地图")
         self.assertEqual(self.restore(changed, self.versions(record)[0]).status_code, 200)
         package = self.export_package()
-        self.assertEqual(package["version"], 18)
+        self.assertEqual(package["version"], 19)
         preview = self.client.post("/api/backups/preview", json=package)
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertEqual(preview.json()["world_map_versions"], 2)
@@ -379,6 +379,6 @@ class WorldMapMigrationTests(unittest.TestCase):
             with sqlite3.connect(database_path) as connection:
                 self.assertEqual(connection.execute("SELECT document_json,revision FROM world_maps").fetchone(), (document, 7))
                 self.assertEqual(connection.execute("SELECT COUNT(*) FROM world_map_versions").fetchone()[0], 0)
-                self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0020_story_event_time_semantics")
+                self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0021_chapter_deletion_archives")
                 self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
             self.assertEqual(len(list((database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))), 1)

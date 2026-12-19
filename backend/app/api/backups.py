@@ -62,6 +62,7 @@ def backups_router(database_factory):
             "version": package.version,
             "chapters": len(package.chapters),
             "chapter_versions": len(package.chapter_versions),
+            "chapter_archives": len(package.chapter_archives),
             "entities": len(package.entities),
             "entity_versions": len(package.entity_versions),
             "world_maps": len(package.world_maps),
