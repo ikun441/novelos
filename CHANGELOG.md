@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.4.17] - 2026-12-20
+
+### Added
+- 新增 Agent 配置档案数据库与 `0023_agent_profiles` 迁移，提供严格字段校验、模型参数限制、revision 并发保护及脱敏审计。
+- Agent Studio 已连接持久化 API，支持新增、查看、编辑、启用/停用和删除档案；页面清楚标示档案当前尚未应用于 Agent 运行时。
+
+### Verification
+- 后端全量 `138 passed`、77 个子测试；`npm run typecheck`、`npm run build`、Python `compileall`、`npm run test:plot-layout`（5 项）和 `git diff --check` 通过。
+- 本机前端 `2527`、Agent Profiles API 与 OpenAPI 路由检查返回 200；服务保持运行。
+
+### Scope / Status
+- Phase 6 仍在进行。档案尚未接入运行管线，亦未实现 Provider/密钥引用、团队/作品绑定、RBAC/capability、分层记忆和持久任务恢复。
+- 作品备份维持 v20；全局 Agent 配置不属于单作品备份。
+
 ## [1.4.16] - 2026-12-20
 
 ### Fixed

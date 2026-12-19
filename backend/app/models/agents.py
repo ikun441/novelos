@@ -1,0 +1,34 @@
+"""Persisted Agent configuration profiles."""
+from sqlalchemy import Boolean, CheckConstraint, Index, Integer, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.app.models import Base
+
+
+class AgentProfile(Base):
+    __tablename__ = "agent_profiles"
+    __table_args__ = (
+        CheckConstraint("length(name) BETWEEN 1 AND 120 AND length(trim(name)) >= 1", name="ck_agent_profiles_name"),
+        CheckConstraint("length(role) BETWEEN 1 AND 80 AND length(trim(role)) >= 1", name="ck_agent_profiles_role"),
+        CheckConstraint("length(description) <= 1000", name="ck_agent_profiles_description"),
+        CheckConstraint("length(system_prompt) BETWEEN 1 AND 20000 AND length(trim(system_prompt)) >= 1", name="ck_agent_profiles_prompt"),
+        CheckConstraint("model IS NULL OR (length(model) BETWEEN 1 AND 120 AND length(trim(model)) >= 1)", name="ck_agent_profiles_model"),
+        CheckConstraint("json_valid(model_params_json) AND json_type(model_params_json) = 'object'", name="ck_agent_profiles_model_params"),
+        CheckConstraint("failure_policy IN ('stop', 'continue', 'retry')", name="ck_agent_profiles_failure_policy"),
+        CheckConstraint("enabled IN (0, 1)", name="ck_agent_profiles_enabled"),
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_agent_profiles_revision"),
+        Index("ix_agent_profiles_enabled_role", "enabled", "role", "name", "id"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    role: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    model: Mapped[str | None] = mapped_column(Text)
+    model_params_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    failure_policy: Mapped[str] = mapped_column(Text, nullable=False, default="stop", server_default="stop")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)

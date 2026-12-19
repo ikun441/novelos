@@ -18,6 +18,7 @@ from backend.app.api.backups import backups_router
 from backend.app.core.errors import install_error_handlers
 from backend.app.core.request_limits import RequestSizeLimit
 from backend.app.api.audit import audit_router
+from backend.app.api.agents import agent_profiles_router
 from backend.app.services.agent_runtime import execute_run
 from backend.app.services.model_provider import generate_text
 from backend.app.api.writing import writing_router
@@ -116,6 +117,7 @@ app.include_router(timelines_router(lambda: unit_of_work()))
 app.include_router(foreshadowing_router(lambda: unit_of_work()))
 app.include_router(plot_router(lambda: unit_of_work()))
 app.include_router(audit_router(lambda: unit_of_work()))
+app.include_router(agent_profiles_router(lambda: unit_of_work()))
 app.include_router(backups_router(lambda: database()))
 install_error_handlers(app)
 app.add_middleware(RequestSizeLimit)

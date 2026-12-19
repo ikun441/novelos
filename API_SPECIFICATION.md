@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范当前对应 v1.4.15；新增作品级独立剧情线管理、节点多线归属和 v20 备份支持。后端契约继续包括剧情图批量位置恢复、章节删除影响预览/归档恢复、事件时间语义和只读时间线冲突分析。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 4/Phase 5 仍按追踪矩阵标注部分完成。
+本规范当前对应 v1.4.17；Agent Studio 档案 CRUD 已持久化至数据库并连接页面。新增作品级独立剧情线管理、节点多线归属和 v20 备份支持。后端契约继续包括剧情图批量位置恢复、章节删除影响预览/归档恢复、事件时间语义和只读时间线冲突分析。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 4/Phase 5 仍按追踪矩阵标注部分完成。
 
 ## 通用错误与请求限制
 
@@ -121,6 +121,18 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | PUT /api/settings；POST /api/settings/test | 模型设置及连通性测试；设置包括 `base_url`、`model`、`api_format`、`streaming`、`daily_goal`，API Key 单独保存 |
 | POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply | 固定角色 run 管理；非可配置 Agent、Proposal 审批或恢复 DAG |
 | GET /api/novels/{id}/export | Markdown 正文导出，不是备份 |
+
+## Agent Studio 配置档案（v1.4.17）
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| GET `/api/agent-studio/agents` | 返回 Agent 档案，优先按启用状态、角色和名称排序。 |
+| POST `/api/agent-studio/agents` | 创建档案并返回 201；要求 `name`、`role`、`system_prompt`，可选 `description`、`model`、受限 `model_params`、`failure_policy` 和 `enabled`。 |
+| GET `/api/agent-studio/agents/{profile_id}` | 读取单一档案。 |
+| PUT `/api/agent-studio/agents/{profile_id}` | 替换档案字段并提交当前 `revision`；成功递增 revision，过期 revision 返回 409。 |
+| DELETE `/api/agent-studio/agents/{profile_id}?revision=N` | 仅按当前 revision 删除；过期 revision 返回 409。 |
+
+`model_params` 仅接受 `temperature` 0–2、`top_p` 0–1、`max_output_tokens` 1–64000 和列举的 `reasoning_effort`。未知字段（包括 `api_key`）拒绝；数据库审计只记录角色与 revision，不记录系统指令。档案不绑定作品、团队或 Provider 密钥；API 不宣称实现 ACL/capability。此版本的 UI 已连接读取、创建、编辑、启停和删除；已保存的系统指令、模型参数与失败策略**尚未**接入固定角色 run 执行路径。
 
 ## 地图编辑与 SVG 导入边界
 

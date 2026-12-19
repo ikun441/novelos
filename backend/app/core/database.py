@@ -26,6 +26,7 @@ APPLICATION_TABLES = {
     "writing_log",
     "project_types",
     "audit_events",
+    "agent_profiles",
     "character_states",
     "character_knowledge",
     "character_appearances",

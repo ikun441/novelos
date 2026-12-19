@@ -2,11 +2,11 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-文档版本 v1.4.15（2026-12-20），新增 `0022_story_plot_lines` 剧情线及节点多线归属迁移；作品备份升至 v20，兼容 v1–v19。Phase 1 与 Phase 5 仍进行中。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔及剧情图使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+文档版本 v1.4.17（2026-12-20），新增 `0023_agent_profiles` Agent 配置档案迁移；作品备份保持 v20，兼容 v1–v19。Phase 1、Phase 5 与 Phase 6 仍进行中。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图及 Agent 档案使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
 
 ## 当前连接和迁移
 
-SQLAlchemy 2.x Engine 管理 SQLite 连接；写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔和剧情图使用 declarative ORM、Session、repositories 与 UnitOfWork。Alembic `0002_worldbuilding` 增加世界设定字段与版本表，`0003_character_profiles` 增加人物档案/荣格八维/八字字段，`0004_ocean_character_profile` 增加独立 OCEAN 字段，`0005_chapter_versions` 建立章节完整版本，`0006_chapter_version_order` 增加章节目录并发保护，`0007_character_domain` 建立人物动态记录与历史，`0008_character_history_ownership` 加强人物历史归属，`0009_character_analysis_runs` 关联分析执行，`0010_character_state_suggestions` 建立人物状态建议，`0011_world_maps` 建立世界地图表及当前绑定删除保护，`0012_world_map_versions` 新建空的地图历史表，不回填当前状态或伪造既往历史，`0013_world_rule_evidence` 增加规则独立版本号与正文证据表，`0014_story_events_timelines` 增加故事事件、实体/章节引用、时间线和有序成员表，`0015_foreshadowings` 建立伏笔、章节/段落、关联目标、回收计划与状态表，`0016_story_plot_graph` 建立有向剧情节点与连线表，`0017_plot_node_references` 建立节点到人物/设定、章节和故事事件的关联表，`0018_plot_condition_expressions` 为连线增加可选 condition_json，`0019_plot_reference_targets` 扩展节点关联到时间线与伏笔，`0020_story_event_time_semantics` 增加作者时间、叙事模式与结构化排序字段，`0021_chapter_deletion_archives` 建立作品级章节删除归档，`0022_story_plot_lines` 建立作品级剧情线和同作品节点多对多归属；应用启动自动执行至 head。旧库迁移前通过 SQLite online backup 保存副本到数据库同目录 backups 子目录，目录权限 0700、备份文件 0600。downgrade 被禁用以防数据丢失；当前迁移仅支持 SQLite，不支持 offline SQL 或自动生成迁移。
+SQLAlchemy 2.x Engine 管理 SQLite 连接；写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图和 Agent 配置档案使用 declarative ORM、Session、repositories 与 UnitOfWork。Alembic `0002_worldbuilding` 增加世界设定字段与版本表，`0003_character_profiles` 增加人物档案/荣格八维/八字字段，`0004_ocean_character_profile` 增加独立 OCEAN 字段，`0005_chapter_versions` 建立章节完整版本，`0006_chapter_version_order` 增加章节目录并发保护，`0007_character_domain` 建立人物动态记录与历史，`0008_character_history_ownership` 加强人物历史归属，`0009_character_analysis_runs` 关联分析执行，`0010_character_state_suggestions` 建立人物状态建议，`0011_world_maps` 建立世界地图表及当前绑定删除保护，`0012_world_map_versions` 新建空的地图历史表，不回填当前状态或伪造既往历史，`0013_world_rule_evidence` 增加规则独立版本号与正文证据表，`0014_story_events_timelines` 增加故事事件、实体/章节引用、时间线和有序成员表，`0015_foreshadowings` 建立伏笔、章节/段落、关联目标、回收计划与状态表，`0016_story_plot_graph` 建立有向剧情节点与连线表，`0017_plot_node_references` 建立节点到人物/设定、章节和故事事件的关联表，`0018_plot_condition_expressions` 为连线增加可选 condition_json，`0019_plot_reference_targets` 扩展节点关联到时间线与伏笔，`0020_story_event_time_semantics` 增加作者时间、叙事模式与结构化排序字段，`0021_chapter_deletion_archives` 建立作品级章节删除归档，`0022_story_plot_lines` 建立作品级剧情线和同作品节点多对多归属，`0023_agent_profiles` 建立全局 Agent 配置档案；应用启动自动执行至 head。旧库迁移前通过 SQLite online backup 保存副本到数据库同目录 backups 子目录，目录权限 0700、备份文件 0600。downgrade 被禁用以防数据丢失；当前迁移仅支持 SQLite，不支持 offline SQL 或自动生成迁移。
 
 v1.3.5 后端 59 项测试包含迁移检查：旧库备份与数据保留、幂等升级、CLI revision、全表/seed 和 SQLite Row 兼容；目标迁移为 `0004_ocean_character_profile`。它不代表 PostgreSQL 或整个 Phase 1 完成。
 
@@ -40,6 +40,7 @@ Alembic `0016_story_plot_graph` 新增 `story_plot_nodes` 与 `story_plot_edges`
 | world_map_versions | 被替换状态的名称、document_json、revision、归档操作 source、恢复目标 restored_from_revision 与归档时间 | 按 map_id/revision 唯一；当前 revision 不在历史列表；允许保留已删除的绑定目标，恢复时重新校验 |
 | world_rule_evidence | 规则/章节 ID 与 revision、精确原文、字符偏移、支持/反例/例外标签、备注及规则快照 | 仅记录作者标注；读取根据 revision 判断是否过期，不自动做语义分析；删除规则或章节时级联删除 |
 | foreshadowings | 伏笔标题/描述、埋设与计划/实际回收章节/段落、表层/真实含义、状态、重要度、作者备注、实体/故事事件/时间线关联、revision 与时间戳 | 状态为 open/partial/resolved/abandoned；按章节序号计算计划回收超期；关联目标由 repository 校验同作品归属；正式回收状态不能由 Agent 自动确认 |
+| agent_profiles | 全局可配置 Agent 名称、角色标识、描述、系统指令、模型覆盖、受限模型参数、失败策略、启用状态、revision 与时间戳 | 不含 API 密钥；不绑定作品/团队/Provider；当前 CRUD 尚未驱动 run 执行，也没有 ACL/capability |
 | story_events | 作品内故事事件标题/说明、世界时间、叙事时间、revision、创建/更新时间 | 不含独立作者创作时间、时间冲突推理或事件历史表 |
 | story_event_references | 事件到同作品实体/章节的目标类型、目标 ID、关系说明及证据 | 事件归属有复合外键；目标 ID 由业务校验，章节删除时活动引用解除并在归档中保存 |
 | story_timelines | 作品内时间线名称、kind、scope_id、说明、revision 与时间戳 | global/parallel 不需范围；其他类型要求同作品实体或事件，并校验人物/地点实体类型；scope_id 主要由业务校验 |
@@ -54,7 +55,7 @@ Alembic `0016_story_plot_graph` 新增 `story_plot_nodes` 与 `story_plot_edges`
 | settings | Provider 地址、模型、请求格式、流式选项、目标、作者资料等 | API Key 不在此表持久化；旧库遗留值会于启动迁移到本机配置文件 |
 | writing_log | 每日字数 | 非审计日志 |
 | audit_events | 有限操作 action、target、details、时间 | 无 actor 身份列、防篡改或全量覆盖 |
-| alembic_version | 当前迁移版本 | 0001–0022；0007–0010 人物领域，0011 世界地图，0012 地图历史，0013 规则正文证据，0014 事件/时间线，0015 伏笔，0016 剧情图，0017 节点跨域关联，0018 声明式条件，0019 时间线/伏笔目标，0020 故事时间语义，0021 章节删除归档，0022 剧情线和节点多线归属 |
+| alembic_version | 当前迁移版本 | 0001–0023；0007–0010 人物领域，0011 世界地图，0012 地图历史，0013 规则正文证据，0014 事件/时间线，0015 伏笔，0016 剧情图，0017 节点跨域关联，0018 声明式条件，0019 时间线/伏笔目标，0020 故事时间语义，0021 章节删除归档，0022 剧情线和节点多线归属，0023 Agent 档案 |
 
 世界条目状态为草稿、待整理、待确认、已确认或已归档。关联目标在写入时校验属于同一作品；规则包含生效条件、适用范围、例外、关联规则和首次出现章节。更新通过 revision 做并发冲突检查；恢复版本会新增 revision。规则专属 `rule_revision` 仅在规则分类、正文、适用范围或结构化条款变化时递增；普通条目的正文编辑不推进它。证据创建必须提交当前 rule/chapter revision，服务端验证选定章节的连续原文；可提交 `quote_start` 区分重复段落，未提交时定位首次匹配。影响分析只读列出显式实体/章节及人物结构化引用，并通过独立 `map_references` 数组返回地图区域对象的实体绑定，规则证据则列为章节引用并带过期状态；每条引用携带 `source_type`、`source_id`、`source_field` 和 `source_revision`，规则证据另带其规则/章节 revision。对本作品各章节正文进行精确名称匹配，按章节返回首次上下文与命中次数，计入 `candidate_count` 并标为待人工核验；该候选不表示语义关系。`count` 包含普通引用和地图引用，不自动修改内容。
 

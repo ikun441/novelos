@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Activity,
   ArrowRight,
@@ -99,6 +99,33 @@ type Character = {
   ocean: {
     [Key in OceanTraitKey]: { score: string; description: string; behavior: string; evidence: string; chapter_id: string };
   } & { notes: string };
+};
+
+type AgentModelParameters = {
+  temperature?: number;
+  top_p?: number;
+  max_output_tokens?: number;
+  reasoning_effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
+};
+
+type AgentProfile = {
+  id: string;
+  name: string;
+  role: string;
+  description: string;
+  system_prompt: string;
+  model: string | null;
+  model_params: AgentModelParameters;
+  failure_policy: "stop" | "continue" | "retry";
+  enabled: boolean;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
+
+type AgentProfileDraft = Omit<AgentProfile, "id" | "revision" | "created_at" | "updated_at"> & {
+  id?: string;
+  revision?: number;
 };
 
 type CharacterStateVariable = { key: string; label: string; value_type: "text" | "number" | "boolean"; value: string };
@@ -1244,29 +1271,170 @@ function StoryStructurePage({ novelTitle, novelId, onNotify }: Pick<PlanningPage
 }
 
 function AgentStudioPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify">) {
-  const [selectedId, setSelectedId] = useState("planner");
-  const [agents, setAgents] = useState([
-    { id: "planner", name: "故事架构师", role: "规划章节结构、冲突与节奏", icon: "构", status: true, color: "violet" },
-    { id: "world", name: "世界观守护者", role: "核对规则、地点与人物认知", icon: "界", status: true, color: "green" },
-    { id: "writer", name: "文字创作者", role: "按作者要求撰写正文草稿", icon: "写", status: true, color: "sand" },
-    { id: "editor", name: "文学审校师", role: "检查节奏、动机与语言重复", icon: "校", status: false, color: "rose" },
-  ]);
-  const active = agents.find((agent) => agent.id === selectedId) ?? agents[0];
-  const [section, setSection] = useState("团队配置");
-  function toggleAgent(id: string) { setAgents((items) => items.map((agent) => agent.id === id ? { ...agent, status: !agent.status } : agent)); }
+  const [agents, setAgents] = useState<AgentProfile[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [draft, setDraft] = useState<AgentProfileDraft | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const active = agents.find((agent) => agent.id === selectedId);
+
+  useEffect(() => {
+    let current = true;
+    api<AgentProfile[]>("/agent-studio/agents")
+      .then((profiles) => {
+        if (!current) return;
+        setAgents(profiles);
+        setSelectedId(profiles[0]?.id ?? "");
+      })
+      .catch((loadError: Error) => {
+        if (current) setError(loadError.message);
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => { current = false; };
+  }, []);
+
+  function createDraft() {
+    setError("");
+    setNotice("");
+    setDraft({
+      name: "", role: "custom-agent", description: "", system_prompt: "",
+      model: null, model_params: {}, failure_policy: "stop", enabled: true,
+    });
+  }
+
+  function editDraft(agent: AgentProfile) {
+    setError("");
+    setNotice("");
+    setDraft({
+      id: agent.id, revision: agent.revision, name: agent.name, role: agent.role,
+      description: agent.description, system_prompt: agent.system_prompt,
+      model: agent.model, model_params: agent.model_params,
+      failure_policy: agent.failure_policy, enabled: agent.enabled,
+    });
+  }
+
+  async function saveDraft(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const { id, revision, ...values } = draft;
+      const saved = await api<AgentProfile>(
+        id ? `/agent-studio/agents/${encodeURIComponent(id)}` : "/agent-studio/agents",
+        { method: id ? "PUT" : "POST", body: JSON.stringify(id ? { ...values, revision } : values) },
+      );
+      setAgents((items) => id ? items.map((item) => item.id === id ? saved : item) : [...items, saved]);
+      setSelectedId(saved.id);
+      setDraft(null);
+      setNotice("Agent 配置已保存。");
+    } catch (saveError) {
+      setError((saveError as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleAgent(agent: AgentProfile) {
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const { id, revision, ...values } = agent;
+      const saved = await api<AgentProfile>(`/agent-studio/agents/${encodeURIComponent(id)}`, {
+        method: "PUT", body: JSON.stringify({ ...values, enabled: !agent.enabled, revision }),
+      });
+      setAgents((items) => items.map((item) => item.id === id ? saved : item));
+      setNotice(saved.enabled ? "Agent 配置已启用。" : "Agent 配置已停用。");
+    } catch (saveError) {
+      setError((saveError as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteAgent(agent: AgentProfile) {
+    if (!window.confirm(`确定删除「${agent.name}」配置吗？此操作无法撤销。`)) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      await api<void>(`/agent-studio/agents/${encodeURIComponent(agent.id)}?revision=${agent.revision}`, { method: "DELETE" });
+      const remaining = agents.filter((item) => item.id !== agent.id);
+      setAgents(remaining);
+      setSelectedId(remaining[0]?.id ?? "");
+      setNotice("Agent 配置已删除。");
+    } catch (deleteError) {
+      setError((deleteError as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function updateModelParameter<Key extends keyof AgentModelParameters>(key: Key, value: AgentModelParameters[Key]) {
+    setDraft((current) => current ? {
+      ...current, model_params: { ...current.model_params, [key]: value },
+    } : current);
+  }
+
   return (
     <div className="planning-page">
-      <PageHeading eyebrow="AGENT STUDIO · 协作团队" title="组建理解这部作品的创作团队" description={`为《${novelTitle}》配置 Agent 角色、模型与工具权限。`} action={<CreateButton onClick={() => onNotify(prototypeMessage)}>添加 Agent</CreateButton>} />
-      <div className="studio-toolbar"><div className="studio-workspace-select"><span className="planning-eyebrow">当前团队</span><strong>雾港创作组 <ChevronDown size={14} /></strong></div><GlassTabs<string> aria-label="Agent 工作室分区" value={section} onValueChange={setSection} options={[{ value: "团队配置", label: "团队配置" }, { value: "模型连接", label: "模型连接" }, { value: "权限策略", label: "权限策略" }, { value: "记忆与知识", label: "记忆与知识" }]} className="planning-tabs" size="sm" /></div>
-      <div className="agent-studio-layout"><Surface className="agent-studio-roster"><div className="planning-panel-title"><div><span className="planning-eyebrow">TEAM MEMBERS</span><h3>团队成员 <small>{agents.filter((agent) => agent.status).length} 位启用</small></h3></div><button className="planning-icon-button" aria-label="Agent 团队菜单"><MoreHorizontal size={17} /></button></div>{agents.map((agent) => <button key={agent.id} className={`agent-studio-card ${selectedId === agent.id ? "selected" : ""}`} onClick={() => setSelectedId(agent.id)}><span className={`agent-studio-avatar avatar-${agent.color}`}>{agent.icon}</span><span className="agent-studio-card-copy"><strong>{agent.name}</strong><small>{agent.role}</small></span><span className={`planning-switch ${agent.status ? "on" : ""}`} onClick={(event) => { event.stopPropagation(); toggleAgent(agent.id); }} role="switch" aria-checked={agent.status} tabIndex={0} /></button>)}<CreateButton size="sm" className="agent-create-action w-full justify-center rounded-xl" onClick={() => onNotify(prototypeMessage)}>创建自定义角色</CreateButton></Surface><div className="agent-studio-detail"><Surface className="agent-config-card"><div className="planning-panel-title"><div><span className="planning-eyebrow">ROLE CONFIGURATION</span><h3>{section === "团队配置" ? active.name : section}</h3></div><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>编辑配置</button></div>{section === "团队配置" ? <><div className="agent-role-field"><label>角色目标</label><div className="planning-input-like">{active.role}</div></div><div className="agent-role-field"><label>系统指令</label><div className="planning-textarea-like">你是《{novelTitle}》的{active.name}。优先依据已确认的设定和正文证据工作。对缺少证据的内容提出问题，不擅自覆盖作者的正式内容。</div></div><div className="agent-role-field"><label>本轮输入范围</label><div className="context-chip-row"><span><BookOpen size={13} />作品简介</span><span><FileText size={13} />最近 3 章</span><span><Globe2 size={13} />已确认设定</span><button onClick={() => onNotify(prototypeMessage)}>自定义 <Plus size={12} /></button></div></div></> : <StudioSection section={section} onNotify={onNotify} />}</Surface><Surface className="agent-policy-card"><div className="planning-panel-title"><div><span className="planning-eyebrow">SAFE EXECUTION</span><h3>操作权限</h3></div><Shield size={17} /></div><div className="permission-row"><span><strong>读取作品资料</strong><small>仅限当前项目与选定上下文</small></span><span className="planning-switch on" role="switch" aria-checked="true" /></div><div className="permission-row"><span><strong>提出内容修改</strong><small>以提案形式提交给作者审阅</small></span><span className="planning-switch on" role="switch" aria-checked="true" /></div><div className="permission-row"><span><strong>直接改写正文</strong><small>高风险操作默认关闭</small></span><span className="planning-switch" role="switch" aria-checked="false" /></div><p className="planning-footnote">权限将在后端执行校验；此页面仅展示策略结构。</p></Surface></div></div><PrototypeNote />
+      <PageHeading eyebrow="AGENT STUDIO · 配置档案" title="维护可复用的 Agent 配置" description={`为《${novelTitle}》所在工作区查看与编辑 Agent 档案。`} action={<CreateButton onClick={createDraft}>新增 Agent</CreateButton>} />
+      <div className="agent-studio-status"><span><CheckCircle2 size={14} />档案保存至本机数据库</span><span><AlertCircle size={14} />尚未接入 Agent 运行流程</span></div>
+      {error && <div className="agent-studio-message is-error" role="alert">{error}</div>}
+      {notice && <div className="agent-studio-message" role="status">{notice}</div>}
+      <div className="agent-studio-layout">
+        <Surface className="agent-studio-roster">
+          <div className="planning-panel-title"><div><span className="planning-eyebrow">AGENT PROFILES</span><h3>Agent 档案 <small>{agents.filter((agent) => agent.enabled).length} 位启用</small></h3></div></div>
+          {loading ? <p className="planning-empty">正在载入 Agent 档案…</p> : agents.length ? agents.map((agent) => (
+            <div className="agent-studio-row" key={agent.id}>
+              <button type="button" className={`agent-studio-card ${selectedId === agent.id ? "selected" : ""}`} onClick={() => { setSelectedId(agent.id); setDraft(null); }}>
+                <span className="agent-studio-avatar avatar-violet">{agent.name.slice(0, 1)}</span>
+                <span className="agent-studio-card-copy"><strong>{agent.name}</strong><small>{agent.description || agent.role}</small></span>
+              </button>
+              <button type="button" className={`planning-switch ${agent.enabled ? "on" : ""}`} role="switch" aria-checked={agent.enabled} aria-label={`${agent.enabled ? "停用" : "启用"}${agent.name}`} disabled={saving} onClick={() => void toggleAgent(agent)} />
+            </div>
+          )) : !loading && <p className="planning-empty">还没有 Agent 档案。新增一个角色配置后，它会保存在本机数据库中。</p>}
+          <CreateButton size="sm" className="agent-create-action w-full justify-center rounded-xl" onClick={createDraft}>创建自定义角色</CreateButton>
+        </Surface>
+        <div className="agent-studio-detail">
+          <Surface className="agent-config-card">
+            <div className="planning-panel-title"><div><span className="planning-eyebrow">ROLE CONFIGURATION</span><h3>{draft ? (draft.id ? "编辑 Agent" : "新建 Agent") : active?.name ?? "尚未选择 Agent"}</h3></div>
+              {draft ? <button type="button" className="planning-secondary" onClick={() => setDraft(null)}>取消编辑</button> : active && <div className="agent-profile-actions"><button type="button" className="planning-secondary" onClick={() => editDraft(active)}>编辑配置</button><button type="button" className="planning-secondary" disabled={saving} onClick={() => void deleteAgent(active)}><Trash2 size={13} />删除</button></div>}
+            </div>
+            {draft ? <form className="agent-profile-form" onSubmit={saveDraft}>
+              <label className="character-form-field"><span>名称</span><input required maxLength={120} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="例如：世界观审阅员" /></label>
+              <label className="character-form-field"><span>角色标识</span><input required maxLength={80} value={draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value })} placeholder="例如：world-analyst" /></label>
+              <label className="character-form-field"><span>角色目标</span><input maxLength={1000} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="说明这个 Agent 负责的工作" /></label>
+              <label className="character-form-field"><span>系统指令</span><textarea required maxLength={20000} value={draft.system_prompt} onChange={(event) => setDraft({ ...draft, system_prompt: event.target.value })} placeholder="描述角色目标、边界和输出要求" /></label>
+              <div className="agent-profile-parameter-grid">
+                <label className="character-form-field"><span>模型（留空使用全局设置）</span><input maxLength={120} value={draft.model ?? ""} onChange={(event) => setDraft({ ...draft, model: event.target.value || null })} placeholder="全局模型" /></label>
+                <label className="character-form-field"><span>Temperature</span><input type="number" min="0" max="2" step="0.1" value={draft.model_params.temperature ?? ""} onChange={(event) => updateModelParameter("temperature", event.target.value === "" ? undefined : Number(event.target.value))} /></label>
+                <label className="character-form-field"><span>Top P</span><input type="number" min="0" max="1" step="0.05" value={draft.model_params.top_p ?? ""} onChange={(event) => updateModelParameter("top_p", event.target.value === "" ? undefined : Number(event.target.value))} /></label>
+                <label className="character-form-field"><span>最大输出 token</span><input type="number" min="1" max="64000" step="1" value={draft.model_params.max_output_tokens ?? ""} onChange={(event) => updateModelParameter("max_output_tokens", event.target.value === "" ? undefined : Number(event.target.value))} /></label>
+                <label className="character-form-field"><span>推理强度</span><select value={draft.model_params.reasoning_effort ?? ""} onChange={(event) => updateModelParameter("reasoning_effort", (event.target.value || undefined) as AgentModelParameters["reasoning_effort"])}><option value="">使用服务默认值</option>{["none", "minimal", "low", "medium", "high", "xhigh"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+                <label className="character-form-field"><span>失败策略</span><select value={draft.failure_policy} onChange={(event) => setDraft({ ...draft, failure_policy: event.target.value as AgentProfileDraft["failure_policy"] })}><option value="stop">停止任务</option><option value="continue">继续后续任务</option><option value="retry">重试任务</option></select></label>
+              </div>
+              <label className="agent-profile-enabled"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} /><span>启用此 Agent 配置</span></label>
+              <div className="agent-profile-form-actions"><button type="button" className="planning-secondary" onClick={() => setDraft(null)}>取消</button><button type="submit" className="planning-primary" disabled={saving}>{saving ? "正在保存…" : "保存配置"}</button></div>
+            </form> : active ? <div className="agent-profile-readonly">
+              <div className="agent-role-field"><label>角色标识</label><div className="planning-input-like">{active.role}</div></div>
+              <div className="agent-role-field"><label>角色目标</label><div className="planning-input-like">{active.description || "尚未填写"}</div></div>
+              <div className="agent-role-field"><label>系统指令</label><div className="planning-textarea-like">{active.system_prompt}</div></div>
+              <div className="agent-profile-summary-grid"><div><small>模型</small><strong>{active.model || "使用全局设置"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
+              <p className="planning-footnote">档案已持久化；本阶段尚未将其接入模型调用、团队权限或任务运行。</p>
+            </div> : <p className="planning-empty">选择左侧档案，或新增 Agent 配置开始设置。</p>}
+          </Surface>
+          <Surface className="agent-policy-card agent-runtime-notice"><div className="planning-panel-title"><div><span className="planning-eyebrow">RUNTIME STATUS</span><h3>配置与运行状态</h3></div><Shield size={17} /></div><p>Agent 档案 CRUD 已连接数据库，保存、并发 revision 检查和删除审计均由服务端处理。</p><p className="planning-footnote">模型调用目前仍使用既有固定角色流程。自定义档案不会影响正在运行的任务。</p></Surface>
+        </div>
+      </div>
     </div>
   );
-}
-
-function StudioSection({ section, onNotify }: { section: string; onNotify: (message: string) => void }) {
-  if (section === "模型连接") return <div className="provider-grid"><div className="provider-card provider-active"><span className="provider-mark">O</span><strong>OpenAI 兼容接口</strong><small>默认 Provider · 已配置</small><button onClick={() => onNotify(prototypeMessage)}>管理连接 <ArrowRight size={12} /></button></div><div className="provider-card"><span className="provider-mark provider-muted">+</span><strong>添加 Provider</strong><small>Anthropic · 本地模型 · 更多</small><CreateButton size="sm" className="provider-create-action" onClick={() => onNotify(prototypeMessage)}>添加连接</CreateButton></div></div>;
-  if (section === "权限策略") return <div className="policy-preview"><p>每个工具调用由服务端单独检查项目成员身份、角色策略和本次任务授权。</p><div><Shield size={16} /><span><strong>作者确认</strong><small>写入正文、删除资料、批量操作</small></span><span className="planning-chip">需要审批</span></div><div><Shield size={16} /><span><strong>只读上下文</strong><small>读取正文、设定、人物与研究资料</small></span><span className="planning-chip">按项目授权</span></div></div>;
-  return <div className="memory-preview"><div><Layers size={16} /><span><strong>短期任务记忆</strong><small>本轮提案与 Agent 交接摘要</small></span><button onClick={() => onNotify(prototypeMessage)}>设置</button></div><div><Globe2 size={16} /><span><strong>作品知识库</strong><small>已确认的规则、人物与地点条目</small></span><button onClick={() => onNotify(prototypeMessage)}>管理</button></div><div><FileText size={16} /><span><strong>引用范围</strong><small>仅包含作者选定或明确允许的资料</small></span><button onClick={() => onNotify(prototypeMessage)}>查看</button></div></div>;
 }
 
 function ApprovalsPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify">) {
