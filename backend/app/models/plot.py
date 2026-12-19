@@ -30,6 +30,54 @@ class StoryPlotNode(Base):
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class StoryPlotLine(Base):
+    __tablename__ = "story_plot_lines"
+    __table_args__ = (
+        UniqueConstraint("id", "novel_id", name="ux_story_plot_lines_id_novel"),
+        UniqueConstraint("novel_id", "name", name="ux_story_plot_lines_novel_name"),
+        CheckConstraint("kind IN ('主线', '人物线', '感情线', '阵营线', '悬疑线', '支线', '隐藏线', '自定义')", name="ck_story_plot_lines_kind"),
+        CheckConstraint("length(name) BETWEEN 1 AND 120 AND length(trim(name)) >= 1", name="ck_story_plot_lines_name"),
+        CheckConstraint("length(color) = 7 AND color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]'", name="ck_story_plot_lines_color"),
+        CheckConstraint("position >= 0", name="ck_story_plot_lines_position"),
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_story_plot_lines_revision"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    novel_id: Mapped[str] = mapped_column(Text, ForeignKey("novels.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False, default="主线", server_default="主线")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    color: Mapped[str] = mapped_column(Text, nullable=False, default="#6B9B83", server_default="#6B9B83")
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class StoryPlotNodePlotLine(Base):
+    __tablename__ = "story_plot_node_lines"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["node_id", "novel_id"],
+            ["story_plot_nodes.id", "story_plot_nodes.novel_id"],
+            ondelete="CASCADE",
+            name="fk_story_plot_node_lines_node_novel",
+        ),
+        ForeignKeyConstraint(
+            ["plot_line_id", "novel_id"],
+            ["story_plot_lines.id", "story_plot_lines.novel_id"],
+            ondelete="CASCADE",
+            name="fk_story_plot_node_lines_line_novel",
+        ),
+        Index("ix_story_plot_node_lines_novel_line", "novel_id", "plot_line_id"),
+    )
+
+    node_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    plot_line_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    novel_id: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class StoryPlotEdge(Base):
     __tablename__ = "story_plot_edges"
     __table_args__ = (

@@ -9,6 +9,7 @@ PlotNodeLevel = Literal["S", "A", "B", "C", "D"]
 PlotNodeStatus = Literal["草稿", "计划中", "进行中", "已完成", "搁置"]
 PlotEdgeKind = Literal["普通", "条件", "互斥", "平行", "自定义"]
 PlotNodeReferenceTarget = Literal["entity", "chapter", "story_event", "timeline", "foreshadowing"]
+PlotLineKind = Literal["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义"]
 PlotConditionField = Literal[
     "node.status", "node.kind", "node.level",
     "reference.exists", "reference.target_type", "reference.target_id",
@@ -42,6 +43,56 @@ class PlotGraphPositions(BaseModel):
         if self.node_revisions.keys() != self.positions.keys():
             raise ValueError("node_revisions 与 positions 必须包含相同的剧情节点。")
         return self
+
+
+class PlotLineCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+    kind: PlotLineKind = "主线"
+    description: str = Field(default="", max_length=4000)
+    color: str = Field(default="#6B9B83", pattern=r"^#[0-9A-Fa-f]{6}$")
+    position: int = Field(default=0, ge=0, le=100000, strict=True)
+
+    @field_validator("name")
+    @classmethod
+    def trim_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("剧情线名称不能为空。")
+        return value
+
+
+class PlotLineUpdate(PlotLineCreate):
+    revision: int = Field(ge=1, strict=True)
+
+
+class PlotLineRecord(BaseModel):
+    id: str
+    novel_id: str
+    name: str
+    kind: PlotLineKind
+    description: str
+    color: str
+    position: int
+    revision: int
+    created_at: str
+    updated_at: str
+    node_count: int = 0
+
+
+class PlotNodePlotLinesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=1, strict=True)
+    plot_line_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(max_length=100)
+
+    @field_validator("plot_line_ids")
+    @classmethod
+    def unique_plot_lines(cls, values: list[str]) -> list[str]:
+        if len(values) != len(set(values)):
+            raise ValueError("同一剧情线不能重复关联到节点。")
+        return values
 
 
 class PlotNodeCreate(BaseModel):
@@ -158,6 +209,7 @@ class PlotNodeRecord(BaseModel):
     created_at: str
     updated_at: str
     references: list["PlotNodeReferenceRecord"] = Field(default_factory=list)
+    plot_lines: list[PlotLineRecord] = Field(default_factory=list)
 
 
 class PlotNodeReferenceRecord(PlotNodeReferenceInput):
@@ -185,6 +237,7 @@ class PlotEdgeRecord(BaseModel):
 
 class PlotGraphRecord(BaseModel):
     novel_id: str
+    plot_lines: list[PlotLineRecord] = Field(default_factory=list)
     nodes: list[PlotNodeRecord]
     edges: list[PlotEdgeRecord]
 

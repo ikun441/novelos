@@ -158,7 +158,7 @@ class BackupApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         package = response.json()
         self.assertEqual(package["format"], "novelos-project-backup")
-        self.assertEqual(package["version"], 19)
+        self.assertEqual(package["version"], 20)
         self.assertEqual(package["novel"]["title"], "雾港")
         self.assertEqual(package["chapters"][0]["content"], "正文片段")
         self.assertEqual(package["snapshots"][0]["content"], "旧正文")
@@ -170,6 +170,55 @@ class BackupApiTests(unittest.TestCase):
         self.assertNotIn("profile-private", response.text)
         self.assertNotIn("settings", package)
         self.assertNotIn("api_key", package)
+
+    def test_plot_lines_backup_roundtrip_remaps_membership_ids(self):
+        with self.database_factory() as connection:
+            connection.execute(
+                "INSERT INTO story_plot_lines (id,novel_id,name,kind,description,color,position,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("plot-line-source", "novel-source", "秘密支线", "悬疑线", "伏笔脉络",
+                 "#5E8D79", 2, 3, "2026-01-01", "2026-01-02"),
+            )
+            connection.execute(
+                "INSERT INTO story_plot_nodes (id,novel_id,title,summary,kind,level,position_json,status,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                ("plot-node-source", "novel-source", "发现暗门", "线索出现", "揭示", "A",
+                 '{"x":12,"y":34}', "计划中", 4, "2026-01-01", "2026-01-02"),
+            )
+            connection.execute(
+                "INSERT INTO story_plot_node_lines (node_id,plot_line_id,novel_id,created_at) VALUES (?,?,?,?)",
+                ("plot-node-source", "plot-line-source", "novel-source", "2026-01-02"),
+            )
+
+        package = self.export_package()
+        self.assertEqual(package["version"], 20)
+        self.assertEqual(package["plot_lines"][0]["name"], "秘密支线")
+        self.assertEqual(package["plot_node_lines"][0]["plot_line_id"], "plot-line-source")
+        invalid_package = json.loads(json.dumps(package))
+        invalid_package["plot_node_lines"][0]["plot_line_id"] = "foreign-plot-line"
+        rejected = self.client.post("/api/backups/restore", json=invalid_package)
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        preview = self.client.post("/api/backups/preview", json=package)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["plot_lines"], 1)
+        self.assertEqual(preview.json()["plot_node_lines"], 1)
+        restored = self.client.post("/api/backups/restore", json=package)
+        self.assertEqual(restored.status_code, 201, restored.text)
+        restored_novel_id = restored.json()["id"]
+        with self.database_factory() as connection:
+            line = dict(connection.execute(
+                "SELECT * FROM story_plot_lines WHERE novel_id=?", (restored_novel_id,),
+            ).fetchone())
+            node = dict(connection.execute(
+                "SELECT * FROM story_plot_nodes WHERE novel_id=?", (restored_novel_id,),
+            ).fetchone())
+            membership = dict(connection.execute(
+                "SELECT * FROM story_plot_node_lines WHERE novel_id=?", (restored_novel_id,),
+            ).fetchone())
+        self.assertNotEqual(line["id"], "plot-line-source")
+        self.assertNotEqual(node["id"], "plot-node-source")
+        self.assertEqual(membership["plot_line_id"], line["id"])
+        self.assertEqual(membership["node_id"], node["id"])
 
     def test_chapter_deletion_archives_roundtrip_with_new_chapter_and_history_ids(self):
         archived_chapter = {

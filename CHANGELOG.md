@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.4.15] - 2026-12-20
+
+### Added
+- 新增作品隔离的独立剧情线，可创建、编辑、删除和筛选；每个剧情节点可同时归属多条剧情线。
+- 新增 Alembic `0022_story_plot_lines`，成员变更使用 revision 并发保护，删除剧情线时清理成员并推进节点 revision。
+- 作品备份升至 v20，兼容 v1–v19；预览、导入校验和副本恢复覆盖剧情线及多线归属，并重映射 ID。
+
+### Verification
+- 后端全量 `134 passed`（含 72 个子测试）；`npm run typecheck`、`npm run build`、Python `compileall`、`git diff --check` 和剧情布局 5 项回归通过。
+
+### Scope / Status
+- Phase 5 仍在推进；节点和连线内容撤销、人物/地点状态一致性、Agent 建议及 Phase 5/10 完整验收仍待实现。
+- 本版本此前误标的服务包版本已统一为 `1.4.15`。
+
 ## [1.4.14] - 2026-12-20
 
 ### Added

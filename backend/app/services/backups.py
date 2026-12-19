@@ -23,7 +23,7 @@ from backend.app.schemas.plot import PlotCondition
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 19
+BACKUP_VERSION = 20
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -374,6 +374,33 @@ class BackupPlotNode(StrictModel):
     updated_at: StrictStr = Field(min_length=1, max_length=64)
 
 
+class BackupPlotLine(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    name: StrictStr = Field(min_length=1, max_length=120)
+    kind: Literal["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义"]
+    description: StrictStr = Field(max_length=4000)
+    color: StrictStr = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+    position: StrictInt = Field(ge=0, le=100000)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    updated_at: StrictStr = Field(min_length=1, max_length=64)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value):
+        if not value.strip():
+            raise ValueError("plot line name cannot be empty")
+        return value
+
+
+class BackupPlotNodeLine(StrictModel):
+    node_id: StrictStr = Field(min_length=1, max_length=120)
+    plot_line_id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+
+
 class BackupPlotNodeReference(StrictModel):
     id: StrictStr = Field(min_length=1, max_length=120)
     node_id: StrictStr = Field(min_length=1, max_length=120)
@@ -457,7 +484,7 @@ class BackupWorldRuleEvidence(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -482,6 +509,8 @@ class BackupPackage(StrictModel):
     story_timelines: list[BackupStoryTimeline] = Field(default_factory=list, max_length=10_000)
     story_timeline_events: list[BackupStoryTimelineEvent] = Field(default_factory=list, max_length=500_000)
     plot_nodes: list[BackupPlotNode] = Field(default_factory=list, max_length=100_000)
+    plot_lines: list[BackupPlotLine] = Field(default_factory=list, max_length=10_000)
+    plot_node_lines: list[BackupPlotNodeLine] = Field(default_factory=list, max_length=500_000)
     plot_node_references: list[BackupPlotNodeReference] = Field(default_factory=list, max_length=500_000)
     plot_edges: list[BackupPlotEdge] = Field(default_factory=list, max_length=200_000)
     foreshadowings: list[BackupForeshadowing] = Field(default_factory=list, max_length=100_000)
@@ -854,6 +883,16 @@ def build_backup(connection, novel_id):
         "FROM story_plot_nodes WHERE novel_id=? ORDER BY updated_at,id",
         (novel_id,),
     )]
+    plot_lines = [dict(row) for row in connection.execute(
+        "SELECT id,novel_id,name,kind,description,color,position,revision,created_at,updated_at "
+        "FROM story_plot_lines WHERE novel_id=? ORDER BY position,name,id",
+        (novel_id,),
+    )]
+    plot_node_lines = [dict(row) for row in connection.execute(
+        "SELECT node_id,plot_line_id,novel_id,created_at "
+        "FROM story_plot_node_lines WHERE novel_id=? ORDER BY node_id,plot_line_id",
+        (novel_id,),
+    )]
     plot_edges = [dict(row) for row in connection.execute(
         "SELECT id,novel_id,source,target,kind,condition,condition_json,revision,created_at,updated_at "
         "FROM story_plot_edges WHERE novel_id=? ORDER BY updated_at,id",
@@ -902,6 +941,8 @@ def build_backup(connection, novel_id):
         "story_timelines": story_timelines,
         "story_timeline_events": story_timeline_events,
         "plot_nodes": plot_nodes,
+        "plot_lines": plot_lines,
+        "plot_node_lines": plot_node_lines,
         "plot_node_references": plot_node_references,
         "plot_edges": plot_edges,
         "foreshadowings": foreshadowings,
@@ -925,6 +966,8 @@ def build_backup(connection, novel_id):
         "story_events": len(story_events),
         "story_timelines": len(story_timelines),
         "plot_nodes": len(plot_nodes),
+        "plot_lines": len(plot_lines),
+        "plot_node_lines": len(plot_node_lines),
         "plot_node_references": len(plot_node_references),
         "plot_edges": len(plot_edges),
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
@@ -1056,6 +1099,28 @@ def _validate_plot_graph(nodes, edges, novel_id):
             except (TypeError, ValueError) as error:
                 raise ValueError("plot edge condition is not a supported declarative expression") from error
         edge_ids.add(edge.id)
+
+
+def _validate_plot_lines(lines, assignments, nodes, novel_id):
+    node_ids = {node.id for node in nodes}
+    line_ids = set()
+    names = set()
+    for line in lines:
+        if line.novel_id != novel_id or line.id in line_ids or line.name.strip() in names:
+            raise ValueError("plot line ownership, duplicate id, or duplicate name")
+        line_ids.add(line.id)
+        names.add(line.name.strip())
+    memberships = set()
+    for membership in assignments:
+        key = (membership.node_id, membership.plot_line_id)
+        if (
+            membership.novel_id != novel_id
+            or membership.node_id not in node_ids
+            or membership.plot_line_id not in line_ids
+            or key in memberships
+        ):
+            raise ValueError("plot node line ownership or endpoint mismatch")
+        memberships.add(key)
 
 
 def _validate_plot_node_references(references, nodes, entities, chapters, story_events, timelines, foreshadowings, novel_id):
@@ -1597,6 +1662,7 @@ def _validated_package(document):
         _validate_map_bindings(package.world_maps, source_id, entity_ids, chapter_ids)
         _validate_map_versions(package.world_maps, package.world_map_versions, source_id)
         _validate_plot_graph(package.plot_nodes, package.plot_edges, source_id)
+        _validate_plot_lines(package.plot_lines, package.plot_node_lines, package.plot_nodes, source_id)
         _validate_plot_node_references(
             package.plot_node_references, package.plot_nodes, package.entities,
             package.chapters, package.story_events, package.story_timelines,
@@ -1621,6 +1687,7 @@ def _validated_package(document):
         ids.extend(item.id for item in package.story_events)
         ids.extend(item.id for item in package.story_timelines)
         ids.extend(item.id for item in package.plot_nodes)
+        ids.extend(item.id for item in package.plot_lines)
         ids.extend(item.id for item in package.plot_node_references)
         ids.extend(item.id for item in package.plot_edges)
         ids.extend(item.id for item in package.foreshadowings)
@@ -1701,6 +1768,10 @@ def restore_backup(connection, document):
         raise HTTPException(503, "剧情图关联迁移尚未完成，暂时无法恢复此备份。")
     if (package.version >= 16 or any(item.condition_json is not None for item in package.plot_edges)) and "condition_json" not in _columns(connection, "story_plot_edges"):
         raise HTTPException(503, "剧情图条件迁移尚未完成，暂时无法恢复此备份。")
+    if (package.version >= 20 or package.plot_lines or package.plot_node_lines) and any(
+        not _table_exists(connection, table) for table in ("story_plot_lines", "story_plot_node_lines")
+    ):
+        raise HTTPException(503, "剧情线迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -1727,6 +1798,7 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("story-event") for item in package.story_events})
     id_map.update({item.id: _new_id("story-timeline") for item in package.story_timelines})
     id_map.update({item.id: _new_id("plot-node") for item in package.plot_nodes})
+    id_map.update({item.id: _new_id("plot-line") for item in package.plot_lines})
     id_map.update({item.id: _new_id("plot-reference") for item in package.plot_node_references})
     id_map.update({item.id: _new_id("plot-edge") for item in package.plot_edges})
     id_map.update({item.id: _new_id("foreshadowing") for item in package.foreshadowings})
@@ -2058,6 +2130,23 @@ def restore_backup(connection, document):
                     item.position_json, item.status, item.revision, item.created_at, item.updated_at,
                 ),
             )
+        for item in package.plot_lines:
+            connection.execute(
+                "INSERT INTO story_plot_lines (id,novel_id,name,kind,description,color,position,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    id_map[item.id], novel_id, item.name, item.kind, item.description,
+                    item.color, item.position, item.revision, item.created_at, item.updated_at,
+                ),
+            )
+        for item in package.plot_node_lines:
+            connection.execute(
+                "INSERT INTO story_plot_node_lines (node_id,plot_line_id,novel_id,created_at) "
+                "VALUES (?,?,?,?)",
+                (
+                    id_map[item.node_id], id_map[item.plot_line_id], novel_id, item.created_at,
+                ),
+            )
         for item in package.plot_node_references:
             connection.execute(
                 "INSERT INTO story_plot_node_references (id,node_id,novel_id,target_type,target_id,relation,evidence,created_at,updated_at) "
@@ -2127,6 +2216,8 @@ def restore_backup(connection, document):
             "story_events": len(package.story_events),
             "story_timelines": len(package.story_timelines),
             "plot_nodes": len(package.plot_nodes),
+            "plot_lines": len(package.plot_lines),
+            "plot_node_lines": len(package.plot_node_lines),
             "plot_node_references": len(package.plot_node_references),
             "plot_edges": len(package.plot_edges),
             "foreshadowings": len(package.foreshadowings),

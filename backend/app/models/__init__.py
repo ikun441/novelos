@@ -13,7 +13,7 @@ from backend.app.models.system import AuditEvent, Run, Setting, Task, WritingLog
 from backend.app.models.maps import WorldMap, WorldMapVersion
 from backend.app.models.timelines import StoryEvent, StoryEventReference, StoryTimeline, StoryTimelineEvent
 from backend.app.models.foreshadowing import Foreshadowing, ForeshadowingLink
-from backend.app.models.plot import StoryPlotEdge, StoryPlotNode, StoryPlotNodeReference
+from backend.app.models.plot import StoryPlotEdge, StoryPlotLine, StoryPlotNode, StoryPlotNodePlotLine, StoryPlotNodeReference
 
 __all__ = [
     "AuditEvent",
@@ -40,7 +40,9 @@ __all__ = [
     "StoryEvent",
     "StoryEventReference",
     "StoryPlotEdge",
+    "StoryPlotLine",
     "StoryPlotNode",
+    "StoryPlotNodePlotLine",
     "StoryPlotNodeReference",
     "StoryTimeline",
     "StoryTimelineEvent",

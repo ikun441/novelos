@@ -4447,6 +4447,15 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .plot-board-toolbar > div:first-child { display: grid; gap: 4px; }
 .plot-board-toolbar strong { color: #ded7e5; font-size: 10px; }
 .plot-board-toolbar .planning-secondary { min-height: 29px; padding: 0 9px; font-size: 9px; }
+.plot-graph-live .plot-line-filter { width: clamp(130px, 16vw, 176px); flex: 0 1 176px; }
+.plot-line-form { display: grid; gap: 9px; margin: -3px 4px 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--surface) 48%, transparent); }
+.plot-line-form-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.plot-line-form-heading strong { color: var(--ink); font-size: 9px; }
+.plot-line-form-heading small { color: var(--muted); font-size: 8px; }
+.plot-line-form-fields { display: grid; grid-template-columns: minmax(130px, 1.2fr) minmax(110px, .8fr) minmax(150px, 1.5fr) 48px; align-items: end; gap: 8px; }
+.plot-line-form-fields > label { display: grid; min-width: 0; gap: 5px; color: var(--muted); font-size: 8px; }
+.plot-line-form-color input { width: 100%; height: 29px; padding: 3px; border: 1px solid var(--line); border-radius: 7px; background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.plot-line-form-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .plot-canvas { position: relative; min-height: 380px; overflow: hidden; border: 1px solid rgba(236, 221, 249, 0.07); border-radius: 14px; background-color: rgba(18, 17, 22, 0.26); background-image: radial-gradient(rgba(212, 194, 231, 0.13) 1px, transparent 1px); background-size: 21px 21px; }
 .plot-canvas > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .plot-canvas > svg path { fill: none; stroke: rgba(185, 159, 212, 0.5); stroke-width: 2; stroke-dasharray: 6 5; marker-end: url(#plot-arrow); }
@@ -4482,6 +4491,10 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .plot-node-live:active { cursor: grabbing; }
 .plot-node-live > i { color: var(--muted); font-size: 7px; font-style: normal; }
 .plot-node-live[data-dragging="true"] { transition: none; }
+.plot-node-lines { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }
+.plot-node-lines > span { display: inline-flex; max-width: 100%; align-items: center; gap: 3px; overflow: hidden; padding: 2px 4px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: color-mix(in srgb, var(--surface) 60%, transparent); font-size: 6px; text-overflow: ellipsis; white-space: nowrap; }
+.plot-node-lines > span i { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; }
+.plot-node-lines > small { min-height: 0; color: var(--muted); font-size: 6px; }
 .plot-edge-line { fill: none; stroke: color-mix(in srgb, var(--control-color) 65%, var(--line)); stroke-width: .8; vector-effect: non-scaling-stroke; }
 .plot-edge-line.edge-条件 { stroke-dasharray: 4 3; }
 .plot-edge-line.edge-互斥 { stroke: color-mix(in srgb, #b8879c 72%, var(--line)); }
@@ -4560,6 +4573,16 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .plot-edge-list { display: grid; gap: 7px; padding-top: 12px; border-top: 1px solid var(--line); }
 .plot-edge-list-heading { display: flex; align-items: baseline; justify-content: space-between; color: var(--ink); font-size: 9px; }
 .plot-edge-list-heading small, .plot-live-muted { color: var(--muted); font-size: 8px; }
+.plot-line-assignment { display: grid; gap: 7px; padding-top: 12px; border-top: 1px solid var(--line); }
+.plot-line-assignment-list { display: grid; max-height: 184px; gap: 4px; overflow: auto; }
+.plot-line-assignment-option { display: grid; grid-template-columns: 14px 8px minmax(0, 1fr) auto; align-items: center; gap: 6px; min-width: 0; padding: 6px; border: 1px solid var(--line); border-radius: 7px; background: color-mix(in srgb, var(--surface) 34%, transparent); cursor: pointer; }
+.plot-line-assignment-option > input { width: 12px; height: 12px; margin: 0; accent-color: var(--control-color); }
+.plot-line-color-dot { width: 7px; height: 7px; border-radius: 50%; }
+.plot-line-assignment-copy { display: grid; min-width: 0; gap: 2px; }
+.plot-line-assignment-copy strong, .plot-line-assignment-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plot-line-assignment-copy strong { color: var(--ink); font-size: 8px; font-weight: 550; }
+.plot-line-assignment-copy small, .plot-line-assignment-option > i { color: var(--muted); font-size: 7px; font-style: normal; }
+.plot-line-assignment-save { justify-self: end; min-height: 27px; padding: 0 8px; font-size: 8px; }
 .plot-edge-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; padding: 6px 7px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--surface) 34%, transparent); }
 .plot-edge-row > span { display: inline-flex; min-width: 0; align-items: center; gap: 4px; overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .plot-edge-row > span svg { flex: 0 0 auto; }
@@ -4576,6 +4599,7 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
   .plot-condition-row { grid-template-columns: 1fr 1fr; }
   .plot-cross-domain-grid { grid-template-columns: 1fr; }
   .plot-edge-form-row > svg { display: none; }
+  .plot-line-form-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 .timeline-layout { display: grid; grid-template-columns: minmax(0, 1fr) 245px; gap: 13px; }
 .timeline-main { min-height: 400px; }
@@ -5060,6 +5084,8 @@ html:not(.dark) .story-timeline-row,
 html:not(.dark) .foreshadow-item,
 html:not(.dark) .timeline-aside-stat { border-color: rgba(62, 49, 83, 0.09); }
 html:not(.dark) .plot-board-toolbar strong { color: #51495a; }
+html:not(.dark) .plot-line-form-heading strong,
+html:not(.dark) .plot-line-assignment-copy strong { color: #51495a; }
 html:not(.dark) .plot-node { border-color: rgba(75, 62, 92, 0.12); background: linear-gradient(145deg, rgba(255, 255, 255, 0.98), rgba(247, 244, 250, 0.96)); box-shadow: 0 12px 24px rgba(39, 30, 56, 0.08); }
 html:not(.dark) .plot-node strong { color: #47404f; }
 html:not(.dark) .plot-node small { color: #77707f; }

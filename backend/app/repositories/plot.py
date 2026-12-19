@@ -4,15 +4,15 @@ from heapq import heappop, heappush
 
 from fastapi import HTTPException
 from pydantic import TypeAdapter
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.models import (
     Chapter, Entity, Foreshadowing, ForeshadowingLink, Novel, StoryEvent, StoryEventReference,
-    StoryPlotEdge, StoryPlotNode, StoryPlotNodeReference, StoryTimeline, StoryTimelineEvent,
+    StoryPlotEdge, StoryPlotLine, StoryPlotNode, StoryPlotNodePlotLine, StoryPlotNodeReference, StoryTimeline, StoryTimelineEvent,
 )
 from backend.app.repositories.writing import AuditRepository, record_values
-from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions, PlotNodeCreate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
+from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions, PlotLineCreate, PlotLineUpdate, PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
 
 
 REFERENCE_MODELS = {
@@ -124,6 +124,137 @@ class StoryPlotRepository:
         self._require_novel(edge.novel_id)
         return edge
 
+    def get_plot_line(self, plot_line_id: str) -> StoryPlotLine:
+        plot_line = self.session.get(StoryPlotLine, plot_line_id)
+        if plot_line is None:
+            raise HTTPException(404, "剧情线不存在，或已被删除。")
+        self._require_novel(plot_line.novel_id)
+        return plot_line
+
+    @staticmethod
+    def plot_line_view(plot_line: StoryPlotLine, node_count: int = 0) -> dict:
+        return record_values(plot_line) | {"node_count": node_count}
+
+    def list_plot_lines(self, novel_id: str) -> list[dict]:
+        self._require_novel(novel_id)
+        rows = self.session.execute(
+            select(StoryPlotLine, func.count(StoryPlotNodePlotLine.node_id))
+            .outerjoin(StoryPlotNodePlotLine, (
+                StoryPlotNodePlotLine.plot_line_id == StoryPlotLine.id
+            ) & (StoryPlotNodePlotLine.novel_id == StoryPlotLine.novel_id))
+            .where(StoryPlotLine.novel_id == novel_id)
+            .group_by(StoryPlotLine.id)
+            .order_by(StoryPlotLine.position, StoryPlotLine.name, StoryPlotLine.id)
+        )
+        return [self.plot_line_view(plot_line, count) for plot_line, count in rows]
+
+    def create_plot_line(self, novel_id: str, payload: PlotLineCreate) -> dict:
+        self._require_novel(novel_id)
+        stamp = self.now()
+        plot_line = StoryPlotLine(
+            id=self.identifier("plot-line"), novel_id=novel_id,
+            name=payload.name, kind=payload.kind, description=payload.description,
+            color=payload.color.upper(), position=payload.position, revision=1,
+            created_at=stamp, updated_at=stamp,
+        )
+        self.session.add(plot_line)
+        self.session.flush()
+        self.audit.record("story_plot_line.created", "story_plot_line", plot_line.id, {
+            "novel_id": novel_id, "kind": plot_line.kind, "revision": plot_line.revision,
+        })
+        return self.plot_line_view(plot_line)
+
+    def update_plot_line(self, plot_line_id: str, payload: PlotLineUpdate) -> dict:
+        plot_line = self.get_plot_line(plot_line_id)
+        changed = self.session.execute(update(StoryPlotLine).where(
+            StoryPlotLine.id == plot_line.id, StoryPlotLine.novel_id == plot_line.novel_id,
+            StoryPlotLine.revision == payload.revision,
+        ).values(
+            name=payload.name, kind=payload.kind, description=payload.description,
+            color=payload.color.upper(), position=payload.position,
+            revision=StoryPlotLine.revision + 1, updated_at=self.now(),
+        ).execution_options(synchronize_session=False))
+        if changed.rowcount != 1:
+            raise HTTPException(409, "剧情线已在其他窗口更新，请重新加载后再保存。")
+        self.session.flush()
+        self.session.refresh(plot_line)
+        self.audit.record("story_plot_line.updated", "story_plot_line", plot_line.id, {
+            "novel_id": plot_line.novel_id, "kind": plot_line.kind,
+            "revision": plot_line.revision,
+        })
+        count = self.session.scalar(select(func.count(StoryPlotNodePlotLine.node_id)).where(
+            StoryPlotNodePlotLine.plot_line_id == plot_line.id,
+            StoryPlotNodePlotLine.novel_id == plot_line.novel_id,
+        )) or 0
+        return self.plot_line_view(plot_line, count)
+
+    def delete_plot_line(self, plot_line_id: str, revision: int) -> None:
+        plot_line = self.get_plot_line(plot_line_id)
+        assignments = list(self.session.scalars(select(StoryPlotNodePlotLine).where(
+            StoryPlotNodePlotLine.plot_line_id == plot_line.id,
+            StoryPlotNodePlotLine.novel_id == plot_line.novel_id,
+        )))
+        affected_node_ids = {assignment.node_id for assignment in assignments}
+        changed = self.session.execute(delete(StoryPlotLine).where(
+            StoryPlotLine.id == plot_line.id, StoryPlotLine.novel_id == plot_line.novel_id,
+            StoryPlotLine.revision == revision,
+        ).execution_options(synchronize_session=False))
+        if changed.rowcount != 1:
+            raise HTTPException(409, "剧情线已在其他窗口更新，请重新加载后再删除。")
+        if affected_node_ids:
+            self.session.execute(update(StoryPlotNode).where(
+                StoryPlotNode.id.in_(affected_node_ids),
+                StoryPlotNode.novel_id == plot_line.novel_id,
+            ).values(
+                revision=StoryPlotNode.revision + 1, updated_at=self.now(),
+            ).execution_options(synchronize_session=False))
+        self.audit.record("story_plot_line.deleted", "story_plot_line", plot_line.id, {
+            "novel_id": plot_line.novel_id, "revision": revision,
+            "unlinked_node_count": len(assignments),
+        })
+
+    def update_node_plot_lines(self, node_id: str, payload: PlotNodePlotLinesUpdate) -> dict:
+        node = self.get_node(node_id)
+        if node.revision != payload.revision:
+            raise HTTPException(409, "剧情节点已在其他窗口更新，请重新加载后再关联剧情线。")
+        lines = list(self.session.scalars(select(StoryPlotLine).where(
+            StoryPlotLine.novel_id == node.novel_id,
+            StoryPlotLine.id.in_(payload.plot_line_ids),
+        ).order_by(StoryPlotLine.position, StoryPlotLine.name, StoryPlotLine.id))) if payload.plot_line_ids else []
+        if len(lines) != len(payload.plot_line_ids):
+            raise HTTPException(422, "剧情线不存在，或不属于当前作品。")
+        existing_ids = set(self.session.scalars(select(StoryPlotNodePlotLine.plot_line_id).where(
+            StoryPlotNodePlotLine.node_id == node.id,
+            StoryPlotNodePlotLine.novel_id == node.novel_id,
+        )))
+        if existing_ids == {plot_line.id for plot_line in lines}:
+            return self.node_view(node)
+        changed = self.session.execute(update(StoryPlotNode).where(
+            StoryPlotNode.id == node.id, StoryPlotNode.novel_id == node.novel_id,
+            StoryPlotNode.revision == payload.revision,
+        ).values(
+            revision=StoryPlotNode.revision + 1, updated_at=self.now(),
+        ).execution_options(synchronize_session=False))
+        if changed.rowcount != 1:
+            raise HTTPException(409, "剧情节点已在其他窗口更新，请重新加载后再关联剧情线。")
+        self.session.execute(delete(StoryPlotNodePlotLine).where(
+            StoryPlotNodePlotLine.node_id == node.id,
+            StoryPlotNodePlotLine.novel_id == node.novel_id,
+        ))
+        stamp = self.now()
+        for plot_line in lines:
+            self.session.add(StoryPlotNodePlotLine(
+                node_id=node.id, plot_line_id=plot_line.id, novel_id=node.novel_id,
+                created_at=stamp,
+            ))
+        self.session.flush()
+        self.session.refresh(node)
+        self.audit.record("story_plot_node.plot_lines_updated", "story_plot_node", node.id, {
+            "novel_id": node.novel_id, "revision": node.revision,
+            "plot_line_ids": [plot_line.id for plot_line in lines],
+        })
+        return self.node_view(node)
+
     @staticmethod
     def _encode_position(position: PlotNodePosition) -> str:
         return json.dumps(position.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
@@ -203,6 +334,17 @@ class StoryPlotRepository:
             StoryPlotNodeReference.novel_id == node.novel_id,
         ).order_by(StoryPlotNodeReference.target_type, StoryPlotNodeReference.target_id))
         result["references"] = [self._reference_view(reference) for reference in references]
+        plot_lines = self.session.scalars(
+            select(StoryPlotLine)
+            .join(StoryPlotNodePlotLine, StoryPlotNodePlotLine.plot_line_id == StoryPlotLine.id)
+            .where(
+                StoryPlotNodePlotLine.node_id == node.id,
+                StoryPlotNodePlotLine.novel_id == node.novel_id,
+                StoryPlotLine.novel_id == node.novel_id,
+            )
+            .order_by(StoryPlotLine.position, StoryPlotLine.name, StoryPlotLine.id)
+        )
+        result["plot_lines"] = [self.plot_line_view(plot_line) for plot_line in plot_lines]
         return result
 
     def edge_view(self, edge: StoryPlotEdge) -> dict:
@@ -231,6 +373,7 @@ class StoryPlotRepository:
         ).order_by(StoryPlotEdge.updated_at, StoryPlotEdge.id))
         return {
             "novel_id": novel_id,
+            "plot_lines": self.list_plot_lines(novel_id),
             "nodes": [self.node_view(node) for node in nodes],
             "edges": [self.edge_view(edge) for edge in edges],
         }

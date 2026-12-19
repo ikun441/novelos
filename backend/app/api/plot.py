@@ -4,7 +4,8 @@ from fastapi.responses import Response
 
 from backend.app.schemas.plot import (
     PlotConsistencyReport, PlotEdgeCreate, PlotEdgeRecord, PlotEdgeUpdate, PlotGraphAnalysis, PlotGraphEvaluationReport, PlotGraphRecord,
-    PlotGraphLayout, PlotGraphPositions, PlotNodeCreate, PlotNodeRecord, PlotNodeUpdate,
+    PlotGraphLayout, PlotGraphPositions, PlotLineCreate, PlotLineRecord, PlotLineUpdate,
+    PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodeRecord, PlotNodeUpdate,
 )
 
 
@@ -15,6 +16,27 @@ def plot_router(unit_of_work_factory):
     def get_plot_graph(novel_id: str):
         with unit_of_work_factory() as work:
             return work.plot.graph(novel_id)
+
+    @router.get("/api/novels/{novel_id}/plot-lines", response_model=list[PlotLineRecord])
+    def list_plot_lines(novel_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.list_plot_lines(novel_id)
+
+    @router.post("/api/novels/{novel_id}/plot-lines", status_code=201, response_model=PlotLineRecord)
+    def create_plot_line(novel_id: str, payload: PlotLineCreate):
+        with unit_of_work_factory() as work:
+            return work.plot.create_plot_line(novel_id, payload)
+
+    @router.put("/api/plot-lines/{plot_line_id}", response_model=PlotLineRecord)
+    def update_plot_line(plot_line_id: str, payload: PlotLineUpdate):
+        with unit_of_work_factory() as work:
+            return work.plot.update_plot_line(plot_line_id, payload)
+
+    @router.delete("/api/plot-lines/{plot_line_id}", status_code=204)
+    def delete_plot_line(plot_line_id: str, revision: int = Query(ge=1)):
+        with unit_of_work_factory() as work:
+            work.plot.delete_plot_line(plot_line_id, revision)
+        return Response(status_code=204)
 
     @router.put("/api/novels/{novel_id}/plot-graph/layout", response_model=PlotGraphRecord)
     def layout_plot_graph(novel_id: str, payload: PlotGraphLayout):
@@ -55,6 +77,11 @@ def plot_router(unit_of_work_factory):
     def get_plot_node(node_id: str):
         with unit_of_work_factory() as work:
             return work.plot.node_view(work.plot.get_node(node_id))
+
+    @router.put("/api/plot-nodes/{node_id}/plot-lines", response_model=PlotNodeRecord)
+    def update_plot_node_lines(node_id: str, payload: PlotNodePlotLinesUpdate):
+        with unit_of_work_factory() as work:
+            return work.plot.update_node_plot_lines(node_id, payload)
 
     @router.put("/api/plot-nodes/{node_id}", response_model=PlotNodeRecord)
     def update_plot_node(node_id: str, payload: PlotNodeUpdate):

@@ -261,7 +261,7 @@ class NovelOSWorkflows(unittest.TestCase):
         self.assertEqual(restored.json()["revision"], 3)
         backup = self.client.get("/api/novels/novel-moon/backup")
         self.assertEqual(backup.status_code, 200, backup.text)
-        self.assertEqual(backup.json()["version"], 19)
+        self.assertEqual(backup.json()["version"], 20)
         imported = self.client.post("/api/backups/restore", json=backup.json())
         self.assertEqual(imported.status_code, 201, imported.text)
         duplicate = next(entity for entity in self.client.get(f"/api/novels/{imported.json()['id']}").json()["entities"] if entity["name"] == original["name"])

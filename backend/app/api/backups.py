@@ -71,6 +71,8 @@ def backups_router(database_factory):
             "story_events": len(package.story_events),
             "story_timelines": len(package.story_timelines),
             "plot_nodes": len(package.plot_nodes),
+            "plot_lines": len(package.plot_lines),
+            "plot_node_lines": len(package.plot_node_lines),
             "plot_node_references": len(package.plot_node_references),
             "plot_edges": len(package.plot_edges),
             "foreshadowings": len(package.foreshadowings),
