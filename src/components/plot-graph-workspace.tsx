@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { AlertTriangle, ArrowRight, Bookmark, Check, Clock3, Download, GitBranch, Info, LayoutGrid, Link2, Pencil, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bookmark, Check, Clock3, Download, GitBranch, Info, LayoutGrid, Link2, Pencil, Plus, Redo2, Trash2, Undo2, X } from "lucide-react";
 import { CreateButton } from "@/components/create-button";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { downloadPlotGraph } from "@/lib/plot-graph-export";
@@ -41,6 +41,19 @@ type NodeDraft = {
 };
 
 type TargetOption = { value: string; label: string };
+type PositionSnapshot = Record<string, { x: number; y: number }>;
+type LayoutHistory = { past: PositionSnapshot[]; future: PositionSnapshot[] };
+
+function graphPositions(graph: PlotGraphRecord): PositionSnapshot {
+  return Object.fromEntries(graph.nodes.map((node) => [node.id, { ...node.position }]));
+}
+
+function samePositions(first: PositionSnapshot, second: PositionSnapshot) {
+  const identifiers = Object.keys(first);
+  return identifiers.length === Object.keys(second).length && identifiers.every((identifier) => (
+    first[identifier].x === second[identifier]?.x && first[identifier].y === second[identifier]?.y
+  ));
+}
 
 const nodeKinds: { value: PlotNodeKind; label: string }[] = (
   ["开端", "转折", "冲突", "揭示", "高潮", "伏笔", "回收", "结局", "线索", "自定义"] as PlotNodeKind[]
@@ -236,6 +249,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const [dragging, setDragging] = useState(false);
   const [canvasSize, setCanvasSize] = useState(() => plotGraphCanvasSize(null));
   const [loadError, setLoadError] = useState("");
+  const [layoutHistory, setLayoutHistory] = useState<LayoutHistory>({ past: [], future: [] });
   const boardRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<PlotGraphRecord | null>(null);
   const savingRef = useRef(false);
@@ -244,6 +258,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   useEffect(() => { graphRef.current = graph; }, [graph]);
 
   const refresh = useCallback(async () => {
+    setLayoutHistory({ past: [], future: [] });
     if (!novelId) { setGraph(null); setAnalysis(null); setConsistency(null); setEvaluation(null); setDetail(null); setEvents([]); setTimelines([]); setForeshadowings([]); setLoading(false); return; }
     setLoadError("");
     try {
@@ -286,6 +301,37 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
 
   function markSaving(value: boolean) { savingRef.current = value; setSaving(value); }
 
+  function acceptPositionChange(before: PlotGraphRecord, saved: PlotGraphRecord) {
+    const previous = graphPositions(before);
+    if (!samePositions(previous, graphPositions(saved))) {
+      setLayoutHistory((current) => ({ past: [...current.past, previous].slice(-50), future: [] }));
+    }
+    graphRef.current = saved; setGraph(saved); setCanvasSize(plotGraphCanvasSize(saved)); setLoadError("");
+  }
+
+  async function restoreLayout(direction: "undo" | "redo") {
+    const current = graphRef.current;
+    const entries = direction === "undo" ? layoutHistory.past : layoutHistory.future;
+    const positions = entries.at(-1);
+    if (!current || !positions || loading || loadError || savingRef.current || dragRef.current || draft || edgeFormOpen) return;
+    markSaving(true);
+    try {
+      const saved = await api<PlotGraphRecord>(`/novels/${encodeURIComponent(novelId)}/plot-graph/positions`, {
+        method: "PUT",
+        body: JSON.stringify({ node_revisions: Object.fromEntries(current.nodes.map((node) => [node.id, node.revision])), positions }),
+      });
+      const previous = graphPositions(current);
+      setLayoutHistory((history) => direction === "undo"
+        ? { past: history.past.slice(0, -1), future: [...history.future, previous].slice(-50) }
+        : { past: [...history.past, previous].slice(-50), future: history.future.slice(0, -1) });
+      graphRef.current = saved; setGraph(saved); setCanvasSize(plotGraphCanvasSize(saved));
+      onNotify(direction === "undo" ? "已撤销布局调整并保存。" : "已重做布局调整并保存。");
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "布局恢复失败，请重新加载。");
+      await refresh();
+    } finally { markSaving(false); }
+  }
+
   async function applyLayout() {
     const current = graphRef.current;
     if (!current || !current.nodes.length || loading || savingRef.current || dragRef.current || draft || edgeFormOpen) return;
@@ -295,10 +341,11 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
         method: "PUT",
         body: JSON.stringify({ algorithm: "layered", node_revisions: Object.fromEntries(current.nodes.map((node) => [node.id, node.revision])) }),
       });
-      graphRef.current = saved; setGraph(saved); setCanvasSize(plotGraphCanvasSize(saved)); setLoadError("");
+      acceptPositionChange(current, saved);
       onNotify("剧情图已自动布局并整批保存。");
     } catch (error) {
       onNotify(error instanceof Error ? error.message : "布局保存失败，原有位置已保留。");
+      await refresh();
     } finally { markSaving(false); }
   }
 
@@ -454,7 +501,14 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     const node = currentGraph.nodes.find((item) => item.id === target.dataset.plotNode);
     if (!node) return;
     markSaving(true);
-    try { await api<PlotNodeRecord>(`/plot-nodes/${node.id}`, { method: "PUT", body: JSON.stringify({ title: node.title, summary: node.summary, kind: node.kind, level: node.level, status: node.status, position: node.position, references: draftFromNode(node).references, revision: node.revision }) }); await refresh(); }
+    try {
+      const before = { ...currentGraph, nodes: currentGraph.nodes.map((item) => item.id === node.id ? { ...item, position: gesture.position } : item) };
+      const saved = await api<PlotGraphRecord>(`/novels/${encodeURIComponent(novelId)}/plot-graph/positions`, {
+        method: "PUT",
+        body: JSON.stringify({ node_revisions: Object.fromEntries(currentGraph.nodes.map((item) => [item.id, item.revision])), positions: graphPositions(currentGraph) }),
+      });
+      acceptPositionChange(before, saved);
+    }
     catch (error) { onNotify(error instanceof Error ? error.message : "节点位置保存失败。"); await refresh(); }
     finally { markSaving(false); }
   }
@@ -470,9 +524,26 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     graphRef.current = restored; setGraph(restored);
   }
 
-  return <div className="plot-layout plot-graph-live">
+  return <div className="plot-layout plot-graph-live" tabIndex={0} aria-label="剧情图工作台" onKeyDown={(event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || (event.target as HTMLElement).closest("input, textarea, select, [contenteditable='true']")) return;
+    const key = event.key.toLowerCase();
+    if (key !== "z" && key !== "y") return;
+    event.preventDefault();
+    void restoreLayout(key === "y" || event.shiftKey ? "redo" : "undo");
+  }}>
     <section className="planning-surface plot-board">
-      <header className="plot-board-toolbar" style={{ flexWrap: "wrap", gap: 8 }}><div><span className="planning-eyebrow">PLOT CANVAS · SAVED DATA</span><strong>{nodes.length} 个节点 · {edges.length} 条连线</strong></div><div style={{ flexWrap: "wrap", gap: 6 }}><button type="button" className="planning-secondary" disabled={busy || !!loadError || !nodes.length || !!draft || edgeFormOpen} onClick={() => void applyLayout()}><LayoutGrid size={12} />自动布局</button><button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("json")} title="导出当前已保存的剧情图数据，非完整作品备份"><Download size={12} />JSON</button><button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("svg")} title="导出静态 SVG 剧情图"><Download size={12} />SVG</button><button className="planning-secondary" disabled={busy || nodes.length < 2} onClick={() => edgeFormOpen ? resetEdgeForm() : openNewEdge()}>{edgeFormOpen ? "取消编辑" : "添加连线"}</button><CreateButton size="sm" disabled={busy || !novelId} onClick={openNewNode}><Plus size={13} />添加节点</CreateButton></div></header>
+      <header className="plot-board-toolbar" style={{ flexWrap: "wrap", gap: 8 }}>
+        <div><span className="planning-eyebrow">PLOT CANVAS · SAVED DATA</span><strong>{nodes.length} 个节点 · {edges.length} 条连线</strong></div>
+        <div style={{ flexWrap: "wrap", gap: 6 }}>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !layoutHistory.past.length || !!draft || edgeFormOpen} onClick={() => void restoreLayout("undo")} title="撤销本次会话中的拖动或自动布局（Ctrl / ⌘ Z）；编辑节点或连线后清空布局历史"><Undo2 size={12} />撤销布局</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !layoutHistory.future.length || !!draft || edgeFormOpen} onClick={() => void restoreLayout("redo")} title="重做布局（Ctrl / ⌘ Shift Z）"><Redo2 size={12} />重做布局</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !nodes.length || !!draft || edgeFormOpen} onClick={() => void applyLayout()}><LayoutGrid size={12} />自动布局</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("json")} title="导出当前已保存的剧情图数据，非完整作品备份"><Download size={12} />JSON</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("svg")} title="导出静态 SVG 剧情图"><Download size={12} />SVG</button>
+          <button className="planning-secondary" disabled={busy || nodes.length < 2} onClick={() => edgeFormOpen ? resetEdgeForm() : openNewEdge()}>{edgeFormOpen ? "取消编辑" : "添加连线"}</button>
+          <CreateButton size="sm" disabled={busy || !novelId} onClick={openNewNode}><Plus size={13} />添加节点</CreateButton>
+        </div>
+      </header>
       {edgeFormOpen && <div className="plot-edge-form"><div className="plot-edge-form-row"><GlassSelect label={<span className="sr-only">起点节点</span>} value={edgeSource || null} placeholder="起点" onValueChange={(value) => value && setEdgeSource(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><ArrowRight size={14} /><GlassSelect label={<span className="sr-only">终点节点</span>} value={edgeTarget || null} placeholder="终点" onValueChange={(value) => value && setEdgeTarget(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">连线类型</span>} value={edgeKind} onValueChange={(value) => setEdgeKind((value ?? "普通") as PlotEdgeKind)} options={edgeKinds} density="compact" className="novel-glass-select" /></div><div className="plot-edge-condition-row"><GlassSelect label={<span className="sr-only">条件模式</span>} value={edgeConditionMode} onValueChange={(value) => setEdgeConditionMode((value ?? "text") as "text" | "declarative")} options={conditionModes} density="compact" className="novel-glass-select" /><input className="plot-edge-condition" maxLength={4000} value={edgeCondition} onChange={(event) => setEdgeCondition(event.target.value)} placeholder="条件说明（可选）" /><button className="planning-icon-button" disabled={saving} aria-label="保存连线" onClick={() => void saveEdge()}><Check size={14} /></button></div>{edgeConditionMode === "declarative" && <div className="plot-condition-editor"><div className="plot-condition-editor-heading"><span>组合条件</span><small>可嵌套全部满足、任一满足与否定条件</small><div><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createGroupDraft())}>添加组合</button><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createNotDraft())}>添加否定</button></div></div><ConditionEditor draft={edgeConditionDraft} onChange={setEdgeConditionDraft} /></div>}</div>}
       <div style={{ overflow: "auto", maxHeight: "68vh", minHeight: 380 }} aria-busy={saving}>
       <div ref={boardRef} className="plot-canvas plot-canvas-live" style={{ minWidth: canvasSize.width, minHeight: canvasSize.height }} onPointerDown={handleBoardPointerDown} onPointerMove={handleBoardPointerMove} onPointerUp={(event) => void handleBoardPointerUp(event)} onPointerCancel={cancelDrag} onLostPointerCapture={cancelDrag}>

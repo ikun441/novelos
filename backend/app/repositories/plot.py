@@ -12,7 +12,7 @@ from backend.app.models import (
     StoryPlotEdge, StoryPlotNode, StoryPlotNodeReference, StoryTimeline, StoryTimelineEvent,
 )
 from backend.app.repositories.writing import AuditRepository, record_values
-from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotNodeCreate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
+from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions, PlotNodeCreate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
 
 
 REFERENCE_MODELS = {
@@ -266,6 +266,39 @@ class StoryPlotRepository:
         if nodes:
             self.audit.record("story_plot_graph.layout", "novel", novel_id, {
                 "novel_id": novel_id, "algorithm": payload.algorithm, "node_count": len(nodes),
+            })
+        self.session.flush()
+        self.session.expire_all()
+        return self.graph(novel_id)
+
+    def update_positions(self, novel_id: str, payload: PlotGraphPositions) -> dict:
+        locked = self.session.execute(update(Novel).where(Novel.id == novel_id).values(id=Novel.id))
+        if locked.rowcount != 1:
+            raise HTTPException(404, "作品不存在，或已被删除。")
+        nodes = list(self.session.scalars(select(StoryPlotNode).where(
+            StoryPlotNode.novel_id == novel_id,
+        ).order_by(StoryPlotNode.id)))
+        revisions = {node.id: node.revision for node in nodes}
+        if payload.node_revisions != revisions:
+            raise HTTPException(409, "剧情节点清单或版本已变化，请重新加载后再恢复布局。")
+        changed_nodes = [
+            node for node in nodes
+            if self._decode_position(node) != payload.positions[node.id]
+        ]
+        stamp = self.now()
+        for node in changed_nodes:
+            changed = self.session.execute(update(StoryPlotNode).where(
+                StoryPlotNode.id == node.id, StoryPlotNode.novel_id == novel_id,
+                StoryPlotNode.revision == revisions[node.id],
+            ).values(
+                position_json=self._encode_position(payload.positions[node.id]),
+                revision=StoryPlotNode.revision + 1, updated_at=stamp,
+            ).execution_options(synchronize_session=False))
+            if changed.rowcount != 1:
+                raise HTTPException(409, "剧情节点版本已变化，本轮位置恢复未保存，请重新加载。")
+        if changed_nodes:
+            self.audit.record("story_plot_graph.positions_restored", "novel", novel_id, {
+                "novel_id": novel_id, "node_count": len(changed_nodes),
             })
         self.session.flush()
         self.session.expire_all()

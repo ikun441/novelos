@@ -4,7 +4,7 @@ from fastapi.responses import Response
 
 from backend.app.schemas.plot import (
     PlotConsistencyReport, PlotEdgeCreate, PlotEdgeRecord, PlotEdgeUpdate, PlotGraphAnalysis, PlotGraphEvaluationReport, PlotGraphRecord,
-    PlotGraphLayout, PlotNodeCreate, PlotNodeRecord, PlotNodeUpdate,
+    PlotGraphLayout, PlotGraphPositions, PlotNodeCreate, PlotNodeRecord, PlotNodeUpdate,
 )
 
 
@@ -20,6 +20,11 @@ def plot_router(unit_of_work_factory):
     def layout_plot_graph(novel_id: str, payload: PlotGraphLayout):
         with unit_of_work_factory() as work:
             return work.plot.layout(novel_id, payload)
+
+    @router.put("/api/novels/{novel_id}/plot-graph/positions", response_model=PlotGraphRecord)
+    def update_plot_graph_positions(novel_id: str, payload: PlotGraphPositions):
+        with unit_of_work_factory() as work:
+            return work.plot.update_positions(novel_id, payload)
 
     @router.get("/api/novels/{novel_id}/plot-graph/analysis", response_model=PlotGraphAnalysis)
     def analyze_plot_graph(novel_id: str):

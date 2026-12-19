@@ -31,6 +31,19 @@ class PlotGraphLayout(BaseModel):
     node_revisions: dict[Annotated[str, Field(min_length=1, max_length=120)], Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=10000)
 
 
+class PlotGraphPositions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    node_revisions: dict[Annotated[str, Field(min_length=1, max_length=120)], Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=10000)
+    positions: dict[Annotated[str, Field(min_length=1, max_length=120)], PlotNodePosition] = Field(max_length=10000)
+
+    @model_validator(mode="after")
+    def validate_node_sets(self):
+        if self.node_revisions.keys() != self.positions.keys():
+            raise ValueError("node_revisions 与 positions 必须包含相同的剧情节点。")
+        return self
+
+
 class PlotNodeCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

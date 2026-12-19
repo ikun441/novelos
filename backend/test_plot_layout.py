@@ -117,3 +117,107 @@ class PlotGraphLayoutTests(unittest.TestCase):
         response = self.layout([])
         self.assertEqual(response.json()["nodes"], [])
         self.assertEqual(response.json()["edges"], [])
+
+    def test_position_updates_restore_all_positions_and_increment_changed_revisions(self):
+        first = self.create_node("节点甲", {"x": 10, "y": 20})
+        second = self.create_node("节点乙", {"x": 30, "y": 40})
+        response = self.client.put(f"/api/novels/{self.novel_id}/plot-graph/positions", json={
+            "node_revisions": {first["id"]: first["revision"], second["id"]: second["revision"]},
+            "positions": {first["id"]: {"x": 100, "y": 200}, second["id"]: second["position"]},
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        current = {node["id"]: node for node in response.json()["nodes"]}
+        self.assertEqual(current[first["id"]]["position"], {"x": 100, "y": 200})
+        self.assertEqual(current[first["id"]]["revision"], first["revision"] + 1)
+        self.assertEqual(current[second["id"]]["revision"], second["revision"])
+
+    def test_position_update_rejects_mismatched_ids_and_stale_revisions(self):
+        first = self.create_node("节点甲")
+        second = self.create_node("节点乙")
+        base = {
+            "node_revisions": {first["id"]: first["revision"], second["id"]: second["revision"]},
+            "positions": {first["id"]: {"x": 10, "y": 10}, second["id"]: {"x": 20, "y": 20}},
+        }
+        mismatched = dict(base, positions={first["id"]: {"x": 10, "y": 10}})
+        invalid = self.client.put(f"/api/novels/{self.novel_id}/plot-graph/positions", json=mismatched)
+        self.assertEqual(invalid.status_code, 422, invalid.text)
+
+        edited = self.client.put(f"/api/plot-nodes/{first['id']}", json={
+            "title": first["title"], "summary": first["summary"],
+            "kind": first["kind"], "level": first["level"],
+            "status": first["status"], "position": {"x": 75, "y": 80},
+            "references": [], "revision": first["revision"],
+        })
+        self.assertEqual(edited.status_code, 200, edited.text)
+        stale = self.client.put(f"/api/novels/{self.novel_id}/plot-graph/positions", json=base)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        current = {node["id"]: node for node in self.client.get(f"/api/novels/{self.novel_id}/plot-graph").json()["nodes"]}
+        self.assertEqual(current[first["id"]]["position"], edited.json()["position"])
+        self.assertEqual(current[second["id"]]["position"], second["position"])
+
+    def test_position_update_rolls_back_all_nodes_when_audit_fails(self):
+        nodes = [self.create_node("节点甲"), self.create_node("节点乙", {"x": 80, "y": 80})]
+        payload = {
+            "node_revisions": {node["id"]: node["revision"] for node in nodes},
+            "positions": {node["id"]: {"x": index * 100, "y": index * 150} for index, node in enumerate(nodes, start=1)},
+        }
+        original = AuditRepository.record
+
+        def fail_positions_audit(repository, action, *arguments, **keywords):
+            if action == "story_plot_graph.positions_restored":
+                raise RuntimeError("audit write failed")
+            return original(repository, action, *arguments, **keywords)
+
+        with patch.object(AuditRepository, "record", fail_positions_audit):
+            response = self.client.put(f"/api/novels/{self.novel_id}/plot-graph/positions", json=payload)
+        self.assertEqual(response.status_code, 500)
+        current = {node["id"]: node for node in self.client.get(f"/api/novels/{self.novel_id}/plot-graph").json()["nodes"]}
+        for node in nodes:
+            self.assertEqual(current[node["id"]]["position"], node["position"])
+            self.assertEqual(current[node["id"]]["revision"], node["revision"])
+
+    def test_position_restore_round_trip_preserves_content_and_edges(self):
+        nodes = [self.create_node("节点甲"), self.create_node("节点乙", {"x": 80, "y": 80})]
+        self.create_edge(nodes[0]["id"], nodes[1]["id"])
+        before = self.client.get(f"/api/novels/{self.novel_id}/plot-graph").json()
+        laid_out = self.layout(nodes).json()
+        original_positions = {node["id"]: node["position"] for node in nodes}
+        layout_positions = {node["id"]: node["position"] for node in laid_out["nodes"]}
+        current = laid_out
+        for positions in (original_positions, layout_positions):
+            response = self.client.put(f"/api/novels/{self.novel_id}/plot-graph/positions", json={
+                "node_revisions": {node["id"]: node["revision"] for node in current["nodes"]},
+                "positions": positions,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            current = response.json()
+            self.assertEqual(current["edges"], before["edges"])
+            self.assertEqual({node["id"]: node["position"] for node in current["nodes"]}, positions)
+            original_by_id = {node["id"]: node for node in before["nodes"]}
+            for node in current["nodes"]:
+                for field in ("title", "summary", "kind", "level", "status", "references"):
+                    self.assertEqual(node[field], original_by_id[node["id"]][field])
+
+    def test_positions_require_complete_manifest_and_same_novel(self):
+        node = self.create_node("节点甲")
+        other_novel = self.client.post("/api/novels", json={"title": "另一作品"}).json()["id"]
+        payload = {"node_revisions": {node["id"]: node["revision"]}, "positions": {node["id"]: {"x": 80, "y": 80}}}
+        for novel_id, body in ((self.novel_id, {"node_revisions": {}, "positions": {}}), (other_novel, payload)):
+            response = self.client.put(f"/api/novels/{novel_id}/plot-graph/positions", json=body)
+            self.assertEqual(response.status_code, 409, response.text)
+        missing = self.client.put("/api/novels/missing/plot-graph/positions", json=payload)
+        self.assertEqual(missing.status_code, 404, missing.text)
+        current = self.client.get(f"/api/plot-nodes/{node['id']}").json()
+        self.assertEqual(current["position"], node["position"])
+        self.assertEqual(current["revision"], node["revision"])
+
+    def test_positions_accept_empty_and_noop_without_revision_change(self):
+        empty = self.client.put(f"/api/novels/{self.novel_id}/plot-graph/positions", json={"node_revisions": {}, "positions": {}})
+        self.assertEqual(empty.status_code, 200, empty.text)
+        self.assertEqual(empty.json()["nodes"], [])
+        node = self.create_node("不移动")
+        response = self.client.put(f"/api/novels/{self.novel_id}/plot-graph/positions", json={
+            "node_revisions": {node["id"]: node["revision"]}, "positions": {node["id"]: node["position"]},
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["nodes"][0], node)

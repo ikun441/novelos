@@ -7,7 +7,7 @@ export function clampPlotPosition(value: number): number {
 export function plotGraphCanvasSize(graph: PlotGraphRecord | null) {
   const positions = graph?.nodes.map((node) => node.position) ?? [];
   function extent(axis: "x" | "y", minimum: number, spacing: number, padding: number) {
-    const coordinates = positions.map((position) => clampPlotPosition(position[axis]));
+    const coordinates = [...new Set(positions.map((position) => clampPlotPosition(position[axis])))].sort((first, second) => first - second);
     let gap = 100;
     for (let index = 1; index < coordinates.length; index += 1) {
       gap = Math.min(gap, coordinates[index] - coordinates[index - 1]);
