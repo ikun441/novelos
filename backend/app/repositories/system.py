@@ -283,8 +283,13 @@ class RunRepository:
         if changed != 1:
             raise HTTPException(409, "任务未完成或成果已保存。")
         run = self.view(run_id)
-        if not run["tasks"] or any(task["status"] != "completed" or not task["output"] for task in run["tasks"]):
-            raise HTTPException(409, "协作产物不完整，无法采用。")
+        if (
+            not run["tasks"]
+            or any(task["status"] not in {"completed", "failed", "skipped"} for task in run["tasks"])
+            or any(task["status"] == "completed" and not task["output"] for task in run["tasks"])
+            or not any(task["status"] == "completed" and task["output"] for task in run["tasks"])
+        ):
+            raise HTTPException(409, "协作任务没有可采用的完整产物。")
         return run
 
 

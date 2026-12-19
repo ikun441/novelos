@@ -172,6 +172,14 @@ class AgentRuntimeProfileTests(unittest.TestCase):
         self.assertEqual(saved["status"], "completed")
         self.assertEqual([task["status"] for task in saved["tasks"]], ["failed", "completed"])
         self.assertEqual(saved["tasks"][1]["output"], "second task completed")
+        applied = self.client.post(f"/api/runs/{continue_run['id']}/apply")
+        self.assertEqual(applied.status_code, 201, applied.text)
+        self.assertEqual(applied.json()["kind"], "note")
+        notes = self.client.get("/api/bootstrap").json()["notes"]
+        applied_note = next(note for note in notes if note["id"] == applied.json()["id"])
+        self.assertIn("second task completed", applied_note["content"])
+        self.assertNotIn("first task failed", applied_note["content"])
+        self.assertTrue(self.client.get(f"/api/runs/{continue_run['id']}").json()["applied"])
         events = [event["action"] for event in self.client.get("/api/audit-events").json()]
         self.assertIn("run.task_failed_continued", events)
 

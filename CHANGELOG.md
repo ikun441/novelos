@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.19] - 2026-12-20
+
+### Fixed
+- `continue` 失败策略产生的部分成功协作现在可以采用：失败任务保留失败状态，已完成任务作为笔记/章节草稿保存；没有任何可用产物时仍拒绝采用。
+
+### Verification
+- Agent runtime、run transaction、workflow 回归共 32 项通过；变更保持在 v1.4.18 的运行快照范围内。
+
 ## [1.4.18] - 2026-12-20
 
 ### Added
