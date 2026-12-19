@@ -5,11 +5,13 @@ import { AlertCircle, Check, ChevronDown, Lightbulb, Plus, Search, Trash2, X } f
 import { CreateButton } from "@/components/create-button";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
+import { ForeshadowingNetwork, ForeshadowingTimeline } from "@/components/foreshadowing-visualizations";
 import { api, type Chapter, type Entity, type ForeshadowingInput, type ForeshadowingLinkInput, type ForeshadowingRecord, type ForeshadowingStatus, type NovelDetail, type StoryEventRecord, type StoryTimelineRecord } from "@/lib/api";
 import "./foreshadowing-workspace.css";
 
 type TargetOption = { value: string; label: string };
 type Draft = ForeshadowingInput;
+type ForeshadowingView = "list" | "network" | "timeline";
 const statusOptions: { value: ForeshadowingStatus; label: string }[] = [
   { value: "open", label: "未回收" },
   { value: "partial", label: "部分回收" },
@@ -27,6 +29,7 @@ export function ForeshadowingWorkspace({ novelId, novelTitle, onNotify }: { nove
   const [detail, setDetail] = useState<NovelDetail | null>(null);
   const [items, setItems] = useState<ForeshadowingRecord[]>([]);
   const [selectedId, setSelectedId] = useState("");
+  const [view, setView] = useState<ForeshadowingView>("list");
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [editing, setEditing] = useState(false);
   const [newItem, setNewItem] = useState(false);
@@ -75,6 +78,7 @@ export function ForeshadowingWorkspace({ novelId, novelTitle, onNotify }: { nove
   const timelineOptions = timelines.map((item) => ({ value: item.id, label: item.name }));
 
   const startNew = () => { setSelectedId(""); setDraft(emptyDraft); setNewItem(true); setEditing(true); setFormError(""); };
+  const selectItem = (id: string) => { setSelectedId(id); setEditing(false); setNewItem(false); setFormError(""); };
   const startEdit = (item: ForeshadowingRecord) => { setSelectedId(item.id); setDraft(draftFromRecord(item)); setNewItem(false); setEditing(true); setFormError(""); };
   const cancelEdit = () => { setEditing(false); setFormError(""); if (newItem) { setNewItem(false); setSelectedId(items[0]?.id ?? ""); } else if (selected) setDraft(draftFromRecord(selected)); };
   const changeDraft = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((current) => ({ ...current, [key]: value }));
@@ -121,8 +125,12 @@ export function ForeshadowingWorkspace({ novelId, novelTitle, onNotify }: { nove
     <div className="foreshadow-toolbar"><label className="foreshadow-search"><Search size={14} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索标题、含义或说明" /></label><GlassSelect label={<span className="sr-only">伏笔状态筛选</span>} value={statusFilter} onValueChange={(value) => setStatusFilter((value ?? "all") as ForeshadowingStatus | "all")} options={[{ value: "all", label: "全部状态" }, ...statusOptions]} density="compact" className="foreshadow-filter" /><CreateButton size="sm" disabled={loading || saving} onClick={startNew}><Plus size={13} />记录伏笔</CreateButton></div>
     <div className="foreshadow-summary-strip"><span><strong>{items.length}</strong> 条伏笔</span><span><strong>{resolvedCount}</strong> 条已回收</span><span><strong>{rate}%</strong> 回收率</span><span className={overdueCount ? "is-warning" : ""}><strong>{overdueCount}</strong> 条超期</span><small>《{novelTitle}》 · 数据实时保存</small></div>
     <div className="foreshadow-grid">
-      <section className="planning-surface foreshadow-list-panel"><div className="planning-panel-title"><div><span className="planning-eyebrow">FORESHADOWING · SAVED DATA</span><h3>伏笔清单 <small>{filtered.length} / {items.length}</small></h3></div><Lightbulb size={17} /></div>{loading ? <p className="planning-empty">正在加载《{novelTitle}》的伏笔记录…</p> : error ? <div className="foreshadow-error" role="alert"><AlertCircle size={15} />{error}<button className="planning-secondary" onClick={() => void load()}>重新加载</button></div> : filtered.length ? <GlassTabs<string> aria-label="伏笔清单" orientation="vertical" size="sm" value={selectedId || null} onValueChange={(id) => { const item = items.find((entry) => entry.id === id); if (item) { setSelectedId(id); setEditing(false); setNewItem(false); setFormError(""); } }} className="foreshadow-list-tabs workbench-glass-tabs" highlightClassName="workbench-glass-highlight" options={filtered.map((item) => ({ value: item.id, "aria-label": item.title, label: <span className="foreshadow-list-option"><span className={`foreshadow-status-dot status-${item.status}`}><Lightbulb size={13} /></span><span><strong>{item.title}</strong><small>{item.setup_chapter_title || "尚未标注埋设章节"}{item.setup_paragraph ? ` · 第 ${item.setup_paragraph} 段` : ""}</small></span><em className={item.is_overdue ? "is-overdue" : ""}>{item.is_overdue ? "超期" : statusLabel[item.status]}</em></span> }))} /> : <div className="planning-empty">{items.length ? "没有匹配的伏笔。" : "这本书还没有伏笔记录，点击“记录伏笔”开始。"}</div>}</section>
-      <section className="planning-surface foreshadow-detail-panel">{editing ? <Editor draft={draft} chapters={chapters} entityOptions={entityOptions} eventOptions={eventOptions} timelineOptions={timelineOptions} newItem={newItem} saving={saving} formError={formError} onChange={changeDraft} onAddLink={addLink} onRemoveLink={(index) => changeDraft("links", draft.links.filter((_, linkIndex) => linkIndex !== index))} linkTargetName={linkTargetName} onCancel={cancelEdit} onSave={() => void save()} /> : selected ? <Details item={selected} onEdit={() => startEdit(selected)} onDelete={() => void remove()} deleting={deleting} formError={formError} chapters={chapters} /> : <div className="planning-empty foreshadow-empty-detail">选择左侧伏笔查看详情。</div>}</section>
+      <section className={`planning-surface foreshadow-list-panel ${view === "list" ? "" : "foreshadow-visual-panel"}`}>
+        <div className="planning-panel-title"><div><span className="planning-eyebrow">FORESHADOWING · SAVED DATA</span><h3>{view === "list" ? "伏笔清单" : view === "network" ? "伏笔关系网络" : "埋设与回收时间线"} <small>{filtered.length} / {items.length}</small></h3></div><Lightbulb size={17} /></div>
+        <GlassTabs<ForeshadowingView> aria-label="伏笔视图" size="sm" value={view} onValueChange={(value) => value && setView(value)} className="foreshadow-view-tabs workbench-glass-tabs" highlightClassName="workbench-glass-highlight" options={[{ value: "list", label: "清单" }, { value: "network", label: "关系网" }, { value: "timeline", label: "时间线" }]} />
+        {loading ? <p className="planning-empty">正在加载《{novelTitle}》的伏笔记录…</p> : error ? <div className="foreshadow-error" role="alert"><AlertCircle size={15} />{error}<button className="planning-secondary" onClick={() => void load()}>重新加载</button></div> : view === "network" ? <ForeshadowingNetwork items={filtered} selectedId={selectedId} onSelect={selectItem} /> : view === "timeline" ? <ForeshadowingTimeline items={filtered} chapters={chapters} selectedId={selectedId} onSelect={selectItem} /> : filtered.length ? <GlassTabs<string> aria-label="伏笔清单" orientation="vertical" size="sm" value={selectedId || null} onValueChange={selectItem} className="foreshadow-list-tabs workbench-glass-tabs" highlightClassName="workbench-glass-highlight" options={filtered.map((item) => ({ value: item.id, "aria-label": item.title, label: <span className="foreshadow-list-option"><span className={`foreshadow-status-dot status-${item.status}`}><Lightbulb size={13} /></span><span><strong>{item.title}</strong><small>{item.setup_chapter_title || "尚未标注埋设章节"}{item.setup_paragraph ? ` · 第 ${item.setup_paragraph} 段` : ""}</small></span><em className={item.is_overdue ? "is-overdue" : ""}>{item.is_overdue ? "超期" : statusLabel[item.status]}</em></span> }))} /> : <div className="planning-empty">{items.length ? "没有匹配的伏笔。" : "这本书还没有伏笔记录，点击“记录伏笔”开始。"}</div>}
+      </section>
+      <section className="planning-surface foreshadow-detail-panel">{editing ? <Editor draft={draft} chapters={chapters} entityOptions={entityOptions} eventOptions={eventOptions} timelineOptions={timelineOptions} newItem={newItem} saving={saving} formError={formError} onChange={changeDraft} onAddLink={addLink} onRemoveLink={(index) => changeDraft("links", draft.links.filter((_, linkIndex) => linkIndex !== index))} linkTargetName={linkTargetName} onCancel={cancelEdit} onSave={() => void save()} /> : selected ? <Details item={selected} onEdit={() => startEdit(selected)} onDelete={() => void remove()} deleting={deleting} formError={formError} chapters={chapters} /> : <div className="planning-empty foreshadow-empty-detail">选择一条伏笔查看详情。</div>}</section>
     </div>
   </div>;
 }

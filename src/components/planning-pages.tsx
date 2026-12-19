@@ -410,12 +410,14 @@ function PageHeading({
   description,
   action,
   prototype = true,
+  connectedLabel = "人物工作台 · 已连接作品",
 }: {
   eyebrow: string;
   title: string;
   description: string;
   action?: React.ReactNode;
   prototype?: boolean;
+  connectedLabel?: string;
 }) {
   return (
     <header className="planning-heading">
@@ -426,7 +428,7 @@ function PageHeading({
       </div>
       <div className="planning-heading-actions">
         <span className="planning-prototype-tag">
-          <span />{prototype ? "界面原型 · 示例数据" : "人物工作台 · 已连接作品"}
+          <span />{prototype ? "界面原型 · 示例数据" : connectedLabel}
         </span>
         {action}
       </div>
@@ -1232,12 +1234,11 @@ function StoryStructurePage({ novelTitle, novelId, onNotify }: Pick<PlanningPage
 
   return (
     <div className="planning-page">
-      <PageHeading eyebrow="STORY STRUCTURE · 剧情与时间" title="追踪故事如何一步步改变" description={`《${novelTitle}》的剧情节点、多重时间线与伏笔状态。`} />
-      <div className="story-toolbar"><GlassTabs<StoryTab> aria-label="剧情工作台分区" value={tab} onValueChange={setTab} options={[{ value: "剧情图", label: "剧情图", icon: <GitBranch size={14} /> }, { value: "时间线", label: "时间线", icon: <Clock3 size={14} /> }, { value: "伏笔", label: "伏笔追踪", icon: <Lightbulb size={14} /> }]} className="planning-tabs" size="sm" /><div className="story-toolbar-right"><span className="planning-chip">第一卷 · 草稿</span><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>版本记录 <ChevronDown size={13} /></button></div></div>
+      <PageHeading eyebrow="STORY STRUCTURE · 剧情与时间" title="追踪故事如何一步步改变" description={`《${novelTitle}》的剧情节点、多重时间线与伏笔状态。`} prototype={false} connectedLabel="剧情数据 · 已连接作品" />
+      <div className="story-toolbar"><GlassTabs<StoryTab> aria-label="剧情工作台分区" value={tab} onValueChange={setTab} options={[{ value: "剧情图", label: "剧情图", icon: <GitBranch size={14} /> }, { value: "时间线", label: "时间线", icon: <Clock3 size={14} /> }, { value: "伏笔", label: "伏笔追踪", icon: <Lightbulb size={14} /> }]} className="planning-tabs" size="sm" /><div className="story-toolbar-right"><span className="planning-chip">《{novelTitle}》· 已关联</span></div></div>
       {tab === "剧情图" && <PlotGraphWorkspace key={novelId} novelId={novelId} onNotify={onNotify} />}
       {tab === "时间线" && <StoryTimelineWorkspace key={novelId} novelId={novelId} onNotify={onNotify} />}
       {tab === "伏笔" && <ForeshadowingWorkspace key={novelId} novelId={novelId} novelTitle={novelTitle} onNotify={onNotify} />}
-      {tab !== "时间线" && <PrototypeNote />}
     </div>
   );
 }

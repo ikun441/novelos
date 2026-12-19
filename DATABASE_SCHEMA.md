@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-文档版本 v1.4.12（2026-12-19，开发中），记录 Alembic head `0021_chapter_deletion_archives`、章节影响预览/归档/恢复与 v19 备份。`0020_story_event_time_semantics` 增加事件时间语义；`0021_chapter_deletion_archives` 保存章节删除归档。Phase 1 与 Phase 5 仍进行中。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔及剧情图使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+文档版本 v1.4.13（2026-12-19），本版本仅增加伏笔可视化，不含数据库迁移；Alembic head 保持 `0021_chapter_deletion_archives`，作品备份保持 v19。该 head 保存章节删除归档；`0020_story_event_time_semantics` 增加事件时间语义。Phase 1 与 Phase 5 仍进行中。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔及剧情图使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
 
 ## 当前连接和迁移
 

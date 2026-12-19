@@ -11,6 +11,52 @@
 .foreshadow-summary-strip .is-warning, .foreshadow-list-option em.is-overdue, .foreshadow-badge.is-overdue { color: var(--control-accent); }
 .foreshadow-grid { display: grid; grid-template-columns: minmax(280px, .78fr) minmax(0, 1.62fr); gap: 12px; align-items: start; }
 .foreshadow-list-panel, .foreshadow-detail-panel { min-width: 0; padding: 14px; }
+.foreshadow-visual-panel { grid-column: 1 / -1; }
+.foreshadow-grid:has(.foreshadow-visual-panel) { grid-template-columns: minmax(0, 1fr); }
+.foreshadow-view-tabs { width: 100%; margin-bottom: 12px; }
+.foreshadow-visualization { display: grid; min-width: 0; gap: 11px; }
+.foreshadow-visual-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); }
+.foreshadow-visual-heading strong, .foreshadow-visual-heading small { display: block; }
+.foreshadow-visual-heading strong { font-size: 11px; }
+.foreshadow-visual-heading small, .foreshadow-visual-heading em { margin-top: 3px; color: var(--muted); font-size: 9px; font-style: normal; }
+.foreshadow-visual-empty, .foreshadow-visual-note { margin: 0; padding: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--surface-panel, white) 42%, transparent); font-size: 9px; line-height: 1.6; }
+.foreshadow-network-canvas { position: relative; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 13px; background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--line) 80%, transparent) 1px, transparent 1.3px); background-size: 18px 18px; }
+.foreshadow-network-edges { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.foreshadow-network-edges line { stroke: var(--control-edge); stroke-width: 1.8; stroke-opacity: .68; }
+.foreshadow-network-node { position: absolute; display: grid; min-width: 0; min-height: 96px; align-content: start; gap: 6px; padding: 10px 11px; transform: translate(-50%, -50%); text-align: left; color: var(--ink); border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--surface-panel, white) 82%, transparent); box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 8%, transparent); backdrop-filter: blur(14px); transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease; }
+.foreshadow-network-node:hover, .foreshadow-network-node.is-selected { z-index: 1; transform: translate(-50%, -52%); border-color: var(--control-edge); box-shadow: 0 12px 28px color-mix(in srgb, var(--ink) 12%, transparent); }
+.foreshadow-network-node strong, .foreshadow-network-node small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foreshadow-network-node strong { font-size: 10px; }
+.foreshadow-network-node small, .foreshadow-network-node em { color: var(--muted); font-size: 8px; font-style: normal; }
+.foreshadow-network-node-status { width: fit-content; padding: 3px 6px; color: var(--control-accent); border-radius: 999px; background: var(--control-soft); font-size: 8px; }
+.foreshadow-network-node.status-resolved .foreshadow-network-node-status { color: var(--green, #6c8d7e); }
+.foreshadow-network-node.status-abandoned { opacity: .72; }
+.foreshadow-network-node:focus-visible, .foreshadow-timeline-row:focus-visible { outline: 2px solid var(--control-edge); outline-offset: 2px; }
+.foreshadow-timeline-visualization { gap: 8px; }
+.foreshadow-timeline-axis { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(120px, 1.5fr) 76px; align-items: end; gap: 12px; }
+.foreshadow-timeline-axis-track { position: relative; height: 29px; border-bottom: 1px solid var(--line); }
+.foreshadow-timeline-axis-track span { position: absolute; bottom: 5px; max-width: 132px; overflow: hidden; transform: translateX(-50%); color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.foreshadow-timeline-axis-track span:first-child { transform: none; }
+.foreshadow-timeline-axis-track span:last-child { transform: translateX(-100%); }
+.foreshadow-timeline-list { display: grid; gap: 4px; }
+.foreshadow-timeline-row { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(120px, 1.5fr) 76px; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 7px 8px; text-align: left; border: 1px solid transparent; border-radius: 10px; background: transparent; transition: border-color 140ms ease, background 140ms ease; }
+.foreshadow-timeline-row:hover, .foreshadow-timeline-row.is-selected { border-color: var(--line); background: color-mix(in srgb, var(--surface-panel, white) 70%, transparent); }
+.foreshadow-timeline-label { display: grid; min-width: 0; gap: 4px; }
+.foreshadow-timeline-label strong, .foreshadow-timeline-label small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foreshadow-timeline-label strong { color: var(--ink); font-size: 9px; }
+.foreshadow-timeline-label small { color: var(--muted); font-size: 8px; }
+.foreshadow-timeline-track { position: relative; height: 18px; border-radius: 999px; background: linear-gradient(90deg, transparent calc(100% - 1px), var(--line) calc(100% - 1px)); background-size: 10% 100%; }
+.foreshadow-timeline-track::before { position: absolute; top: 8px; right: 0; left: 0; height: 1px; content: ""; background: var(--line); }
+.foreshadow-timeline-range { position: absolute; top: 5px; height: 7px; border-radius: 999px; background: var(--control-soft); box-shadow: inset 0 0 0 1px var(--control-edge); }
+.foreshadow-timeline-marker { position: absolute; z-index: 1; top: 3px; width: 11px; height: 11px; transform: translateX(-50%); border: 2px solid var(--surface-panel, white); border-radius: 50%; box-shadow: 0 0 0 1px var(--control-edge); }
+.foreshadow-timeline-marker.marker-setup, .foreshadow-timeline-legend .marker-setup { background: var(--control-accent); }
+.foreshadow-timeline-marker.marker-planned, .foreshadow-timeline-legend .marker-planned { background: var(--control-edge); }
+.foreshadow-timeline-marker.marker-actual, .foreshadow-timeline-legend .marker-actual { background: var(--green, #6c8d7e); }
+.foreshadow-timeline-status { color: var(--muted); font-size: 8px; text-align: right; white-space: nowrap; }
+.foreshadow-timeline-status.is-overdue { color: var(--control-accent); }
+.foreshadow-timeline-legend { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 7px; color: var(--muted); font-size: 8px; }
+.foreshadow-timeline-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.foreshadow-timeline-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .foreshadow-list-panel .planning-panel-title { margin-bottom: 9px; }
 .foreshadow-list-tabs { width: 100%; }
 .foreshadow-list-option { display: grid; grid-template-columns: 25px minmax(0, 1fr) auto; align-items: center; gap: 7px; width: 100%; min-width: 0; text-align: left; }
@@ -67,4 +113,4 @@
 .foreshadow-editor-actions { justify-content: flex-end; margin-top: 14px; }
 .foreshadow-empty-detail { min-height: 280px; display: grid; place-items: center; }
 @media (max-width: 900px) { .foreshadow-grid { grid-template-columns: 1fr; } .foreshadow-detail-panel { min-height: 0; } .foreshadow-summary-strip small { width: 100%; margin-left: 0; } }
-@media (max-width: 680px) { .foreshadow-toolbar { flex-wrap: wrap; } .foreshadow-search { flex-basis: 100%; } .foreshadow-filter { flex: 1 1 120px; } .foreshadow-form-grid, .foreshadow-form-grid:has(textarea), .foreshadow-definition, .foreshadow-meaning-grid, .foreshadow-link-row { grid-template-columns: 1fr; } .foreshadow-link-row .planning-icon-button { justify-self: end; } }
+@media (max-width: 680px) { .foreshadow-toolbar { flex-wrap: wrap; } .foreshadow-search { flex-basis: 100%; } .foreshadow-filter { flex: 1 1 120px; } .foreshadow-form-grid, .foreshadow-form-grid:has(textarea), .foreshadow-definition, .foreshadow-meaning-grid, .foreshadow-link-row { grid-template-columns: 1fr; } .foreshadow-link-row .planning-icon-button { justify-self: end; } .foreshadow-timeline-axis { grid-template-columns: minmax(0, 1fr) 65px; gap: 6px; } .foreshadow-timeline-axis-track { grid-column: 1; } .foreshadow-timeline-axis > span:first-child { display: none; } .foreshadow-timeline-axis > span:last-child { grid-column: 2; } .foreshadow-timeline-axis-track span { max-width: 92px; font-size: 7px; } .foreshadow-timeline-row { grid-template-columns: minmax(0, 1fr) 65px; gap: 6px; } .foreshadow-timeline-label { grid-column: 1 / -1; } .foreshadow-timeline-track { grid-column: 1; } .foreshadow-timeline-status { grid-column: 2; } .foreshadow-network-node { min-height: 82px; padding: 7px; gap: 4px; } }

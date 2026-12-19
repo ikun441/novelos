@@ -264,6 +264,8 @@ class ChapterHistoryApiTests(unittest.TestCase):
         self.assertEqual(len(self.client.get(f"/api/entities/{duplicate_rule['id']}/rule-evidence").json()), 1)
         duplicate_knowledge = self.client.get(f"/api/characters/{duplicate_character['id']}/knowledge").json()[0]
         self.assertEqual(duplicate_knowledge["target_id"], duplicate_chapter_id)
+        duplicate_other_chapter = next(item for item in duplicate_chapters if item["title"] == "后续章节")
+        self.assertEqual(duplicate_knowledge["source_chapter_id"], duplicate_other_chapter["id"])
         duplicate_appearance = self.client.get(f"/api/characters/{duplicate_character['id']}/appearances").json()[0]
         self.assertEqual(duplicate_appearance["chapter_id"], duplicate_chapter_id)
         duplicate_state = self.client.get(f"/api/characters/{duplicate_character['id']}/state").json()
