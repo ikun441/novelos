@@ -26,6 +26,8 @@ type EventDraft = {
   references: StoryEventReferenceInput[];
 };
 
+type PlotLineScope = { id: string; name: string; kind: string };
+
 const emptyEvent: EventDraft = { title: "", description: "", world_time: "", narrative_time: "", author_time: "", narrative_mode: "linear", world_time_order: null, narrative_order: null, references: [] };
 const timelineKinds: { value: StoryTimelineKind; label: string }[] = [
   { value: "global", label: "全局" },
@@ -54,6 +56,7 @@ function eventDraft(event: StoryEventRecord): EventDraft {
 export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string; onNotify: (message: string) => void }) {
   const [detail, setDetail] = useState<NovelDetail | null>(null);
   const [events, setEvents] = useState<StoryEventRecord[]>([]);
+  const [plotLines, setPlotLines] = useState<PlotLineScope[]>([]);
   const [timelines, setTimelines] = useState<StoryTimelineRecord[]>([]);
   const [timelineId, setTimelineId] = useState("");
   const [eventId, setEventId] = useState("");
@@ -82,14 +85,16 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
     }
     setLoadError("");
     try {
-      const [novel, nextEvents, nextTimelines] = await Promise.all([
+      const [novel, nextEvents, nextTimelines, nextPlotLines] = await Promise.all([
         api<NovelDetail>("/novels/" + novelId),
         api<StoryEventRecord[]>("/novels/" + novelId + "/story-events"),
         api<StoryTimelineRecord[]>("/novels/" + novelId + "/timelines"),
+        api<PlotLineScope[]>("/novels/" + novelId + "/plot-lines"),
       ]);
       setDetail(novel);
       setEvents(nextEvents);
       setTimelines(nextTimelines);
+      setPlotLines(nextPlotLines);
       setTimelineId((current) => nextTimelines.some((timeline) => timeline.id === current)
         ? current : nextTimelines.find((timeline) => timeline.kind === "global")?.id ?? nextTimelines[0]?.id ?? "");
       setEventId((current) => nextEvents.some((event) => event.id === current) ? current : "");
@@ -116,11 +121,19 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
 
   const scopeOptions = useMemo(() => {
     if (timelineKind === "event") return events.map((event) => ({ value: event.id, label: event.title }));
+    if (timelineKind === "plotline") {
+      const options = plotLines.map((line) => ({ value: line.id, label: line.name + " · " + line.kind }));
+      const legacyEntity = timelineEditingId && scopeId && !plotLines.some((line) => line.id === scopeId)
+        ? entities.find((entity) => entity.id === scopeId)
+        : undefined;
+      if (legacyEntity) options.push({ value: legacyEntity.id, label: legacyEntity.name + " · 旧版关联" });
+      return options;
+    }
     let candidates = entities;
     if (timelineKind === "character") candidates = entities.filter((entity) => entity.kind === "角色");
     if (timelineKind === "location") candidates = entities.filter((entity) => ["地理", "地点", "区域", "国家", "城市"].includes(entity.kind));
     return candidates.map((entity) => ({ value: entity.id, label: entity.name }));
-  }, [entities, events, timelineKind]);
+  }, [entities, events, plotLines, scopeId, timelineEditingId, timelineKind]);
 
   const referenceOptions = referenceType === "entity"
     ? entities.map((entity) => ({ value: entity.id, label: entity.name + " · " + entity.kind }))

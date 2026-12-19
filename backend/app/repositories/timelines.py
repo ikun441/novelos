@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from backend.app.models import Chapter, Entity, ForeshadowingLink, Novel, StoryEvent, StoryEventReference, StoryTimeline, StoryTimelineEvent
+from backend.app.models import Chapter, Entity, ForeshadowingLink, Novel, StoryEvent, StoryEventReference, StoryPlotLine, StoryTimeline, StoryTimelineEvent
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.timelines import StoryEventCreate, StoryEventUpdate, StoryTimelineCreate, StoryTimelineUpdate
 
@@ -195,10 +195,17 @@ class StoryTimelineRepository:
             raise HTTPException(422, "该类时间线必须指定同作品范围目标。")
         if payload.kind == "event":
             target = self.session.get(StoryEvent, payload.scope_id)
+        elif payload.kind == "plotline":
+            plot_line = self.session.get(StoryPlotLine, payload.scope_id)
+            if plot_line is not None:
+                if plot_line.novel_id != novel_id:
+                    raise HTTPException(422, "剧情线时间线范围不存在，或不属于当前作品。")
+                return
+            target = self.session.get(Entity, payload.scope_id)
         else:
             target = self.session.get(Entity, payload.scope_id)
         if target is None or target.novel_id != novel_id:
-            target_name = "事件" if payload.kind == "event" else "设定"
+            target_name = {"event": "事件", "plotline": "剧情线"}.get(payload.kind, "设定")
             raise HTTPException(422, f"时间线范围{target_name}不存在，或不属于当前作品。")
         if payload.kind == "character" and target.kind != "角色":
             raise HTTPException(422, "人物时间线必须关联人物条目。")

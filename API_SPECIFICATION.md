@@ -44,13 +44,13 @@ JSON 格式当前为 novelos-project-backup v20，包含剧情线、节点多线
 | GET/POST `/api/novels/{novel_id}/story-events` | 列出/创建作品事件；事件含标题、说明、`world_time`、`narrative_time`、`author_time`、`narrative_mode`、`world_time_order`、`narrative_order` 及可选实体/章节引用。 |
 | GET/PUT/DELETE `/api/story-events/{event_id}` | 读取、revision 保护更新或删除事件；PUT 提交 revision，DELETE 使用 `?revision=`。 |
 | GET `/api/novels/{novel_id}/timeline-conflicts` | 只读分析时间线成员顺序与事件世界时间顺序、章节目录/叙事顺序与事件叙事顺序、重复秩序值及缺失结构化时间字段；返回冲突类别、严重程度、涉及对象、当前值和建议字段。接口不自动修改、猜测或重排数据。 |
-| GET/POST `/api/novels/{novel_id}/timelines` | 列出/创建作品时间线；类型为 `global`、`character`、`location`、`plotline`、`event`、`parallel`。全局/平行线的 `scope_id` 必须为空，其余类型须传同作品目标 ID。 |
+| GET/POST `/api/novels/{novel_id}/timelines` | 列出/创建作品时间线；类型为 `global`、`character`、`location`、`plotline`、`event`、`parallel`。全局/平行线的 `scope_id` 必须为空；人物、地点和事件须传同作品目标 ID；新建剧情线范围绑定 `/plot-lines` 返回的剧情线 ID，并校验作品归属。历史备份中剧情线类型误用设定实体 ID 的记录仍可导入和编辑。 |
 | GET/PUT/DELETE `/api/timelines/{timeline_id}` | 读取、revision 保护更新或删除时间线；DELETE 使用 `?revision=`。 |
 | PUT `/api/timelines/{timeline_id}/events` | 以 `revision` 和有序 `event_ids` 整体替换该线的事件顺序；同一事件可加入多条时间线。 |
 
-事件字段长度上限、目标类型、作品归属和重复引用由请求校验及 repository 检查。事件/时间线更新和顺序替换使用 revision 冲突保护，写入有限审计。人物、地点和事件范围会校验同作品目标及适用的实体类型；实体删除入口保护已知事件引用和时间线范围，事件/时间线/伏笔删除会清理剧情节点关联。章节删除采用影响预览、并发摘要确认、解除关联并归档；恢复时重新校验有效目标。实体/章节引用目标与时间线 `scope_id` 仍主要由业务校验，未全部建立数据库外键。时间冲突报告只读，不自动重排内容；完整人物/地点时间约束和 Phase 5 验收仍未完成。
+事件字段长度上限、目标类型、作品归属和重复引用由请求校验及 repository 检查。事件/时间线更新和顺序替换使用 revision 冲突保护，写入有限审计。人物、地点、剧情线和事件范围会校验同作品目标及适用类型；有时间线范围引用的剧情线不可删除，须先解除或删除时间线。历史旧设定范围删除仍受保护。实体删除入口保护已知事件引用和时间线范围，事件/时间线/伏笔删除会清理剧情节点关联。章节删除采用影响预览、并发摘要确认、解除关联并归档；恢复时重新校验有效目标。实体/章节引用目标与时间线 `scope_id` 仍主要由业务校验，未全部建立数据库外键。时间冲突报告只读，不自动重排内容；完整人物/地点时间约束和 Phase 5 验收仍未完成。
 
-## 剧情图（v1.4.15）
+## 剧情图（v1.4.16）
 
 | 方法与路径 | 行为 |
 | --- | --- |

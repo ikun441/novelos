@@ -190,6 +190,13 @@ class StoryPlotRepository:
 
     def delete_plot_line(self, plot_line_id: str, revision: int) -> None:
         plot_line = self.get_plot_line(plot_line_id)
+        scoped_timeline = self.session.scalar(select(StoryTimeline.id).where(
+            StoryTimeline.novel_id == plot_line.novel_id,
+            StoryTimeline.kind == "plotline",
+            StoryTimeline.scope_id == plot_line.id,
+        ).limit(1))
+        if scoped_timeline is not None:
+            raise HTTPException(409, "该剧情线仍被时间线用作范围目标，请先修改或删除时间线后再删除。")
         assignments = list(self.session.scalars(select(StoryPlotNodePlotLine).where(
             StoryPlotNodePlotLine.plot_line_id == plot_line.id,
             StoryPlotNodePlotLine.novel_id == plot_line.novel_id,

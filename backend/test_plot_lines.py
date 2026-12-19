@@ -1,3 +1,4 @@
+import copy
 import os
 import tempfile
 import unittest
@@ -51,6 +52,71 @@ class PlotLineApiTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, expected, response.text)
         return response
+
+    def create_plotline_timeline(self, novel_id, line_id, name):
+        response = self.client.post(f"/api/novels/{novel_id}/timelines", json={
+            "name": name, "kind": "plotline", "scope_id": line_id, "description": "",
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def test_plotline_timeline_scope_is_project_bound_and_backup_compatible(self):
+        line = self.create_line(self.novel_id, "主线")
+        foreign_line = self.create_line(self.other_novel_id, "外部剧情线")
+        timeline = self.create_plotline_timeline(self.novel_id, line["id"], "主线时间")
+        rejected = self.client.post(f"/api/novels/{self.novel_id}/timelines", json={
+            "name": "跨作品剧情线", "kind": "plotline",
+            "scope_id": foreign_line["id"], "description": "",
+        })
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        self.assertEqual(timeline["scope_id"], line["id"])
+        rejected_update = self.client.put(f"/api/timelines/{timeline['id']}", json={
+            "name": timeline["name"], "kind": "plotline",
+            "scope_id": foreign_line["id"], "description": timeline["description"],
+            "revision": timeline["revision"],
+        })
+        self.assertEqual(rejected_update.status_code, 422, rejected_update.text)
+
+        legacy_entity = self.client.post(f"/api/novels/{self.novel_id}/entities", json={
+            "name": "旧版剧情范围", "kind": "设定", "content": "兼容历史范围关联",
+        })
+        self.assertEqual(legacy_entity.status_code, 201, legacy_entity.text)
+        legacy_timeline = self.create_plotline_timeline(
+            self.novel_id, legacy_entity.json()["id"], "旧版剧情时间",
+        )
+        self.assertEqual(legacy_timeline["scope_id"], legacy_entity.json()["id"])
+
+        protected_delete = self.client.delete(f"/api/plot-lines/{line['id']}?revision={line['revision']}")
+        self.assertEqual(protected_delete.status_code, 409, protected_delete.text)
+
+        backup = self.client.get(f"/api/novels/{self.novel_id}/backup")
+        self.assertEqual(backup.status_code, 200, backup.text)
+        restored = self.client.post("/api/backups/restore", json=backup.json())
+        self.assertEqual(restored.status_code, 201, restored.text)
+        restored_id = restored.json()["id"]
+        restored_lines = self.client.get(f"/api/novels/{restored_id}/plot-lines").json()
+        restored_line = next(item for item in restored_lines if item["name"] == line["name"])
+        restored_entities = self.client.get(f"/api/novels/{restored_id}").json()["entities"]
+        restored_entity = next(item for item in restored_entities if item["name"] == "旧版剧情范围")
+        restored_timelines = self.client.get(f"/api/novels/{restored_id}/timelines").json()
+        restored_scopes = {item["name"]: item["scope_id"] for item in restored_timelines}
+        self.assertEqual(restored_scopes["主线时间"], restored_line["id"])
+        self.assertEqual(restored_scopes["旧版剧情时间"], restored_entity["id"])
+
+        legacy_backup = copy.deepcopy(backup.json())
+        legacy_backup["version"] = 19
+        legacy_backup["plot_lines"] = []
+        legacy_backup["plot_node_lines"] = []
+        legacy_backup["story_timelines"] = [
+            item for item in legacy_backup["story_timelines"] if item["name"] == "旧版剧情时间"
+        ]
+        legacy_restore = self.client.post("/api/backups/restore", json=legacy_backup)
+        self.assertEqual(legacy_restore.status_code, 201, legacy_restore.text)
+        legacy_novel_id = legacy_restore.json()["id"]
+        legacy_entities = self.client.get(f"/api/novels/{legacy_novel_id}").json()["entities"]
+        legacy_entity_id = next(item["id"] for item in legacy_entities if item["name"] == "旧版剧情范围")
+        restored_legacy_timeline = self.client.get(f"/api/novels/{legacy_novel_id}/timelines").json()[0]
+        self.assertEqual(restored_legacy_timeline["scope_id"], legacy_entity_id)
 
     def test_nodes_can_belong_to_multiple_project_scoped_plot_lines(self):
         first_line = self.create_line(self.novel_id, "人物线")

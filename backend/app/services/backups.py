@@ -1440,6 +1440,7 @@ def _validated_package(document):
         historical_chapter_ids = chapter_ids | archived_chapter_ids
         entity_by_id = {entity.id: entity for entity in package.entities}
         entity_ids = set(entity_by_id)
+        plot_line_ids = {line.id for line in package.plot_lines}
         story_event_by_id = {item.id: item for item in package.story_events}
         story_timeline_by_id = {item.id: item for item in package.story_timelines}
         story_event_ids = set(story_event_by_id)
@@ -1536,6 +1537,9 @@ def _validated_package(document):
             elif item.kind == "event":
                 if item.scope_id not in story_event_ids:
                     raise ValueError("story event timeline scope mismatch")
+            elif item.kind == "plotline":
+                if item.scope_id not in plot_line_ids and item.scope_id not in entity_ids:
+                    raise ValueError("story plotline timeline scope mismatch")
             elif item.scope_id not in entity_ids:
                 raise ValueError("story timeline scope ownership mismatch")
             elif item.kind == "character" and entity_by_id[item.scope_id].kind != "角色":
