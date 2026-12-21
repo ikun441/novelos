@@ -161,8 +161,15 @@ class RunRepository:
                 "system_prompt": profile.system_prompt,
                 "model": profile.model,
                 "model_params": json.loads(profile.model_params_json),
+                "capabilities": json.loads(profile.capabilities_json),
                 "failure_policy": profile.failure_policy,
             }
+        if payload.images and not any(
+            task_role not in profile_snapshots
+            or "read_images" in profile_snapshots[task_role]["capabilities"]
+            for task_role in roles
+        ):
+            raise HTTPException(403, "图片未发送：所选 Agent 档案均未授权读取本次运行附带的图片。")
         run = Run(id=self.identifier("run"), novel_id=payload.novel_id, character_id=character_id,
                   prompt=payload.prompt,
                   mode=mode, status="queued", created_at=stamp, updated_at=stamp,

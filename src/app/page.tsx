@@ -87,7 +87,7 @@ type View =
   | PlanningView;
 
 type AgentHubSection = "collaboration" | "studio";
-type AgentProfileOption = { id: string; novel_id: string | null; name: string; role: string; enabled: boolean };
+type AgentProfileOption = { id: string; novel_id: string | null; name: string; role: string; enabled: boolean; capabilities: string[] };
 type AgentRunImage = { id: string; name: string; size: number; dataUrl: string };
 
 const viewLabels: Record<View, string> = {
@@ -479,6 +479,7 @@ export default function Page() {
               <Editor
                 key={activeNovelId}
                 novelId={activeNovelId}
+                modelConfigured={data.settings.has_key}
                 onExit={() => void navigate("dashboard")}
                 onAgent={openAgent}
                 onSaved={() => void load()}
@@ -1149,6 +1150,12 @@ function AgentWorkspace({
   const novel =
     data.novels.find((item) => item.id === novelId) || data.novels[0];
   const latest = data.runs.find((item) => item.novel_id === novelId);
+  const imageRecipientRoles = roles.filter((role) => {
+    const profileId = agentProfileIds[role];
+    if (!profileId) return true;
+    return agentProfiles.find((profile) => profile.id === profileId)?.capabilities.includes("read_images") ?? false;
+  });
+  const imageRecipientNames = imageRecipientRoles.map((role) => agents.find((agent) => agent.role === role)?.name ?? role);
   useEffect(() => {
     let active = true;
     setContextLoading(true);
@@ -1276,6 +1283,8 @@ function AgentWorkspace({
   async function start() {
     if (!novel || !prompt.trim() || !roles.length)
       throw new Error("请填写创作目标，并至少选择一位 Agent。");
+    if (images.length && !imageRecipientRoles.length)
+      throw new Error("当前所选 Agent 档案都未获准读取图片，请在 Agent 工作室开启“本次运行附带图片”权限。");
     if (contextLoading || !contextOptions)
       throw new Error("正在核对上下文，请稍候再启动。");
     if (!contextOptions.preview.can_run)
@@ -1425,6 +1434,8 @@ function AgentWorkspace({
             {readingImages ? "读取中" : "添加图片"}
           </GlassButton>
           <small>PNG、JPEG、WebP · 最多 3 张，每张 2 MiB · 仅用于本轮</small>
+          {images.length > 0 && imageRecipientNames.length > 0 && <small role="status">图片将发送给：{imageRecipientNames.join("、")}。未获授权的 Agent 不会收到图片。</small>}
+          {images.length > 0 && imageRecipientNames.length === 0 && <small className="agent-image-warning" role="status">当前所选 Agent 档案均未获准读取图片；请在 Agent 工作室授予“本次运行附带图片”权限。</small>}
           {images.map((image) => (
             <div className="agent-image-preview" key={image.id}>
               <img src={image.dataUrl} alt={image.name} title={image.name} />

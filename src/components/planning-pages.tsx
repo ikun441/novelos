@@ -108,6 +108,27 @@ type AgentModelParameters = {
   reasoning_effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
 };
 
+type AgentCapability =
+  | "read_project"
+  | "read_chapters"
+  | "read_characters"
+  | "read_character_psychology"
+  | "read_relationships"
+  | "read_world"
+  | "read_story_graph"
+  | "read_images";
+
+const agentCapabilityOptions: { id: AgentCapability; label: string; detail: string }[] = [
+  { id: "read_project", label: "作品资料", detail: "标题、题材与简介" },
+  { id: "read_chapters", label: "章节内容", detail: "仅限本次运行选中的章节" },
+  { id: "read_characters", label: "人物基础信息", detail: "人物标识与已选人物知识" },
+  { id: "read_character_psychology", label: "人物档案与心理", detail: "档案、荣格八维、八字、OCEAN 与动态状态" },
+  { id: "read_relationships", label: "人物关系", detail: "关系记录与双方认知" },
+  { id: "read_world", label: "世界观与地点", detail: "仅限本次运行选中的设定" },
+  { id: "read_story_graph", label: "人物出场与剧情节点", detail: "出场记录与关联节点" },
+  { id: "read_images", label: "本次运行附带图片", detail: "协作消息中临时附加的图片" },
+];
+
 type AgentProfile = {
   id: string;
   novel_id: string | null;
@@ -117,6 +138,7 @@ type AgentProfile = {
   system_prompt: string;
   model: string | null;
   model_params: AgentModelParameters;
+  capabilities: AgentCapability[];
   failure_policy: "stop" | "continue" | "retry";
   enabled: boolean;
   revision: number;
@@ -1308,7 +1330,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
     setNotice("");
     setDraft({
       novel_id: novelId || null, name: "", role: "custom-agent", description: "", system_prompt: "",
-      model: null, model_params: {}, failure_policy: "stop", enabled: true,
+      model: null, model_params: {}, capabilities: [], failure_policy: "stop", enabled: true,
     });
   }
 
@@ -1318,7 +1340,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
     setDraft({
       id: agent.id, revision: agent.revision, novel_id: agent.novel_id, name: agent.name, role: agent.role,
       description: agent.description, system_prompt: agent.system_prompt,
-      model: agent.model, model_params: agent.model_params,
+      model: agent.model, model_params: agent.model_params, capabilities: agent.capabilities,
       failure_policy: agent.failure_policy, enabled: agent.enabled,
     });
   }
@@ -1388,10 +1410,30 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
     } : current);
   }
 
+  function updateCapability(capability: AgentCapability, enabled: boolean) {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = new Set(current.capabilities);
+      if (enabled) {
+        next.add(capability);
+        if (capability === "read_character_psychology" || capability === "read_story_graph") {
+          next.add("read_characters");
+        }
+      } else {
+        next.delete(capability);
+        if (capability === "read_characters") {
+          next.delete("read_character_psychology");
+          next.delete("read_story_graph");
+        }
+      }
+      return { ...current, capabilities: [...next].sort() };
+    });
+  }
+
   return (
     <div className="planning-page">
       <PageHeading eyebrow="AGENT STUDIO · 配置档案" title="维护可复用的 Agent 配置" description={`为《${novelTitle}》所在工作区查看与编辑 Agent 档案。`} action={<CreateButton onClick={createDraft}>新增 Agent</CreateButton>} />
-      <div className="agent-studio-status"><span><CheckCircle2 size={14} />档案保存至本机数据库</span><span><AlertCircle size={14} />尚未接入 Agent 运行流程</span></div>
+      <div className="agent-studio-status"><span><CheckCircle2 size={14} />档案保存至本机数据库</span><span><Shield size={14} />运行时按档案权限过滤上下文</span></div>
       {error && <div className="agent-studio-message is-error" role="alert">{error}</div>}
       {notice && <div className="agent-studio-message" role="status">{notice}</div>}
       <div className="agent-studio-layout">
@@ -1419,6 +1461,13 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
               <label className="character-form-field"><span>角色标识</span><input required maxLength={80} value={draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value })} placeholder="例如：world-analyst" /></label>
               <label className="character-form-field"><span>角色目标</span><input maxLength={1000} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="说明这个 Agent 负责的工作" /></label>
               <label className="character-form-field"><span>系统指令</span><textarea required maxLength={20000} value={draft.system_prompt} onChange={(event) => setDraft({ ...draft, system_prompt: event.target.value })} placeholder="描述角色目标、边界和输出要求" /></label>
+              <section className="agent-capability-panel" aria-labelledby="agent-capability-heading">
+                <div className="agent-capability-heading"><strong id="agent-capability-heading">允许读取的数据</strong><p>默认不授予作品数据；所选范围还会受每次运行的手动上下文选择限制。</p></div>
+                <div className="agent-capability-grid">{agentCapabilityOptions.map((option) => <label className="agent-capability-option" key={option.id}>
+                  <input type="checkbox" checked={draft.capabilities.includes(option.id)} onChange={(event) => updateCapability(option.id, event.target.checked)} />
+                  <span><strong>{option.label}</strong><small>{option.detail}</small></span>
+                </label>)}</div>
+              </section>
               <div className="agent-profile-parameter-grid">
                 <label className="character-form-field"><span>模型（留空使用全局设置）</span><input maxLength={120} value={draft.model ?? ""} onChange={(event) => setDraft({ ...draft, model: event.target.value || null })} placeholder="全局模型" /></label>
                 <label className="character-form-field"><span>Temperature</span><input type="number" min="0" max="2" step="0.1" value={draft.model_params.temperature ?? ""} onChange={(event) => updateModelParameter("temperature", event.target.value === "" ? undefined : Number(event.target.value))} /></label>
@@ -1433,11 +1482,11 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
               <div className="agent-role-field"><label>角色标识</label><div className="planning-input-like">{active.role}</div></div>
               <div className="agent-role-field"><label>角色目标</label><div className="planning-input-like">{active.description || "尚未填写"}</div></div>
               <div className="agent-role-field"><label>系统指令</label><div className="planning-textarea-like">{active.system_prompt}</div></div>
-              <div className="agent-profile-summary-grid"><div><small>所属范围</small><strong>{active.novel_id ? novels.find((novel) => novel.id === active.novel_id)?.title ?? "指定作品" : "全局共享"}</strong></div><div><small>模型</small><strong>{active.model || "使用全局设置"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
+              <div className="agent-profile-summary-grid"><div><small>所属范围</small><strong>{active.novel_id ? novels.find((novel) => novel.id === active.novel_id)?.title ?? "指定作品" : "全局共享"}</strong></div><div><small>模型</small><strong>{active.model || "使用全局设置"}</strong></div><div><small>读取权限</small><strong>{active.capabilities.length ? active.capabilities.map((capability) => agentCapabilityOptions.find((option) => option.id === capability)?.label ?? capability).join("、") : "默认拒绝 · 未授权作品数据"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
               <p className="planning-footnote">新建协作运行时会冻结所选档案配置；后续修改不会影响已创建的任务。</p>
             </div> : <p className="planning-empty">选择左侧档案，或新增 Agent 配置开始设置。</p>}
           </Surface>
-          <Surface className="agent-policy-card agent-runtime-notice"><div className="planning-panel-title"><div><span className="planning-eyebrow">RUNTIME STATUS</span><h3>配置与运行状态</h3></div><Shield size={17} /></div><p>Agent 档案 CRUD 已连接数据库，保存、并发 revision 检查和删除审计均由服务端处理。</p><p className="planning-footnote">模型调用目前仍使用既有固定角色流程。自定义档案不会影响正在运行的任务。</p></Surface>
+          <Surface className="agent-policy-card agent-runtime-notice"><div className="planning-panel-title"><div><span className="planning-eyebrow">RUNTIME STATUS</span><h3>配置与运行状态</h3></div><Shield size={17} /></div><p>档案会在新建协作任务时冻结；服务端先按档案权限过滤数据，再与本次手动选择范围取交集。</p><p className="planning-footnote">未获准的前序 Agent 产物不会传给权限范围更窄的后续角色。</p></Surface>
         </div>
       </div>
     </div>

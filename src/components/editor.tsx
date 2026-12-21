@@ -17,6 +17,7 @@ import {
   Focus,
   History,
   Heading2,
+  ImagePlus,
   Italic,
   Link,
   Code,
@@ -58,6 +59,7 @@ import {
 
 type EditorProps = {
   novelId: string;
+  modelConfigured: boolean;
   onExit: () => void;
   onAgent: (novelId: string, chapterId?: string) => void;
   onSaved: () => void;
@@ -66,6 +68,7 @@ type EditorProps = {
 };
 
 type EditorSelectionTarget = { text: string; from: number; to: number; surface: "rich" | "text" };
+type EditorAssistImage = { id: string; name: string; size: number; dataUrl: string };
 type EditorAssistDraft = ChapterAssistResult & { target: EditorSelectionTarget; revision: number; chapterId: string; baseContent: string };
 type ChapterDeletionImpact = {
   chapter_id: string;
@@ -110,6 +113,7 @@ const assistActions: { value: ChapterAssistAction; label: string }[] = [
 
 export function Editor({
   novelId,
+  modelConfigured,
   onExit,
   onAgent,
   onSaved,
@@ -137,6 +141,8 @@ export function Editor({
   const [assistAction, setAssistAction] = useState<ChapterAssistAction>("rewrite");
   const [assistInstruction, setAssistInstruction] = useState("");
   const [assistEntityIds, setAssistEntityIds] = useState<string[]>([]);
+  const [assistImages, setAssistImages] = useState<EditorAssistImage[]>([]);
+  const [assistImagesReading, setAssistImagesReading] = useState(false);
   const [assistDraft, setAssistDraft] = useState<EditorAssistDraft | null>(null);
   const [assistOpen, setAssistOpen] = useState(false);
   const [assistBusy, setAssistBusy] = useState(false);
@@ -168,7 +174,9 @@ export function Editor({
   const chapterTitleRef = useRef<HTMLInputElement>(null);
   const richRef = useRef<MarkdownEditorHandle>(null);
   const suggestionRef = useRef<HTMLTextAreaElement>(null);
+  const assistImageInputRef = useRef<HTMLInputElement>(null);
   const assistRequestRef = useRef(0);
+  const assistImageSessionRef = useRef(0);
   const [richHistory, setRichHistory] = useState({ undo: false, redo: false });
   const notifyRef = useRef(notify);
   const onSavedRef = useRef(onSaved);
@@ -432,8 +440,10 @@ export function Editor({
 
   function openEditorAssist() {
     if (!editorSelection) return;
+    assistImageSessionRef.current += 1;
     setAssistTarget(editorSelection);
     setAssistDraft(null);
+    setAssistImages([]);
     setSuggestionSelection(null);
     setAssistError("");
     setAssistOpen(true);
@@ -441,13 +451,83 @@ export function Editor({
 
   function closeEditorAssist() {
     assistRequestRef.current += 1;
+    assistImageSessionRef.current += 1;
     setAssistBusy(false);
+    setAssistImages([]);
+    setAssistImagesReading(false);
     setAssistOpen(false);
+  }
+
+  async function addAssistImages(files: FileList | null) {
+    if (!files?.length) return;
+    const imageSession = assistImageSessionRef.current;
+    const selectedFiles = Array.from(files);
+    if (assistImages.length + selectedFiles.length > 3) {
+      setAssistError("选区辅助最多附加 3 张图片。");
+      if (assistImageInputRef.current) assistImageInputRef.current.value = "";
+      return;
+    }
+    setAssistImagesReading(true);
+    setAssistError("");
+    const accepted: EditorAssistImage[] = [];
+    const errors: string[] = [];
+    let totalBytes = assistImages.reduce((total, image) => total + image.size, 0);
+    try {
+      for (const file of selectedFiles) {
+        if (imageSession !== assistImageSessionRef.current) return;
+        if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+          errors.push(`${file.name}：仅支持 PNG、JPEG、WebP`);
+          continue;
+        }
+        if (file.size > 2 * 1024 * 1024) {
+          errors.push(`${file.name}：单张不能超过 2 MiB`);
+          continue;
+        }
+        if (totalBytes + file.size > 6 * 1024 * 1024) {
+          errors.push(`${file.name}：图片总量不能超过 6 MiB`);
+          continue;
+        }
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("读取结果无效"));
+            reader.onerror = () => reject(new Error("读取失败"));
+            reader.readAsDataURL(file);
+          });
+          if (imageSession !== assistImageSessionRef.current) return;
+          await new Promise<void>((resolve, reject) => {
+            const preview = new window.Image();
+            preview.onload = () => preview.width * preview.height > 20_000_000
+              ? reject(new Error("图片像素尺寸不能超过 2000 万"))
+              : resolve();
+            preview.onerror = () => reject(new Error("无法识别图片内容"));
+            preview.src = dataUrl;
+          });
+          if (imageSession !== assistImageSessionRef.current) return;
+          accepted.push({ id: crypto.randomUUID(), name: file.name, size: file.size, dataUrl });
+          totalBytes += file.size;
+        } catch (error) {
+          errors.push(`${file.name}：${(error as Error).message}`);
+        }
+      }
+      if (imageSession !== assistImageSessionRef.current) return;
+      if (accepted.length) setAssistImages(current => [...current, ...accepted]);
+      if (errors.length) setAssistError(`部分图片未添加：${errors.join("；")}`);
+    } finally {
+      if (imageSession === assistImageSessionRef.current) {
+        setAssistImagesReading(false);
+        if (assistImageInputRef.current) assistImageInputRef.current.value = "";
+      }
+    }
   }
 
   async function generateEditorAssist() {
     const target = assistTarget;
     if (!target || !chapterRef.current) return;
+    if (assistImagesReading) {
+      setAssistError("请等待图片读取完成后再生成建议。");
+      return;
+    }
     if (target.text.length > 20000) {
       setAssistError("选区超过 20,000 个字符，请缩小范围后重试。");
       return;
@@ -478,6 +558,7 @@ export function Editor({
           selected_text: target.text,
           entity_ids: assistEntityIds,
           instruction: assistInstruction,
+          images: assistImages.map(image => ({ data_url: image.dataUrl })),
         }),
       });
       if (requestId !== assistRequestRef.current) return;
@@ -1450,6 +1531,19 @@ export function Editor({
               <span>补充要求</span>
               <textarea value={assistInstruction} maxLength={1000} rows={3} onChange={event => setAssistInstruction(event.target.value)} placeholder="可选：指定语气、叙事视角或修改边界" />
             </label>
+            <div className="editor-assist-attachments" aria-label="选区辅助参考图片">
+              <input ref={assistImageInputRef} className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="选择选区辅助参考图片" onChange={event => void addAssistImages(event.target.files)} tabIndex={-1} />
+              <GlassButton size="sm" material="tinted" disabled={!modelConfigured || assistImagesReading || assistImages.length >= 3} onClick={() => assistImageInputRef.current?.click()}>
+                <ImagePlus size={13} />{assistImagesReading ? "读取图片…" : "添加参考图"}
+              </GlassButton>
+              <small>PNG、JPEG、WebP · 最多 3 张，每张 2 MiB、合计 6 MiB、2000 万像素</small>
+              <small>图片及原有元数据会发送至当前配置的模型服务。</small>
+              {!modelConfigured && <small>配置模型服务后可发送图片。</small>}
+              {assistImages.map(image => <div className="editor-assist-image" key={image.id}>
+                <img src={image.dataUrl} alt={image.name} title={image.name} />
+                <button type="button" aria-label={`移除图片 ${image.name}`} title="移除图片" onClick={() => setAssistImages(current => current.filter(item => item.id !== image.id))}><X size={11} /></button>
+              </div>)}
+            </div>
             <fieldset className="editor-assist-references">
               <legend>{assistAction === "world" ? "选择检查规则与辅助资料（世界规则必选，最多 8 项）" : "关联本书人物与设定（可选，最多 8 项）"}</legend>
               {assistAction === "world" && <p className="editor-assist-reference-hint">世界观冲突检查至少选择一条世界规则；会一并参考该规则当前有效的章节正文依据。</p>}
@@ -1460,7 +1554,7 @@ export function Editor({
                 </label>)}
               </div> : <p>这本作品还没有可关联的人物或设定。</p>}
             </fieldset>
-            <button type="button" className="outline-button editor-assist-generate" disabled={assistBusy || (assistAction === "world" && !selectedWorldRule)} onClick={() => void generateEditorAssist()}>
+            <button type="button" className="outline-button editor-assist-generate" disabled={assistBusy || assistImagesReading || (assistAction === "world" && !selectedWorldRule)} onClick={() => void generateEditorAssist()}>
               {assistBusy ? <><Loader2 size={14} className="spin" />正在生成建议…</> : <><Sparkles size={14} />{assistDraft ? "重新生成" : "生成建议"}</>}
             </button>
             {assistError && <p className="form-error" role="alert">{assistError}</p>}

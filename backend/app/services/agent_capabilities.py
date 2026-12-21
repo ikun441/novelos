@@ -1,0 +1,119 @@
+"""Read capabilities enforced while assembling Agent run context."""
+
+AGENT_CAPABILITY_CODES = (
+    "read_project",
+    "read_chapters",
+    "read_characters",
+    "read_character_psychology",
+    "read_relationships",
+    "read_world",
+    "read_story_graph",
+    "read_images",
+)
+AGENT_CAPABILITY_DEPENDENCIES = {
+    "read_character_psychology": "read_characters",
+    "read_story_graph": "read_characters",
+}
+_CAPABILITY_SET = frozenset(AGENT_CAPABILITY_CODES)
+_CHARACTER_PRIVATE_FIELDS = (
+    "content", "notes", "character_profile", "jung", "bazi", "ocean",
+)
+
+
+def validate_capability_values(values: list[str]) -> list[str]:
+    if len(values) != len(set(values)):
+        raise ValueError("Agent 权限不能重复。")
+    if any(value not in _CAPABILITY_SET for value in values):
+        raise ValueError("Agent 权限包含尚未支持的 capability。")
+    for capability, dependency in AGENT_CAPABILITY_DEPENDENCIES.items():
+        if capability in values and dependency not in values:
+            raise ValueError(f"{capability} 需要同时授予 {dependency}。")
+    return sorted(values)
+
+
+def profile_capabilities(profile: dict) -> set[str]:
+    values = profile.get("capabilities", []) if isinstance(profile, dict) else []
+    if not isinstance(values, list):
+        return set()
+    return {value for value in values if isinstance(value, str) and value in _CAPABILITY_SET}
+
+
+def filter_agent_context(sources: list[dict], capabilities: set[str]) -> list[dict]:
+    filtered = []
+    for source in sources if isinstance(sources, list) else []:
+        if not isinstance(source, dict) or not isinstance(source.get("content"), dict):
+            continue
+        source_type = source.get("type")
+        content = source["content"]
+        if source_type == "project":
+            permitted = "read_project" in capabilities
+            filtered_content = content
+        elif source_type == "chapter":
+            permitted = "read_chapters" in capabilities
+            filtered_content = content
+        elif source_type == "entity":
+            if content.get("kind") == "角色":
+                permitted = "read_characters" in capabilities
+                filtered_content = dict(content)
+                if "read_character_psychology" not in capabilities:
+                    for field in _CHARACTER_PRIVATE_FIELDS:
+                        filtered_content.pop(field, None)
+                if "read_relationships" not in capabilities:
+                    filtered_content.pop("relationships", None)
+            else:
+                permitted = "read_world" in capabilities
+                filtered_content = dict(content)
+                if "read_relationships" not in capabilities:
+                    filtered_content.pop("relationships", None)
+        elif source_type == "character_domain":
+            filtered_content = {}
+            if "read_characters" in capabilities and "knowledge_boundary" in content:
+                filtered_content["knowledge_boundary"] = content["knowledge_boundary"]
+            if "read_character_psychology" in capabilities:
+                for field in ("current_state", "recent_state_changes"):
+                    if field in content:
+                        filtered_content[field] = content[field]
+            if "read_relationships" in capabilities and "relationships" in content:
+                filtered_content["relationships"] = content["relationships"]
+            if "read_story_graph" in capabilities and "appearances_and_story_nodes" in content:
+                filtered_content["appearances_and_story_nodes"] = content["appearances_and_story_nodes"]
+            permitted = bool(filtered_content)
+        else:
+            continue
+        if permitted:
+            filtered.append(source | {"content": filtered_content})
+    return filtered
+
+
+def capabilities_for_context(sources: list[dict]) -> set[str]:
+    capabilities = set()
+    for source in sources if isinstance(sources, list) else []:
+        if not isinstance(source, dict) or not isinstance(source.get("content"), dict):
+            continue
+        source_type = source.get("type")
+        content = source["content"]
+        if source_type == "project":
+            capabilities.add("read_project")
+        elif source_type == "chapter":
+            capabilities.add("read_chapters")
+        elif source_type == "entity":
+            if content.get("kind") == "角色":
+                capabilities.add("read_characters")
+                if any(field in content for field in _CHARACTER_PRIVATE_FIELDS):
+                    capabilities.add("read_character_psychology")
+            else:
+                capabilities.add("read_world")
+            if "relationships" in content:
+                capabilities.add("read_relationships")
+        elif source_type == "character_domain":
+            if "knowledge_boundary" in content:
+                capabilities.add("read_characters")
+            if any(field in content for field in ("current_state", "recent_state_changes")):
+                capabilities.add("read_characters")
+                capabilities.add("read_character_psychology")
+            if "relationships" in content:
+                capabilities.add("read_relationships")
+            if "appearances_and_story_nodes" in content:
+                capabilities.add("read_characters")
+                capabilities.add("read_story_graph")
+    return capabilities

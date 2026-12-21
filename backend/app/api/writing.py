@@ -192,8 +192,15 @@ def writing_router(unit_of_work_factory, settings_provider=None, text_generator=
         )
         try:
             async with httpx.AsyncClient(timeout=120) as client:
-                generated = await text_generator(client, settings, system_prompt, user_prompt, 3000)
+                generated = await text_generator(
+                    client, settings, system_prompt, user_prompt, 3000,
+                    images=[image.data_url for image in payload.images] or None,
+                )
         except httpx.HTTPStatusError as error:
+            if payload.images and error.response.status_code in (400, 415, 422):
+                raise HTTPException(
+                    502, "当前模型或 API 格式不支持图片输入，请确认模型支持视觉输入并检查请求格式。"
+                ) from error
             raise HTTPException(502, f"模型服务返回 HTTP {error.response.status_code}，请检查模型设置。") from error
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
             raise HTTPException(502, "模型未能生成建议，请检查连接后重试。") from error

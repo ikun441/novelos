@@ -2,13 +2,13 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.5.1。Agent Studio 档案支持全局共享或单作品归属，按作品筛选并在 run 创建时拒绝跨作品档案；固定角色 run 在任务创建时冻结模型配置和失败策略。部分成功任务的产物可单独用于成果采用。协作请求可携带仅供当前 run 使用的图片；图片不写入 run/task 或作品备份。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.5.2。Agent Studio 档案支持全局共享或单作品归属，并可配置 default-deny 只读能力；run 创建时拒绝跨作品档案，固定角色任务冻结模型、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；图片及原有元数据会发送到当前配置的模型服务，只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 通用错误与请求限制
 
 错误响应包含 error 对象，字段 code、message、request_id；detail 保留兼容，验证错误的 detail 为去敏字段位置。每个应用错误均有 X-Request-ID，包括 500；request limit 413 也返回该头。验证失败 422 validation_error，SQLite integrity 409 database_conflict，SQLite error 503 database_unavailable，内部错误 500 internal_error，HTTPException 使用 http_<status>。错误体不暴露原始异常。
 
-常规请求上限 3 MiB；POST `/api/backups/preview`、`/api/backups/restore` 与 `/api/runs` 上限 10 MiB。超限 413。尚无全局 rate limiter、用户认证或完整文件上传扫描。
+常规请求上限 3 MiB；POST `/api/backups/preview`、`/api/backups/restore`、`/api/runs` 与 `/api/chapters/{id}/assist` 上限 10 MiB（选区 assist 仅用于容纳受限图片附件）。超限 413。尚无全局 rate limiter、用户认证或完整文件上传扫描。
 
 ## 作品模板端点退役
 
@@ -115,7 +115,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | PUT /api/novels/{id}/chapters/order；GET /api/novels/{id}/search?q=… | revision 保护章节排序；作品内章节全文搜索 |
 | GET /api/chapters/{id}/history；PUT /api/chapters/{id}/versions/{version_id}/mark；POST /api/chapters/{id}/versions/{version_id}/restore | 完整章节版本记录、标记及以新 revision 恢复 |
 | POST /api/novels/{id}/context-preview | 根据选择返回上下文来源、token/字符估算、排除项及容量校验 |
-| POST /api/chapters/{id}/assist | 对选中文字生成 AI 编辑建议；校验章节 revision 和作品内引用。`action=world` 必须选择至少一条本作品世界规则；当前未过期的作者正文依据最多带入 4 条/规则、每条截取 800 字符；过期依据不加入模型上下文。模型仍仅返回作者审阅的 `analysis` 与 `suggestion`，不会直接修改章节 |
+| POST /api/chapters/{id}/assist | 对选中文字生成 AI 编辑建议；校验章节 revision 和作品内引用。可附带 `images`（默认空列表），最多 3 项 PNG/JPEG/WebP `data_url`，单张不超过 2 MiB、合计不超过 6 MiB、像素上限 2000 万；应用校验真实格式后仅在当前请求中传给已配置模型，不落库、不回显。模型或格式拒绝图片时返回清晰错误。`action=world` 必须选择至少一条本作品世界规则；当前未过期的作者正文依据最多带入 4 条/规则、每条截取 800 字符；过期依据不加入模型上下文。模型仍仅返回作者审阅的 `analysis` 与 `suggestion`，不会直接修改章节 |
 | POST /api/notes；PUT/DELETE /api/notes/{id} | 笔记 CRUD |
 | POST /api/novels/{id}/entities；PUT/DELETE /api/entities/{id} | 作品内角色/地点/世界设定 CRUD；设定字段包括状态、标签、适用范围、关联、备注与结构化规则。更新可传 `revision` 做并发冲突保护 |
 | GET /api/entities/{id}/versions | 返回该设定最近 50 个先前版本及其快照 |
@@ -147,7 +147,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | PUT `/api/agent-studio/agents/{profile_id}?novel_id=...` | 替换档案字段并提交当前 `revision`；作品范围不可变，成功递增 revision，过期 revision 返回 409。 |
 | DELETE `/api/agent-studio/agents/{profile_id}?revision=N&novel_id=...` | 仅按当前 revision 删除；指定其他作品时返回 404，过期 revision 返回 409。 |
 
-`model_params` 仅接受 `temperature` 0–2、`top_p` 0–1、`max_output_tokens` 1–64000 和列举的 `reasoning_effort`；Responses 将推理强度发为 `reasoning.effort`，Chat Completions 发为 `reasoning_effort`。未知字段（包括 `api_key`）拒绝；数据库审计只记录作品 ID、角色与 revision，不记录系统指令。创建 run 前，`agent_profile_ids` 仅可指向本次 `roles` 中的角色，所选档案必须存在、已启用且为全局共享或属于当前作品；档案名、固定角色及 revision 随任务返回，完整快照仅供内部执行读取。作品范围在创建后不可变；删作品会级联删除其档案。API 尚无身份认证、RBAC/capability 或 Provider 密钥引用，作品范围校验不构成用户级授权。失败策略 `stop` 终止后续任务，`retry` 最多执行三次，`continue` 记录失败并继续；至少一个任务产出内容后 run 才能完成。
+`model_params` 仅接受 `temperature` 0–2、`top_p` 0–1、`max_output_tokens` 1–64000 和列举的 `reasoning_effort`；Responses 将推理强度发为 `reasoning.effort`，Chat Completions 发为 `reasoning_effort`。未知字段（包括 `api_key`）拒绝；数据库审计只记录作品 ID、角色与 revision，不记录系统指令。创建 run 前，`agent_profile_ids` 仅可指向本次 `roles` 中的角色，所选档案必须存在、已启用且为全局共享或属于当前作品；档案名、固定角色及 revision 随任务返回，完整快照仅供内部执行读取。作品范围在创建后不可变；删作品会级联删除其档案。只读 context capability 随任务快照冻结，并在 runtime 与作者本次选择的上下文求交集；带图请求若没有获准接收的角色则返回 403，不静默丢弃图片。当前仍无身份认证、成员 ACL、通用逐工具授权或 Provider 密钥引用；作品范围校验不构成用户级授权。失败策略 `stop` 终止后续任务，`retry` 最多执行三次，`continue` 记录失败并继续；至少一个任务产出内容后 run 才能完成。
 
 v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务输出，失败/跳过任务不混入笔记或章节草稿；没有成功产物时拒绝采用。这是 run 成果采用，不是逐项 Proposal 审批、Agent 权限或持久化工作流。
 

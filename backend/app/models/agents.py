@@ -33,6 +33,7 @@ class AgentProfile(Base):
     system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
     model: Mapped[str | None] = mapped_column(Text)
     model_params_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    capabilities_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     failure_policy: Mapped[str] = mapped_column(Text, nullable=False, default="stop", server_default="stop")
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")

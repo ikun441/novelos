@@ -1381,6 +1381,7 @@ button:disabled {
 .agent-image-input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 html .agent-image-add[data-glass-host] { height: 27px; min-height: 27px; gap: 5px; padding: 0 9px; font-size: 10px; }
 .agent-image-attachments > small { color: var(--muted); font-size: 9px; line-height: 1.4; }
+.agent-image-attachments > .agent-image-warning { color: var(--control-text); }
 .agent-image-attachments > .agent-image-model-hint { color: var(--muted); }
 .agent-image-preview { position: relative; width: 36px; height: 36px; overflow: visible; border: 1px solid var(--control-edge); border-radius: 9px; background: var(--surface-raised); box-shadow: 0 3px 9px rgba(22, 18, 30, .08); animation: agent-image-appear 180ms cubic-bezier(.22, 1, .36, 1) both; }
 .agent-image-preview > img { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
@@ -2704,6 +2705,12 @@ html .agent-image-add[data-glass-host] { height: 27px; min-height: 27px; gap: 5p
 .editor-assist-selection > span, .editor-assist-instruction > span, .editor-assist-suggestion > span, .editor-assist-analysis > strong, .editor-assist-sources > strong { color: var(--muted); font-size: 10px; font-weight: 650; }
 .editor-assist-selection p { max-height: 100px; overflow: auto; margin: 7px 0 0; color: var(--control-text); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .editor-assist-instruction, .editor-assist-suggestion { display: grid; gap: 6px; }
+.editor-assist-attachments { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.editor-assist-attachments > small { color: var(--muted); font-size: 9px; }
+.editor-assist-image { position: relative; width: 42px; height: 42px; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: var(--control-soft); }
+.editor-assist-image img { width: 100%; height: 100%; object-fit: cover; }
+.editor-assist-image button { position: absolute; top: 2px; right: 2px; display: grid; width: 16px; height: 16px; padding: 0; place-items: center; color: var(--control-text); border: 1px solid var(--line); border-radius: 50%; background: color-mix(in srgb, var(--control-bg) 86%, transparent); }
+.editor-assist-image button:hover { color: var(--danger); }
 .editor-assist-dialog textarea { width: 100%; resize: vertical; padding: 9px 11px; color: var(--control-text); border: 1px solid var(--line); border-radius: 10px; outline: none; background: color-mix(in srgb, var(--control-color) 5%, transparent); font: inherit; font-size: 12px; line-height: 1.65; }
 .editor-assist-dialog textarea:focus-visible { border-color: color-mix(in srgb, var(--control-color) 55%, var(--line)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--control-color) 17%, transparent); }
 .editor-assist-references { min-width: 0; margin: 0; padding: 9px 10px 10px; }
@@ -4809,6 +4816,16 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .agent-profile-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .agent-profile-actions .planning-secondary { min-height: 30px; padding: 0 9px; font-size: 9px; }
 .agent-profile-form { display: grid; gap: 12px; }
+.agent-capability-panel { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--control-edge); border-radius: 12px; background: color-mix(in srgb, var(--control-soft) 55%, transparent); }
+.agent-capability-heading { display: grid; gap: 4px; }
+.agent-capability-heading strong { color: var(--control-text); font-size: 10px; }
+.agent-capability-heading p { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.45; }
+.agent-capability-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.agent-capability-option { display: flex; align-items: flex-start; gap: 7px; min-width: 0; padding: 7px; border: 1px solid var(--line); border-radius: 9px; background: color-mix(in srgb, var(--surface-raised) 74%, transparent); cursor: pointer; }
+.agent-capability-option input { flex: 0 0 auto; margin-top: 2px; accent-color: var(--control-color); }
+.agent-capability-option span { display: grid; gap: 3px; min-width: 0; }
+.agent-capability-option strong { color: var(--control-text); font-size: 9px; font-weight: 600; }
+.agent-capability-option small { color: var(--muted); font-size: 8px; line-height: 1.35; }
 .agent-profile-parameter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
 .agent-profile-enabled { display: inline-flex; width: fit-content; align-items: center; gap: 8px; color: var(--control-text); font-size: 10px; }
 .agent-profile-enabled input { accent-color: var(--control-color); }

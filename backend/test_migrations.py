@@ -93,7 +93,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count FROM writing_log").fetchone()[0], 127)
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0026_agent_profile_novel_scope",
+                "0027_agent_context_capabilities",
             )
             versions = connection.execute(
                 "SELECT revision,title,content,source FROM chapter_versions WHERE chapter_id='legacy-chapter' ORDER BY revision"
@@ -106,6 +106,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertIn("agent_profiles", tables)
             agent_columns = {row[1]: row for row in connection.execute("PRAGMA table_info(agent_profiles)")}
             self.assertEqual(agent_columns["novel_id"][3], 0)
+            self.assertEqual(agent_columns["capabilities_json"][3], 1)
             self.assertEqual(
                 {row[2] for row in connection.execute("PRAGMA foreign_key_list(agent_profiles)")},
                 {"novels"},
@@ -183,7 +184,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0026_agent_profile_novel_scope",
+                "0027_agent_context_capabilities",
             )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
         backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
@@ -226,7 +227,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertIn("character_id", run_columns)
             run_foreign_keys = {row[3]: row[2] for row in connection.execute("PRAGMA foreign_key_list(runs)")}
             self.assertEqual(run_foreign_keys.get("character_id"), "entities")
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0026_agent_profile_novel_scope")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0027_agent_context_capabilities")
         self.assertFalse((self.database_path.parent / "backups").exists())
 
     def test_character_profile_database_upgrades_without_rewriting_existing_data(self):
@@ -260,8 +261,12 @@ class DatabaseMigrations(unittest.TestCase):
                 None,
             )
             self.assertEqual(
+                connection.execute("SELECT capabilities_json FROM agent_profiles WHERE id='legacy-agent'").fetchone()[0],
+                "[]",
+            )
+            self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0026_agent_profile_novel_scope",
+                "0027_agent_context_capabilities",
             )
 
     def test_worldbuilding_downgrade_is_blocked_without_dropping_structured_data(self):
@@ -274,7 +279,7 @@ class DatabaseMigrations(unittest.TestCase):
             command.downgrade(configuration, "0001_initial_schema")
 
         with sqlite3.connect(self.database_path) as connection:
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0026_agent_profile_novel_scope")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0027_agent_context_capabilities")
             columns = {row[1] for row in connection.execute("PRAGMA table_info(entities)")}
             self.assertIn("tags_json", columns)
             self.assertTrue(connection.execute("SELECT 1 FROM sqlite_master WHERE name='entity_versions'").fetchone())

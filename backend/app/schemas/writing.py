@@ -97,6 +97,51 @@ class ChapterOrderPatch(BaseModel):
         return values
 
 
+RUN_IMAGE_MAX_BYTES = 2 * 1024 * 1024
+RUN_IMAGE_MAX_TOTAL_BYTES = 6 * 1024 * 1024
+RUN_IMAGE_DATA_URL_MAX_LENGTH = ((RUN_IMAGE_MAX_BYTES + 2) // 3) * 4 + 40
+RUN_IMAGE_FORMATS = {"png": "PNG", "jpeg": "JPEG", "webp": "WEBP"}
+
+
+class RunImage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    data_url: str = Field(min_length=1, max_length=RUN_IMAGE_DATA_URL_MAX_LENGTH)
+
+    @field_validator("data_url")
+    @classmethod
+    def validate_image(cls, value: str) -> str:
+        match = re.fullmatch(r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/]*={0,2})", value)
+        if match is None:
+            raise ValueError("图片只允许 PNG、JPEG 或 WebP 的 base64 data URL。")
+        try:
+            raw = base64.b64decode(match.group(2), validate=True)
+            if len(raw) > RUN_IMAGE_MAX_BYTES:
+                raise ValueError("单张图片不能超过 2 MiB。")
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                with Image.open(BytesIO(raw)) as image:
+                    if image.format != RUN_IMAGE_FORMATS[match.group(1)]:
+                        raise ValueError("图片实际格式与 data URL 类型不符。")
+                    if image.width * image.height > 20_000_000:
+                        raise ValueError("图片像素尺寸超过支持范围。")
+                    image.verify()
+        except (binascii.Error, OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
+            raise ValueError("图片无效、过大或格式不符。") from error
+        return value
+
+
+def _validate_image_total(images: list[RunImage], label: str) -> list[RunImage]:
+    total_bytes = sum(
+        ((len(image.data_url.partition(",")[2]) * 3) // 4)
+        - image.data_url.partition(",")[2].count("=")
+        for image in images
+    )
+    if total_bytes > RUN_IMAGE_MAX_TOTAL_BYTES:
+        raise ValueError(f"{label}图片总大小不能超过 6 MiB。")
+    return images
+
+
 class ChapterAssistRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -108,6 +153,7 @@ class ChapterAssistRequest(BaseModel):
     selected_text: str = Field(min_length=1, max_length=20000)
     entity_ids: list[str] = Field(default_factory=list, max_length=8)
     instruction: str = Field(default="", max_length=1000)
+    images: list[RunImage] = Field(default_factory=list, max_length=3)
 
     @field_validator("entity_ids")
     @classmethod
@@ -115,6 +161,11 @@ class ChapterAssistRequest(BaseModel):
         if any(not value.strip() for value in values) or len(set(values)) != len(values):
             raise ValueError("设定列表包含空项或重复项目。")
         return values
+
+    @model_validator(mode="after")
+    def validate_image_total(self):
+        _validate_image_total(self.images, "选区辅助")
+        return self
 
 
 class NoteCreate(BaseModel):
@@ -659,40 +710,6 @@ class RunContextSelection(BaseModel):
         return values
 
 
-RUN_IMAGE_MAX_BYTES = 2 * 1024 * 1024
-RUN_IMAGE_MAX_TOTAL_BYTES = 6 * 1024 * 1024
-RUN_IMAGE_DATA_URL_MAX_LENGTH = ((RUN_IMAGE_MAX_BYTES + 2) // 3) * 4 + 40
-RUN_IMAGE_FORMATS = {"png": "PNG", "jpeg": "JPEG", "webp": "WEBP"}
-
-
-class RunImage(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    data_url: str = Field(min_length=1, max_length=RUN_IMAGE_DATA_URL_MAX_LENGTH)
-
-    @field_validator("data_url")
-    @classmethod
-    def validate_image(cls, value: str) -> str:
-        match = re.fullmatch(r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/]*={0,2})", value)
-        if match is None:
-            raise ValueError("图片只允许 PNG、JPEG 或 WebP 的 base64 data URL。")
-        try:
-            raw = base64.b64decode(match.group(2), validate=True)
-            if len(raw) > RUN_IMAGE_MAX_BYTES:
-                raise ValueError("单张图片不能超过 2 MiB。")
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", Image.DecompressionBombWarning)
-                with Image.open(BytesIO(raw)) as image:
-                    if image.format != RUN_IMAGE_FORMATS[match.group(1)]:
-                        raise ValueError("图片实际格式与 data URL 类型不符。")
-                    if image.width * image.height > 20_000_000:
-                        raise ValueError("图片像素尺寸超过支持范围。")
-                    image.verify()
-        except (binascii.Error, OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
-            raise ValueError("图片无效、过大或格式不符。") from error
-        return value
-
-
 class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -713,13 +730,7 @@ class RunCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_image_total(self):
-        total_bytes = sum(
-            ((len(image.data_url.partition(",")[2]) * 3) // 4)
-            - image.data_url.partition(",")[2].count("=")
-            for image in self.images
-        )
-        if total_bytes > RUN_IMAGE_MAX_TOTAL_BYTES:
-            raise ValueError("本次协作图片总大小不能超过 6 MiB。")
+        _validate_image_total(self.images, "本次协作")
         return self
 
 

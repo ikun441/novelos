@@ -28,6 +28,7 @@ class AgentProfileRepository:
             "system_prompt": profile.system_prompt,
             "model": profile.model,
             "model_params": json.loads(profile.model_params_json),
+            "capabilities": json.loads(profile.capabilities_json),
             "failure_policy": profile.failure_policy,
             "enabled": profile.enabled,
             "revision": profile.revision,
@@ -76,6 +77,7 @@ class AgentProfileRepository:
                 allow_nan=False,
                 sort_keys=True,
             ),
+            "capabilities_json": json.dumps(payload.capabilities, ensure_ascii=False, separators=(",", ":")),
             "failure_policy": payload.failure_policy,
             "enabled": payload.enabled,
         }
@@ -117,7 +119,8 @@ class AgentProfileRepository:
         self.session.flush()
         self.session.refresh(profile)
         self.audit.record("agent_profile.updated", "agent_profile", profile.id, {
-            "role": profile.role, "revision": profile.revision,
+            "role": profile.role, "capabilities": json.loads(profile.capabilities_json),
+            "revision": profile.revision,
         })
         return self.view(profile)
 

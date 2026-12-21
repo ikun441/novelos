@@ -108,6 +108,17 @@ class AgentProfileApiTests(unittest.TestCase):
         self.assertEqual(extra.status_code, 422, extra.text)
         self.assertEqual(self.client.get("/api/agent-studio/agents").json(), [])
 
+    def test_capabilities_default_to_deny_and_reject_unknown_or_incomplete_grants(self):
+        created = self.client.post("/api/agent-studio/agents", json=self.payload())
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(created.json()["capabilities"], [])
+        for capabilities in (["read_unknown"], ["read_character_psychology"], ["read_story_graph"], ["read_project", "read_project"]):
+            with self.subTest(capabilities=capabilities):
+                rejected = self.client.post(
+                    "/api/agent-studio/agents", json=self.payload() | {"capabilities": capabilities},
+                )
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+
     def test_profiles_are_listed_and_accessed_within_their_novel_scope(self):
         first_novel = self.client.post("/api/novels", json={"title": "作品甲"}).json()
         second_novel = self.client.post("/api/novels", json={"title": "作品乙"}).json()

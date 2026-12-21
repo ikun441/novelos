@@ -10,20 +10,40 @@ class RequestSizeLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        limit = (10 if scope.get("path") in ("/api/backups/restore", "/api/backups/preview", "/api/runs") else 3) * 1024 * 1024
+        path = scope.get("path", "")
+        large_payload = path in ("/api/backups/restore", "/api/backups/preview", "/api/runs") or (
+            scope.get("method") == "POST" and path.startswith("/api/chapters/") and path.endswith("/assist")
+        )
+        limit = (10 if large_payload else 3) * 1024 * 1024
+
+        async def reject_oversized():
+            request_id = uuid.uuid4().hex
+            response = JSONResponse(
+                {"detail": f"请求超过 {limit // (1024 * 1024)} MB 限制。", "error": {"code": "request_too_large", "message": "请求内容过大。", "request_id": request_id}},
+                status_code=413, headers={"X-Request-ID": request_id},
+            )
+            return await response(scope, receive, send)
+
+        content_length = next(
+            (value for name, value in scope.get("headers", []) if name.lower() == b"content-length"),
+            None,
+        )
+        if content_length is not None:
+            try:
+                if int(content_length) > limit:
+                    return await reject_oversized()
+            except ValueError:
+                pass
+
         body = bytearray()
         while True:
             message = await receive()
             if message["type"] == "http.disconnect":
                 return
-            body.extend(message.get("body", b""))
-            if len(body) > limit:
-                request_id = uuid.uuid4().hex
-                response = JSONResponse(
-                    {"detail": f"请求超过 {limit // (1024 * 1024)} MB 限制。", "error": {"code": "request_too_large", "message": "请求内容过大。", "request_id": request_id}},
-                    status_code=413, headers={"X-Request-ID": request_id},
-                )
-                return await response(scope, receive, send)
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > limit:
+                return await reject_oversized()
+            body.extend(chunk)
             if not message.get("more_body", False):
                 break
         delivered = False

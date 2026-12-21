@@ -263,7 +263,9 @@ def local_analysis(role, novel, chapters, entities, prompt, character_domains=No
         ])
     if role == "planner":
         titles = "\n".join(f"{index+1}. {chapter['title']}（{chapter['status']}，{words(chapter['content'])} 字）" for index, chapter in enumerate(chapters))
-        return f"## 现有故事结构\n\n《{novel['title']}》· {novel['genre']}\n{novel['description']}\n\n{titles}\n\n## 本次创作目标\n\n{prompt}\n\n## 待展开的大纲\n\n1. 承接上一章的最后一个动作，明确本章主角想得到什么。\n2. 用已建立的世界规则制造一个阻碍，给主角一个有代价的选择。\n3. 让选择改变人物关系，并留下一条可以在后文回收的线索。\n\n以上为基于现有材料整理的本地结构模板；连接模型后可生成针对剧情的大纲。"
+        project = (f"《{novel['title']}》· {novel['genre']}\n{novel['description']}\n\n"
+                   if novel.get("title") else "")
+        return f"## 现有故事结构\n\n{project}{titles}\n\n## 本次创作目标\n\n{prompt}\n\n## 待展开的大纲\n\n1. 承接上一章的最后一个动作，明确本章主角想得到什么。\n2. 用已建立的世界规则制造一个阻碍，给主角一个有代价的选择。\n3. 让选择改变人物关系，并留下一条可以在后文回收的线索。\n\n以上为基于现有材料整理的本地结构模板；连接模型后可生成针对剧情的大纲。"
     if role == "world":
         lines = []
         for entity in entities:

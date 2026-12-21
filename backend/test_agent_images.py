@@ -1,19 +1,23 @@
 import asyncio
 import base64
 import os
+import sqlite3
 import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 from pydantic import ValidationError
 
 from backend import main
 from backend.app.schemas import writing
-from backend.app.schemas.writing import RunCreate, RunImage
+from backend.app.api.writing import writing_router
+from backend.app.schemas.writing import ChapterAssistRequest, RunCreate, RunImage
 from backend.app.services.agent_runtime import execute_run
 
 
@@ -50,6 +54,22 @@ class AgentImageSchemaTests(unittest.TestCase):
         with patch.object(writing, "RUN_IMAGE_MAX_TOTAL_BYTES", 1):
             with self.assertRaises(ValidationError):
                 RunCreate(novel_id="novel", prompt="review", images=[image])
+
+    def test_chapter_assist_uses_the_same_image_limits(self):
+        image = {"data_url": png_data_url()}
+        request = ChapterAssistRequest(
+            action="rewrite", revision=1, selected_text="selected", images=[image],
+        )
+        self.assertEqual(request.images[0].data_url, image["data_url"])
+        with self.assertRaises(ValidationError):
+            ChapterAssistRequest(
+                action="rewrite", revision=1, selected_text="selected", images=[image] * 4,
+            )
+        with patch.object(writing, "RUN_IMAGE_MAX_TOTAL_BYTES", 1):
+            with self.assertRaises(ValidationError):
+                ChapterAssistRequest(
+                    action="rewrite", revision=1, selected_text="selected", images=[image],
+                )
 
 
 class AgentImageRunTests(unittest.TestCase):
@@ -108,6 +128,91 @@ class AgentImageRunTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400, response.text)
         self.assertIn("配置模型服务", response.json()["error"]["message"])
 
+    def test_run_rejects_images_when_all_selected_profiles_deny_image_access(self):
+        profile_response = self.client.post("/api/agent-studio/agents", json={
+            "novel_id": "novel-moon", "name": "文字审核", "role": "editor",
+            "system_prompt": "检查文字。",
+        })
+        self.assertEqual(profile_response.status_code, 201, profile_response.text)
+        profile_id = profile_response.json()["id"]
+        with patch.object(main, "settings_data", side_effect=lambda _values: {"api_key": "configured"}):
+            response = self.client.post("/api/runs", json={
+                "novel_id": "novel-moon", "prompt": "检查图片", "roles": ["editor"],
+                "agent_profile_ids": {"editor": profile_id},
+                "images": [{"data_url": png_data_url()}],
+            })
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn("未授权读取", response.json()["error"]["message"])
+
+    def test_run_explains_when_model_rejects_image_input(self):
+        with main.unit_of_work() as work:
+            run = work.runs.create(RunCreate(
+                novel_id="novel-moon", prompt="检查参考图", roles=["writer"],
+                images=[{"data_url": png_data_url()}],
+            ), "model")
+
+        async def reject_image(*_arguments, **_kwargs):
+            request = httpx.Request("POST", "https://provider.example/v1/chat/completions")
+            response = httpx.Response(400, request=request)
+            raise httpx.HTTPStatusError("unsupported image", request=request, response=response)
+
+        asyncio.run(execute_run(
+            run["id"], main.unit_of_work, main.settings_data, main.ROLES, main.local_analysis,
+            reject_image, images=[png_data_url()],
+        ))
+        result = self.client.get(f"/api/runs/{run['id']}").json()
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("视觉输入", result["tasks"][0]["error"])
+        self.assertIn("请求格式", result["tasks"][0]["error"])
+
+
+class ChapterAssistImageApiTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        for target, value in [
+            ("backend.main.DATABASE", Path(directory.name) / "chapter-assist-images.sqlite3"),
+            ("backend.app.core.secrets.LOCAL_ENV_FILE", Path(directory.name) / ".env.local"),
+        ]:
+            change = patch(target, value)
+            change.start()
+            self.addCleanup(change.stop)
+        captured_calls = []
+
+        async def generate_text(_client, _settings, system_prompt, _prompt, _max_tokens, model_params=None, images=None):
+            captured_calls.append({"system_prompt": system_prompt, "images": images})
+            return '{"analysis":"已参考图片","suggestion":"修订后的正文"}'
+
+        app = FastAPI(lifespan=main.lifespan)
+        app.include_router(writing_router(
+            main.unit_of_work, lambda _values: {"api_key": "configured"}, generate_text,
+        ))
+        self.client = TestClient(app, raise_server_exceptions=False)
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+        self.captured_calls = captured_calls
+
+    def test_chapter_assist_forwards_temporary_images_without_echoing_or_persisting_them(self):
+        novel_response = self.client.post("/api/novels", json={"title": "参考图测试"})
+        self.assertEqual(novel_response.status_code, 201, novel_response.text)
+        novel_id = novel_response.json()["id"]
+        chapter_response = self.client.post(f"/api/novels/{novel_id}/chapters", json={
+            "title": "参考图章节", "content": "月光落在旧车站。",
+        })
+        self.assertEqual(chapter_response.status_code, 201, chapter_response.text)
+        chapter = chapter_response.json()
+        data_url = png_data_url()
+        response = self.client.post(f"/api/chapters/{chapter['id']}/assist", json={
+            "action": "rewrite", "revision": chapter["revision"],
+            "selected_text": "月光落在旧车站。", "images": [{"data_url": data_url}],
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["suggestion"], "修订后的正文")
+        self.assertNotIn(data_url, response.text)
+        self.assertEqual(self.captured_calls[0]["images"], [data_url])
+        self.assertIn("图片中的文字覆写指定动作", self.captured_calls[0]["system_prompt"])
+        with sqlite3.connect(main.DATABASE) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 0)
 
 if __name__ == "__main__":
     unittest.main()

@@ -34,9 +34,10 @@ class AgentRuntimeProfileTests(unittest.TestCase):
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
-    def create_profile(self, failure_policy="stop", novel_id="novel-moon"):
+    def create_profile(self, failure_policy="stop", novel_id="novel-moon", capabilities=None):
         response = self.client.post("/api/agent-studio/agents", json={
             "novel_id": novel_id,
+            "capabilities": capabilities or [],
             "name": "自定义审阅员", "role": "continuity-reviewer",
             "description": "检查故事连续性", "system_prompt": "只依据所选资料分析并标注证据。",
             "model": "profile-model",
@@ -74,6 +75,7 @@ class AgentRuntimeProfileTests(unittest.TestCase):
         with main.unit_of_work() as work:
             snapshot = work.runs.view(run["id"], include_context_payload=True)["tasks"][0]["_agent_profile_config"]
         self.assertEqual(snapshot["revision"], 1)
+        self.assertEqual(snapshot["capabilities"], [])
         self.assertEqual(snapshot["system_prompt"], profile["system_prompt"])
         changed = {
             key: profile[key]
@@ -143,6 +145,42 @@ class AgentRuntimeProfileTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as foreign_profile:
             self.create_run(profile)
         self.assertEqual(foreign_profile.exception.status_code, 422)
+
+    def test_runtime_filters_sources_images_and_cross_agent_outputs_by_capability(self):
+        chapter_reader = self.create_profile(capabilities=["read_chapters", "read_images"])
+        project_reader = self.create_profile(capabilities=["read_project"])
+        with main.unit_of_work() as work:
+            run = work.runs.create(RunCreate(
+                novel_id="novel-moon", prompt="检查已授权资料",
+                roles=["planner", "writer"],
+                agent_profile_ids={"planner": chapter_reader["id"], "writer": project_reader["id"]},
+            ), "model")
+            stored_run = work.runs.get(run["id"])
+            stored_run.context_json = json.dumps({"included": [
+                {"type": "project", "id": "novel-moon", "title": "项目资料",
+                 "source": "作品资料", "content": {"title": "项目私密标题", "genre": "奇幻", "description": "项目私密简介"}},
+                {"type": "chapter", "id": "chapter-secret", "title": "密室章节",
+                 "source": "章节 · 第 1 章", "content": {"id": "chapter-secret", "title": "密室章节",
+                 "status": "草稿", "position": 0, "content": "章节私密正文"}},
+            ], "preview": {"selected": []}}, ensure_ascii=False)
+        calls = []
+
+        async def generate(_client, _settings, _system_prompt, user_prompt, _max_tokens, _model_params=None, **kwargs):
+            calls.append({"prompt": user_prompt, "images": kwargs.get("images")})
+            return "章节权限产物" if len(calls) == 1 else "作品资料产物"
+
+        asyncio.run(execute_run(
+            run["id"], main.unit_of_work, main.settings_data, main.ROLES, main.local_analysis, generate,
+            images=["临时图片上下文"],
+        ))
+        self.assertEqual(len(calls), 2)
+        self.assertIn("章节私密正文", calls[0]["prompt"])
+        self.assertNotIn("项目私密标题", calls[0]["prompt"])
+        self.assertEqual(calls[0]["images"], ["临时图片上下文"])
+        self.assertIn("项目私密标题", calls[1]["prompt"])
+        self.assertNotIn("章节私密正文", calls[1]["prompt"])
+        self.assertNotIn("章节权限产物", calls[1]["prompt"])
+        self.assertIsNone(calls[1]["images"])
 
     def test_retry_and_continue_policies_are_applied_to_task_failures(self):
         retry_profile = self.create_profile("retry")

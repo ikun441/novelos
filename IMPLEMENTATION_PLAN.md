@@ -1,5 +1,15 @@
 # NovelOS 实施计划
 
+## v1.5.2 Agent 只读能力与选区 AI 图片输入
+
+- Agent 档案可配置受限只读能力，旧档案与新档案默认空权限；任务快照冻结权限，runtime 将权限与本次手选上下文取交集，并防止较窄权限的 Agent 收到前序越权产物。此本机上下文过滤不构成用户认证或通用工具授权。
+- 编辑器选区 AI 增加作者明确选择的 PNG/JPEG/WebP 临时图片附件，最多 3 张、单张 2 MiB、合计 6 MiB、2000 万像素；预览/移除后发送，由 API 校验并按 Responses 或 Chat Completions 配置传递。本地请求体上限为 10 MiB。
+- 图片不写入章节、数据库、run/task、审计、错误日志或作品备份；上游模型服务收到后的留存行为不由应用本地控制。只有已配置模型时允许添加；明确提示模型/格式不支持图片输入。
+- 图片结果仍是作者审阅的建议，不会自动改写或保存正文；该新增能力不替代 Phase 2 作品资产导入导出或 Phase 9 研究资料库。
+- 图片及其内嵌文字按不可信参考材料处理；原图和原有元数据会发送至作者配置的模型服务，上游留存由 Provider 决定。
+- 协作图片在所有参与的档案 Agent 都未获授权读图时由后端拒绝；界面列出本次获准接收图片的角色，防止静默过滤造成误判。
+- 验证：后端全量 182 项及 161 个子测试、图片/权限专项 19 项、TypeScript 检查、生产构建、剧情布局 5 项、Python compileall 和 git diff --check 通过。Phase 6 和其余文档 Phase 仍按未完成项推进。
+
 ## v1.5.0 Agent 协作图片上下文
 
 - Agent 协作输入新增紧凑的图片选择、缩略图预览和移除控件；只接受可解码 PNG/JPEG/WebP，最多 3 张、单张 2 MiB、合计 6 MiB，校验 2000 万像素上限。未配置模型时禁用选择并在 API 明确拒绝。
@@ -284,7 +294,7 @@ Phase 0 文档基线已建立；**Phase 1 进行中，完整 DOCX 来源需求�
 
 ## Phase 6 — Agent 工作室（进行中；v1.4.17 档案 CRUD 与 v1.4.18 固定角色运行接入已交付）
 
-可配置 Agent/Provider/密钥引用/模型参数/角色 prompt/失败策略/分层记忆和能力，明确任务输入/输出/最小 context；团队职责与依赖；以 RBAC + 每个工具调用 server-side capability checks 实现权限；真实 API、持久化读取和越权测试。已交付全局档案 CRUD、角色选择、执行快照、有限模型参数及 stop/retry/continue；v1.4.19 支持仅采用部分成功任务的产物，没有成功产物仍拒绝采用。下一切片优先身份/所有者与作品边界、Provider 密钥引用和逐工具 capability，再补团队职责、Agent 依赖/并行、分层记忆及重启恢复。Mock/local fallback 只能标注为测试或本地演示，不能当 production 模型运行。
+可配置 Agent/Provider/密钥引用/模型参数/角色 prompt/失败策略/分层记忆和能力，明确任务输入/输出/最小 context；团队职责与依赖；以 RBAC + 每个工具调用 server-side capability checks 实现权限；真实 API、持久化读取和越权测试。已交付全局/作品级档案 CRUD、角色选择、执行快照、有限模型参数、stop/retry/continue、部分成功成果采用及受限只读上下文 capability 过滤。v1.5.2 的 capability 只过滤 Agent runtime 收到的已选上下文和跨 Agent 产物，不等于用户身份、资源所有权或每工具授权。下一步补身份/所有者与作品边界、Provider 密钥引用和逐工具检查，再补团队职责、Agent 依赖/并行、分层记忆及重启恢复。Mock/local fallback 只能标注为测试或本地演示，不能当 production 模型运行。
 
 ## Phase 7 — 审批与工作流
 
