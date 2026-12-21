@@ -220,6 +220,52 @@ class PlotNodeReferenceRecord(PlotNodeReferenceInput):
     updated_at: str
 
 
+class PlotHistoryRestore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int | None = Field(default=None, ge=1, strict=True)
+
+
+class PlotNodeVersionRecord(BaseModel):
+    id: str
+    node_id: str
+    novel_id: str
+    revision: int
+    source: Literal["update", "delete", "restore"]
+    title: str
+    summary: str
+    kind: PlotNodeKind
+    level: PlotNodeLevel
+    status: PlotNodeStatus
+    created_at: str
+
+
+class PlotEdgeVersionRecord(BaseModel):
+    id: str
+    edge_id: str
+    novel_id: str
+    revision: int
+    source: Literal["update", "delete", "restore"]
+    source_node: str
+    target_node: str
+    kind: PlotEdgeKind
+    condition: str
+    created_at: str
+
+
+class PlotDeletedRecord(BaseModel):
+    kind: Literal["node", "edge"]
+    id: str
+    novel_id: str
+    version_id: str
+    revision: int
+    source: Literal["delete"]
+    title: str | None = None
+    source_node: str | None = None
+    target_node: str | None = None
+    created_at: str
+
+
 class PlotEdgeRecord(BaseModel):
     id: str
     novel_id: str

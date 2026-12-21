@@ -237,7 +237,7 @@ class ChapterHistoryApiTests(unittest.TestCase):
         backup_response = self.client.get(f"/api/novels/{novel['id']}/backup")
         self.assertEqual(backup_response.status_code, 200, backup_response.text)
         package = backup_response.json()
-        self.assertEqual(package["version"], 20)
+        self.assertEqual(package["version"], 21)
         self.assertEqual(len(package["chapter_archives"][0]["archive"]["references"]["world_rule_evidence"]), 1)
         duplicate_response = self.client.post("/api/backups/restore", json=package)
         self.assertEqual(duplicate_response.status_code, 201, duplicate_response.text)

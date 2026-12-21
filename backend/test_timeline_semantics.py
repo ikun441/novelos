@@ -79,7 +79,7 @@ class StoryTimelineSemanticsTests(unittest.TestCase):
         backup_response = self.client.get(f"/api/novels/{self.novel_id}/backup")
         self.assertEqual(backup_response.status_code, 200, backup_response.text)
         backup = backup_response.json()
-        self.assertEqual(backup["version"], 20)
+        self.assertEqual(backup["version"], 21)
         restored_response = self.client.post("/api/backups/restore", json=backup)
         self.assertEqual(restored_response.status_code, 201, restored_response.text)
         restored_id = restored_response.json()["id"]

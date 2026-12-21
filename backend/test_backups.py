@@ -158,7 +158,7 @@ class BackupApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         package = response.json()
         self.assertEqual(package["format"], "novelos-project-backup")
-        self.assertEqual(package["version"], 20)
+        self.assertEqual(package["version"], 21)
         self.assertEqual(package["novel"]["title"], "雾港")
         self.assertEqual(package["chapters"][0]["content"], "正文片段")
         self.assertEqual(package["snapshots"][0]["content"], "旧正文")
@@ -191,7 +191,7 @@ class BackupApiTests(unittest.TestCase):
             )
 
         package = self.export_package()
-        self.assertEqual(package["version"], 20)
+        self.assertEqual(package["version"], 21)
         self.assertEqual(package["plot_lines"][0]["name"], "秘密支线")
         self.assertEqual(package["plot_node_lines"][0]["plot_line_id"], "plot-line-source")
         invalid_package = json.loads(json.dumps(package))
@@ -219,6 +219,159 @@ class BackupApiTests(unittest.TestCase):
         self.assertNotEqual(node["id"], "plot-node-source")
         self.assertEqual(membership["plot_line_id"], line["id"])
         self.assertEqual(membership["node_id"], node["id"])
+
+    def seed_plot_history(self):
+        stamp = "2026-01-01"
+        expression = {"op": "all", "items": [{
+            "op": "not", "item": {"op": "equals", "field": "reference.target_id", "value": "entity-source"},
+        }]}
+        node_snapshot = {
+            "id": "plot-deleted-source", "novel_id": "novel-source", "title": "已删除节点",
+            "summary": "保留历史", "kind": "揭示", "level": "A",
+            "position": {"x": 12, "y": 34}, "status": "计划中", "revision": 3,
+            "created_at": stamp, "plot_line_ids": ["deleted-plot-line-source"],
+            "references": [
+                {"target_type": "entity", "target_id": "entity-source", "relation": "人物", "evidence": ""},
+                {"target_type": "chapter", "target_id": "chapter-source", "relation": "章节", "evidence": ""},
+                {"target_type": "story_event", "target_id": "deleted-event-source", "relation": "事件", "evidence": ""},
+            ],
+        }
+        edge_snapshot = {
+            "id": "edge-deleted-source", "novel_id": "novel-source",
+            "source": "plot-deleted-source", "target": "plot-current-source",
+            "kind": "条件", "condition": "有记录", "condition_expression": expression,
+            "revision": 2, "created_at": stamp,
+        }
+        with self.database_factory() as connection:
+            for node_id in ("plot-current-source", "plot-next-source"):
+                connection.execute(
+                    "INSERT INTO story_plot_nodes (id,novel_id,title,summary,kind,level,position_json,status,revision,created_at,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (node_id, "novel-source", "当前节点", "", "揭示", "A", '{"x":0,"y":0}', "计划中", 1, stamp, stamp),
+                )
+            connection.execute(
+                "INSERT INTO story_plot_edges (id,novel_id,source,target,kind,condition,condition_json,revision,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("edge-current-source", "novel-source", "plot-current-source", "plot-next-source",
+                 "条件", "有记录", json.dumps(expression), 1, stamp, stamp),
+            )
+            for record_type, snapshot in (("node", node_snapshot), ("edge", edge_snapshot)):
+                connection.execute(
+                    f"INSERT INTO story_plot_{record_type}_versions (id,{record_type}_id,novel_id,revision,snapshot_json,source,created_at) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (f"{record_type}-version-source", snapshot["id"], "novel-source",
+                     snapshot["revision"], json.dumps(snapshot, ensure_ascii=False), "delete", stamp),
+                )
+
+    def test_plot_history_roundtrip_remaps_deleted_ids_references_and_conditions(self):
+        self.seed_plot_history()
+        package = self.export_package()
+        for backup_format in ("json", "zip"):
+            with self.subTest(format=backup_format):
+                if backup_format == "json":
+                    options = {"json": package}
+                else:
+                    archive = self.client.get("/api/novels/novel-source/backup?format=zip")
+                    self.assertEqual(archive.status_code, 200, archive.text)
+                    options = {"content": archive.content, "headers": {"content-type": "application/zip"}}
+                preview = self.client.post("/api/backups/preview", **options)
+                self.assertEqual(preview.status_code, 200, preview.text)
+                self.assertEqual((preview.json()["plot_node_versions"], preview.json()["plot_edge_versions"]), (1, 1))
+                restored = self.client.post("/api/backups/restore", **options)
+                self.assertEqual(restored.status_code, 201, restored.text)
+                novel_id = restored.json()["id"]
+                exported = self.client.get(f"/api/novels/{novel_id}/backup")
+                self.assertEqual(exported.status_code, 200, exported.text)
+                result = exported.json()
+                node_version = result["plot_node_versions"][0]
+                edge_version = result["plot_edge_versions"][0]
+                node = json.loads(node_version["snapshot_json"])
+                edge = json.loads(edge_version["snapshot_json"])
+                entity_id = result["entities"][0]["id"]
+                chapter_id = result["chapters"][0]["id"]
+                self.assertNotEqual(node_version["id"], "node-version-source")
+                self.assertNotEqual(edge_version["id"], "edge-version-source")
+                self.assertEqual(node["id"], node_version["node_id"])
+                self.assertEqual(node["novel_id"], novel_id)
+                self.assertEqual(edge["id"], edge_version["edge_id"])
+                self.assertEqual(edge["source"], node["id"])
+                self.assertIn(edge["target"], {item["id"] for item in result["plot_nodes"]})
+                self.assertEqual(node["references"][0]["target_id"], entity_id)
+                self.assertEqual(node["references"][1]["target_id"], chapter_id)
+                self.assertNotEqual(node["references"][2]["target_id"], "deleted-event-source")
+                self.assertNotEqual(node["plot_line_ids"][0], "deleted-plot-line-source")
+                self.assertEqual(edge["condition_expression"]["items"][0]["item"]["value"], entity_id)
+                current_condition = json.loads(result["plot_edges"][0]["condition_json"])
+                self.assertEqual(current_condition["items"][0]["item"]["value"], entity_id)
+                self.assertNotIn(node["id"], {item["id"] for item in result["plot_nodes"]})
+
+    def test_plot_history_rejects_malformed_snapshots_and_identity_collisions(self):
+        self.seed_plot_history()
+        package = self.export_package()
+        cases = [
+            ("novel_id", "foreign-novel"), ("id", "wrong-node"), ("revision", 2),
+            ("position", {"x": True, "y": 0}), ("position", {"x": "12", "y": 0}),
+            ("position", {"x": float("nan"), "y": 0}),
+            ("position", {"x": float("inf"), "y": 0}),
+            ("plot_line_ids", ["entity-source"]),
+            ("references", [{"target_type": "chapter", "target_id": "entity-source", "relation": "错误类型", "evidence": ""}]),
+        ]
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                invalid = json.loads(json.dumps(package))
+                snapshot = json.loads(invalid["plot_node_versions"][0]["snapshot_json"])
+                snapshot[field] = value
+                invalid["plot_node_versions"][0]["snapshot_json"] = json.dumps(snapshot)
+                rejected = self.client.post("/api/backups/restore", json=invalid)
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+        for collision_id in ("entity-source", "node-version-source", "edge-deleted-source"):
+            with self.subTest(collision_id=collision_id):
+                invalid = json.loads(json.dumps(package))
+                version = invalid["plot_node_versions"][0]
+                snapshot = json.loads(version["snapshot_json"])
+                snapshot["id"] = collision_id
+                version["node_id"] = collision_id
+                version["snapshot_json"] = json.dumps(snapshot)
+                rejected = self.client.post("/api/backups/restore", json=invalid)
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+        invalid = json.loads(json.dumps(package))
+        invalid["plot_node_versions"].append({**invalid["plot_node_versions"][0], "id": "duplicate-version"})
+        self.assertEqual(self.client.post("/api/backups/restore", json=invalid).status_code, 422)
+        with self.database_factory() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
+
+    def test_plot_history_restore_requires_migration_but_accepts_legacy_backup(self):
+        package = self.export_package()
+        with self.database_factory() as connection:
+            connection.execute("DROP TABLE story_plot_node_versions")
+            connection.execute("DROP TABLE story_plot_edge_versions")
+        rejected = self.client.post("/api/backups/restore", json=package)
+        self.assertEqual(rejected.status_code, 503, rejected.text)
+        package["version"] = 20
+        del package["plot_node_versions"]
+        del package["plot_edge_versions"]
+        restored = self.client.post("/api/backups/restore", json=package)
+        self.assertEqual(restored.status_code, 201, restored.text)
+
+    def test_plot_history_cannot_reuse_archived_chapter_identity(self):
+        self.seed_plot_history()
+        package = self.export_package()
+        archived_chapter = {
+            **package["chapters"][0], "id": "plot-deleted-source",
+        }
+        package["chapter_archives"] = [{
+            "id": "archive-collision", "novel_id": "novel-source",
+            "original_chapter_id": archived_chapter["id"],
+            "chapter_title": archived_chapter["title"], "deleted_at": "2026-01-03",
+            "archive": {
+                "schema_version": 1, "chapter": archived_chapter,
+                "versions": [], "snapshots": [], "references": {"summary": []},
+            },
+        }]
+        rejected = self.client.post("/api/backups/restore", json=package)
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        with self.database_factory() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
 
     def test_chapter_deletion_archives_roundtrip_with_new_chapter_and_history_ids(self):
         archived_chapter = {

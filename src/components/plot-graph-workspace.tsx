@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { AlertTriangle, ArrowRight, Bookmark, Check, Clock3, Download, GitBranch, Info, LayoutGrid, Link2, Pencil, Plus, Redo2, Trash2, Undo2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bookmark, Check, Clock3, Download, GitBranch, History, Info, LayoutGrid, Link2, Pencil, Plus, Redo2, RotateCcw, Trash2, Undo2, X } from "lucide-react";
 import { CreateButton } from "@/components/create-button";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { downloadPlotGraph } from "@/lib/plot-graph-export";
@@ -51,6 +51,29 @@ type PlotLineRecord = {
 type PlotNodeWithLines = PlotNodeRecord & { plot_lines: PlotLineRecord[] };
 type PlotGraphWithLines = Omit<PlotGraphRecord, "nodes"> & { plot_lines: PlotLineRecord[]; nodes: PlotNodeWithLines[] };
 type PlotLineDraft = Pick<PlotLineRecord, "name" | "kind" | "description" | "color">;
+type PlotHistoryEntry = {
+  entityId: string;
+  versionId: string;
+  kind: "node" | "edge";
+  revision: number;
+  source: "update" | "delete" | "restore";
+  title?: string;
+  sourceNode?: string;
+  targetNode?: string;
+  createdAt: string;
+};
+type DeletedPlotEntry = {
+  kind: "node" | "edge";
+  id: string;
+  version_id: string;
+  revision: number;
+  source: "delete";
+  title?: string | null;
+  source_node?: string | null;
+  target_node?: string | null;
+  created_at: string;
+};
+type PlotHistoryPanel = { title: string; deleted: boolean; entries: PlotHistoryEntry[]; loading: boolean; error: string };
 
 const plotLineKinds: { value: PlotLineKind; label: string }[] = (
   ["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义"] as PlotLineKind[]
@@ -266,12 +289,22 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const [canvasSize, setCanvasSize] = useState(() => plotGraphCanvasSize(null));
   const [loadError, setLoadError] = useState("");
   const [layoutHistory, setLayoutHistory] = useState<LayoutHistory>({ past: [], future: [] });
+  const [historyPanel, setHistoryPanel] = useState<PlotHistoryPanel | null>(null);
+  const [historyEdgeSelection, setHistoryEdgeSelection] = useState("");
+  const historyRequestRef = useRef(0);
   const boardRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<PlotGraphWithLines | null>(null);
   const savingRef = useRef(false);
   const dragRef = useRef<{ nodeId: string; pointerId: number; position: { x: number; y: number }; moved: boolean } | null>(null);
 
   useEffect(() => { graphRef.current = graph; }, [graph]);
+
+  useEffect(() => {
+    historyRequestRef.current += 1;
+    setHistoryPanel(null);
+    setHistoryEdgeSelection("");
+    return () => { historyRequestRef.current += 1; };
+  }, [novelId]);
 
   const refresh = useCallback(async () => {
     setLayoutHistory({ past: [], future: [] });
@@ -331,6 +364,77 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }, [plotLineFilter, plotLines]);
 
   function markSaving(value: boolean) { savingRef.current = value; setSaving(value); }
+
+  async function openHistory(kind: "node" | "edge", id: string, title: string) {
+    const request = ++historyRequestRef.current;
+    setHistoryPanel({ title, deleted: false, entries: [], loading: true, error: "" });
+    try {
+      const path = kind === "node" ? "/plot-nodes/" + encodeURIComponent(id) + "/history" : "/plot-edges/" + encodeURIComponent(id) + "/history";
+      const records = await api<Array<{
+        id: string; revision: number; source: "update" | "delete" | "restore";
+        title?: string; source_node?: string; target_node?: string; created_at: string;
+      }>>(path);
+      if (request !== historyRequestRef.current) return;
+      setHistoryPanel({
+        title, deleted: false,
+        entries: records.map((record) => ({
+          entityId: id, versionId: record.id, kind, revision: record.revision, source: record.source,
+          title: record.title, sourceNode: record.source_node, targetNode: record.target_node,
+          createdAt: record.created_at,
+        })),
+        loading: false,
+        error: "",
+      });
+    } catch (error) {
+      if (request !== historyRequestRef.current) return;
+      setHistoryPanel({ title, deleted: false, entries: [], loading: false, error: error instanceof Error ? error.message : "历史记录载入失败。" });
+    }
+  }
+
+  async function openDeletedHistory() {
+    const request = ++historyRequestRef.current;
+    setHistoryPanel({ title: "已删除的剧情内容", deleted: true, entries: [], loading: true, error: "" });
+    try {
+      const records = await api<DeletedPlotEntry[]>("/novels/" + encodeURIComponent(novelId) + "/plot-graph/deleted-history");
+      if (request !== historyRequestRef.current) return;
+      setHistoryPanel({
+        title: "已删除的剧情内容", deleted: true,
+        entries: records.map((record) => ({
+          entityId: record.id, versionId: record.version_id, kind: record.kind, revision: record.revision,
+          source: "delete", title: record.title ?? undefined,
+          sourceNode: record.source_node ?? undefined, targetNode: record.target_node ?? undefined,
+          createdAt: record.created_at,
+        })),
+        loading: false,
+        error: "",
+      });
+    } catch (error) {
+      if (request !== historyRequestRef.current) return;
+      setHistoryPanel({ title: "已删除的剧情内容", deleted: true, entries: [], loading: false, error: error instanceof Error ? error.message : "历史记录载入失败。" });
+    }
+  }
+
+  async function restoreHistory(entry: PlotHistoryEntry) {
+    if (!historyPanel || savingRef.current) return;
+    const isDeletedList = historyPanel.deleted;
+    const currentNode = entry.kind === "node" ? nodes.find((node) => node.id === entry.entityId) : undefined;
+    const currentEdge = entry.kind === "edge" ? edges.find((edge) => edge.id === entry.entityId) : undefined;
+    const expectedRevision = entry.kind === "node" ? currentNode?.revision : currentEdge?.revision;
+    if (!isDeletedList && expectedRevision === undefined) return;
+    markSaving(true);
+    try {
+      const endpoint = entry.kind === "node" ? "plot-nodes" : "plot-edges";
+      const body = isDeletedList ? {} : { expected_revision: expectedRevision };
+      await api("/" + endpoint + "/" + encodeURIComponent(entry.entityId) + "/history/" + encodeURIComponent(entry.versionId) + "/restore", {
+        method: "POST", body: JSON.stringify(body),
+      });
+      setHistoryPanel(null);
+      await refresh();
+      onNotify(entry.kind === "node" ? "剧情节点历史已恢复。" : "剧情连线历史已恢复。");
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "剧情历史恢复失败。请检查当前版本后重试。");
+    } finally { markSaving(false); }
+  }
 
   function acceptPositionChange(before: PlotGraphWithLines, saved: PlotGraphWithLines) {
     const previous = graphPositions(before);
@@ -659,6 +763,9 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !nodes.length || !!draft || edgeFormOpen} onClick={() => void applyLayout()}><LayoutGrid size={12} />自动布局</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("json")} title="导出当前已保存的剧情图数据，非完整作品备份"><Download size={12} />JSON</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("svg")} title="导出静态 SVG 剧情图"><Download size={12} />SVG</button>
+          <button type="button" className="planning-secondary" disabled={busy || !selectedNode} onClick={() => selectedNode && void openHistory("node", selectedNode.id, selectedNode.title)}><History size={12} />节点历史</button>
+          <GlassSelect label={<span className="sr-only">选择要查看历史的连线</span>} value={historyEdgeSelection || null} placeholder="连线历史" onValueChange={(value) => { setHistoryEdgeSelection(value ?? ""); const edge = edges.find((item) => item.id === value); if (edge) void openHistory("edge", edge.id, edge.source_title + " → " + edge.target_title); }} options={edges.map((edge) => ({ value: edge.id, label: edge.source_title + " → " + edge.target_title }))} density="compact" disabled={busy || !edges.length} className="novel-glass-select plot-history-edge-select" />
+          <button type="button" className="planning-secondary" disabled={busy} onClick={() => void openDeletedHistory()}><History size={12} />已删除</button>
           <button className="planning-secondary" disabled={busy || nodes.length < 2} onClick={() => edgeFormOpen ? resetEdgeForm() : openNewEdge()}>{edgeFormOpen ? "取消编辑" : "添加连线"}</button>
           <CreateButton size="sm" disabled={busy || !novelId} onClick={openNewNode}><Plus size={13} />添加节点</CreateButton>
         </div>
@@ -677,6 +784,15 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       {selectedNode && <section className="plot-line-assignment"><div className="plot-edge-list-heading"><span>所属剧情线</span><small>{selectedPlotLineIds.length} 项</small></div>{plotLines.length ? <div className="plot-line-assignment-list">{plotLines.map((line) => <label className="plot-line-assignment-option" key={line.id}><input type="checkbox" checked={selectedPlotLineIds.includes(line.id)} disabled={busy || !!draft} onChange={() => toggleNodePlotLine(line.id)} /><span className="plot-line-color-dot" style={{ backgroundColor: line.color }} /><span className="plot-line-assignment-copy"><strong>{line.name}</strong><small>{line.kind}{line.description ? ` · ${line.description}` : ""}</small></span><i>{line.node_count} 节点</i></label>)}</div> : <small className="plot-live-muted">还没有剧情线。可从画布上方新增剧情线，再为节点设置归属。</small>}<button type="button" className="planning-secondary plot-line-assignment-save" disabled={busy || !!draft || !assignmentChanged || !selectedNode} onClick={() => void saveNodePlotLines()}><Check size={12} />{saving ? "保存中…" : "保存剧情线归属"}</button></section>}
       <PlotConsistencyPanel report={consistency} />
       <PlotCrossDomainPanel nodes={nodes} timelines={timelines} foreshadowings={foreshadowings} selectedId={selectedId} onSelectNode={selectNode} />
+      {historyPanel && <section className="plot-history-panel" aria-live="polite">
+        <div className="plot-edge-list-heading"><span><History size={13} />{historyPanel.deleted ? historyPanel.title : historyPanel.title + " · 历史"}</span><button type="button" className="planning-icon-button" aria-label="关闭历史记录" onClick={() => { historyRequestRef.current += 1; setHistoryPanel(null); }}><X size={12} /></button></div>
+        {historyPanel.loading ? <small className="plot-live-muted">正在载入历史记录…</small> : historyPanel.error ? <small className="plot-history-error">{historyPanel.error}</small> : historyPanel.entries.length ? <div className="plot-history-list">{historyPanel.entries.map((entry) => {
+          const edgeTitle = [nodeById.get(entry.sourceNode ?? "")?.title ?? entry.sourceNode, nodeById.get(entry.targetNode ?? "")?.title ?? entry.targetNode].filter(Boolean).join(" → ");
+          const label = entry.kind === "node" ? entry.title || "剧情节点" : edgeTitle || "剧情连线";
+          const action = entry.source === "delete" ? "删除前" : entry.source === "restore" ? "恢复前" : "修改前";
+          return <div className="plot-history-row" key={entry.versionId}><span><strong>{label}</strong><small>第 {entry.revision} 版 · {action} · {new Date(entry.createdAt).toLocaleString()}</small></span><button type="button" className="planning-secondary" disabled={busy} onClick={() => void restoreHistory(entry)}><RotateCcw size={11} />恢复</button></div>;
+        })}</div> : <small className="plot-live-muted">还没有可恢复的历史记录。</small>}
+      </section>}
     </aside>
   </div>;
 }

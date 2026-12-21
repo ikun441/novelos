@@ -9,10 +9,10 @@ from sqlalchemy.orm import Session
 
 from backend.app.models import (
     Chapter, Entity, Foreshadowing, ForeshadowingLink, Novel, StoryEvent, StoryEventReference,
-    StoryPlotEdge, StoryPlotLine, StoryPlotNode, StoryPlotNodePlotLine, StoryPlotNodeReference, StoryTimeline, StoryTimelineEvent,
+    StoryPlotEdge, StoryPlotEdgeVersion, StoryPlotLine, StoryPlotNode, StoryPlotNodePlotLine, StoryPlotNodeReference, StoryPlotNodeVersion, StoryTimeline, StoryTimelineEvent,
 )
 from backend.app.repositories.writing import AuditRepository, record_values
-from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions, PlotLineCreate, PlotLineUpdate, PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
+from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions, PlotHistoryRestore, PlotLineCreate, PlotLineUpdate, PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
 
 
 REFERENCE_MODELS = {
@@ -110,6 +110,279 @@ class StoryPlotRepository:
         if self.session.get(Novel, novel_id) is None:
             raise HTTPException(404, "作品不存在，或已被删除。")
 
+    def _node_snapshot(self, node: StoryPlotNode) -> dict:
+        references = self.session.scalars(select(StoryPlotNodeReference).where(
+            StoryPlotNodeReference.node_id == node.id,
+            StoryPlotNodeReference.novel_id == node.novel_id,
+        ).order_by(StoryPlotNodeReference.target_type, StoryPlotNodeReference.target_id))
+        plot_line_ids = self.session.scalars(select(StoryPlotNodePlotLine.plot_line_id).where(
+            StoryPlotNodePlotLine.node_id == node.id,
+            StoryPlotNodePlotLine.novel_id == node.novel_id,
+        ).order_by(StoryPlotNodePlotLine.plot_line_id))
+        return {
+            "id": node.id, "novel_id": node.novel_id, "title": node.title,
+            "summary": node.summary, "kind": node.kind, "level": node.level,
+            "position": self._decode_position(node).model_dump(mode="json"),
+            "status": node.status, "revision": node.revision,
+            "created_at": node.created_at, "references": [
+                {"target_type": item.target_type, "target_id": item.target_id,
+                 "relation": item.relation, "evidence": item.evidence}
+                for item in references
+            ],
+            "plot_line_ids": list(plot_line_ids),
+        }
+
+    def _edge_snapshot(self, edge: StoryPlotEdge) -> dict:
+        return {
+            "id": edge.id, "novel_id": edge.novel_id, "source": edge.source,
+            "target": edge.target, "kind": edge.kind, "condition": edge.condition,
+            "condition_expression": self._decode_condition(edge).model_dump(mode="json") if edge.condition_json else None,
+            "revision": edge.revision, "created_at": edge.created_at,
+        }
+
+    def _record_node_version(self, node: StoryPlotNode, source: str) -> StoryPlotNodeVersion:
+        version = StoryPlotNodeVersion(
+            id=self.identifier("plot-node-version"), node_id=node.id, novel_id=node.novel_id,
+            revision=node.revision, snapshot_json=json.dumps(self._node_snapshot(node), ensure_ascii=False, separators=(",", ":")),
+            source=source, created_at=self.now(),
+        )
+        self.session.add(version)
+        return version
+
+    def _record_edge_version(self, edge: StoryPlotEdge, source: str) -> StoryPlotEdgeVersion:
+        version = StoryPlotEdgeVersion(
+            id=self.identifier("plot-edge-version"), edge_id=edge.id, novel_id=edge.novel_id,
+            revision=edge.revision, snapshot_json=json.dumps(self._edge_snapshot(edge), ensure_ascii=False, separators=(",", ":")),
+            source=source, created_at=self.now(),
+        )
+        self.session.add(version)
+        return version
+
+    @staticmethod
+    def _snapshot_json(value: str, message: str) -> dict:
+        try:
+            snapshot = json.loads(value)
+        except (TypeError, ValueError) as error:
+            raise HTTPException(422, message) from error
+        if not isinstance(snapshot, dict):
+            raise HTTPException(422, message)
+        return snapshot
+
+    def _node_version_view(self, version: StoryPlotNodeVersion) -> dict:
+        snapshot = self._snapshot_json(version.snapshot_json, "剧情节点历史数据损坏，无法读取。")
+        return {
+            "id": version.id, "node_id": version.node_id, "novel_id": version.novel_id,
+            "revision": version.revision, "source": version.source,
+            "title": snapshot.get("title", ""), "summary": snapshot.get("summary", ""),
+            "kind": snapshot.get("kind", "自定义"), "level": snapshot.get("level", "C"),
+            "status": snapshot.get("status", "草稿"), "created_at": version.created_at,
+        }
+
+    def _edge_version_view(self, version: StoryPlotEdgeVersion) -> dict:
+        snapshot = self._snapshot_json(version.snapshot_json, "剧情连线历史数据损坏，无法读取。")
+        return {
+            "id": version.id, "edge_id": version.edge_id, "novel_id": version.novel_id,
+            "revision": version.revision, "source": version.source,
+            "source_node": snapshot.get("source", ""), "target_node": snapshot.get("target", ""),
+            "kind": snapshot.get("kind", "普通"), "condition": snapshot.get("condition", ""),
+            "created_at": version.created_at,
+        }
+
+    def list_node_history(self, node_id: str) -> list[dict]:
+        versions = self.session.scalars(select(StoryPlotNodeVersion).where(
+            StoryPlotNodeVersion.node_id == node_id,
+        ).order_by(StoryPlotNodeVersion.revision.desc(), StoryPlotNodeVersion.created_at.desc(), StoryPlotNodeVersion.id.desc()))
+        return [self._node_version_view(version) for version in versions]
+
+    def list_edge_history(self, edge_id: str) -> list[dict]:
+        versions = self.session.scalars(select(StoryPlotEdgeVersion).where(
+            StoryPlotEdgeVersion.edge_id == edge_id,
+        ).order_by(StoryPlotEdgeVersion.revision.desc(), StoryPlotEdgeVersion.created_at.desc(), StoryPlotEdgeVersion.id.desc()))
+        return [self._edge_version_view(version) for version in versions]
+
+    def list_deleted_history(self, novel_id: str) -> list[dict]:
+        self._require_novel(novel_id)
+        node_versions = list(self.session.scalars(select(StoryPlotNodeVersion).where(
+            StoryPlotNodeVersion.novel_id == novel_id,
+        ).order_by(StoryPlotNodeVersion.revision.desc(), StoryPlotNodeVersion.created_at.desc(), StoryPlotNodeVersion.id.desc())))
+        edge_versions = list(self.session.scalars(select(StoryPlotEdgeVersion).where(
+            StoryPlotEdgeVersion.novel_id == novel_id,
+        ).order_by(StoryPlotEdgeVersion.revision.desc(), StoryPlotEdgeVersion.created_at.desc(), StoryPlotEdgeVersion.id.desc())))
+        latest_nodes: dict[str, StoryPlotNodeVersion] = {}
+        latest_edges: dict[str, StoryPlotEdgeVersion] = {}
+        for version in node_versions:
+            latest_nodes.setdefault(version.node_id, version)
+        for version in edge_versions:
+            latest_edges.setdefault(version.edge_id, version)
+        active_node_ids = set(self.session.scalars(select(StoryPlotNode.id).where(StoryPlotNode.novel_id == novel_id)))
+        active_edge_ids = set(self.session.scalars(select(StoryPlotEdge.id).where(StoryPlotEdge.novel_id == novel_id)))
+        deleted = [
+            {**self._node_version_view(version), "kind": "node", "id": version.node_id,
+             "novel_id": novel_id, "version_id": version.id}
+            for version in latest_nodes.values() if version.source == "delete" and version.node_id not in active_node_ids
+        ]
+        deleted.extend(
+            {**self._edge_version_view(version), "kind": "edge", "id": version.edge_id,
+             "novel_id": novel_id, "version_id": version.id}
+            for version in latest_edges.values() if version.source == "delete" and version.edge_id not in active_edge_ids
+        )
+        return sorted(deleted, key=lambda item: (item["created_at"], item["version_id"]), reverse=True)
+
+    def _get_node_version(self, node_id: str, version_id: str) -> StoryPlotNodeVersion:
+        version = self.session.scalar(select(StoryPlotNodeVersion).where(
+            StoryPlotNodeVersion.id == version_id,
+            StoryPlotNodeVersion.node_id == node_id,
+        ))
+        if version is None:
+            raise HTTPException(404, "剧情节点历史记录不存在，或已被删除。")
+        self._require_novel(version.novel_id)
+        return version
+
+    def _get_edge_version(self, edge_id: str, version_id: str) -> StoryPlotEdgeVersion:
+        version = self.session.scalar(select(StoryPlotEdgeVersion).where(
+            StoryPlotEdgeVersion.id == version_id,
+            StoryPlotEdgeVersion.edge_id == edge_id,
+        ))
+        if version is None:
+            raise HTTPException(404, "剧情连线历史记录不存在，或已被删除。")
+        self._require_novel(version.novel_id)
+        return version
+
+    def _snapshot_references(self, snapshot: dict) -> list[PlotNodeReferenceInput]:
+        try:
+            return [PlotNodeReferenceInput.model_validate(item) for item in snapshot.get("references", [])]
+        except (TypeError, ValueError) as error:
+            raise HTTPException(422, "剧情节点历史关联数据损坏，无法恢复。") from error
+
+    def _replace_plot_lines(self, node: StoryPlotNode, plot_line_ids: list[str]) -> None:
+        lines = list(self.session.scalars(select(StoryPlotLine).where(
+            StoryPlotLine.novel_id == node.novel_id,
+            StoryPlotLine.id.in_(plot_line_ids),
+        ).order_by(StoryPlotLine.position, StoryPlotLine.name, StoryPlotLine.id))) if plot_line_ids else []
+        if len(lines) != len(plot_line_ids):
+            raise HTTPException(409, "历史记录关联的剧情线已不存在，无法恢复该节点。")
+        self.session.execute(delete(StoryPlotNodePlotLine).where(
+            StoryPlotNodePlotLine.node_id == node.id,
+            StoryPlotNodePlotLine.novel_id == node.novel_id,
+        ))
+        stamp = self.now()
+        for plot_line in lines:
+            self.session.add(StoryPlotNodePlotLine(
+                node_id=node.id, plot_line_id=plot_line.id, novel_id=node.novel_id,
+                created_at=stamp,
+            ))
+
+    def restore_node(self, node_id: str, version_id: str, payload: PlotHistoryRestore) -> dict:
+        version = self._get_node_version(node_id, version_id)
+        snapshot = self._snapshot_json(version.snapshot_json, "剧情节点历史数据损坏，无法恢复。")
+        references = self._snapshot_references(snapshot)
+        plot_line_ids = snapshot.get("plot_line_ids", [])
+        if not isinstance(plot_line_ids, list) or any(not isinstance(item, str) for item in plot_line_ids):
+            raise HTTPException(422, "剧情节点历史剧情线数据损坏，无法恢复。")
+        try:
+            position = PlotNodePosition.model_validate(snapshot.get("position", {}))
+        except (TypeError, ValueError) as error:
+            raise HTTPException(422, "剧情节点历史位置数据损坏，无法恢复。") from error
+        node = self.session.get(StoryPlotNode, node_id)
+        if node is not None:
+            if node.novel_id != version.novel_id:
+                raise HTTPException(409, "剧情节点所属作品已变化，无法恢复历史记录。")
+            if payload.expected_revision is None:
+                raise HTTPException(422, "恢复现有剧情节点时必须提供 expected_revision。")
+            self._record_node_version(node, "restore")
+            changed = self.session.execute(update(StoryPlotNode).where(
+                StoryPlotNode.id == node.id, StoryPlotNode.novel_id == version.novel_id,
+                StoryPlotNode.revision == payload.expected_revision,
+            ).values(
+                title=snapshot.get("title", node.title), summary=snapshot.get("summary", node.summary),
+                kind=snapshot.get("kind", node.kind), level=snapshot.get("level", node.level),
+                status=snapshot.get("status", node.status), position_json=self._encode_position(position),
+                revision=StoryPlotNode.revision + 1, updated_at=self.now(),
+            ).execution_options(synchronize_session=False))
+            if changed.rowcount != 1:
+                raise HTTPException(409, "剧情节点已在其他窗口更新，请重新加载后再恢复历史记录。")
+            self.session.flush()
+            self.session.refresh(node)
+        else:
+            if payload.expected_revision is not None:
+                raise HTTPException(409, "剧情节点已被删除，请不带当前版本号恢复历史记录。")
+            self._validate_references(version.novel_id, references)
+            stamp = self.now()
+            latest_revision = self.session.scalar(select(func.max(StoryPlotNodeVersion.revision)).where(
+                StoryPlotNodeVersion.node_id == node_id, StoryPlotNodeVersion.novel_id == version.novel_id,
+            )) or version.revision
+            node = StoryPlotNode(
+                id=node_id, novel_id=version.novel_id,
+                title=snapshot.get("title", "已恢复剧情节点"), summary=snapshot.get("summary", ""),
+                kind=snapshot.get("kind", "自定义"), level=snapshot.get("level", "C"),
+                position_json=self._encode_position(position), status=snapshot.get("status", "草稿"),
+                revision=latest_revision + 1, created_at=snapshot.get("created_at", stamp), updated_at=stamp,
+            )
+            self.session.add(node)
+            self.session.flush()
+        self._replace_references(node, references)
+        self._replace_plot_lines(node, plot_line_ids)
+        self.session.flush()
+        self.session.refresh(node)
+        self.audit.record("story_plot_node.restored", "story_plot_node", node.id, {
+            "novel_id": node.novel_id, "revision": node.revision, "version_id": version.id,
+        })
+        return self.node_view(node)
+
+    def restore_edge(self, edge_id: str, version_id: str, payload: PlotHistoryRestore) -> dict:
+        version = self._get_edge_version(edge_id, version_id)
+        snapshot = self._snapshot_json(version.snapshot_json, "剧情连线历史数据损坏，无法恢复。")
+        source, target = snapshot.get("source"), snapshot.get("target")
+        if not isinstance(source, str) or not isinstance(target, str):
+            raise HTTPException(422, "剧情连线历史端点数据损坏，无法恢复。")
+        self._validate_edge_nodes(version.novel_id, source, target)
+        expression_data = snapshot.get("condition_expression")
+        try:
+            expression = self._condition_adapter.validate_python(expression_data) if expression_data is not None else None
+        except (TypeError, ValueError) as error:
+            raise HTTPException(422, "剧情连线历史条件数据损坏，无法恢复。") from error
+        edge = self.session.get(StoryPlotEdge, edge_id)
+        if edge is not None:
+            if edge.novel_id != version.novel_id:
+                raise HTTPException(409, "剧情连线所属作品已变化，无法恢复历史记录。")
+            if payload.expected_revision is None:
+                raise HTTPException(422, "恢复现有剧情连线时必须提供 expected_revision。")
+            self._record_edge_version(edge, "restore")
+            changed = self.session.execute(update(StoryPlotEdge).where(
+                StoryPlotEdge.id == edge.id, StoryPlotEdge.novel_id == version.novel_id,
+                StoryPlotEdge.revision == payload.expected_revision,
+            ).values(
+                source=source, target=target, kind=snapshot.get("kind", edge.kind),
+                condition=snapshot.get("condition", edge.condition),
+                condition_json=self._encode_condition(expression),
+                revision=StoryPlotEdge.revision + 1, updated_at=self.now(),
+            ).execution_options(synchronize_session=False))
+            if changed.rowcount != 1:
+                raise HTTPException(409, "剧情连线已在其他窗口更新，请重新加载后再恢复历史记录。")
+            self.session.flush()
+            self.session.refresh(edge)
+        else:
+            if payload.expected_revision is not None:
+                raise HTTPException(409, "剧情连线已被删除，请不带当前版本号恢复历史记录。")
+            stamp = self.now()
+            latest_revision = self.session.scalar(select(func.max(StoryPlotEdgeVersion.revision)).where(
+                StoryPlotEdgeVersion.edge_id == edge_id, StoryPlotEdgeVersion.novel_id == version.novel_id,
+            )) or version.revision
+            edge = StoryPlotEdge(
+                id=edge_id, novel_id=version.novel_id, source=source, target=target,
+                kind=snapshot.get("kind", "普通"), condition=snapshot.get("condition", ""),
+                condition_json=self._encode_condition(expression), revision=latest_revision + 1,
+                created_at=snapshot.get("created_at", stamp), updated_at=stamp,
+            )
+            self.session.add(edge)
+            self.session.flush()
+        self.session.flush()
+        self.session.refresh(edge)
+        self.audit.record("story_plot_edge.restored", "story_plot_edge", edge.id, {
+            "novel_id": edge.novel_id, "revision": edge.revision, "version_id": version.id,
+        })
+        return self.edge_view(edge)
+
     def get_node(self, node_id: str) -> StoryPlotNode:
         node = self.session.get(StoryPlotNode, node_id)
         if node is None:
@@ -202,6 +475,11 @@ class StoryPlotRepository:
             StoryPlotNodePlotLine.novel_id == plot_line.novel_id,
         )))
         affected_node_ids = {assignment.node_id for assignment in assignments}
+        for node in self.session.scalars(select(StoryPlotNode).where(
+            StoryPlotNode.id.in_(affected_node_ids),
+            StoryPlotNode.novel_id == plot_line.novel_id,
+        )):
+            self._record_node_version(node, "update")
         changed = self.session.execute(delete(StoryPlotLine).where(
             StoryPlotLine.id == plot_line.id, StoryPlotLine.novel_id == plot_line.novel_id,
             StoryPlotLine.revision == revision,
@@ -236,6 +514,7 @@ class StoryPlotRepository:
         )))
         if existing_ids == {plot_line.id for plot_line in lines}:
             return self.node_view(node)
+        self._record_node_version(node, "update")
         changed = self.session.execute(update(StoryPlotNode).where(
             StoryPlotNode.id == node.id, StoryPlotNode.novel_id == node.novel_id,
             StoryPlotNode.revision == payload.revision,
@@ -404,6 +683,7 @@ class StoryPlotRepository:
         positions = _layered_plot_positions(list(revisions), edges)
         stamp = self.now()
         for node in nodes:
+            self._record_node_version(node, "update")
             changed = self.session.execute(update(StoryPlotNode).where(
                 StoryPlotNode.id == node.id, StoryPlotNode.novel_id == novel_id,
                 StoryPlotNode.revision == revisions[node.id],
@@ -437,6 +717,7 @@ class StoryPlotRepository:
         ]
         stamp = self.now()
         for node in changed_nodes:
+            self._record_node_version(node, "update")
             changed = self.session.execute(update(StoryPlotNode).where(
                 StoryPlotNode.id == node.id, StoryPlotNode.novel_id == novel_id,
                 StoryPlotNode.revision == revisions[node.id],
@@ -474,6 +755,7 @@ class StoryPlotRepository:
 
     def update_node(self, node_id: str, payload: PlotNodeUpdate) -> dict:
         node = self.get_node(node_id)
+        self._record_node_version(node, "update")
         changed = self.session.execute(update(StoryPlotNode).where(
             StoryPlotNode.id == node.id, StoryPlotNode.novel_id == node.novel_id,
             StoryPlotNode.revision == payload.revision,
@@ -500,6 +782,9 @@ class StoryPlotRepository:
             StoryPlotEdge.novel_id == node.novel_id,
             (StoryPlotEdge.source == node.id) | (StoryPlotEdge.target == node.id),
         )))
+        self._record_node_version(node, "delete")
+        for edge in incident_edges:
+            self._record_edge_version(edge, "delete")
         changed = self.session.execute(delete(StoryPlotNode).where(
             StoryPlotNode.id == node.id, StoryPlotNode.novel_id == node.novel_id,
             StoryPlotNode.revision == revision,
@@ -862,6 +1147,7 @@ class StoryPlotRepository:
     def update_edge(self, edge_id: str, payload: PlotEdgeUpdate) -> dict:
         edge = self.get_edge(edge_id)
         self._validate_edge_nodes(edge.novel_id, payload.source, payload.target)
+        self._record_edge_version(edge, "update")
         changed = self.session.execute(update(StoryPlotEdge).where(
             StoryPlotEdge.id == edge.id, StoryPlotEdge.novel_id == edge.novel_id,
             StoryPlotEdge.revision == payload.revision,
@@ -883,6 +1169,7 @@ class StoryPlotRepository:
 
     def delete_edge(self, edge_id: str, revision: int) -> None:
         edge = self.get_edge(edge_id)
+        self._record_edge_version(edge, "delete")
         changed = self.session.execute(delete(StoryPlotEdge).where(
             StoryPlotEdge.id == edge.id, StoryPlotEdge.novel_id == edge.novel_id,
             StoryPlotEdge.revision == revision,

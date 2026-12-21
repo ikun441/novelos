@@ -147,3 +147,41 @@ class StoryPlotNodeReference(Base):
     evidence: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class StoryPlotNodeVersion(Base):
+    __tablename__ = "story_plot_node_versions"
+    __table_args__ = (
+        ForeignKeyConstraint(["novel_id"], ["novels.id"], ondelete="CASCADE", name="fk_story_plot_node_versions_novel"),
+        CheckConstraint("source IN ('update', 'delete', 'restore')", name="ck_story_plot_node_versions_source"),
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_story_plot_node_versions_revision"),
+        CheckConstraint("json_valid(snapshot_json) AND json_type(snapshot_json) = 'object'", name="ck_story_plot_node_versions_snapshot"),
+        Index("ix_story_plot_node_versions_node_revision", "node_id", "revision", unique=True),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    node_id: Mapped[str] = mapped_column(Text, nullable=False)
+    novel_id: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class StoryPlotEdgeVersion(Base):
+    __tablename__ = "story_plot_edge_versions"
+    __table_args__ = (
+        ForeignKeyConstraint(["novel_id"], ["novels.id"], ondelete="CASCADE", name="fk_story_plot_edge_versions_novel"),
+        CheckConstraint("source IN ('update', 'delete', 'restore')", name="ck_story_plot_edge_versions_source"),
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_story_plot_edge_versions_revision"),
+        CheckConstraint("json_valid(snapshot_json) AND json_type(snapshot_json) = 'object'", name="ck_story_plot_edge_versions_snapshot"),
+        Index("ix_story_plot_edge_versions_edge_revision", "edge_id", "revision", unique=True),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    edge_id: Mapped[str] = mapped_column(Text, nullable=False)
+    novel_id: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)

@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范当前对应 v1.4.18；Agent Studio 配置档案已连接固定角色 run，并在任务创建时冻结模型配置和失败策略。Responses 与 Chat Completions 均支持档案模型参数。作品备份维持 v20，仍不包含全局档案及 run/task。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 4–7 仍按追踪矩阵标注部分完成。
+本规范按 v1.4.20 工作区实现准备，集成验证结果由主代理补充。Agent Studio 配置档案已连接固定角色 run，并在任务创建时冻结模型配置和失败策略；部分成功任务的产物可单独用于成果采用。新增剧情节点/连线历史、已删恢复及 v21 作品备份，兼容 v1–v20；全局档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 通用错误与请求限制
 
@@ -20,11 +20,13 @@ v1.3.0 撤下整个 `/api/project-types` 活动接口族：集合 GET/POST、资
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| GET /api/novels/{novel_id}/backup?format=json|zip | 当前 v20 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
-| POST /api/backups/preview | 校验 JSON/ZIP/Markdown/TXT 并返回作品/章节/章节归档/版本/设定/地图（含地图历史与规则正文证据）/故事事件/时间线/剧情节点/连线/笔记数量与同名冲突预览，不写入数据 |
+| GET `/api/novels/{novel_id}/backup?format=json` 或 `format=zip` | 当前 v21 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
+| POST /api/backups/preview | 校验 JSON/ZIP/Markdown/TXT 并返回作品/章节/章节归档/版本/设定/地图（含地图历史与规则正文证据）/故事事件/时间线/剧情节点/连线/笔记数量与同名冲突预览；新增 `plot_node_versions`、`plot_edge_versions` 历史数量，不写入数据 |
 | POST /api/backups/restore | JSON/ZIP/Markdown/TXT raw body，最大 10 MiB；成功 201 恢复为新副本，不覆盖已有作品；验证失败 422，超限 413 |
 
-JSON 格式当前为 novelos-project-backup v20，包含剧情线、节点多线归属及章节删除归档正文、快照、版本历史和已建模的关联记录；兼容 v1–v19。导入时校验剧情线/节点作品归属和重复归属，并为剧情线、节点和归属目标重新映射 ID。归档恢复尽可能重建仍有效的关联，缺失或冲突目标通过 `restoration_warnings` 返回。备份继续纳入故事事件时间语义字段；排除 API key/settings、author profile、全局笔记、runs/tasks 及尚未实现的未来领域/媒体附件。
+JSON 格式当前为 `novelos-project-backup` v21，新增 `plot_node_versions`、`plot_edge_versions`，保留已删除节点/连线的身份与快照；兼容 v1–v20，旧包缺少历史字段时按空列表处理，不补造历史。历史项含 `id`、`node_id` 或 `edge_id`、`novel_id`、`revision`、`snapshot_json`、`source`、`created_at`。导入验证快照身份/归属/revision 与外层一致、修订号唯一、位置有效、连线端点可由活动或历史节点解释、已知关联类型匹配；活动记录的历史 revision 必须小于当前 revision。验证失败返回 422；历史迁移未就绪时恢复返回 503。导出同样校验完整性，损坏或错误跨作品关联返回 409。
+
+恢复始终创建新作品，重映射剧情线、活动及已删除节点/连线、历史项和快照内 ID、节点跨域目标、多线归属，以及活动/历史条件树中 `reference.target_id` 的 `equals` 字符串值；不对自由文本进行 ID 替换。历史目标已删除时生成副本独立的归档引用，不创建目标对象、不复用源作品 ID，后续历史恢复仍需目标存在且归属正确。章节归档仍包含正文、快照、版本和引用；章节恢复尽可能重建有效关联，缺失或冲突以 `restoration_warnings` 返回。作品包排除 API key/settings、author profile、全局 Agent 档案、全局笔记、runs/tasks 及尚未实现的未来领域/媒体附件。
 
 ## 章节删除与归档
 
@@ -50,11 +52,12 @@ JSON 格式当前为 novelos-project-backup v20，包含剧情线、节点多线
 
 事件字段长度上限、目标类型、作品归属和重复引用由请求校验及 repository 检查。事件/时间线更新和顺序替换使用 revision 冲突保护，写入有限审计。人物、地点、剧情线和事件范围会校验同作品目标及适用类型；有时间线范围引用的剧情线不可删除，须先解除或删除时间线。历史旧设定范围删除仍受保护。实体删除入口保护已知事件引用和时间线范围，事件/时间线/伏笔删除会清理剧情节点关联。章节删除采用影响预览、并发摘要确认、解除关联并归档；恢复时重新校验有效目标。实体/章节引用目标与时间线 `scope_id` 仍主要由业务校验，未全部建立数据库外键。时间冲突报告只读，不自动重排内容；完整人物/地点时间约束和 Phase 5 验收仍未完成。
 
-## 剧情图（v1.4.16）
+## 剧情图（v1.4.20 发布准备）
 
 | 方法与路径 | 行为 |
 | --- | --- |
 | GET `/api/novels/{novel_id}/plot-graph` | 返回作品剧情图及节点、连线；连线记录同时返回 `source_title` 与 `target_title`。 |
+| GET `/api/novels/{novel_id}/plot-graph/deleted-history` | 返回本作品当前仍已删除的节点/连线最新删除快照摘要，包含 `kind`、原记录 `id`、`version_id`、`revision`、`source=delete` 和时间；已恢复的活动记录不列出。 |
 | GET/POST `/api/novels/{novel_id}/plot-lines` | 列出/创建作品剧情线；字段为 `name`、`kind`、`description`、`color`、`position`，创建返回 201。 |
 | PUT/DELETE `/api/plot-lines/{plot_line_id}` | revision 保护更新或删除剧情线；DELETE 使用 `?revision=`。删除会解除节点归属并递增受影响节点 revision。 |
 | PUT `/api/plot-nodes/{node_id}/plot-lines` | 以节点 `revision` 和 `plot_line_ids` 整体替换多线归属；拒绝重复或跨作品剧情线，冲突返回 409。 |
@@ -65,10 +68,22 @@ JSON 格式当前为 novelos-project-backup v20，包含剧情线、节点多线
 | GET `/api/novels/{novel_id}/plot-graph/evaluation` | 只读执行已保存的声明式条件；`node.*` 读取连线起点，`reference.*` 读取起点节点关联，`story_event.*` 读取起点节点关联事件的时间字段，返回每条连线的 `satisfied` 与原因。文本条件返回未自动执行状态。 |
 | GET/POST `/api/novels/{novel_id}/plot-nodes` | 列出/创建节点；字段为 `title`、`summary`、`kind`、`level`、`position: {x, y}`、`status` 和 `references`，创建返回 201。 |
 | GET/PUT/DELETE `/api/plot-nodes/{node_id}` | 读取/更新/删除节点；PUT 需提交当前 `revision` 和完整 `references`，DELETE 通过 `?revision=` 提交。删除节点会级联移除相连边和节点关联。 |
+| GET `/api/plot-nodes/{node_id}/history` | 按 revision 倒序返回节点历史摘要，包含历史 ID、作品/节点 ID、revision、归档操作 source、标题/摘要/类型/等级/状态及归档时间；已删除节点的历史仍可查询。 |
+| POST `/api/plot-nodes/{node_id}/history/{version_id}/restore` | 恢复现有节点请求体须含当前 `expected_revision`；恢复已删除节点提交 `{}`。重新校验跨域关联和剧情线，成功返回新的节点记录，不自动恢复相连连线。 |
 | GET/POST `/api/novels/{novel_id}/plot-edges` | 列出/创建连线；字段为 `source`、`target`、`kind`、`condition` 和可选 `condition_expression`，创建返回 201。 |
 | GET/PUT/DELETE `/api/plot-edges/{edge_id}` | 读取/更新/删除连线；PUT 需提交当前 `revision`，DELETE 通过 `?revision=` 提交。工作台支持嵌套声明式条件树的编辑。 |
+| GET `/api/plot-edges/{edge_id}/history` | 按 revision 倒序返回连线历史摘要，含历史/作品/连线 ID、revision、归档操作 source、`source_node`、`target_node`、类型、条件文本及归档时间；端点字段与归档 source 区分。 |
+| POST `/api/plot-edges/{edge_id}/history/{version_id}/restore` | 恢复现有连线请求体须含当前 `expected_revision`；恢复已删除连线提交 `{}`。恢复前校验同作品端点、自环及声明式条件；端点已删除时须先恢复节点。 |
 
-节点类型为 `开端`、`转折`、`冲突`、`揭示`、`高潮`、`伏笔`、`回收`、`结局`、`线索`、`自定义`；等级为 S/A/B/C/D；状态为 `草稿`、`计划中`、`进行中`、`已完成`、`搁置`。连线类型为 `普通`、`条件`、`互斥`、`平行`、`自定义`。剧情线类型为 `主线`、`人物线`、`感情线`、`阵营线`、`悬疑线`、`支线`、`隐藏线`、`自定义`；名称在作品内唯一，节点可属于零条或多条剧情线。节点多线归属以 `revision` 乐观锁整体替换，归属目标必须属于当前作品；删除剧情线会清理归属并推进所关联节点 revision。节点 `references` 的目标类型为 `entity`、`chapter`、`story_event`、`timeline`、`foreshadowing`，每个节点不能重复关联同一目标，目标必须属于当前作品，关系和证据随节点保存。更新使用 revision 乐观锁；跨作品/不存在端点与自环会拒绝，节点和连线均校验作品归属。`condition_expression` 是可选声明式树：叶子为 `equals`、`contains`、`exists`，字段只能是 `node.status`、`node.kind`、`node.level`、`reference.exists`、`reference.target_type`、`reference.target_id`、`story_event.world_time`、`story_event.narrative_time`；组合节点为 `all`、`any`、`not`，最多 20 个子条件。工作台支持剧情线筛选与节点多线归属、条件树新增/嵌套/移除和已有连线编辑，并在侧栏按时间线事件数量、伏笔回收状态和节点关系展示可点击联动视图。服务端只保存条件，并通过只读评估接口安全执行白名单条件；文本条件不自动执行。一致性报告和可视化联动只读，不修改作品数据；已支持自动布局和会话内位置撤销/重做（最多 50 步），输入框保留原生撤销；重新加载、冲突或节点/连线变更后清空位置历史，节点/连线增删改的完整撤销尚未实现。作品备份当前 v20，包含图数据、剧情线、多线归属、节点关联和条件表达式。
+节点类型为 `开端`、`转折`、`冲突`、`揭示`、`高潮`、`伏笔`、`回收`、`结局`、`线索`、`自定义`；等级为 S/A/B/C/D；状态为 `草稿`、`计划中`、`进行中`、`已完成`、`搁置`。连线类型为 `普通`、`条件`、`互斥`、`平行`、`自定义`。剧情线类型为 `主线`、`人物线`、`感情线`、`阵营线`、`悬疑线`、`支线`、`隐藏线`、`自定义`；名称在作品内唯一，节点可属于零条或多条剧情线。节点多线归属以 `revision` 乐观锁整体替换，归属目标必须属于当前作品；删除剧情线会清理归属并推进所关联节点 revision。节点 `references` 的目标类型为 `entity`、`chapter`、`story_event`、`timeline`、`foreshadowing`，每个节点不能重复关联同一目标，目标必须属于当前作品，关系和证据随节点保存。更新使用 revision 乐观锁；跨作品/不存在端点与自环会拒绝，节点和连线均校验作品归属。`condition_expression` 是可选声明式树：叶子为 `equals`、`contains`、`exists`，字段只能是 `node.status`、`node.kind`、`node.level`、`reference.exists`、`reference.target_type`、`reference.target_id`、`story_event.world_time`、`story_event.narrative_time`；组合节点为 `all`、`any`、`not`，最多 20 个子条件。工作台支持剧情线筛选与节点多线归属、条件树新增/嵌套/移除和已有连线编辑，并在侧栏按时间线事件数量、伏笔回收状态和节点关系展示可点击联动视图。服务端保存白名单条件，并通过只读评估接口执行；文本条件不自动执行。一致性报告和可视化联动只读，不修改作品数据。自动布局、会话内位置撤销/重做（最多 50 步）与持久化节点/连线版本恢复并存；输入框保留原生撤销，重新加载、冲突或节点/连线变更后清空会话位置历史。对象版本恢复不等于全图操作级撤销栈。作品备份当前 v21，包含图数据、剧情线、多线归属、节点关联、条件表达式及节点/连线历史（含已删除记录）。
+
+### 剧情历史恢复契约
+
+`0025_plot_graph_history` 只建立空的节点/连线历史表，不回填迁移前状态。修改节点、连线、节点多线归属、删除剧情线导致的节点归属变化，以及自动布局/批量位置修改前，保存被替换状态；删除节点前同时归档节点和相连连线。历史 `source` 仅为 `update`、`delete`、`restore`，表示导致归档的操作，不表示快照最初的创建来源。历史列表返回摘要而非完整 `snapshot_json`，目前没有独立的完整快照详情端点。
+
+恢复现有对象须提交 `{"expected_revision": N}`，缺少当前 revision 返回 422，过期返回 409；恢复已删除对象提交 `{}`，携带非空 `expected_revision` 返回 409。目标历史不存在或不属于该对象返回 404。恢复前重新校验同作品关联、节点剧情线及连线端点；失效/跨作品目标、无效端点或自环返回 422，历史剧情线已不存在返回 409。
+
+现有对象恢复会先归档当前状态，再写入当前 revision 加一；已删除对象恢复使用该对象全部历史中的最大 revision 加一，而非所选旧版本加一。`deleted-history` 只列每个已删除对象最新的删除记录，恢复后不再将该活动对象列为已删除。节点恢复不会自动恢复相连连线；先恢复两端节点，再单独恢复连线。快照、当前数据和有限审计在同一 UnitOfWork 事务提交，校验或审计失败回滚，不留下部分恢复。
 
 ## 伏笔
 
@@ -134,6 +149,8 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 
 `model_params` 仅接受 `temperature` 0–2、`top_p` 0–1、`max_output_tokens` 1–64000 和列举的 `reasoning_effort`；Responses 将推理强度发为 `reasoning.effort`，Chat Completions 发为 `reasoning_effort`。未知字段（包括 `api_key`）拒绝；数据库审计只记录角色与 revision，不记录系统指令。创建 run 前，`agent_profile_ids` 仅可指向本次 `roles` 中的角色，所选档案必须存在且已启用；档案名、固定角色及 revision 随任务返回，完整快照仅供内部执行读取。档案不绑定作品、团队或 Provider 密钥；API 不宣称实现 ACL/capability。失败策略 `stop` 终止后续任务，`retry` 最多执行三次，`continue` 记录失败并继续；至少一个任务产出内容后 run 才能完成。
 
+v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务输出，失败/跳过任务不混入笔记或章节草稿；没有成功产物时拒绝采用。这是 run 成果采用，不是逐项 Proposal 审批、Agent 权限或持久化工作流。
+
 ## 地图编辑与 SVG 导入边界
 
 地图前端已交付对象绘制/编辑、图层、缩放/平移、会话内撤销重做、底图导入和 SVG 导出。受限可编辑 SVG 导入支持 `polygon`、`polyline`、`path`、无圆角 `rect`、`line`、圆、20px 起点对齐文字及 `translate` 平移分组；支持十六进制颜色、black、white、none，以及一张位于图形前的内嵌 PNG/JPEG/WEBP 底图。不支持渐变、蒙版、旋转、缩放、样式表、脚本、外链或其他复杂样式，不承诺任意 SVG 保真导入；不支持的内容拒绝导入并保留当前地图。文件上限 2 MiB、5000 元素、32 层嵌套；viewBox 从 0 0 开始，画布宽高为 100–10000 整数。导入在前端转换为可编辑地图对象，替换操作经确认且可撤销；保存沿用地图 JSON 文档、revision 和作品归属校验，后端严格校验路径语法与边界，不新增 SVG 上传 API。服务端历史记录在每次 update/restore 前保存被替换的当前状态，不回填迁移前无法证实的历史，也不把当前版本列为历史；`source` 表示归档操作（`update` 或 `restore`），`restored_from_revision` 表示恢复目标 revision。列表支持按 revision 分页，恢复通过当前 revision 冲突保护并产生新 revision。
@@ -148,7 +165,9 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 
 连接测试和 Agent 生成共用当前保存的 Provider 设置。`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT` 环境变量可覆盖对应保存值；未通过 API 返回密钥。界面提交的新密钥以 0600 权限保存在仓库根 `.env.local`，不写入 SQLite 或作品备份；旧 SQLite 密钥会在初始化时迁移。
 
-FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。v1.3.13 已实现人物状态、认知、出场、关系、领域历史与状态建议；v1.3.14 增加地图持久化 CRUD、只读影响分析中的地图区域引用；v1.3.15 增加地图服务器版本历史和恢复；v1.3.16 增加作者标注的世界规则正文证据与 v11 备份；v1.3.17 将证据查看、添加、移除和过期状态接入规则详情界面，并补强备份快照结构验证及关联 ID 重映射；v1.3.18 为显式引用补充来源类型、记录、字段与修订号，并可在界面查看引用目标；v1.3.19 将章节正文中的精确名称命中列为待核验候选；v1.3.20 在世界观冲突检查中要求显式选择规则并注入当前有效正文依据；v1.3.21 支持作者将经核对的章节命中整理为显式关系；v1.3.22 将人物来源记录字段与规则证据元数据接入影响详情；v1.4.0 增加故事事件/多时间线 API、迁移及 v12 备份；v1.4.2 增加伏笔 API/工作台与 v13 备份；v1.4.3（开发中）增加剧情图 API/工作台、迁移及 v14 图数据字段，备份导入校验/ID 重映射仍在核验。正文候选与规则证据均不提供自动语义一致性判断。条件表达式、剧情图分析、时间冲突分析、跨领域影响图、审批批量修改及其他后续领域仍未完成；Phase 4/5 继续推进。
+FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。当前已有人物状态/认知/出场/关系及领域历史、地图 CRUD/历史、世界规则正文证据与引用来源追踪、故事事件/多时间线及只读时间冲突报告、伏笔列表/网络/章节时间线、剧情线/节点多线归属、条件只读评估、结构/一致性报告、自动布局/会话位置撤销，以及 Agent 档案/运行快照/部分成功成果采用。v1.4.20 增量为剧情节点/连线持久历史与已删恢复、v21 备份及副本 ID 重映射；本轮集成和测试结果由主代理补充。
+
+上述只读报告、正文候选和规则证据不构成自动语义一致性判定。全图操作级撤销、人物/地点完整时间约束、Agent 伏笔建议、跨域影响图与审批批量修改仍未完成；Phase 0 文档基线之外各阶段保留部分/待开发/待验收状态。下一步优先 Phase 6 身份与作品/所有者边界、Provider 密钥引用、工具 capability，继续 Phase 7 逐项提案审批与持久化工作流。应用版本按 `1.4.20 → 1.5.0` 推进，不与备份格式版本混用。
 
 ## v1.3.11 事务与协作状态
 

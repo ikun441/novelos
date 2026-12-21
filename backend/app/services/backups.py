@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import re
 import sqlite3
 import uuid
@@ -23,7 +24,7 @@ from backend.app.schemas.plot import PlotCondition
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 20
+BACKUP_VERSION = 21
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -413,6 +414,71 @@ class BackupPlotNodeReference(StrictModel):
     updated_at: StrictStr = Field(min_length=1, max_length=64)
 
 
+class BackupPlotNodeHistoryReference(StrictModel):
+    target_type: Literal["entity", "chapter", "story_event", "timeline", "foreshadowing"]
+    target_id: StrictStr = Field(min_length=1, max_length=120)
+    relation: StrictStr = Field(min_length=1, max_length=80)
+    evidence: StrictStr = Field(max_length=2000)
+
+
+class BackupPlotNodeSnapshot(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    title: StrictStr = Field(min_length=1, max_length=160)
+    summary: StrictStr = Field(max_length=12000)
+    kind: Literal["开端", "转折", "冲突", "揭示", "高潮", "伏笔", "回收", "结局", "线索", "自定义"]
+    level: Literal["S", "A", "B", "C", "D"]
+    position: dict[StrictStr, StrictInt | float]
+    status: Literal["草稿", "计划中", "进行中", "已完成", "搁置"]
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+    references: list[BackupPlotNodeHistoryReference] = Field(default_factory=list, max_length=500)
+    plot_line_ids: list[StrictStr] = Field(default_factory=list, max_length=100)
+
+    @field_validator("position", mode="before")
+    @classmethod
+    def validate_position(cls, position):
+        if not isinstance(position, dict) or set(position) != {"x", "y"} or any(
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or not -1_000_000 <= value <= 1_000_000
+            for value in position.values()
+        ):
+            raise ValueError("plot node history position is invalid")
+        return position
+
+
+class BackupPlotNodeVersion(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    node_id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    snapshot_json: StrictStr = Field(min_length=2, max_length=200_000)
+    source: Literal["update", "delete", "restore"]
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupPlotEdgeSnapshot(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    source: StrictStr = Field(min_length=1, max_length=120)
+    target: StrictStr = Field(min_length=1, max_length=120)
+    kind: Literal["普通", "条件", "互斥", "平行", "自定义"]
+    condition: StrictStr = Field(max_length=4000)
+    condition_expression: PlotCondition | None = None
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+
+
+class BackupPlotEdgeVersion(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    edge_id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    revision: StrictInt = Field(ge=1, le=10_000_000)
+    snapshot_json: StrictStr = Field(min_length=2, max_length=100_000)
+    source: Literal["update", "delete", "restore"]
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+
+
 class BackupPlotEdge(StrictModel):
     id: StrictStr = Field(min_length=1, max_length=120)
     novel_id: StrictStr = Field(min_length=1, max_length=120)
@@ -484,7 +550,7 @@ class BackupWorldRuleEvidence(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -513,6 +579,8 @@ class BackupPackage(StrictModel):
     plot_node_lines: list[BackupPlotNodeLine] = Field(default_factory=list, max_length=500_000)
     plot_node_references: list[BackupPlotNodeReference] = Field(default_factory=list, max_length=500_000)
     plot_edges: list[BackupPlotEdge] = Field(default_factory=list, max_length=200_000)
+    plot_node_versions: list[BackupPlotNodeVersion] = Field(default_factory=list, max_length=500_000)
+    plot_edge_versions: list[BackupPlotEdgeVersion] = Field(default_factory=list, max_length=500_000)
     foreshadowings: list[BackupForeshadowing] = Field(default_factory=list, max_length=100_000)
     foreshadowing_links: list[BackupForeshadowingLink] = Field(default_factory=list, max_length=500_000)
 
@@ -625,7 +693,11 @@ def build_backup(connection, novel_id):
     }
     if any(not _table_exists(connection, table) for table in story_tables):
         raise HTTPException(503, "故事时间线迁移尚未完成，暂时无法完整备份。")
-    plot_tables = {"story_plot_nodes", "story_plot_edges", "story_plot_node_references"}
+    plot_tables = {
+        "story_plot_nodes", "story_plot_edges", "story_plot_node_references",
+        "story_plot_lines", "story_plot_node_lines",
+        "story_plot_node_versions", "story_plot_edge_versions",
+    }
     if any(not _table_exists(connection, table) for table in plot_tables):
         raise HTTPException(503, "剧情图迁移尚未完成，暂时无法完整备份。")
     chapters = [dict(row) for row in connection.execute(
@@ -903,6 +975,16 @@ def build_backup(connection, novel_id):
         "FROM story_plot_node_references WHERE novel_id=? ORDER BY node_id,target_type,target_id",
         (novel_id,),
     )]
+    plot_node_versions = [dict(row) for row in connection.execute(
+        "SELECT id,node_id,novel_id,revision,snapshot_json,source,created_at "
+        "FROM story_plot_node_versions WHERE novel_id=? ORDER BY node_id,revision,id",
+        (novel_id,),
+    )] if _table_exists(connection, "story_plot_node_versions") else []
+    plot_edge_versions = [dict(row) for row in connection.execute(
+        "SELECT id,edge_id,novel_id,revision,snapshot_json,source,created_at "
+        "FROM story_plot_edge_versions WHERE novel_id=? ORDER BY edge_id,revision,id",
+        (novel_id,),
+    )] if _table_exists(connection, "story_plot_edge_versions") else []
     foreshadowings = [dict(row) for row in connection.execute(
         "SELECT id,novel_id,title,description,setup_chapter_id,setup_paragraph,surface_meaning,true_meaning,"
         "planned_resolution_chapter_id,actual_resolution_chapter_id,status,importance,notes,revision,created_at,updated_at "
@@ -945,10 +1027,16 @@ def build_backup(connection, novel_id):
         "plot_node_lines": plot_node_lines,
         "plot_node_references": plot_node_references,
         "plot_edges": plot_edges,
+        "plot_node_versions": plot_node_versions,
+        "plot_edge_versions": plot_edge_versions,
         "foreshadowings": foreshadowings,
         "foreshadowing_links": foreshadowing_links,
     })
     document = package.model_dump(mode="json", by_alias=True)
+    try:
+        _validated_package(document)
+    except HTTPException as error:
+        raise HTTPException(409, "作品包含损坏或跨作品关联，无法创建完整备份。") from error
     try:
         _validate_map_bindings(package.world_maps, novel_id, {item["id"] for item in entities}, {item["id"] for item in chapters})
         _validate_map_versions(package.world_maps, package.world_map_versions, novel_id)
@@ -970,6 +1058,8 @@ def build_backup(connection, novel_id):
         "plot_node_lines": len(plot_node_lines),
         "plot_node_references": len(plot_node_references),
         "plot_edges": len(plot_edges),
+        "plot_node_versions": len(plot_node_versions),
+        "plot_edge_versions": len(plot_edge_versions),
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
     return document
@@ -985,6 +1075,40 @@ def _mapped_backup_reference(id_map, value, prefix):
     if value not in id_map:
         id_map[value] = _new_id(prefix)
     return id_map[value]
+
+
+def _remap_plot_condition(condition, id_map):
+    if condition is None:
+        return None
+    result = dict(condition)
+    if result["op"] in {"all", "any"}:
+        result["items"] = [_remap_plot_condition(item, id_map) for item in result["items"]]
+    elif result["op"] == "not":
+        result["item"] = _remap_plot_condition(result["item"], id_map)
+    elif result["field"] == "reference.target_id" and result["op"] == "equals" and isinstance(result.get("value"), str):
+        result["value"] = _mapped_backup_reference(id_map, result["value"], "archived-plot-target")
+    return result
+
+
+def _remap_plot_snapshot(snapshot_json, record_type, id_map, novel_id):
+    model = BackupPlotNodeSnapshot if record_type == "node" else BackupPlotEdgeSnapshot
+    snapshot = model.model_validate_json(snapshot_json).model_dump(mode="json")
+    snapshot["id"] = id_map[snapshot["id"]]
+    snapshot["novel_id"] = novel_id
+    if record_type == "node":
+        for reference in snapshot["references"]:
+            reference["target_id"] = _mapped_backup_reference(
+                id_map, reference["target_id"], f"archived-{reference['target_type']}",
+            )
+        snapshot["plot_line_ids"] = [
+            _mapped_backup_reference(id_map, line_id, "archived-plot-line")
+            for line_id in snapshot["plot_line_ids"]
+        ]
+    else:
+        snapshot["source"] = id_map[snapshot["source"]]
+        snapshot["target"] = id_map[snapshot["target"]]
+        snapshot["condition_expression"] = _remap_plot_condition(snapshot["condition_expression"], id_map)
+    return json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
 def _remap_character_domain_snapshot(record_type, source, id_map, novel_id):
@@ -1079,6 +1203,7 @@ def _validate_plot_graph(nodes, edges, novel_id):
             if (
                 isinstance(coordinate, bool)
                 or not isinstance(coordinate, (int, float))
+                or not math.isfinite(coordinate)
                 or not -1_000_000 <= coordinate <= 1_000_000
             ):
                 raise ValueError("plot node position coordinate is out of range")
@@ -1099,6 +1224,88 @@ def _validate_plot_graph(nodes, edges, novel_id):
             except (TypeError, ValueError) as error:
                 raise ValueError("plot edge condition is not a supported declarative expression") from error
         edge_ids.add(edge.id)
+
+
+def _validate_plot_history(node_versions, edge_versions, nodes, edges, novel_id):
+    node_ids = {node.id for node in nodes}
+    current_nodes = {node.id: node.revision for node in nodes}
+    node_version_ids = set()
+    node_version_revisions = set()
+    for version in node_versions:
+        revision_key = (version.node_id, version.revision)
+        if version.novel_id != novel_id or version.id in node_version_ids or revision_key in node_version_revisions:
+            raise ValueError("plot node history ownership or revision mismatch")
+        try:
+            snapshot = BackupPlotNodeSnapshot.model_validate_json(version.snapshot_json)
+        except (TypeError, ValueError, ValidationError) as error:
+            raise ValueError("plot node history snapshot is invalid") from error
+        if snapshot.id != version.node_id or snapshot.novel_id != novel_id or snapshot.revision != version.revision:
+            raise ValueError("plot node history snapshot identity mismatch")
+        if version.node_id in current_nodes and version.revision >= current_nodes[version.node_id]:
+            raise ValueError("plot node history revision exceeds the current record")
+        if len(set(snapshot.plot_line_ids)) != len(snapshot.plot_line_ids):
+            raise ValueError("plot node history contains duplicate plot lines")
+        targets = [(item.target_type, item.target_id) for item in snapshot.references]
+        if len(set(targets)) != len(targets):
+            raise ValueError("plot node history contains duplicate references")
+        node_ids.add(version.node_id)
+        node_version_ids.add(version.id)
+        node_version_revisions.add(revision_key)
+
+    current_edges = {edge.id: edge.revision for edge in edges}
+    edge_version_ids = set()
+    edge_version_revisions = set()
+    for version in edge_versions:
+        revision_key = (version.edge_id, version.revision)
+        if version.novel_id != novel_id or version.id in edge_version_ids or revision_key in edge_version_revisions:
+            raise ValueError("plot edge history ownership or revision mismatch")
+        try:
+            snapshot = BackupPlotEdgeSnapshot.model_validate_json(version.snapshot_json)
+        except (TypeError, ValueError, ValidationError) as error:
+            raise ValueError("plot edge history snapshot is invalid") from error
+        if (
+            snapshot.id != version.edge_id
+            or snapshot.novel_id != novel_id
+            or snapshot.revision != version.revision
+            or snapshot.source not in node_ids
+            or snapshot.target not in node_ids
+            or snapshot.source == snapshot.target
+        ):
+            raise ValueError("plot edge history snapshot identity or endpoint mismatch")
+        if version.edge_id in current_edges and version.revision >= current_edges[version.edge_id]:
+            raise ValueError("plot edge history revision exceeds the current record")
+        edge_version_ids.add(version.id)
+        edge_version_revisions.add(revision_key)
+
+
+def _validate_plot_history_targets(package, record_ids):
+    types = {record_id: "other" for record_id in record_ids}
+    for kind, records in (
+        ("entity", package.entities), ("chapter", package.chapters),
+        ("story_event", package.story_events), ("timeline", package.story_timelines),
+        ("foreshadowing", package.foreshadowings), ("plot_line", package.plot_lines),
+        ("node", package.plot_nodes), ("edge", package.plot_edges),
+    ):
+        types.update({record.id: kind for record in records})
+    for archive in package.chapter_archives:
+        if types.setdefault(archive.original_chapter_id, "chapter") != "chapter":
+            raise ValueError("archived chapter identity collides with another record type")
+    for kind, versions, identity in (
+        ("node", package.plot_node_versions, "node_id"),
+        ("edge", package.plot_edge_versions, "edge_id"),
+    ):
+        for version in versions:
+            record_id = getattr(version, identity)
+            if types.setdefault(record_id, kind) != kind:
+                raise ValueError("plot history identity collides with another record type")
+    for version in package.plot_node_versions:
+        snapshot = BackupPlotNodeSnapshot.model_validate_json(version.snapshot_json)
+        for target_id, kind in (
+            [(reference.target_id, reference.target_type) for reference in snapshot.references]
+            + [(line_id, "plot_line") for line_id in snapshot.plot_line_ids]
+        ):
+            if types.setdefault(target_id, kind) != kind:
+                raise ValueError("plot history target type mismatch")
 
 
 def _validate_plot_lines(lines, assignments, nodes, novel_id):
@@ -1666,6 +1873,7 @@ def _validated_package(document):
         _validate_map_bindings(package.world_maps, source_id, entity_ids, chapter_ids)
         _validate_map_versions(package.world_maps, package.world_map_versions, source_id)
         _validate_plot_graph(package.plot_nodes, package.plot_edges, source_id)
+        _validate_plot_history(package.plot_node_versions, package.plot_edge_versions, package.plot_nodes, package.plot_edges, source_id)
         _validate_plot_lines(package.plot_lines, package.plot_node_lines, package.plot_nodes, source_id)
         _validate_plot_node_references(
             package.plot_node_references, package.plot_nodes, package.entities,
@@ -1694,9 +1902,13 @@ def _validated_package(document):
         ids.extend(item.id for item in package.plot_lines)
         ids.extend(item.id for item in package.plot_node_references)
         ids.extend(item.id for item in package.plot_edges)
+        ids.extend(version.id for version in package.plot_node_versions)
+        ids.extend(version.id for version in package.plot_edge_versions)
         ids.extend(item.id for item in package.foreshadowings)
+        ids.extend(item.id for item in package.chapter_archives)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
+        _validate_plot_history_targets(package, ids)
         if package.novel.custom_fields and type_data is None:
             raise ValueError("missing project type schema")
         clean_custom_fields = {}
@@ -1776,6 +1988,10 @@ def restore_backup(connection, document):
         not _table_exists(connection, table) for table in ("story_plot_lines", "story_plot_node_lines")
     ):
         raise HTTPException(503, "剧情线迁移尚未完成，暂时无法恢复此备份。")
+    if (package.version >= 21 or package.plot_node_versions or package.plot_edge_versions) and any(
+        not _table_exists(connection, table) for table in ("story_plot_node_versions", "story_plot_edge_versions")
+    ):
+        raise HTTPException(503, "剧情图历史迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -1806,6 +2022,12 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("plot-reference") for item in package.plot_node_references})
     id_map.update({item.id: _new_id("plot-edge") for item in package.plot_edges})
     id_map.update({item.id: _new_id("foreshadowing") for item in package.foreshadowings})
+    for version in package.plot_node_versions:
+        id_map.setdefault(version.node_id, _new_id("plot-node"))
+        id_map[version.id] = _new_id("plot-node-version")
+    for version in package.plot_edge_versions:
+        id_map.setdefault(version.edge_id, _new_id("plot-edge"))
+        id_map[version.id] = _new_id("plot-edge-version")
     for archive in package.chapter_archives:
         id_map.setdefault(archive.id, _new_id("chapter-archive"))
         id_map.setdefault(archive.original_chapter_id, _new_id("chapter"))
@@ -2167,9 +2389,21 @@ def restore_backup(connection, document):
                 "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     id_map[item.id], novel_id, id_map[item.source], id_map[item.target], item.kind,
-                    item.condition, item.condition_json, item.revision, item.created_at, item.updated_at,
+                    item.condition, json.dumps(_remap_plot_condition(json.loads(item.condition_json), id_map), ensure_ascii=False, separators=(",", ":")) if item.condition_json else None,
+                    item.revision, item.created_at, item.updated_at,
                 ),
             )
+        for record_type, versions in (("node", package.plot_node_versions), ("edge", package.plot_edge_versions)):
+            for version in versions:
+                connection.execute(
+                    f"INSERT INTO story_plot_{record_type}_versions (id,{record_type}_id,novel_id,revision,snapshot_json,source,created_at) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (
+                        id_map[version.id], id_map[getattr(version, f"{record_type}_id")], novel_id,
+                        version.revision, _remap_plot_snapshot(version.snapshot_json, record_type, id_map, novel_id),
+                        version.source, version.created_at,
+                    ),
+                )
         for item in package.foreshadowings:
             connection.execute(
                 "INSERT INTO foreshadowings (id,novel_id,title,description,setup_chapter_id,setup_paragraph,surface_meaning,true_meaning,planned_resolution_chapter_id,actual_resolution_chapter_id,status,importance,notes,revision,created_at,updated_at) "
@@ -2224,6 +2458,8 @@ def restore_backup(connection, document):
             "plot_node_lines": len(package.plot_node_lines),
             "plot_node_references": len(package.plot_node_references),
             "plot_edges": len(package.plot_edges),
+            "plot_node_versions": len(package.plot_node_versions),
+            "plot_edge_versions": len(package.plot_edge_versions),
             "foreshadowings": len(package.foreshadowings),
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),

@@ -5,7 +5,8 @@ from fastapi.responses import Response
 from backend.app.schemas.plot import (
     PlotConsistencyReport, PlotEdgeCreate, PlotEdgeRecord, PlotEdgeUpdate, PlotGraphAnalysis, PlotGraphEvaluationReport, PlotGraphRecord,
     PlotGraphLayout, PlotGraphPositions, PlotLineCreate, PlotLineRecord, PlotLineUpdate,
-    PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodeRecord, PlotNodeUpdate,
+    PlotDeletedRecord, PlotHistoryRestore, PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodeRecord, PlotNodeUpdate,
+    PlotNodeVersionRecord, PlotEdgeVersionRecord,
 )
 
 
@@ -16,6 +17,11 @@ def plot_router(unit_of_work_factory):
     def get_plot_graph(novel_id: str):
         with unit_of_work_factory() as work:
             return work.plot.graph(novel_id)
+
+    @router.get("/api/novels/{novel_id}/plot-graph/deleted-history", response_model=list[PlotDeletedRecord])
+    def list_deleted_plot_history(novel_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.list_deleted_history(novel_id)
 
     @router.get("/api/novels/{novel_id}/plot-lines", response_model=list[PlotLineRecord])
     def list_plot_lines(novel_id: str):
@@ -78,6 +84,16 @@ def plot_router(unit_of_work_factory):
         with unit_of_work_factory() as work:
             return work.plot.node_view(work.plot.get_node(node_id))
 
+    @router.get("/api/plot-nodes/{node_id}/history", response_model=list[PlotNodeVersionRecord])
+    def list_plot_node_history(node_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.list_node_history(node_id)
+
+    @router.post("/api/plot-nodes/{node_id}/history/{version_id}/restore", response_model=PlotNodeRecord)
+    def restore_plot_node(node_id: str, version_id: str, payload: PlotHistoryRestore):
+        with unit_of_work_factory() as work:
+            return work.plot.restore_node(node_id, version_id, payload)
+
     @router.put("/api/plot-nodes/{node_id}/plot-lines", response_model=PlotNodeRecord)
     def update_plot_node_lines(node_id: str, payload: PlotNodePlotLinesUpdate):
         with unit_of_work_factory() as work:
@@ -108,6 +124,16 @@ def plot_router(unit_of_work_factory):
     def get_plot_edge(edge_id: str):
         with unit_of_work_factory() as work:
             return work.plot.edge_view(work.plot.get_edge(edge_id))
+
+    @router.get("/api/plot-edges/{edge_id}/history", response_model=list[PlotEdgeVersionRecord])
+    def list_plot_edge_history(edge_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.list_edge_history(edge_id)
+
+    @router.post("/api/plot-edges/{edge_id}/history/{version_id}/restore", response_model=PlotEdgeRecord)
+    def restore_plot_edge(edge_id: str, version_id: str, payload: PlotHistoryRestore):
+        with unit_of_work_factory() as work:
+            return work.plot.restore_edge(edge_id, version_id, payload)
 
     @router.put("/api/plot-edges/{edge_id}", response_model=PlotEdgeRecord)
     def update_plot_edge(edge_id: str, payload: PlotEdgeUpdate):

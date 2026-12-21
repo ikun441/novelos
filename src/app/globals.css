@@ -4603,6 +4603,19 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .plot-node-reference-row strong { overflow: hidden; color: var(--ink); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .plot-node-reference-row small { overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .plot-node-reference-editor { margin-top: 2px; }
+.plot-history-edge-select { width: 138px; flex: 0 1 138px; }
+.plot-history-panel { display: grid; gap: 7px; padding: 10px; border: 1px solid color-mix(in srgb, var(--control-color) 20%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--surface) 64%, transparent); animation: plot-history-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.plot-history-panel .plot-edge-list-heading { align-items: center; gap: 8px; }
+.plot-history-panel .plot-edge-list-heading > span { display: inline-flex; min-width: 0; align-items: center; gap: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plot-history-panel .plot-edge-list-heading > span svg { flex: 0 0 auto; color: var(--control-color); }
+.plot-history-list { display: grid; max-height: 226px; gap: 5px; overflow: auto; }
+.plot-history-row { display: flex; align-items: center; justify-content: space-between; gap: 7px; min-width: 0; padding: 6px 7px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--surface) 48%, transparent); }
+.plot-history-row > span { display: grid; min-width: 0; gap: 3px; }
+.plot-history-row strong { overflow: hidden; color: var(--ink); font-size: 8px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.plot-history-row small, .plot-history-error { color: var(--muted); font-size: 7px; line-height: 1.5; }
+.plot-history-row .planning-secondary { min-height: 24px; flex: 0 0 auto; gap: 4px; padding: 0 7px; font-size: 7px; }
+.plot-history-error { color: #d49393; }
+@keyframes plot-history-enter { from { opacity: 0; translate: 0 4px; } to { opacity: 1; translate: 0 0; } }
 @media (max-width: 1100px) {
   .plot-edge-form-row,
   .plot-edge-condition-row,
