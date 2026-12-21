@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范按 v1.5.0 工作区实现准备，本轮集成验证结果记录在版本计划。Agent Studio 配置档案已连接固定角色 run，并在任务创建时冻结模型配置和失败策略；部分成功任务的产物可单独用于成果采用。协作请求可携带仅供当前 run 使用的图片；图片不写入 run/task 或作品备份。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；全局档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.5.1。Agent Studio 档案支持全局共享或单作品归属，按作品筛选并在 run 创建时拒绝跨作品档案；固定角色 run 在任务创建时冻结模型配置和失败策略。部分成功任务的产物可单独用于成果采用。协作请求可携带仅供当前 run 使用的图片；图片不写入 run/task 或作品备份。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 通用错误与请求限制
 
@@ -141,13 +141,13 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| GET `/api/agent-studio/agents` | 返回 Agent 档案，优先按启用状态、角色和名称排序。 |
-| POST `/api/agent-studio/agents` | 创建档案并返回 201；要求 `name`、`role`、`system_prompt`，可选 `description`、`model`、受限 `model_params`、`failure_policy` 和 `enabled`。 |
-| GET `/api/agent-studio/agents/{profile_id}` | 读取单一档案。 |
-| PUT `/api/agent-studio/agents/{profile_id}` | 替换档案字段并提交当前 `revision`；成功递增 revision，过期 revision 返回 409。 |
-| DELETE `/api/agent-studio/agents/{profile_id}?revision=N` | 仅按当前 revision 删除；过期 revision 返回 409。 |
+| GET `/api/agent-studio/agents?novel_id=...` | 按作品列出该作品档案和全局档案；省略参数时列出所有档案。 |
+| POST `/api/agent-studio/agents` | 创建档案并返回 201；要求 `name`、`role`、`system_prompt`，可选 `novel_id`（省略/null 为全局共享）、`description`、`model`、受限 `model_params`、`failure_policy` 和 `enabled`。 |
+| GET `/api/agent-studio/agents/{profile_id}?novel_id=...` | 读取全局档案或该作品档案；指定其他作品时返回 404。 |
+| PUT `/api/agent-studio/agents/{profile_id}?novel_id=...` | 替换档案字段并提交当前 `revision`；作品范围不可变，成功递增 revision，过期 revision 返回 409。 |
+| DELETE `/api/agent-studio/agents/{profile_id}?revision=N&novel_id=...` | 仅按当前 revision 删除；指定其他作品时返回 404，过期 revision 返回 409。 |
 
-`model_params` 仅接受 `temperature` 0–2、`top_p` 0–1、`max_output_tokens` 1–64000 和列举的 `reasoning_effort`；Responses 将推理强度发为 `reasoning.effort`，Chat Completions 发为 `reasoning_effort`。未知字段（包括 `api_key`）拒绝；数据库审计只记录角色与 revision，不记录系统指令。创建 run 前，`agent_profile_ids` 仅可指向本次 `roles` 中的角色，所选档案必须存在且已启用；档案名、固定角色及 revision 随任务返回，完整快照仅供内部执行读取。档案不绑定作品、团队或 Provider 密钥；API 不宣称实现 ACL/capability。失败策略 `stop` 终止后续任务，`retry` 最多执行三次，`continue` 记录失败并继续；至少一个任务产出内容后 run 才能完成。
+`model_params` 仅接受 `temperature` 0–2、`top_p` 0–1、`max_output_tokens` 1–64000 和列举的 `reasoning_effort`；Responses 将推理强度发为 `reasoning.effort`，Chat Completions 发为 `reasoning_effort`。未知字段（包括 `api_key`）拒绝；数据库审计只记录作品 ID、角色与 revision，不记录系统指令。创建 run 前，`agent_profile_ids` 仅可指向本次 `roles` 中的角色，所选档案必须存在、已启用且为全局共享或属于当前作品；档案名、固定角色及 revision 随任务返回，完整快照仅供内部执行读取。作品范围在创建后不可变；删作品会级联删除其档案。API 尚无身份认证、RBAC/capability 或 Provider 密钥引用，作品范围校验不构成用户级授权。失败策略 `stop` 终止后续任务，`retry` 最多执行三次，`continue` 记录失败并继续；至少一个任务产出内容后 run 才能完成。
 
 v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务输出，失败/跳过任务不混入笔记或章节草稿；没有成功产物时拒绝采用。这是 run 成果采用，不是逐项 Proposal 审批、Agent 权限或持久化工作流。
 

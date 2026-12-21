@@ -1,5 +1,5 @@
 """Persisted Agent configuration profiles."""
-from sqlalchemy import Boolean, CheckConstraint, Index, Integer, Text
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.models import Base
@@ -18,9 +18,15 @@ class AgentProfile(Base):
         CheckConstraint("enabled IN (0, 1)", name="ck_agent_profiles_enabled"),
         CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_agent_profiles_revision"),
         Index("ix_agent_profiles_enabled_role", "enabled", "role", "name", "id"),
+        Index("ix_agent_profiles_novel_enabled_role", "novel_id", "enabled", "role", "name", "id"),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
+    novel_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey(
+            "novels.id", ondelete="CASCADE", name="fk_agent_profiles_novel_id_novels",
+        ),
+    )
     name: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")

@@ -87,7 +87,7 @@ type View =
   | PlanningView;
 
 type AgentHubSection = "collaboration" | "studio";
-type AgentProfileOption = { id: string; name: string; role: string; enabled: boolean };
+type AgentProfileOption = { id: string; novel_id: string | null; name: string; role: string; enabled: boolean };
 type AgentRunImage = { id: string; name: string; size: number; dataUrl: string };
 
 const viewLabels: Record<View, string> = {
@@ -1169,13 +1169,19 @@ function AgentWorkspace({
   }, [novelId, contextSelection]);
   useEffect(() => {
     let active = true;
-    void api<AgentProfileOption[]>("/agent-studio/agents").then((items) => {
-      if (active) setAgentProfiles(items);
+    setAgentProfiles([]);
+    setAgentProfileError("");
+    void api<AgentProfileOption[]>(`/agent-studio/agents?novel_id=${encodeURIComponent(novelId)}`).then((items) => {
+      if (active) {
+        setAgentProfiles(items);
+        const available = new Set(items.filter((item) => item.enabled).map((item) => item.id));
+        setAgentProfileIds((current) => Object.fromEntries(Object.entries(current).filter(([, profileId]) => profileId && available.has(profileId))));
+      }
     }).catch((error) => {
       if (active) setAgentProfileError((error as Error).message);
     });
     return () => { active = false; };
-  }, []);
+  }, [novelId]);
   useEffect(() => {
     setRun(latest || null);
   }, [latest?.id, latest?.applied]);

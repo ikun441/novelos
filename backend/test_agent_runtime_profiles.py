@@ -34,8 +34,9 @@ class AgentRuntimeProfileTests(unittest.TestCase):
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
-    def create_profile(self, failure_policy="stop"):
+    def create_profile(self, failure_policy="stop", novel_id="novel-moon"):
         response = self.client.post("/api/agent-studio/agents", json={
+            "novel_id": novel_id,
             "name": "自定义审阅员", "role": "continuity-reviewer",
             "description": "检查故事连续性", "system_prompt": "只依据所选资料分析并标注证据。",
             "model": "profile-model",
@@ -135,6 +136,13 @@ class AgentRuntimeProfileTests(unittest.TestCase):
                 "agent_profile_ids": {"writer": profile["id"]},
             })
         self.assertEqual(response.status_code, 400, response.text)
+
+    def test_run_rejects_profile_bound_to_another_novel(self):
+        other_novel = self.client.post("/api/novels", json={"title": "另一部作品"}).json()
+        profile = self.create_profile(novel_id=other_novel["id"])
+        with self.assertRaises(HTTPException) as foreign_profile:
+            self.create_run(profile)
+        self.assertEqual(foreign_profile.exception.status_code, 422)
 
     def test_retry_and_continue_policies_are_applied_to_task_failures(self):
         retry_profile = self.create_profile("retry")

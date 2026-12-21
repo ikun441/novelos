@@ -110,6 +110,7 @@ type AgentModelParameters = {
 
 type AgentProfile = {
   id: string;
+  novel_id: string | null;
   name: string;
   role: string;
   description: string;
@@ -406,7 +407,7 @@ export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel,
       page = <StoryStructurePage {...common} novelId={novelId} />;
       break;
     case "studio":
-      page = <AgentStudioPage {...common} />;
+      page = <AgentStudioPage {...common} novels={novels} novelId={novelId} />;
       break;
     case "approvals":
       page = <ApprovalsPage {...common} />;
@@ -1270,7 +1271,7 @@ function StoryStructurePage({ novelTitle, novelId, onNotify }: Pick<PlanningPage
   );
 }
 
-function AgentStudioPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify">) {
+function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<PlanningPageProps, "novelTitle" | "novelId" | "novels" | "onNotify">) {
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [draft, setDraft] = useState<AgentProfileDraft | null>(null);
@@ -1282,11 +1283,16 @@ function AgentStudioPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "nove
 
   useEffect(() => {
     let current = true;
-    api<AgentProfile[]>("/agent-studio/agents")
+    setLoading(true);
+    setError("");
+    setAgents([]);
+    setSelectedId("");
+    setDraft(null);
+    api<AgentProfile[]>(`/agent-studio/agents?novel_id=${encodeURIComponent(novelId)}`)
       .then((profiles) => {
         if (!current) return;
         setAgents(profiles);
-        setSelectedId(profiles[0]?.id ?? "");
+        setSelectedId((selected) => profiles.some((profile) => profile.id === selected) ? selected : profiles[0]?.id ?? "");
       })
       .catch((loadError: Error) => {
         if (current) setError(loadError.message);
@@ -1295,13 +1301,13 @@ function AgentStudioPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "nove
         if (current) setLoading(false);
       });
     return () => { current = false; };
-  }, []);
+  }, [novelId]);
 
   function createDraft() {
     setError("");
     setNotice("");
     setDraft({
-      name: "", role: "custom-agent", description: "", system_prompt: "",
+      novel_id: novelId || null, name: "", role: "custom-agent", description: "", system_prompt: "",
       model: null, model_params: {}, failure_policy: "stop", enabled: true,
     });
   }
@@ -1310,7 +1316,7 @@ function AgentStudioPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "nove
     setError("");
     setNotice("");
     setDraft({
-      id: agent.id, revision: agent.revision, name: agent.name, role: agent.role,
+      id: agent.id, revision: agent.revision, novel_id: agent.novel_id, name: agent.name, role: agent.role,
       description: agent.description, system_prompt: agent.system_prompt,
       model: agent.model, model_params: agent.model_params,
       failure_policy: agent.failure_policy, enabled: agent.enabled,
@@ -1326,7 +1332,7 @@ function AgentStudioPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "nove
     try {
       const { id, revision, ...values } = draft;
       const saved = await api<AgentProfile>(
-        id ? `/agent-studio/agents/${encodeURIComponent(id)}` : "/agent-studio/agents",
+        id ? `/agent-studio/agents/${encodeURIComponent(id)}?novel_id=${encodeURIComponent(novelId)}` : "/agent-studio/agents",
         { method: id ? "PUT" : "POST", body: JSON.stringify(id ? { ...values, revision } : values) },
       );
       setAgents((items) => id ? items.map((item) => item.id === id ? saved : item) : [...items, saved]);
@@ -1346,7 +1352,7 @@ function AgentStudioPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "nove
     setNotice("");
     try {
       const { id, revision, ...values } = agent;
-      const saved = await api<AgentProfile>(`/agent-studio/agents/${encodeURIComponent(id)}`, {
+      const saved = await api<AgentProfile>(`/agent-studio/agents/${encodeURIComponent(id)}?novel_id=${encodeURIComponent(novelId)}`, {
         method: "PUT", body: JSON.stringify({ ...values, enabled: !agent.enabled, revision }),
       });
       setAgents((items) => items.map((item) => item.id === id ? saved : item));
@@ -1364,7 +1370,7 @@ function AgentStudioPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "nove
     setError("");
     setNotice("");
     try {
-      await api<void>(`/agent-studio/agents/${encodeURIComponent(agent.id)}?revision=${agent.revision}`, { method: "DELETE" });
+      await api<void>(`/agent-studio/agents/${encodeURIComponent(agent.id)}?revision=${agent.revision}&novel_id=${encodeURIComponent(novelId)}`, { method: "DELETE" });
       const remaining = agents.filter((item) => item.id !== agent.id);
       setAgents(remaining);
       setSelectedId(remaining[0]?.id ?? "");
@@ -1395,7 +1401,7 @@ function AgentStudioPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "nove
             <div className="agent-studio-row" key={agent.id}>
               <button type="button" className={`agent-studio-card ${selectedId === agent.id ? "selected" : ""}`} onClick={() => { setSelectedId(agent.id); setDraft(null); }}>
                 <span className="agent-studio-avatar avatar-violet">{agent.name.slice(0, 1)}</span>
-                <span className="agent-studio-card-copy"><strong>{agent.name}</strong><small>{agent.description || agent.role}</small></span>
+                <span className="agent-studio-card-copy"><strong>{agent.name}</strong><small>{agent.novel_id ? `《${novelTitle}》专属` : "全局共享"} · {agent.description || agent.role}</small></span>
               </button>
               <button type="button" className={`planning-switch ${agent.enabled ? "on" : ""}`} role="switch" aria-checked={agent.enabled} aria-label={`${agent.enabled ? "停用" : "启用"}${agent.name}`} disabled={saving} onClick={() => void toggleAgent(agent)} />
             </div>
@@ -1408,6 +1414,7 @@ function AgentStudioPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "nove
               {draft ? <button type="button" className="planning-secondary" onClick={() => setDraft(null)}>取消编辑</button> : active && <div className="agent-profile-actions"><button type="button" className="planning-secondary" onClick={() => editDraft(active)}>编辑配置</button><button type="button" className="planning-secondary" disabled={saving} onClick={() => void deleteAgent(active)}><Trash2 size={13} />删除</button></div>}
             </div>
             {draft ? <form className="agent-profile-form" onSubmit={saveDraft}>
+              {!draft.id && <label className="character-form-field"><span>所属范围</span><GlassSelect label={<span className="sr-only">选择 Agent 档案所属范围</span>} value={draft.novel_id ?? "__global__"} onValueChange={(value) => setDraft({ ...draft, novel_id: value === "__global__" ? null : value })} options={[{ value: "__global__", label: "全局共享" }, ...(novelId ? [{ value: novelId, label: `当前作品 · ${novelTitle}` }] : [])]} className="novel-glass-select agent-profile-scope-select" /></label>}
               <label className="character-form-field"><span>名称</span><input required maxLength={120} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="例如：世界观审阅员" /></label>
               <label className="character-form-field"><span>角色标识</span><input required maxLength={80} value={draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value })} placeholder="例如：world-analyst" /></label>
               <label className="character-form-field"><span>角色目标</span><input maxLength={1000} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="说明这个 Agent 负责的工作" /></label>
@@ -1426,8 +1433,8 @@ function AgentStudioPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "nove
               <div className="agent-role-field"><label>角色标识</label><div className="planning-input-like">{active.role}</div></div>
               <div className="agent-role-field"><label>角色目标</label><div className="planning-input-like">{active.description || "尚未填写"}</div></div>
               <div className="agent-role-field"><label>系统指令</label><div className="planning-textarea-like">{active.system_prompt}</div></div>
-              <div className="agent-profile-summary-grid"><div><small>模型</small><strong>{active.model || "使用全局设置"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
-              <p className="planning-footnote">档案已持久化；本阶段尚未将其接入模型调用、团队权限或任务运行。</p>
+              <div className="agent-profile-summary-grid"><div><small>所属范围</small><strong>{active.novel_id ? novels.find((novel) => novel.id === active.novel_id)?.title ?? "指定作品" : "全局共享"}</strong></div><div><small>模型</small><strong>{active.model || "使用全局设置"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
+              <p className="planning-footnote">新建协作运行时会冻结所选档案配置；后续修改不会影响已创建的任务。</p>
             </div> : <p className="planning-empty">选择左侧档案，或新增 Agent 配置开始设置。</p>}
           </Surface>
           <Surface className="agent-policy-card agent-runtime-notice"><div className="planning-panel-title"><div><span className="planning-eyebrow">RUNTIME STATUS</span><h3>配置与运行状态</h3></div><Shield size={17} /></div><p>Agent 档案 CRUD 已连接数据库，保存、并发 revision 检查和删除审计均由服务端处理。</p><p className="planning-footnote">模型调用目前仍使用既有固定角色流程。自定义档案不会影响正在运行的任务。</p></Surface>

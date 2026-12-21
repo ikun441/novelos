@@ -9,9 +9,11 @@ def agent_profiles_router(unit_of_work_factory):
     router = APIRouter(prefix="/api/agent-studio/agents", tags=["Agent Studio"])
 
     @router.get("", response_model=list[AgentProfileRecord])
-    def list_profiles():
+    def list_profiles(
+        novel_id: str | None = Query(default=None, min_length=1, max_length=120),
+    ):
         with unit_of_work_factory() as work:
-            return work.agents.list()
+            return work.agents.list(novel_id)
 
     @router.post("", status_code=201, response_model=AgentProfileRecord)
     def create_profile(payload: AgentProfileCreate):
@@ -19,19 +21,27 @@ def agent_profiles_router(unit_of_work_factory):
             return work.agents.create(payload)
 
     @router.get("/{profile_id}", response_model=AgentProfileRecord)
-    def get_profile(profile_id: str):
+    def get_profile(
+        profile_id: str, novel_id: str | None = Query(default=None, min_length=1, max_length=120),
+    ):
         with unit_of_work_factory() as work:
-            return work.agents.view(work.agents.get(profile_id))
+            return work.agents.view(work.agents.get(profile_id, novel_id))
 
     @router.put("/{profile_id}", response_model=AgentProfileRecord)
-    def update_profile(profile_id: str, payload: AgentProfileUpdate):
+    def update_profile(
+        profile_id: str, payload: AgentProfileUpdate,
+        novel_id: str | None = Query(default=None, min_length=1, max_length=120),
+    ):
         with unit_of_work_factory() as work:
-            return work.agents.update(profile_id, payload)
+            return work.agents.update(profile_id, payload, novel_id)
 
     @router.delete("/{profile_id}", status_code=204)
-    def delete_profile(profile_id: str, revision: int = Query(ge=1)):
+    def delete_profile(
+        profile_id: str, revision: int = Query(ge=1),
+        novel_id: str | None = Query(default=None, min_length=1, max_length=120),
+    ):
         with unit_of_work_factory() as work:
-            work.agents.delete(profile_id, revision)
+            work.agents.delete(profile_id, revision, novel_id)
         return Response(status_code=204)
 
     return router

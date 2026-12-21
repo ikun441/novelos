@@ -2,10 +2,10 @@
 import json
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from backend.app.models import AgentProfile
+from backend.app.models import AgentProfile, Novel
 from backend.app.repositories.writing import AuditRepository
 from backend.app.schemas.agents import AgentProfileCreate, AgentProfileUpdate
 
@@ -21,6 +21,7 @@ class AgentProfileRepository:
     def view(profile: AgentProfile) -> dict:
         return {
             "id": profile.id,
+            "novel_id": profile.novel_id,
             "name": profile.name,
             "role": profile.role,
             "description": profile.description,
@@ -34,17 +35,32 @@ class AgentProfileRepository:
             "updated_at": profile.updated_at,
         }
 
-    def get(self, profile_id: str) -> AgentProfile:
+    def get(self, profile_id: str, novel_id: str | None = None) -> AgentProfile:
+        if novel_id is not None and self.session.get(Novel, novel_id) is None:
+            raise HTTPException(404, "作品不存在，或已被删除。")
         profile = self.session.get(AgentProfile, profile_id)
         if profile is None:
             raise HTTPException(404, "Agent 配置不存在，或已被删除。")
+        if novel_id is not None and profile.novel_id not in (None, novel_id):
+            raise HTTPException(404, "Agent 配置不存在，或不属于当前作品。")
         return profile
 
-    def list(self) -> list[dict]:
-        profiles = self.session.scalars(select(AgentProfile).order_by(
+    def list(self, novel_id: str | None = None) -> list[dict]:
+        statement = select(AgentProfile)
+        if novel_id is not None:
+            if self.session.get(Novel, novel_id) is None:
+                raise HTTPException(404, "作品不存在，或已被删除。")
+            statement = statement.where(
+                or_(AgentProfile.novel_id.is_(None), AgentProfile.novel_id == novel_id)
+            )
+        profiles = self.session.scalars(statement.order_by(
             AgentProfile.enabled.desc(), AgentProfile.role, AgentProfile.name, AgentProfile.id,
         ))
         return [self.view(profile) for profile in profiles]
+
+    def _validate_novel_id(self, novel_id: str | None) -> None:
+        if novel_id is not None and self.session.get(Novel, novel_id) is None:
+            raise HTTPException(422, "Agent 档案所属作品不存在。")
 
     @staticmethod
     def _values(payload: AgentProfileCreate | AgentProfileUpdate) -> dict:
@@ -65,9 +81,11 @@ class AgentProfileRepository:
         }
 
     def create(self, payload: AgentProfileCreate) -> dict:
+        self._validate_novel_id(payload.novel_id)
         stamp = self.now()
         profile = AgentProfile(
             id=self.identifier("agent-profile"),
+            novel_id=payload.novel_id,
             **self._values(payload),
             revision=1,
             created_at=stamp,
@@ -76,12 +94,16 @@ class AgentProfileRepository:
         self.session.add(profile)
         self.session.flush()
         self.audit.record("agent_profile.created", "agent_profile", profile.id, {
-            "role": profile.role, "revision": profile.revision,
+            "novel_id": profile.novel_id, "role": profile.role, "revision": profile.revision,
         })
         return self.view(profile)
 
-    def update(self, profile_id: str, payload: AgentProfileUpdate) -> dict:
-        profile = self.get(profile_id)
+    def update(
+        self, profile_id: str, payload: AgentProfileUpdate, novel_id: str | None = None,
+    ) -> dict:
+        profile = self.get(profile_id, novel_id)
+        if "novel_id" in payload.model_fields_set and payload.novel_id != profile.novel_id:
+            raise HTTPException(422, "Agent 档案创建后不能更改所属作品；请为目标范围新建档案。")
         changed = self.session.execute(update(AgentProfile).where(
             AgentProfile.id == profile.id,
             AgentProfile.revision == payload.revision,
@@ -99,8 +121,8 @@ class AgentProfileRepository:
         })
         return self.view(profile)
 
-    def delete(self, profile_id: str, revision: int) -> None:
-        profile = self.get(profile_id)
+    def delete(self, profile_id: str, revision: int, novel_id: str | None = None) -> None:
+        profile = self.get(profile_id, novel_id)
         changed = self.session.execute(delete(AgentProfile).where(
             AgentProfile.id == profile.id,
             AgentProfile.revision == revision,

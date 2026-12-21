@@ -93,7 +93,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count FROM writing_log").fetchone()[0], 127)
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0025_plot_graph_history",
+                "0026_agent_profile_novel_scope",
             )
             versions = connection.execute(
                 "SELECT revision,title,content,source FROM chapter_versions WHERE chapter_id='legacy-chapter' ORDER BY revision"
@@ -104,6 +104,12 @@ class DatabaseMigrations(unittest.TestCase):
             ])
             tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("agent_profiles", tables)
+            agent_columns = {row[1]: row for row in connection.execute("PRAGMA table_info(agent_profiles)")}
+            self.assertEqual(agent_columns["novel_id"][3], 0)
+            self.assertEqual(
+                {row[2] for row in connection.execute("PRAGMA foreign_key_list(agent_profiles)")},
+                {"novels"},
+            )
             task_columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
             self.assertIn("agent_profile_snapshot_json", task_columns)
             self.assertIn("project_types", tables)
@@ -177,7 +183,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0025_plot_graph_history",
+                "0026_agent_profile_novel_scope",
             )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
         backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
@@ -220,7 +226,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertIn("character_id", run_columns)
             run_foreign_keys = {row[3]: row[2] for row in connection.execute("PRAGMA foreign_key_list(runs)")}
             self.assertEqual(run_foreign_keys.get("character_id"), "entities")
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0025_plot_graph_history")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0026_agent_profile_novel_scope")
         self.assertFalse((self.database_path.parent / "backups").exists())
 
     def test_character_profile_database_upgrades_without_rewriting_existing_data(self):
@@ -238,6 +244,26 @@ class DatabaseMigrations(unittest.TestCase):
         backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
         self.assertEqual(len(backups), 1)
 
+    def test_agent_profile_scope_migration_preserves_legacy_profiles_as_global(self):
+        configuration = Config(str(BACKEND_DIRECTORY / "alembic.ini"))
+        configuration.set_main_option("sqlalchemy.url", f"sqlite:///{self.database_path}")
+        command.upgrade(configuration, "0025_plot_graph_history")
+        with sqlite3.connect(self.database_path) as connection:
+            connection.execute(
+                "INSERT INTO agent_profiles (id,name,role,system_prompt,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                ("legacy-agent", "旧档案", "writer", "保留原配置", "created", "updated"),
+            )
+        upgrade_database(self.database_path)
+        with sqlite3.connect(self.database_path) as connection:
+            self.assertEqual(
+                connection.execute("SELECT novel_id FROM agent_profiles WHERE id='legacy-agent'").fetchone()[0],
+                None,
+            )
+            self.assertEqual(
+                connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
+                "0026_agent_profile_novel_scope",
+            )
+
     def test_worldbuilding_downgrade_is_blocked_without_dropping_structured_data(self):
         self.create_legacy_database()
         upgrade_database(self.database_path)
@@ -248,7 +274,7 @@ class DatabaseMigrations(unittest.TestCase):
             command.downgrade(configuration, "0001_initial_schema")
 
         with sqlite3.connect(self.database_path) as connection:
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0025_plot_graph_history")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0026_agent_profile_novel_scope")
             columns = {row[1] for row in connection.execute("PRAGMA table_info(entities)")}
             self.assertIn("tags_json", columns)
             self.assertTrue(connection.execute("SELECT 1 FROM sqlite_master WHERE name='entity_versions'").fetchone())

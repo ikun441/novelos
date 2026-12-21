@@ -16,6 +16,7 @@ class AgentModelParameters(BaseModel):
 class AgentProfileCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    novel_id: str | None = Field(default=None, max_length=120)
     name: str = Field(min_length=1, max_length=120)
     role: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=1000)
@@ -41,6 +42,14 @@ class AgentProfileCreate(BaseModel):
         value = value.strip()
         return value or None
 
+    @field_validator("novel_id")
+    @classmethod
+    def trim_novel_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
 
 class AgentProfileUpdate(AgentProfileCreate):
     revision: int = Field(ge=1, strict=True)
@@ -48,6 +57,7 @@ class AgentProfileUpdate(AgentProfileCreate):
 
 class AgentProfileRecord(BaseModel):
     id: str
+    novel_id: str | None
     name: str
     role: str
     description: str

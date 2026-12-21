@@ -8,7 +8,7 @@
 
 写作、作者资料、模型设置、初始化读取/统计、审计查询和 Agent run 生命周期使用 SQLAlchemy 仓储及 UnitOfWork。档案可绑定到固定角色；任务创建事务将所选档案的 revision、指令、模型、参数和失败策略写入独立快照，档案后续编辑不改变既有任务。模型请求在事务之外运行；run/task 状态用条件更新保护取消后的迟到写入，Agent 支持停止、最多三次重试和失败后继续。v1.4.19 已支持采用部分成功任务的非空产物，不将失败/跳过文本写入正文；没有成功产物仍拒绝采用。备份和种子/迁移初始化保留旧 SQL 路径；身份/权限和可恢复工作流仍未实现。
 
-本规范按 v1.5.0 工作区实现准备，图片上下文及本轮集成验证按版本计划记录。Phase 0 文档基线之外各阶段仍部分实现、待开发或待验收。规则正文证据在世界知识库规则详情中读写并显示过期状态；世界观冲突检查仅注入显式选择规则当前有效的作者正文依据。影响分析保留来源 ID、字段与修订号，正文名称命中为待核验候选。事件/多时间线包含世界、叙事、作者时间及有序成员；伏笔工作台包含列表、网络、章节时间线和超期提示。剧情图包含独立剧情线/多线归属、跨域关联、白名单条件只读评估、结构/一致性报告、自动布局、会话位置撤销及对象历史恢复。章节历史使用 `chapter_versions`；作品备份使用 v21 JSON/安全 ZIP，兼容 v1–v20；Alembic head 为 `0025_plot_graph_history`。
+本规范同步至 v1.5.1。Agent 档案有全局/作品范围，run 创建校验作品归属；身份认证、RBAC/capability 仍未实现。图片上下文及本轮集成验证按版本计划记录。Phase 0 文档基线之外各阶段仍部分实现、待开发或待验收。规则正文证据在世界知识库规则详情中读写并显示过期状态；世界观冲突检查仅注入显式选择规则当前有效的作者正文依据。影响分析保留来源 ID、字段与修订号，正文名称命中为待核验候选。事件/多时间线包含世界、叙事、作者时间及有序成员；伏笔工作台包含列表、网络、章节时间线和超期提示。剧情图包含独立剧情线/多线归属、跨域关联、白名单条件只读评估、结构/一致性报告、自动布局、会话位置撤销及对象历史恢复。章节历史使用 `chapter_versions`；作品备份使用 v21 JSON/安全 ZIP，兼容 v1–v20；Alembic head 为 `0026_agent_profile_novel_scope`。
 
 ## 本轮目标请求与数据路径
 
@@ -32,7 +32,7 @@ SQLite：novels / chapters / chapter_versions / snapshots / chapter_deletion_arc
         story_plot_lines / story_plot_node_lines
         story_plot_node_versions / story_plot_edge_versions
         project_types / novels 模板列（仅旧备份兼容）
-        Alembic 0001_initial_schema … 0025_plot_graph_history / alembic_version
+        Alembic 0001_initial_schema … 0026_agent_profile_novel_scope / alembic_version
 ~~~
 
 写作 CRUD、人物领域、地图 CRUD/历史、世界规则正文证据、故事事件/时间线、伏笔和剧情图已 ORM 化并使用 repository/unit-of-work；其他 API 路由仍有 raw SQL，数据库 schema 由 Alembic 管理，迁移不是自动生成。事件引用、timeline scope 和伏笔关联目标在写入时检查作品归属；删除入口保护或清理已知关联。章节删除已提供影响预览、revision/目录/影响摘要确认、完整归档及恢复，恢复时重验关联并返回无法重建的警告。规则证据由作者手工标注，不包含自动语义一致性分析；SQLite 是唯一实现的数据后端。
@@ -41,7 +41,7 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 
 ### 剧情历史与恢复事务
 
-`0025_plot_graph_history` 为节点/连线建立独立历史表，只对作品建立级联外键，不对活动对象建立外键，保留已删除对象的身份与快照；不回填迁移前历史。更新、删除、归属/布局变化及恢复前归档被替换状态，`source` 表示归档操作。删除节点时先归档相连连线，再删除活动数据。
+`0025_plot_graph_history` 为节点/连线建立独立历史表，只对作品建立级联外键，不对活动对象建立外键，保留已删除对象的身份与快照；不回填迁移前历史。更新、删除、归属/布局变化及恢复前归档被替换状态，`source` 表示归档操作。删除节点时先归档相连连线，再删除活动数据。`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键；既有档案保持全局共享，作品范围在创建后不可变，run 创建时拒绝跨作品档案。
 
 恢复现有对象必须提交当前 `expected_revision`；已删除对象用空请求恢复，revision 取该对象全部历史最大值加一。恢复校验跨域目标、剧情线和连线端点，不自动恢复相连连线。历史快照、正式状态和审计在同一 UnitOfWork 提交或回滚；已恢复对象从已删列表排除。持久化对象版本恢复与会话位置撤销并存，但不构成全图操作级 undo/redo。错误语义和字段见 API_SPECIFICATION.md、DATABASE_SCHEMA.md。
 
@@ -51,7 +51,7 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 
 ## 启动与迁移
 
-应用 lifespan 执行 upgrade_database，将数据库升级至 `0025_plot_graph_history`，并处理空库示例数据。v1.2.0 的 0001 已建立 project_types、audit_events 及 novels 模板列；保留这些兼容元数据，不做删表/删列或数据清空，也不以启动种入模板恢复活动功能。旧库升级前仍用 SQLite backup API 留存副本；downgrade 禁用，当前不支持 offline SQL 或 PostgreSQL 迁移。本轮启动/兼容行为由主代理集成验证。
+应用 lifespan 执行 upgrade_database，将数据库升级至 `0026_agent_profile_novel_scope`，并处理空库示例数据。v1.2.0 的 0001 已建立 project_types、audit_events 及 novels 模板列；保留这些兼容元数据，不做删表/删列或数据清空，也不以启动种入模板恢复活动功能。旧库升级前仍用 SQLite backup API 留存副本；downgrade 禁用，当前不支持 offline SQL 或 PostgreSQL 迁移。本轮启动/兼容行为由主代理集成验证。
 
 连接启用 foreign_keys；业务 context manager 成功提交、异常回滚。启动启用 WAL。运行中的旧任务标记 interrupted，不能跨进程恢复；asyncio worker 仍在进程内。
 

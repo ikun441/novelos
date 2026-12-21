@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.1] - 2026-12-21
+
+### Added
+- Agent 档案可设为全局共享或绑定到当前作品；Agent Studio 与协作配置只列出当前作品档案及全局档案。
+- run 创建时校验档案作品归属，拒绝跨作品配置；迁移前的档案继续作为全局档案可用。
+
+### Verification
+- 后端全量测试 171 项通过；`npm run typecheck`、`npm run build`、剧情布局 5 项、Python `compileall` 与 `git diff --check` 通过。
+
+### Scope / Status
+- 本轮推进 Phase 6 的 Agent 作品范围；身份认证、RBAC/capability、Provider 密钥引用和项目包内 Agent 档案仍待开发。
+
 ## [1.5.0] - 2026-12-21
 
 ### Added

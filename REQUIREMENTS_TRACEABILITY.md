@@ -1,5 +1,11 @@
 # NovelOS 需求追踪与验收矩阵
 
+## v1.5.1 Agent 档案作品范围（本轮）
+
+- RQ-05：新增 `0026_agent_profile_novel_scope`；档案可全局共享或绑定作品，按作品查询时合并全局档案，创建 run 时拒绝跨作品档案。
+- 旧档案迁移后保持全局范围。作品档案尚未纳入作品包，用户身份、RBAC/capability、Provider 密钥引用仍未实现。
+- 验证：全量后端 171 项通过；TypeScript 检查、Next.js 生产构建、剧情布局 5 项、Python `compileall` 和 `git diff --check` 通过。
+
 ## v1.5.0 Agent 协作图片上下文
 
 - RQ-05/RQ-21 增量：`RunCreate.images` 仅接受 PNG/JPEG/WebP，最多 3 张、单张 2 MiB、总量 6 MiB，校验真实文件类型和像素尺寸；协作页支持添加、预览与移除。未配置模型服务时拒绝发送。
@@ -12,7 +18,7 @@
 - RQ-08/RQ-20：`0025_plot_graph_history`、两类版本模型、plot repository/API 与工作台加入节点/连线历史、已删除记录及恢复；现有对象恢复校验 `expected_revision`，已删除对象使用全部历史最大 revision 加一。节点恢复不自动恢复相连连线，不等同全图操作级撤销栈。
 - RQ-22：作品备份 v21 纳入 `plot_node_versions`、`plot_edge_versions` 和历史计数，兼容 v1–v20；副本恢复重映射活动/已删除对象、历史快照、关联/剧情线/端点及 `reference.target_id` 等值条件。缺失历史目标仅生成副本独立归档引用，不创建目标、不复连源作品。
 - 实现证据：`backend/migrations/versions/0025_plot_graph_history.py`、`backend/app/models/plot.py`、`backend/app/repositories/plot.py`、`backend/app/schemas/plot.py`、`backend/app/api/plot.py`、`backend/app/services/backups.py`、`src/components/plot-graph-workspace.tsx` 和 `src/components/backup-panel.tsx`。本轮全量测试、迁移、构建与交互结果由主代理实际执行后补充，不填写未验证数量。
-- 此前全局 Agent 档案 CRUD、固定角色运行快照及部分成功成果采用已存在；下一步优先 Phase 6 身份/所有者/作品边界、Provider 密钥引用及工具 capability，继续 Phase 7 逐项提案审批与持久化工作流。Phase 0 文档基线之外仍部分实现、待开发或待验收，不宣称阶段完成。
+- 此前全局 Agent 档案 CRUD、固定角色运行快照及部分成功成果采用已存在；本轮补充作品范围和 run 跨作品校验。下一步优先 Phase 6 身份/所有者、Provider 密钥引用及工具 capability，继续 Phase 7 逐项提案审批与持久化工作流。Phase 0 文档基线之外仍部分实现、待开发或待验收，不宣称阶段完成。
 - 应用版本按 `1.4.19 → 1.4.20 → 1.5.0` 推进，后续如 `1.5.20 → 1.6.0`；与独立备份格式 v21 无关。
 
 下方版本段落保留当时实现和验证记录；其中“未实现”仅描述当时状态，不替代文末当前矩阵，也不作为本轮测试证据。
@@ -187,7 +193,7 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | RQ-02 / §2 开发前检查 | 目录、依赖、前后端/API/数据/配置/Git 审计；保留视觉和技术栈，文档/恢复/测试/diff 留证。 | Phase 0 十份文档与需求矩阵已建立；v1.2.0 按实际代码和工具验证更新，不以文档替代产品验收。 | Phase 0 文档完成；所有工程阶段继续遵守审计与验证要求。 |
 | RQ-03 / §3 技术与架构 | 延续 Next/React/TS/Tailwind、FastAPI/Pydantic；SQLAlchemy/Alembic、SQLite 默认、未来 PostgreSQL；本地文件/备份、Provider adapter、FTS5/向量接口、SSE、后端分层。 | 写作、人物/世界、地图/规则证据、事件/时间线/伏笔/剧情图及 Agent 档案已有 ORM/repository/UnitOfWork；迁移 head 为 0025，备份与部分路径保留 raw SQL。Provider 支持 Responses/Chat Completions、流式/非流式；FTS5、向量、可恢复任务、完整分层和 PostgreSQL 验证仍缺。 | Phase 1 进行中；后续 Phase 6 扩展 provider/workflow，Phase 9 search；继续迁移剩余仓储并补领域模型。 |
 | RQ-04 / §4 作品管理 | 保留作品字段/生命周期、归档/复制/导入导出/备份；作品题材 genre。**作品模板、内置/自定义模板、typed fields、图标/默认模块/章节及 Agent/workflow 模板均按 2026-12-13 最新用户指示撤销，覆盖 DOCX 中相应要求。** | v1.2.0 曾有模板 CRUD 与字段验证；v1.3.0 不再提供模板 UI、作品请求处理或活动 `/api/project-types` 端点。旧表/列和值保留供旧备份兼容，不执行删表/删列/清空迁移；兼容恢复待后端实现及验证。genre 仍支持玄幻、言情、都市和自定义。 | 旧模板功能撤销；v1.3.0 验证模板入口/请求/路由/OpenAPI 已退役、旧库/旧包数据完整。Phase 2 只保留作品生命周期、编辑器和完整数据交换，不扩展模板。 |
-| RQ-05 / §5 Agent Studio | 无限量自定义 Agent/Provider/密钥引用/模型参数、行为与分层记忆/能力；每次工具检查 RBAC+capability；Agent 团队职责/依赖/并行/失败策略；结构化上下文任务；七阶段 Book Blueprint、分块审批/重生成/拒绝/保存、任务持久化中断恢复。 | 全局 Agent 档案表/API/UI CRUD、固定角色档案选择和运行快照已实现；双协议应用受限模型参数及 stop/retry/continue，部分成功成果可采用，失败/跳过文本不混入正文。Provider 密钥引用、作品/团队归属、身份认证与 RBAC/capability、工具授权、依赖/并行、分层记忆、Blueprint 审批和进程恢复仍未实现。 | Phase 6 进行中；下一步补身份/所有者/作品边界、Provider 密钥引用及逐工具 capability，然后实现 Agent 依赖/并行和持久恢复；Phase 7 proposal/workflow，Phase 8 Blueprint。须按未授权、提示注入、取消/重启和作者逐项审批场景验收。 |
+| RQ-05 / §5 Agent Studio | 无限量自定义 Agent/Provider/密钥引用/模型参数、行为与分层记忆/能力；每次工具检查 RBAC+capability；Agent 团队职责/依赖/并行/失败策略；结构化上下文任务；七阶段 Book Blueprint、分块审批/重生成/拒绝/保存、任务持久化中断恢复。 | 全局/作品级 Agent 档案 CRUD、作品筛选、运行时跨作品档案拒绝、固定角色档案选择和运行快照已实现；双协议应用受限模型参数及 stop/retry/continue，部分成功成果可采用。Provider 密钥引用、身份认证与 RBAC/capability、工具授权、项目包内档案、依赖/并行、分层记忆、Blueprint 审批和进程恢复仍未实现。 | Phase 6 进行中；下一步补身份/所有者、Provider 密钥引用及逐工具 capability，然后实现 Agent 依赖/并行和持久恢复；Phase 7 proposal/workflow，Phase 8 Blueprint。须按未授权、提示注入、取消/重启和作者逐项审批场景验收。 |
 | RQ-06 / §6 人物 | 可扩展基础档案；14 区域人物详情工作台；荣格八功能含证据且不宣称科学测量；分离 OCEAN 数值/证据/历史与独立八字历法时区模块；自定义动态心理状态/快照/原因；实时位置/时间/阵营/行动/目标/心理/知道与不知道/关系/事件/下次出场；交互且允许双方认知不同的关系图/历史。 | v1.3.13 已实现状态/自定义变量、认知、出场、双方认知关系、领域历史恢复、分析报告、持久化状态建议及作者采纳/忽略，支持 revision、作品隔离和备份。已有档案/荣格/八字/OCEAN 保留；八字不自动排盘。完整剧情事件跨域联动及全工作台最终验收仍保留。 | 基础人物领域已有代码；后续按真实交互、归属、历史和备份往返验收，不将静态文档更新视为验收证据。 |
 | RQ-07 / §7 世界观 | 分类/状态/范围/关联/版本知识；可编辑矢量地图 SVG/底图导入、绘制/编辑/缩放/平移/图层/撤销重做/导出；独立特征及地理/行政/政治/文化/历史/剧情/自定义图层；区域实体绑定；结构化世界规则；变更影响列出相关对象但作者批准后才更新。 | 地图 CRUD/绑定/历史恢复、受限 SVG、规则正文证据及过期界面、引用来源追踪和正文候选作者确认已有实现；事件引用/剧情节点已有基础跨域连接，v21 备份继续保留地图历史及规则证据。自动语义一致性、完整跨域影响图、审批批量修改及最终验收仍缺。 | Phase 4 继续进行；代码增量已交付，完整阶段验收仍保留。 |
 | RQ-08 / §8 剧情 | 有向图、多前驱汇合、多剧情线归属；完整节点字段/类型/等级、自定义级别；连接/分支合并/条件/互斥/平行线/多结局/布局/导出/撤销重做；安全声明式 AND/OR/NOT；一致性报告提供节点证据。 | 已有剧情线管理/节点多线归属、图 CRUD/跨域关联、条件白名单只读评估、结构/一致性分析、自动布局、JSON/SVG 导出及会话位置撤销。0025 增加节点/连线持久历史、expected_revision 恢复及已删恢复，v21 备份含历史与 ID 重映射；不等同全图操作级撤销栈。自定义等级、完整人物/地点约束及 Phase 5 验收仍缺。 | Phase 5 进行中；按图编辑、多线关联/筛选、合流分支、恢复/并发和安全条件验收。 |
@@ -261,7 +267,7 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | 1 | 完整前端源码 | 工作台、章节、人物、世界观、地图、剧情、提案、蓝图、研究等界面和原型已存在；多个领域交互未接持久化后端，完整键鼠/无障碍验收未完成。 |
 | 2 | 完整后端源码 | 有 FastAPI 基线；全领域 API/service/权限未完成。 |
 | 3 | 数据库模型 | 当前表已有 SQLAlchemy 映射；写作 CRUD 用 ORM 仓储/UnitOfWork，其余 API 部分使用 raw SQL；完整领域模型未实现。 |
-| 4 | 数据库迁移 | Alembic 0001–0025 已落盘，head 为 `0025_plot_graph_history`；含 Agent 档案/运行快照和节点/连线历史，历史不回填。全量升级、旧库与备份结果待主代理补充，Phase 10 验收保留。 |
+| 4 | 数据库迁移 | Alembic 0001–0026 已落盘，head 为 `0026_agent_profile_novel_scope`；含 Agent 档案/运行快照、剧情历史和档案作品归属，迁移前档案保留为全局共享。全量升级、旧库与备份结果待本轮验证，Phase 10 验收保留。 |
 | 5 | Agent 系统 | 全局档案 CRUD、固定角色绑定/运行快照、受限模型参数/失败策略及部分成功成果采用已有实现；Provider 引用、身份/团队/工具权限、分层记忆与恢复仍缺。 |
 | 6 | 权限系统 | 未实现；见 AGENT_PERMISSION_MODEL.md。 |
 | 7 | 工作流系统 | 有进程内顺序 run；可编辑/持久恢复 DAG 未实现。 |
@@ -275,7 +281,7 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | 15 | README.md | 仅保留当前功能与部署说明。 |
 | 16 | INSTALLATION.md | 已记录 2527/8787 本机运行、自动迁移、迁移前数据库快照与作品备份兼容；已同步 v1.3.18。 |
 | 17 | DEPLOYMENT.md | 记录 loopback 限制及本机部署；公网部署不支持。 |
-| 18 | API_SPECIFICATION.md | 已同步 v1.5.0 单轮 Agent 图片请求限制/生命周期及 v1.4.20 历史/已删恢复端点、expected_revision 与 v21 备份契约；本轮验证按实施计划记录。 |
+| 18 | API_SPECIFICATION.md | 已同步 v1.5.1 Agent 档案作品范围、查询过滤和跨作品 run 拒绝，以及 v1.5.0 图片请求限制/生命周期和 v1.4.20 历史/已删恢复端点；本轮验证按实施计划记录。 |
 | 19 | DATABASE_SCHEMA.md | 已同步 0001–0025、两类剧情版本表、归档/恢复修订号、Agent 运行快照、v21 历史校验和副本映射；保留地图历史、规则证据、章节归档与遗留模板兼容边界。 |
 | 20 | AGENT_PERMISSION_MODEL.md | 本轮明确必需策略；代码执行器未实现。 |
 | 21 | SYSTEM_ARCHITECTURE.md | 已同步 0025 历史事务/恢复与 v21 备份路径、既有 Agent 档案/部分成果采用、Phase 6/7 安全与工作流边界；本轮验证由主代理补充。 |
@@ -293,7 +299,7 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | 3 | 人物/心理/动态状态/关系/认知/时间线 | v1.3.13 已交付状态/变量、认知、出场、关系、领域历史恢复、分析报告与持久化状态建议，保留档案/荣格/八字/OCEAN；完整剧情/事件联动及最终工作台验收仍未完成。 |
 | 4 | 知识/规则/地图/SVG/绑定/影响分析 | 部分：地图 CRUD/历史/受限 SVG、规则证据/过期展示、引用来源与地图对象详情、正文候选作者确认及 Agent 显式规则核对已有实现；事件引用/剧情节点有基础跨域关联。自动语义一致性、完整跨域影响图、审批批量修改和最终验收仍缺。 |
 | 5 | 剧情线/图/条件/时间线/伏笔/分析 | 部分：事件/时间线 CRUD、三类时间语义与只读冲突、剧情线/多线归属、图条件评估/分析/布局/导出/会话位置撤销、伏笔列表/网络/章节视图及章节删除归档已存在。v1.4.20 增加 0025 节点/连线历史、expected_revision 和已删恢复、v21 备份/重映射；全图操作级撤销、自定义等级、人物/地点约束、Agent 伏笔建议和完整验收仍缺。 |
-| 6 | Provider、Agent、工具、权限、任务、团队 | 部分：双协议/流式 Provider、全局 Agent 档案 CRUD、固定角色档案快照/受限模型参数/失败策略、部分成功成果采用和仅当前 run 使用的图片上下文已有实现。下一步身份/所有者/作品边界、Provider 密钥引用和逐工具 capability；团队/依赖/并行、分层记忆和持久恢复仍缺。 |
+| 6 | Provider、Agent、工具、权限、任务、团队 | 部分：双协议/流式 Provider、全局及作品级 Agent 档案 CRUD、固定角色档案快照/受限模型参数/失败策略、部分成功成果采用和仅当前 run 使用的图片上下文已有实现。下一步身份/所有者、Provider 密钥引用和逐工具 capability；团队/依赖/并行、分层记忆、作品包导入导出和持久恢复仍缺。 |
 | 7 | 提案审批/diff/冲突/audit/Agent workflows | 待开发：已有 run 成果采用和有限审计不等同 Proposal；逐项 approve/reject/revise/partial、diff/revision 冲突及持久 DAG 未实现。 |
 | 8 | Blueprint 与多 Agent 整书生成/一致性/作者审批 | 规划中，未实现。 |
 | 9 | 分析/研究/搜索/决策/平行分支 | 部分：基础写作统计及局部领域只读报告存在；研究库/FTS5/向量、完整分析指标/证据比较、Decision 与 Branch/Fork/Merge 未实现。 |

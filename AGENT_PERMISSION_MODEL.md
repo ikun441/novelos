@@ -1,8 +1,8 @@
 # NovelOS Agent 权限模型
 
-## 当前边界（v1.3.0 计划中）
+## 当前边界（截至 v1.5.1）
 
-Phase 1 进行中。固定四角色顺序 run 与模型设置仍非可配置 Agent/团队；尚无用户认证、成员 ACL、RBAC/capability 授权执行器、逐工具身份检查或提案审批系统。writing router 与 agent_runtime 拆分不等于权限系统。
+Phase 6 进行中。Agent 档案支持全局共享或绑定单一作品；按作品筛选时仅返回该作品档案和全局档案，run 创建会拒绝其他作品档案。尚无用户认证、成员 ACL、RBAC/capability 授权执行器、逐工具身份检查或提案审批系统。作品范围约束不等于用户身份授权；writing router 与 agent_runtime 拆分也不构成权限系统。
 
 v1.2.0 基线已有统一错误/request ID（包括 500 header）、3 MiB 常规请求及 10 MiB restore 边界、项目 JSON 副本备份和有限操作审计。v1.3.0 撤销作品模板 UI、新建/修改处理及活动端点，旧元数据仅为旧备份兼容保留，不做破坏性迁移；genre 仍为题材。上述能力不能替代身份/授权、全局限流、密钥加密或完整审计归因。API key 不返回客户端，但如保存在 settings 中仍无静态加密；仅适合受信任账户 loopback 本机运行。
 

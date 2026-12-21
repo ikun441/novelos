@@ -146,6 +146,8 @@ class RunRepository:
         profiles_by_id = {profile.id: profile for profile in profiles}
         if set(profiles_by_id) != set(profile_ids.values()):
             raise HTTPException(422, "所选 Agent 档案不存在。")
+        if any(profile.novel_id not in (None, payload.novel_id) for profile in profiles):
+            raise HTTPException(422, "所选 Agent 档案属于其他作品，不能用于当前协作。")
         if any(not profile.enabled for profile in profiles):
             raise HTTPException(422, "已停用的 Agent 档案不能用于新任务。")
         profile_snapshots = {}

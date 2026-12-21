@@ -108,6 +108,45 @@ class AgentProfileApiTests(unittest.TestCase):
         self.assertEqual(extra.status_code, 422, extra.text)
         self.assertEqual(self.client.get("/api/agent-studio/agents").json(), [])
 
+    def test_profiles_are_listed_and_accessed_within_their_novel_scope(self):
+        first_novel = self.client.post("/api/novels", json={"title": "作品甲"}).json()
+        second_novel = self.client.post("/api/novels", json={"title": "作品乙"}).json()
+        global_profile = self.client.post("/api/agent-studio/agents", json=self.payload()).json()
+        first_profile = self.client.post(
+            "/api/agent-studio/agents", json=self.payload() | {"name": "甲专属", "novel_id": first_novel["id"]},
+        ).json()
+        second_profile = self.client.post(
+            "/api/agent-studio/agents", json=self.payload() | {"name": "乙专属", "novel_id": second_novel["id"]},
+        ).json()
+
+        first_ids = {item["id"] for item in self.client.get(
+            f"/api/agent-studio/agents?novel_id={first_novel['id']}",
+        ).json()}
+        second_ids = {item["id"] for item in self.client.get(
+            f"/api/agent-studio/agents?novel_id={second_novel['id']}",
+        ).json()}
+        self.assertEqual(first_ids, {global_profile["id"], first_profile["id"]})
+        self.assertEqual(second_ids, {global_profile["id"], second_profile["id"]})
+        self.assertEqual(
+            self.client.get(f"/api/agent-studio/agents/{second_profile['id']}?novel_id={first_novel['id']}").status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f"/api/agent-studio/agents/{second_profile['id']}?revision=1&novel_id={first_novel['id']}",
+            ).status_code,
+            404,
+        )
+        moved = self.client.put(
+            f"/api/agent-studio/agents/{first_profile['id']}?novel_id={first_novel['id']}",
+            json=self.payload() | {"novel_id": second_novel["id"], "revision": 1},
+        )
+        self.assertEqual(moved.status_code, 422, moved.text)
+        invalid_scope = self.client.post(
+            "/api/agent-studio/agents", json=self.payload() | {"novel_id": "missing-novel"},
+        )
+        self.assertEqual(invalid_scope.status_code, 422, invalid_scope.text)
+
     def test_audit_failure_rolls_back_profile_creation_and_update(self):
         with patch.object(AuditRepository, "record", side_effect=RuntimeError("audit failure")):
             failed_create = self.client.post("/api/agent-studio/agents", json=self.payload())
