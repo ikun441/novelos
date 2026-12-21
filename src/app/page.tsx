@@ -15,6 +15,7 @@ import {
   Feather,
   Globe2,
   GitBranch,
+  ImagePlus,
   LayoutDashboard,
   Library,
   Loader2,
@@ -87,6 +88,7 @@ type View =
 
 type AgentHubSection = "collaboration" | "studio";
 type AgentProfileOption = { id: string; name: string; role: string; enabled: boolean };
+type AgentRunImage = { id: string; name: string; size: number; dataUrl: string };
 
 const viewLabels: Record<View, string> = {
   dashboard: "工作台",
@@ -1126,6 +1128,9 @@ function AgentWorkspace({
   const [prompt, setPrompt] = useState(
     "依据当前作品的最新章节和世界观设定，梳理下一章的冲突，检查人物与规则的一致性，并创作一段延续原文风格的正文。结尾留下一条可以回收的线索。",
   );
+  const [images, setImages] = useState<AgentRunImage[]>([]);
+  const [readingImages, setReadingImages] = useState(false);
+  const imageInput = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
   const [contextSelection, setContextSelection] = useState<RunContextSelection>(() => ({
@@ -1138,6 +1143,9 @@ function AgentWorkspace({
   const contextNotifyRef = useRef(notify);
   contextNotifyRef.current = notify;
   const timer = useRef<number | null>(null);
+  useEffect(() => {
+    setImages([]);
+  }, [novelId]);
   const novel =
     data.novels.find((item) => item.id === novelId) || data.novels[0];
   const latest = data.runs.find((item) => item.novel_id === novelId);
@@ -1205,6 +1213,60 @@ function AgentWorkspace({
   const activeTask =
     run?.tasks.find((task) => task.status === "running") ||
     run?.tasks.find((task) => task.status === "queued");
+  async function addImages(files: FileList | null) {
+    if (!files?.length) return;
+    const selectedFiles = Array.from(files);
+    if (images.length + selectedFiles.length > 3) {
+      notify("每轮协作最多发送 3 张图片。", true);
+      if (imageInput.current) imageInput.current.value = "";
+      return;
+    }
+    setReadingImages(true);
+    const accepted: AgentRunImage[] = [];
+    const errors: string[] = [];
+    let totalBytes = images.reduce((total, image) => total + image.size, 0);
+    try {
+      for (const file of selectedFiles) {
+        if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+          errors.push(`${file.name}：仅支持 PNG、JPEG、WebP`);
+          continue;
+        }
+        if (file.size > 2 * 1024 * 1024) {
+          errors.push(`${file.name}：单张不能超过 2 MiB`);
+          continue;
+        }
+        if (totalBytes + file.size > 6 * 1024 * 1024) {
+          errors.push(`${file.name}：本轮图片总量不能超过 6 MiB`);
+          continue;
+        }
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("读取结果无效"));
+            reader.onerror = () => reject(new Error("读取失败"));
+            reader.readAsDataURL(file);
+          });
+          await new Promise<void>((resolve, reject) => {
+            const preview = new window.Image();
+            preview.onload = () => preview.width * preview.height > 20_000_000
+              ? reject(new Error("图片像素尺寸不能超过 2000 万"))
+              : resolve();
+            preview.onerror = () => reject(new Error("无法识别图片内容"));
+            preview.src = dataUrl;
+          });
+          accepted.push({ id: crypto.randomUUID(), name: file.name, size: file.size, dataUrl });
+          totalBytes += file.size;
+        } catch (error) {
+          errors.push(`${file.name}：${(error as Error).message}`);
+        }
+      }
+      if (accepted.length) setImages((current) => [...current, ...accepted]);
+      if (errors.length) notify(`部分图片未添加：${errors.join("；")}`, true);
+    } finally {
+      setReadingImages(false);
+      if (imageInput.current) imageInput.current.value = "";
+    }
+  }
   async function start() {
     if (!novel || !prompt.trim() || !roles.length)
       throw new Error("请填写创作目标，并至少选择一位 Agent。");
@@ -1223,8 +1285,10 @@ function AgentWorkspace({
             roles.flatMap((role) => agentProfileIds[role] ? [[role, agentProfileIds[role]]] : []),
           ),
           context: contextSelection,
+          images: images.map((image) => ({ data_url: image.dataUrl })),
         }),
       });
+      setImages([]);
       setRun(created);
       notify(
         created.mode === "local"
@@ -1334,6 +1398,43 @@ function AgentWorkspace({
           rows={4}
           placeholder="告诉 Agent 你想推进什么…"
         />
+        <div className="agent-image-attachments" aria-label="本轮协作图片">
+          <input
+            ref={imageInput}
+            className="agent-image-input"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            multiple
+            aria-label="选择要发送给 Agent 的图片"
+            onChange={(event) => void addImages(event.target.files)}
+          />
+          <GlassButton
+            size="sm"
+            icon={readingImages ? <Loader2 className="agent-image-spinner" /> : <ImagePlus />}
+            iconPosition="start"
+            className="agent-image-add"
+            disabled={!data.settings.has_key || readingImages || images.length >= 3}
+            onClick={() => imageInput.current?.click()}
+          >
+            {readingImages ? "读取中" : "添加图片"}
+          </GlassButton>
+          <small>PNG、JPEG、WebP · 最多 3 张，每张 2 MiB · 仅用于本轮</small>
+          {images.map((image) => (
+            <div className="agent-image-preview" key={image.id}>
+              <img src={image.dataUrl} alt={image.name} title={image.name} />
+              <button
+                type="button"
+                className="agent-image-remove"
+                aria-label={`移除图片 ${image.name}`}
+                title="移除图片"
+                onClick={() => setImages((current) => current.filter((item) => item.id !== image.id))}
+              >
+                <X size={11} />
+              </button>
+            </div>
+          ))}
+          {!data.settings.has_key && <small className="agent-image-model-hint">配置模型服务后可发送图片。</small>}
+        </div>
         <div className="agent-role-selector">
           <span>参与角色</span>
           {agents.map((agent) => (
@@ -1424,7 +1525,7 @@ function AgentWorkspace({
           <small>
             <Zap size={14} />
             {data.settings.has_key
-              ? `将使用 ${data.settings.model}`
+              ? `将使用 ${data.settings.model}${images.length ? ` · ${images.length} 张图片` : ""}`
               : "当前使用本地分析模式"}
           </small>
           {run && ["queued", "running"].includes(run.status) ? (
@@ -1444,6 +1545,7 @@ function AgentWorkspace({
               errorLabel="请检查后重试"
               resetAfter={1800}
               resetKey={`${novelId}:${contextSelection.mode}:${contextSelection.anchor_chapter_id || ""}`}
+              disabled={readingImages}
               onActionError={(error) =>
                 notify(
                   error instanceof Error

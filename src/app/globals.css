@@ -1377,6 +1377,18 @@ button:disabled {
   border-color: #9987c0;
   box-shadow: 0 0 0 3px rgba(141, 119, 187, 0.1);
 }
+.agent-image-attachments { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 8px; }
+.agent-image-input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+html .agent-image-add[data-glass-host] { height: 27px; min-height: 27px; gap: 5px; padding: 0 9px; font-size: 10px; }
+.agent-image-attachments > small { color: var(--muted); font-size: 9px; line-height: 1.4; }
+.agent-image-attachments > .agent-image-model-hint { color: var(--muted); }
+.agent-image-preview { position: relative; width: 36px; height: 36px; overflow: visible; border: 1px solid var(--control-edge); border-radius: 9px; background: var(--surface-raised); box-shadow: 0 3px 9px rgba(22, 18, 30, .08); animation: agent-image-appear 180ms cubic-bezier(.22, 1, .36, 1) both; }
+.agent-image-preview > img { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.agent-image-remove { position: absolute; top: -5px; right: -5px; display: grid; width: 17px; height: 17px; place-items: center; padding: 0; color: var(--control-text); border: 1px solid var(--control-edge); border-radius: 50%; background: color-mix(in srgb, var(--surface-raised) 78%, transparent); -webkit-backdrop-filter: blur(10px) saturate(145%); backdrop-filter: blur(10px) saturate(145%); cursor: pointer; transition: scale 150ms ease, background-color 150ms ease; }
+.agent-image-remove:hover { scale: 1.08; background: var(--control-soft); }
+.agent-image-spinner { animation: agent-image-spin 850ms linear infinite; }
+@keyframes agent-image-appear { from { opacity: 0; scale: .88; translate: 0 3px; } to { opacity: 1; scale: 1; translate: 0 0; } }
+@keyframes agent-image-spin { to { rotate: 360deg; } }
 .agent-role-selector {
   display: flex;
   align-items: center;
@@ -5425,4 +5437,6 @@ html:not(.dark) .proposal-badge.approved { color: #4f8058; background: rgba(104,
     animation: none;
     transition-duration: 0ms;
   }
+  .agent-image-preview { animation: none; }
+  .agent-image-spinner { animation-duration: 1.6s; }
 }

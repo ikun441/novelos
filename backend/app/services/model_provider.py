@@ -40,6 +40,7 @@ def _response_text(payload: dict, api_format: str) -> str:
 
 def _request_payload(
     settings: dict, system_prompt: str, user_prompt: str, max_tokens: int, model_params: dict | None = None,
+    images: list[str] | None = None,
 ) -> tuple[str, dict]:
     model_params = model_params or {}
     api_format = settings["api_format"]
@@ -49,20 +50,32 @@ def _request_payload(
         common["stream_options"] = {"include_usage": False}
 
     if api_format == "responses":
+        user_content = user_prompt
+        if images:
+            user_content = [
+                {"type": "input_text", "text": user_prompt},
+                *[{"type": "input_image", "image_url": image} for image in images],
+            ]
         payload = {
             **common,
             "instructions": system_prompt,
-            "input": [{"role": "user", "content": user_prompt}],
+            "input": [{"role": "user", "content": user_content}],
             "max_output_tokens": max_tokens,
             "store": False,
         }
         reasoning_key = "reasoning"
     else:
+        user_content = user_prompt
+        if images:
+            user_content = [
+                {"type": "text", "text": user_prompt},
+                *[{"type": "image_url", "image_url": {"url": image}} for image in images],
+            ]
         payload = {
             **common,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
+                {"role": "user", "content": user_content},
             ],
             "max_tokens": max_tokens,
         }
@@ -85,8 +98,9 @@ async def generate_text(
     user_prompt: str,
     max_tokens: int,
     model_params: dict | None = None,
+    images: list[str] | None = None,
 ) -> str:
-    endpoint, payload = _request_payload(settings, system_prompt, user_prompt, max_tokens, model_params)
+    endpoint, payload = _request_payload(settings, system_prompt, user_prompt, max_tokens, model_params, images)
     headers = {"Authorization": f"Bearer {settings['api_key']}"}
     base_url = settings["base_url"].rstrip("/")
 

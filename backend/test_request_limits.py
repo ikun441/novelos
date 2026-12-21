@@ -15,6 +15,7 @@ class RequestLimits(unittest.TestCase):
 
         @app.post("/api/content")
         @app.post("/api/backups/restore")
+        @app.post("/api/runs")
         async def content(request: Request):
             return {"bytes": len(await request.body())}
 
@@ -40,6 +41,12 @@ class RequestLimits(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["bytes"], 4 * 1024 * 1024)
         response = self.client.post("/api/backups/restore", content=b"x" * (10 * 1024 * 1024 + 1))
+        self.assertEqual(response.status_code, 413)
+
+    def test_agent_run_supports_bounded_image_payloads(self):
+        response = self.client.post("/api/runs", content=b"x" * (8 * 1024 * 1024))
+        self.assertEqual(response.status_code, 200)
+        response = self.client.post("/api/runs", content=b"x" * (10 * 1024 * 1024 + 1))
         self.assertEqual(response.status_code, 413)
 
 

@@ -10,7 +10,7 @@ class RequestSizeLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        limit = (10 if scope.get("path") in ("/api/backups/restore", "/api/backups/preview") else 3) * 1024 * 1024
+        limit = (10 if scope.get("path") in ("/api/backups/restore", "/api/backups/preview", "/api/runs") else 3) * 1024 * 1024
         body = bytearray()
         while True:
             message = await receive()

@@ -287,11 +287,14 @@ def local_analysis(role, novel, chapters, entities, prompt, character_domains=No
 async def create_run(payload: RunCreate):
     with unit_of_work() as work:
         mode = "model" if settings_data(work.settings.values())["api_key"] else "local"
+        if payload.images and mode != "model":
+            raise HTTPException(400, "发送图片需要先在设置中配置模型服务。")
         if payload.agent_profile_ids and mode != "model":
             raise HTTPException(400, "使用 Agent 档案运行前，请先在设置中配置并测试模型服务。")
         result = work.runs.create(payload, mode)
     worker = asyncio.create_task(execute_run(
-        result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text
+        result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text,
+        images=[image.data_url for image in payload.images],
     ))
     WORKERS.add(worker)
     worker.add_done_callback(WORKERS.discard)

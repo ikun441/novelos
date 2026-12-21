@@ -6,7 +6,7 @@ import httpx
 from backend.app.repositories.writing import record_values
 
 
-async def execute_run(run_id, unit_of_work_factory, settings_data, roles, local_analysis, generate_text):
+async def execute_run(run_id, unit_of_work_factory, settings_data, roles, local_analysis, generate_text, images=None):
     try:
         with unit_of_work_factory() as work:
             if not work.runs.start(run_id):
@@ -60,9 +60,14 @@ async def execute_run(run_id, unit_of_work_factory, settings_data, roles, local_
                                 f"创作要求：{run['prompt']}\n\n参考材料：{context}",
                                 max_tokens,
                             )
-                            output = await generate_text(
-                                *generation_arguments, model_params,
-                            ) if profile else await generate_text(*generation_arguments)
+                            if profile:
+                                output = await generate_text(
+                                    *generation_arguments, model_params, **({"images": images} if images else {})
+                                )
+                            else:
+                                output = await generate_text(
+                                    *generation_arguments, **({"images": images} if images else {})
+                                )
                     else:
                         output = local_analysis(task["role"], novel, chapters, entities, run["prompt"], character_domains)
                     last_error = None

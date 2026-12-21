@@ -1,6 +1,13 @@
 # NovelOS 需求追踪与验收矩阵
 
-## v1.4.20 剧情图历史版本（发布准备）
+## v1.5.0 Agent 协作图片上下文
+
+- RQ-05/RQ-21 增量：`RunCreate.images` 仅接受 PNG/JPEG/WebP，最多 3 张、单张 2 MiB、总量 6 MiB，校验真实文件类型和像素尺寸；协作页支持添加、预览与移除。未配置模型服务时拒绝发送。
+- 图片只通过当前 `/api/runs` 任务的内存参数进入 Responses 或 Chat Completions 请求，不写入 `runs`、`tasks`、审计和作品备份；run response 不回显图片。请求总上限调整为 10 MiB。
+- 实现证据：`src/app/page.tsx`、`src/app/globals.css`、`backend/app/schemas/writing.py`、`backend/app/services/agent_runtime.py`、`backend/app/services/model_provider.py`、`backend/app/core/request_limits.py`、`backend/main.py`。后端全量 168 项、类型检查、生产构建、剧情布局 5 项、Python 编译和差异检查通过。
+- 这是 Phase 6 的单轮多模态上下文增量；不替代 Phase 2 作品附件导入导出或 Phase 9 研究库上传，不代表任何产品 Phase 完成。
+
+## v1.4.20 剧情图历史版本（已发布）
 
 - RQ-08/RQ-20：`0025_plot_graph_history`、两类版本模型、plot repository/API 与工作台加入节点/连线历史、已删除记录及恢复；现有对象恢复校验 `expected_revision`，已删除对象使用全部历史最大 revision 加一。节点恢复不自动恢复相连连线，不等同全图操作级撤销栈。
 - RQ-22：作品备份 v21 纳入 `plot_node_versions`、`plot_edge_versions` 和历史计数，兼容 v1–v20；副本恢复重映射活动/已删除对象、历史快照、关联/剧情线/端点及 `reference.target_id` 等值条件。缺失历史目标仅生成副本独立归档引用，不创建目标、不复连源作品。
@@ -268,11 +275,11 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | 15 | README.md | 仅保留当前功能与部署说明。 |
 | 16 | INSTALLATION.md | 已记录 2527/8787 本机运行、自动迁移、迁移前数据库快照与作品备份兼容；已同步 v1.3.18。 |
 | 17 | DEPLOYMENT.md | 记录 loopback 限制及本机部署；公网部署不支持。 |
-| 18 | API_SPECIFICATION.md | 已同步 v1.4.20 历史/已删恢复端点、expected_revision 与错误语义、v21 备份/兼容/ID 映射，并保留既有章节归档、人物/世界/地图/事件/伏笔/Agent 运行契约；本轮测试待补。 |
+| 18 | API_SPECIFICATION.md | 已同步 v1.5.0 单轮 Agent 图片请求限制/生命周期及 v1.4.20 历史/已删恢复端点、expected_revision 与 v21 备份契约；本轮验证按实施计划记录。 |
 | 19 | DATABASE_SCHEMA.md | 已同步 0001–0025、两类剧情版本表、归档/恢复修订号、Agent 运行快照、v21 历史校验和副本映射；保留地图历史、规则证据、章节归档与遗留模板兼容边界。 |
 | 20 | AGENT_PERMISSION_MODEL.md | 本轮明确必需策略；代码执行器未实现。 |
 | 21 | SYSTEM_ARCHITECTURE.md | 已同步 0025 历史事务/恢复与 v21 备份路径、既有 Agent 档案/部分成果采用、Phase 6/7 安全与工作流边界；本轮验证由主代理补充。 |
-| 22 | CHANGELOG.md | 新增 v1.4.20 发布准备、历史恢复/备份/修订号修复与下一阶段范围，保留原版本记录；未填写未运行测试数字，明确 `1.4.20 → 1.5.0` 规则。 |
+| 22 | CHANGELOG.md | 新增 v1.5.0 协作图片上下文范围和验证证据，并保留 v1.4.20 历史记录及补丁号 20 后提升次版本的规则。 |
 | 23 | .env.example | 包含 Provider 默认值；真实 Key 不写入示例文件或仓库。 |
 | 24 | Docker 配置（如适用） | 仓库未发现 Dockerfile/compose；属于待决可选交付，未实现。 |
 
@@ -286,7 +293,7 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | 3 | 人物/心理/动态状态/关系/认知/时间线 | v1.3.13 已交付状态/变量、认知、出场、关系、领域历史恢复、分析报告与持久化状态建议，保留档案/荣格/八字/OCEAN；完整剧情/事件联动及最终工作台验收仍未完成。 |
 | 4 | 知识/规则/地图/SVG/绑定/影响分析 | 部分：地图 CRUD/历史/受限 SVG、规则证据/过期展示、引用来源与地图对象详情、正文候选作者确认及 Agent 显式规则核对已有实现；事件引用/剧情节点有基础跨域关联。自动语义一致性、完整跨域影响图、审批批量修改和最终验收仍缺。 |
 | 5 | 剧情线/图/条件/时间线/伏笔/分析 | 部分：事件/时间线 CRUD、三类时间语义与只读冲突、剧情线/多线归属、图条件评估/分析/布局/导出/会话位置撤销、伏笔列表/网络/章节视图及章节删除归档已存在。v1.4.20 增加 0025 节点/连线历史、expected_revision 和已删恢复、v21 备份/重映射；全图操作级撤销、自定义等级、人物/地点约束、Agent 伏笔建议和完整验收仍缺。 |
-| 6 | Provider、Agent、工具、权限、任务、团队 | 部分：双协议/流式 Provider、全局 Agent 档案 CRUD、固定角色档案快照/受限模型参数/失败策略及部分成功成果采用已有实现。下一步身份/所有者/作品边界、Provider 密钥引用和逐工具 capability；团队/依赖/并行、分层记忆和持久恢复仍缺。 |
+| 6 | Provider、Agent、工具、权限、任务、团队 | 部分：双协议/流式 Provider、全局 Agent 档案 CRUD、固定角色档案快照/受限模型参数/失败策略、部分成功成果采用和仅当前 run 使用的图片上下文已有实现。下一步身份/所有者/作品边界、Provider 密钥引用和逐工具 capability；团队/依赖/并行、分层记忆和持久恢复仍缺。 |
 | 7 | 提案审批/diff/冲突/audit/Agent workflows | 待开发：已有 run 成果采用和有限审计不等同 Proposal；逐项 approve/reject/revise/partial、diff/revision 冲突及持久 DAG 未实现。 |
 | 8 | Blueprint 与多 Agent 整书生成/一致性/作者审批 | 规划中，未实现。 |
 | 9 | 分析/研究/搜索/决策/平行分支 | 部分：基础写作统计及局部领域只读报告存在；研究库/FTS5/向量、完整分析指标/证据比较、Decision 与 Branch/Fork/Merge 未实现。 |

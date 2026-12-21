@@ -17,7 +17,7 @@ def settings(api_format="responses", streaming=True):
 
 
 class ModelProviderTests(unittest.IsolatedAsyncioTestCase):
-    async def generate(self, payload, response, api_format="responses", streaming=True, model_params=None):
+    async def generate(self, payload, response, api_format="responses", streaming=True, model_params=None, images=None):
         requests = []
 
         async def handle(request):
@@ -26,7 +26,7 @@ class ModelProviderTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
             output = await generate_text(
-                client, settings(api_format, streaming), "system", "prompt", 32, model_params,
+                client, settings(api_format, streaming), "system", "prompt", 32, model_params, images,
             )
         return output, requests
 
@@ -113,6 +113,35 @@ class ModelProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(chat_payload["temperature"], 0.35)
         self.assertEqual(chat_payload["top_p"], 0.8)
         self.assertEqual(chat_payload["reasoning_effort"], "medium")
+
+    async def test_images_use_responses_input_image_content(self):
+        image = "data:image/png;base64,aGVsbG8="
+        output, requests = await self.generate(
+            None,
+            httpx.Response(200, json={"output_text": "已查看图片"}),
+            streaming=False, images=[image],
+        )
+        payload = json.loads(requests[0].content)
+        self.assertEqual(output, "已查看图片")
+        self.assertEqual(payload["input"][0]["content"], [
+            {"type": "input_text", "text": "prompt"},
+            {"type": "input_image", "image_url": image},
+        ])
+        self.assertFalse(payload["store"])
+
+    async def test_images_use_chat_completions_image_url_content(self):
+        image = "data:image/webp;base64,aGVsbG8="
+        output, requests = await self.generate(
+            None,
+            httpx.Response(200, json={"choices": [{"message": {"content": "已查看图片"}}]}),
+            api_format="chat_completions", streaming=False, images=[image],
+        )
+        payload = json.loads(requests[0].content)
+        self.assertEqual(output, "已查看图片")
+        self.assertEqual(payload["messages"][1]["content"], [
+            {"type": "text", "text": "prompt"},
+            {"type": "image_url", "image_url": {"url": image}},
+        ])
 
     async def test_empty_output_is_rejected(self):
         with self.assertRaises(ModelProviderError):

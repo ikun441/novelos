@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.0] - 2026-12-21
+
+### Added
+- Agent 协作输入支持附带最多 3 张 PNG、JPEG 或 WebP 参考图，每张不超过 2 MiB、总计不超过 6 MiB；显示缩略图并可移除。图片仅供本轮模型上下文使用，不会保存到 run/task、作品备份或审计记录。
+- Responses 与 Chat Completions 两种请求格式均支持图片内容；未配置模型时明确拒绝图片协作。
+
+### Verification
+- 后端全量 168 项通过；`npm run typecheck`、`npm run build`、剧情布局 5 项、Python `compileall` 与 `git diff --check` 通过。
+
+### Scope / Status
+- 本轮推进 Phase 6 的多模态协作上下文能力；不代表身份/所有者隔离、权限/capability 或 Phase 6 完成。Phase 1–9 仍存在部分实现或待开发项，Phase 10 未完成。
+- 单轮图片输入不替代 Phase 2 作品附件导入导出或 Phase 9 研究资料库/FTS5。
+
 ## [1.4.20] - 2026-12-21
 
 ### Added

@@ -2,13 +2,13 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范按 v1.4.20 工作区实现准备，集成验证结果由主代理补充。Agent Studio 配置档案已连接固定角色 run，并在任务创建时冻结模型配置和失败策略；部分成功任务的产物可单独用于成果采用。新增剧情节点/连线历史、已删恢复及 v21 作品备份，兼容 v1–v20；全局档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范按 v1.5.0 工作区实现准备，本轮集成验证结果记录在版本计划。Agent Studio 配置档案已连接固定角色 run，并在任务创建时冻结模型配置和失败策略；部分成功任务的产物可单独用于成果采用。协作请求可携带仅供当前 run 使用的图片；图片不写入 run/task 或作品备份。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；全局档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 通用错误与请求限制
 
 错误响应包含 error 对象，字段 code、message、request_id；detail 保留兼容，验证错误的 detail 为去敏字段位置。每个应用错误均有 X-Request-ID，包括 500；request limit 413 也返回该头。验证失败 422 validation_error，SQLite integrity 409 database_conflict，SQLite error 503 database_unavailable，内部错误 500 internal_error，HTTPException 使用 http_<status>。错误体不暴露原始异常。
 
-常规请求上限 3 MiB；POST /api/backups/preview 与 /api/backups/restore 上限 10 MiB。超限 413。尚无全局 rate limiter、用户认证或完整文件上传扫描。
+常规请求上限 3 MiB；POST `/api/backups/preview`、`/api/backups/restore` 与 `/api/runs` 上限 10 MiB。超限 413。尚无全局 rate limiter、用户认证或完整文件上传扫描。
 
 ## 作品模板端点退役
 
@@ -134,7 +134,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | POST /api/characters/{id}/state-suggestions/{suggestion_id}/accept、/dismiss | 采纳或忽略结构化 Agent 状态建议；过期 revision 不可直接采纳 |
 | GET/POST /api/characters/{id}/knowledge、/appearances；GET/POST /api/novels/{id}/character-relationships；PUT/DELETE 对应记录路径 | 人物认知、出场、关系 CRUD；提供 revision 保护和历史记录/恢复端点 |
 | PUT /api/settings；POST /api/settings/test | 模型设置及连通性测试；设置包括 `base_url`、`model`、`api_format`、`streaming`、`daily_goal`，API Key 单独保存 |
-| POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply | 顺序创建、查询、取消并采用角色任务。请求 `agent_profile_ids` 是固定角色名到已启用档案 ID 的映射；档案运行需要已配置的模型 API。返回任务只含档案 ID/name/role/revision，完整 prompt/model 参数仅保存在任务快照并供服务执行；run 仍是进程内工作者，不支持 Proposal 审批、DAG 或重启恢复 |
+| POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply | 顺序创建、查询、取消并采用角色任务。请求 `agent_profile_ids` 是固定角色名到已启用档案 ID 的映射；可选 `images` 最多 3 项，每项为 PNG/JPEG/WebP 的 `data_url`，单张 2 MiB、总量 6 MiB，且需配置模型 API。图片只随本次模型调用传递，不落库、不回显且不进入备份。返回任务只含档案 ID/name/role/revision，完整 prompt/model 参数仅保存在任务快照并供服务执行；run 仍是进程内工作者，不支持 Proposal 审批、DAG 或重启恢复 |
 | GET /api/novels/{id}/export | Markdown 正文导出，不是备份 |
 
 ## Agent Studio 配置档案（v1.4.18）
