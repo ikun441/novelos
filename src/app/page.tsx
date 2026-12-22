@@ -61,6 +61,7 @@ import {
   WorldView,
 } from "@/components/workspace-tools";
 import { Cover, OrbitArtwork } from "@/components/artwork";
+import { summarizeRunTaskProgress } from "@/lib/run-progress";
 import {
   AgentRole,
   AgentTeam,
@@ -1282,8 +1283,7 @@ function AgentWorkspace({
       if (timer.current) window.clearInterval(timer.current);
     };
   }, [run?.id, run?.status]);
-  const completedCount =
-    run?.tasks.filter((task) => task.status === "completed").length || 0;
+  const taskProgress = summarizeRunTaskProgress(run?.tasks.map((task) => task.status) || []);
   const activeTask =
     run?.tasks.find((task) => task.status === "running") ||
     run?.tasks.find((task) => task.status === "queued");
@@ -1741,12 +1741,16 @@ function AgentWorkspace({
               <div className="run-progress-bar">
                 <span
                   style={{
-                    width: `${run.tasks.length ? (completedCount / run.tasks.length) * 100 : 0}%`,
+                    width: `${run.tasks.length ? (taskProgress.terminal / run.tasks.length) * 100 : 0}%`,
                   }}
                 />
               </div>
               <span>
-                {completedCount}/{run.tasks.length} 个 Agent 已完成
+                {taskProgress.completed} 已完成
+                {taskProgress.failed > 0 && ` · ${taskProgress.failed} 失败`}
+                {taskProgress.skipped > 0 && ` · ${taskProgress.skipped} 已跳过`}
+                {taskProgress.cancelled > 0 && ` · ${taskProgress.cancelled} 已取消`}
+                {taskProgress.remaining > 0 && ` · ${taskProgress.remaining} 待完成`}
               </span>
             </div>
             {run.context?.selected?.length ? <div className="run-context-summary" aria-label="本次协作实际使用的上下文">

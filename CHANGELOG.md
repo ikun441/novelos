@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.5.10] - 2026-12-22
+
+### Improved
+- Agent 团队运行监视器现在把已跳过任务计入终态进度，失败/跳过/取消/待完成数量分别呈现，避免依赖失败后进度条长期停在未完成。
+
+### Verification
+- 后端全量 213 项及 Agent 团队后端专项 7 项、`npm run build`、`npm run typecheck`、`npm run test:run-progress`（2 项）、`npm run test:plot-layout`（5 项）和 `git diff --check` 通过。
+- 2527/8787 健康检查均返回 v1.5.10；本轮未修改后端调度代码。
+- 团队执行仍为顺序调度；完整权限、持久化 DAG、并行和提案审批继续开发。
+
 ## [1.5.9] - 2026-12-22
 
 ### Added

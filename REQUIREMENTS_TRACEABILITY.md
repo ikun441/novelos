@@ -1,5 +1,11 @@
 # NovelOS 需求追踪与验收矩阵
 
+## v1.5.10 Agent 团队任务进度
+
+- RQ-05/RQ-23：团队任务监视器把 `completed`、`failed`、`skipped`、`cancelled` 与非终态分别汇总，跳过的依赖分支不再让进度条停滞；状态仍逐任务可见。
+- 实现与测试：`src/lib/run-progress.ts`、`scripts/test-run-progress.mjs`、`src/app/page.tsx`；后端全量 213 项、Agent 团队专项 7 项、生产构建、TypeScript 检查、进度专项 2 项、剧情布局 5 项及 `git diff --check` 通过。2527/8787 均报告 v1.5.10。
+- 此切片仅改进反馈，不代表 Phase 6/7 或最终用户旅程验收完成。
+
 ## v1.5.9 Agent 团队顺序调度与选区 AI 图片输入
 
 - RQ-05/RQ-21：Agent 工作台可选择当前作品团队；run 冻结团队 revision 与成员配置，按依赖拓扑顺序执行，仅传递 capability 允许的直接依赖产物；continue 失败策略会跳过依赖失效的后续成员而继续独立成员。尚无团队并行、团队 run 续跑、身份/ACL、通用逐工具授权或持久化 DAG。
@@ -278,7 +284,7 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | 6 | 创建世界观 Agent | 部分：可保存世界观档案并绑定 `world` 固定角色；尚无单 Agent 工具权限或团队依赖。 |
 | 7 | 创建剧情架构 Agent | 部分：可保存规划档案并绑定 `planner` 固定角色；尚无可配置多分支团队或独立 workflow。 |
 | 8 | 为每个 Agent 分配不同权限 | 部分：Agent Studio 可配置受限只读上下文 capability，运行时按快照和本次手选内容过滤；未实现用户/团队隔离、资源身份校验或通用逐工具授权。 |
-| 9 | 创建 Agent 团队 | 未实现：无 team/职责/依赖。 |
+| 9 | 创建 Agent 团队 | 已部分实现：团队 CRUD、职责/依赖配置与无环校验可用；v1.5.9 工作台可选团队并按依赖顺序运行，冻结团队配置，限制直接依赖产物，continue 失败时跳过依赖分支。团队并行、身份/ACL、任务恢复、完整 DAG 与 Phase 6 安全验收仍未完成。 |
 | 10 | 启动整书框架生成任务 | 未实现：无 Book Blueprint Generator。 |
 | 11 | Agent 建立初始世界观 | 未实现：无结构化生成/审批保存工作流。 |
 | 12 | Agent 建立人物档案 | 部分：人物档案模型/API 和手动工作台持久化已建立；Agent 自动生成并经作者审批写入尚未实现。 |
