@@ -18,6 +18,7 @@ from backend.app.api.backups import backups_router
 from backend.app.core.errors import install_error_handlers
 from backend.app.core.request_limits import RequestSizeLimit
 from backend.app.api.audit import audit_router
+from backend.app.api.proposals import proposals_router
 from backend.app.api.agents import agent_profiles_router
 from backend.app.api.agent_teams import agent_teams_router
 from backend.app.api.providers import agent_providers_router
@@ -478,3 +479,4 @@ def unit_of_work():
 
 
 app.include_router(writing_router(unit_of_work, settings_data, generate_text))
+app.include_router(proposals_router(unit_of_work))

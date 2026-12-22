@@ -30,6 +30,7 @@ APPLICATION_TABLES = {
     "agent_providers",
     "agent_teams",
     "agent_team_members",
+    "proposals",
     "character_states",
     "character_knowledge",
     "character_appearances",

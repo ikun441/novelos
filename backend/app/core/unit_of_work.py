@@ -12,6 +12,7 @@ from backend.app.repositories.system import (
 )
 from backend.app.repositories.agents import AgentProfileRepository
 from backend.app.repositories.agent_teams import AgentTeamRepository
+from backend.app.repositories.proposals import ProposalRepository
 from backend.app.repositories.providers import AgentProviderRepository
 from backend.app.repositories.characters import CharacterRepository
 from backend.app.repositories.maps import WorldMapRepository
@@ -38,6 +39,9 @@ class UnitOfWork:
         self.providers = AgentProviderRepository(self.session, identifier, now, self.audit)
         self.novels = NovelRepository(self.session, identifier, now, words, self.audit)
         self.chapters = ChapterRepository(self.session, identifier, now, words, self.audit)
+        self.proposals = ProposalRepository(
+            self.session, identifier, now, self.audit, self.chapters
+        )
         self.notes = NoteRepository(self.session, identifier, now)
         self.entities = EntityRepository(self.session, identifier, now, self.audit)
         self.characters = CharacterRepository(self.session, identifier, now, self.audit)

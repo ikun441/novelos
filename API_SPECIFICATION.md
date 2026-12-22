@@ -134,7 +134,10 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | POST /api/characters/{id}/state-suggestions/{suggestion_id}/accept、/dismiss | 采纳或忽略结构化 Agent 状态建议；过期 revision 不可直接采纳 |
 | GET/POST /api/characters/{id}/knowledge、/appearances；GET/POST /api/novels/{id}/character-relationships；PUT/DELETE 对应记录路径 | 人物认知、出场、关系 CRUD；提供 revision 保护和历史记录/恢复端点 |
 | PUT /api/settings；POST /api/settings/test | 模型设置及连通性测试；设置包括 `base_url`、`model`、`api_format`、`streaming`、`daily_goal`，API Key 单独保存 |
-| POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply、/resume | 顺序创建、查询、取消、采用角色任务；合格的本版无图片中断 run 可由作者显式确认后续跑为独立 run，旧记录默认不可恢复。请求 `agent_profile_ids` 是固定角色名到已启用档案 ID 的映射；可选 `images` 最多 3 项，每项为 PNG/JPEG/WebP 的 `data_url`，单张 2 MiB、总量 6 MiB，且需配置模型 API。图片只随本次模型调用传递，不落库、不回显且不进入备份。返回任务只含档案 ID/name/role/revision，完整 prompt/model 参数仅保存在任务快照并供服务执行；run 仍非持久化 DAG，不支持 Proposal 审批或完整调度恢复 |
+| POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply、/resume | 顺序创建、查询、取消、采用角色任务；合格的本版无图片中断 run 可由作者显式确认后续跑为独立 run，旧记录默认不可恢复。请求 `agent_profile_ids` 是固定角色名到已启用档案 ID 的映射；可选 `images` 最多 3 项，每项为 PNG/JPEG/WebP 的 `data_url`，单张 2 MiB、总量 6 MiB，且需配置模型 API。图片只随本次模型调用传递，不落库、不回显且不进入备份。返回任务只含档案 ID/name/role/revision，完整 prompt/model 参数仅保存在任务快照并供服务执行；run 仍为顺序执行，不等同持久化 DAG。
+| GET /api/novels/{id}/proposal-sources；GET/POST /api/novels/{id}/proposals；GET /api/proposals/{id} | 列出当前作品可作为提案来源的已完成模型 `writer` 任务；创建/读取逐项章节提案。创建校验任务、证据和目标章节归属及 `target_revision`，保留原正文快照与建议正文。
+| POST /api/proposals/{id}/decision | 逐项提交 `approve`、`revise` 或 `partial`；必须提交当前 `target_revision`，修改后批准/部分接受必须提交非空最终正文。成功沿用章节版本服务生成新 revision，并记录 Proposal 与章节审计。
+| POST /api/proposals/{id}/actions | 逐项提交 `reject`、`reanalyse`、`cancel` 或 `supersede`；拒绝/取消/取代必须填写原因。`reanalyse` 只记录请求次数与说明，当前不自动启动 Agent。
 | GET /api/novels/{id}/export | Markdown 正文导出，不是备份 |
 
 ## Agent Studio 档案与团队配置（v1.5.7）
@@ -186,7 +189,7 @@ Provider 密钥保存于仓库根 `.env.local` 的派生环境变量名下，文
 
 迁移前记录默认不可续跑；含图片的 run 不可续跑，因为图片只存在于原请求内存中。续跑不保存密钥，执行时从当前本机密钥存储读取；当前编辑器输入不加入恢复请求。UI 需提示原请求可能已由上游计费、重试可能再次计费，并要求作者确认。
 
-v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务输出，失败/跳过任务不混入笔记或章节草稿；没有成功产物时拒绝采用。这是 run 成果采用，不是逐项 Proposal 审批、Agent 权限或持久化工作流。
+v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务输出，失败/跳过任务不混入笔记或章节草稿；没有成功产物时拒绝采用。v1.5.13 增加逐项 Proposal 审批基础，但它仍不是持久化工作流：重新分析只记录请求，尚无 DAG、并行、条件、暂停/恢复或自动调度。
 
 ## 地图编辑与 SVG 导入边界
 
@@ -204,7 +207,7 @@ v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务
 
 FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。当前已有人物状态/认知/出场/关系及领域历史、地图 CRUD/历史、世界规则正文证据与引用来源追踪、故事事件/多时间线及只读时间冲突报告、伏笔列表/网络/章节时间线、剧情线/节点多线归属、条件只读评估、结构/一致性报告、自动布局/会话位置撤销，以及 Agent 档案/运行快照/部分成功成果采用。v1.4.20 增量为剧情节点/连线持久历史与已删恢复、v21 备份及副本 ID 重映射；本轮集成和测试结果由主代理补充。
 
-上述只读报告、正文候选和规则证据不构成自动语义一致性判定。全图操作级撤销、人物/地点完整时间约束、Agent 伏笔建议、跨域影响图与审批批量修改仍未完成；受限顺序 run 恢复不等于持久化 DAG。Phase 0 文档基线之外各阶段保留部分/待开发/待验收状态。下一步继续 Phase 6 身份与作品/所有者边界、通用逐工具 capability、团队/依赖/并行及完整持久化工作流，再推进 Phase 7 逐项提案审批。应用版本按 `1.5.20 → 1.6.0` 推进，不与备份格式版本混用。
+上述只读报告、正文候选和规则证据不构成自动语义一致性判定。全图操作级撤销、人物/地点完整时间约束、Agent 伏笔建议、跨域影响图与审批批量修改仍未完成；提案重分析当前只记录请求，run 续跑也不等于持久化 DAG。Phase 0 文档基线之外各阶段保留部分/待开发/待验收状态。Phase 6 身份与作品/所有者边界、通用逐工具 capability、团队/依赖/并行及完整持久化工作流仍待推进；Phase 7 的提案逐项审批基础已接入，后续补批量逐项交互、DAG 工作流节点/执行恢复与阶段验收。应用版本按 `1.5.20 → 1.6.0` 推进，不与备份格式版本混用。
 
 ## v1.3.11 事务与协作状态
 

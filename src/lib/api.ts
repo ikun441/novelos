@@ -463,6 +463,54 @@ export type Run = {
   context?: RunContextPreview | null;
   tasks: Task[];
 };
+export type ProposalEvidence = {
+  source_type: "chapter" | "entity" | "note" | "task";
+  source_id: string;
+  label: string;
+  excerpt: string;
+};
+export type Proposal = {
+  id: string;
+  novel_id: string;
+  chapter_id: string;
+  task_id: string;
+  agent_profile_id: string | null;
+  agent_name: string;
+  title: string;
+  change_type: string;
+  reason: string;
+  original_content: string;
+  suggested_content: string;
+  evidence: ProposalEvidence[];
+  base_revision: number;
+  current_revision: number | null;
+  is_stale: boolean;
+  status: "pending" | "approved" | "rejected" | "revised" | "superseded" | "cancelled";
+  decision_type: string | null;
+  decision_reason: string;
+  accepted_content: string | null;
+  reanalysis_count: number;
+  reanalysis_requested_at: string | null;
+  created_at: string;
+  updated_at: string;
+  decided_at: string | null;
+};
+export type ProposalSource = {
+  task_id: string;
+  run_id: string;
+  prompt: string;
+  agent_name: string;
+  output_preview: string;
+  finished_at: string | null;
+};
+export type ProposalCreateRequest = {
+  task_id: string;
+  target_revision: number;
+  title: string;
+  reason: string;
+  suggested_content: string;
+  evidence: ProposalEvidence[];
+};
 export type RunContextMode = "current" | "selected" | "adjacent" | "full_book";
 export type RunContextSelection = {
   mode: RunContextMode;

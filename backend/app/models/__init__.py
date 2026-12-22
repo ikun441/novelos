@@ -9,6 +9,7 @@ class Base(DeclarativeBase):
 from backend.app.models.content import Chapter, ChapterVersion, Entity, EntityVersion, Note, Novel, ProjectType, Snapshot, WorldRuleEvidence
 from backend.app.models.agents import AgentProfile
 from backend.app.models.agent_teams import AgentTeam, AgentTeamMember
+from backend.app.models.proposals import Proposal
 from backend.app.models.providers import AgentProvider
 from backend.app.models.chapter_archives import ChapterDeletionArchive
 from backend.app.models.characters import CharacterAppearance, CharacterDomainVersion, CharacterKnowledge, CharacterRelationship, CharacterState, CharacterStateSuggestion
@@ -41,6 +42,7 @@ __all__ = [
     "Note",
     "Novel",
     "ProjectType",
+    "Proposal",
     "Run",
     "Setting",
     "Snapshot",

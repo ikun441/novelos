@@ -4922,6 +4922,23 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .proposal-evidence small { color: #9e95a7; font-size: 8px; }
 .proposal-evidence button { display: inline-flex; align-items: center; gap: 4px; color: #c2acd6; background: transparent; font-size: 8px; }
 .proposal-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 13px; border-top: 1px solid rgba(229, 214, 245, 0.07); }
+.proposal-compose { display: grid; gap: 12px; margin: 12px 0; padding: 14px; }
+.proposal-compose .planning-panel-title { margin-bottom: 2px; }
+.proposal-compose .planning-panel-title h3 { font-size: 13px; }
+.proposal-compose-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.proposal-compose-grid > label { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: 9px; }
+.proposal-compose-wide { grid-column: 1 / -1; }
+.proposal-compose-grid input,
+.proposal-compose-grid textarea { width: 100%; min-width: 0; padding: 9px 10px; color: var(--control-text); border: 1px solid var(--control-border); border-radius: 9px; outline: none; background: var(--control-bg); font: inherit; font-size: 10px; line-height: 1.65; resize: vertical; }
+.proposal-compose-grid input:focus,
+.proposal-compose-grid textarea:focus { border-color: var(--control-focus-border); box-shadow: 0 0 0 2px var(--control-focus-ring); }
+.proposal-compose-warning { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.65; }
+.proposal-compose-actions { display: flex; justify-content: flex-end; gap: 7px; }
+.proposal-conflict-note { margin: 10px 0 0; padding: 9px 10px; color: #dbb7a4; border: 1px solid rgba(192, 128, 94, 0.18); border-radius: 9px; background: rgba(159, 97, 67, 0.08); font-size: 9px; line-height: 1.65; }
+.proposal-decision-note { display: grid; gap: 6px; margin-top: 10px; color: var(--muted); font-size: 9px; line-height: 1.5; }
+.proposal-decision-note span { margin-left: 6px; color: #d8b58f; font-size: 8px; }
+.proposal-decision-note textarea { width: 100%; min-height: 56px; padding: 8px 10px; color: var(--control-text); border: 1px solid var(--control-border); border-radius: 9px; outline: none; background: var(--control-bg); font: inherit; font-size: 10px; line-height: 1.6; resize: vertical; }
+.proposal-decision-note textarea:focus { border-color: var(--control-focus-border); box-shadow: 0 0 0 2px var(--control-focus-ring); }
 .workflow-layout { display: grid; grid-template-columns: minmax(0, 1fr) 225px; gap: 14px; align-items: start; }
 .workflow-track { display: flex; align-items: center; justify-content: space-between; gap: 7px; min-height: 210px; padding: 12px 0; }
 .workflow-node { display: grid; width: 23%; min-height: 125px; align-content: start; gap: 8px; padding: 13px; border: 1px solid rgba(231, 216, 248, 0.09); border-radius: 13px; background: linear-gradient(145deg, rgba(47, 42, 55, 0.85), rgba(31, 29, 37, 0.86)); }
