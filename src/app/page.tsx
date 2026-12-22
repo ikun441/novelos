@@ -1133,6 +1133,7 @@ function AgentWorkspace({
   );
   const [images, setImages] = useState<AgentRunImage[]>([]);
   const [readingImages, setReadingImages] = useState(false);
+  const [imageDropActive, setImageDropActive] = useState(false);
   const [resuming, setResuming] = useState(false);
   const imageInput = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState<Run | null>(null);
@@ -1248,24 +1249,33 @@ function AgentWorkspace({
   const activeTask =
     run?.tasks.find((task) => task.status === "running") ||
     run?.tasks.find((task) => task.status === "queued");
-  async function addImages(files: FileList | null) {
-    if (!files?.length) return;
-    const selectedFiles = Array.from(files);
-    if (images.length + selectedFiles.length > 3) {
+  async function addImages(files: FileList | File[] | null) {
+    const selectedFiles = files ? Array.from(files) : [];
+    if (!selectedFiles.length) return;
+    if (!imageRecipientRoles.length) {
+      notify("请先配置可用模型密钥；选用 Agent 档案时，还需至少一位获准读取图片。", true);
+      if (imageInput.current) imageInput.current.value = "";
+      return;
+    }
+    const imageFiles = selectedFiles.filter((file) => ["image/png", "image/jpeg", "image/webp"].includes(file.type));
+    const errors = selectedFiles
+      .filter((file) => !["image/png", "image/jpeg", "image/webp"].includes(file.type))
+      .map((file) => `${file.name}：仅支持 PNG、JPEG、WebP`);
+    if (!imageFiles.length) {
+      if (errors.length) notify(`图片未添加：${errors.join("；")}`, true);
+      if (imageInput.current) imageInput.current.value = "";
+      return;
+    }
+    if (images.length + imageFiles.length > 3) {
       notify("每轮协作最多发送 3 张图片。", true);
       if (imageInput.current) imageInput.current.value = "";
       return;
     }
     setReadingImages(true);
     const accepted: AgentRunImage[] = [];
-    const errors: string[] = [];
     let totalBytes = images.reduce((total, image) => total + image.size, 0);
     try {
-      for (const file of selectedFiles) {
-        if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-          errors.push(`${file.name}：仅支持 PNG、JPEG、WebP`);
-          continue;
-        }
+      for (const file of imageFiles) {
         if (file.size > 2 * 1024 * 1024) {
           errors.push(`${file.name}：单张不能超过 2 MiB`);
           continue;
@@ -1434,7 +1444,34 @@ function AgentWorkspace({
           ))}
         </div>
       </section>
-      <section className="agent-console">
+      <section
+        className={`agent-console${imageDropActive ? " is-image-drop-active" : ""}`}
+        onDragEnter={(event) => {
+          if (Array.from(event.dataTransfer.types).includes("Files")) {
+            event.preventDefault();
+            setImageDropActive(true);
+          }
+        }}
+        onDragOver={(event) => {
+          if (Array.from(event.dataTransfer.types).includes("Files")) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+            setImageDropActive(true);
+          }
+        }}
+        onDragLeave={(event) => {
+          const nextTarget = event.relatedTarget;
+          if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) setImageDropActive(false);
+        }}
+        onDrop={(event) => {
+          if (Array.from(event.dataTransfer.types).includes("Files")) {
+            event.preventDefault();
+            void addImages(event.dataTransfer.files);
+          }
+          setImageDropActive(false);
+        }}
+      >
+        {imageDropActive && <div className="agent-image-drop-hint" role="status"><ImagePlus size={18} />松开以添加图片</div>}
         <div className="agent-console-head">
           <div>
             <span className="section-kicker">START A RUN</span>
@@ -1452,6 +1489,16 @@ function AgentWorkspace({
           aria-label="协作目标"
           rows={4}
           placeholder="告诉 Agent 你想推进什么…"
+          onPaste={(event) => {
+            const files = Array.from(event.clipboardData.items)
+              .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+              .map((item) => item.getAsFile())
+              .filter((file): file is File => file !== null);
+            if (files.length) {
+              event.preventDefault();
+              void addImages(files);
+            }
+          }}
         />
         <div className="agent-image-attachments" aria-label="本轮协作图片">
           <input
@@ -1473,7 +1520,7 @@ function AgentWorkspace({
           >
             {readingImages ? "读取中" : "添加图片"}
           </GlassButton>
-          <small>PNG、JPEG、WebP · 最多 3 张，每张 2 MiB · 仅用于本轮</small>
+          <small>PNG、JPEG、WebP · 最多 3 张，每张 2 MiB · 可点击、粘贴或拖入 · 仅用于本轮</small>
           {images.length > 0 && imageRecipientNames.length > 0 && <small role="status">图片将发送给：{imageRecipientNames.join("、")}。未获授权的 Agent 不会收到图片。</small>}
           {images.length > 0 && imageRecipientNames.length === 0 && <small className="agent-image-warning" role="status">当前所选 Agent 档案均未获准读取图片；请在 Agent 工作室授予“本次运行附带图片”权限。</small>}
           {images.map((image) => (
@@ -1490,7 +1537,7 @@ function AgentWorkspace({
               </button>
             </div>
           ))}
-          {!imageRecipientRoles.length && <small className="agent-image-model-hint">当前角色需要可用的模型密钥，并且所选 Agent 档案需获准读取图片。</small>}
+          {!imageRecipientRoles.length && <small className="agent-image-model-hint">请先配置可用模型密钥；使用 Agent 档案时，至少一位参与者需获准读取图片。</small>}
         </div>
         <div className="agent-role-selector">
           <span>参与角色</span>

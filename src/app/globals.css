@@ -1329,6 +1329,9 @@ button:disabled {
   background: rgba(255, 255, 255, 0.72);
   box-shadow: 0 10px 26px rgba(39, 30, 56, 0.03);
 }
+.agent-console { position: relative; }
+.agent-console.is-image-drop-active { border-color: var(--control-color); }
+.agent-image-drop-hint { position: absolute; z-index: 5; inset: 8px; display: grid; place-content: center; justify-items: center; gap: 8px; color: var(--control-text); border: 1px dashed var(--control-color); border-radius: 14px; background: color-mix(in srgb, var(--surface-panel) 82%, transparent); -webkit-backdrop-filter: blur(14px) saturate(145%); backdrop-filter: blur(14px) saturate(145%); font-size: 12px; pointer-events: none; }
 .agent-console-head,
 .run-board-head {
   display: flex;
