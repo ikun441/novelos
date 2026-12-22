@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.5.6。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.5.7。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；配置尚未接入运行调度。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 通用错误与请求限制
 
@@ -137,7 +137,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply、/resume | 顺序创建、查询、取消、采用角色任务；合格的本版无图片中断 run 可由作者显式确认后续跑为独立 run，旧记录默认不可恢复。请求 `agent_profile_ids` 是固定角色名到已启用档案 ID 的映射；可选 `images` 最多 3 项，每项为 PNG/JPEG/WebP 的 `data_url`，单张 2 MiB、总量 6 MiB，且需配置模型 API。图片只随本次模型调用传递，不落库、不回显且不进入备份。返回任务只含档案 ID/name/role/revision，完整 prompt/model 参数仅保存在任务快照并供服务执行；run 仍非持久化 DAG，不支持 Proposal 审批或完整调度恢复 |
 | GET /api/novels/{id}/export | Markdown 正文导出，不是备份 |
 
-## Agent Studio 配置档案（v1.4.18）
+## Agent Studio 档案与团队配置（v1.5.7）
 
 | 方法与路径 | 行为 |
 | --- | --- |
@@ -148,6 +148,18 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | DELETE `/api/agent-studio/agents/{profile_id}?revision=N&novel_id=...` | 仅按当前 revision 删除；指定其他作品时返回 404，过期 revision 返回 409。 |
 
 `model_params` 仅接受 `temperature` 0–2、`top_p` 0–1、`max_output_tokens` 1–64000 和列举的 `reasoning_effort`；Responses 将推理强度发为 `reasoning.effort`，Chat Completions 发为 `reasoning_effort`。未知字段（包括 `api_key`）拒绝；数据库审计只记录作品 ID、角色与 revision，不记录系统指令。创建 run 前，`agent_profile_ids` 仅可指向本次 `roles` 中的角色，所选档案必须存在、已启用且为全局共享或属于当前作品；档案名、固定角色及 revision 随任务返回，完整快照仅供内部执行读取。作品范围在创建后不可变；删作品会级联删除其档案。只读 context capability 随任务快照冻结，并在 runtime 与作者本次选择的上下文求交集；带图请求须由同一角色同时具备有效模型密钥和 `read_images` 权限，否则事务回滚并返回 403。当前仍无身份认证、成员 ACL 或通用逐工具授权；Provider 密钥引用现已支持，但作品范围校验不构成用户级授权。失败策略 `stop` 终止后续任务，`retry` 最多执行三次，`continue` 记录失败并继续；至少一个任务产出内容后 run 才能完成。
+
+## Agent 团队配置（v1.5.7）
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| GET /api/agent-studio/teams?novel_id=... | 必须提供作品 ID，只返回该作品的团队。 |
+| POST /api/agent-studio/teams | 创建作品级团队；请求包括作品 ID、名称、说明、可选负责人及至少一名成员。 |
+| GET /api/agent-studio/teams/{team_id}?novel_id=... | 按作品读取团队；跨作品或不存在时返回 404。 |
+| PUT /api/agent-studio/teams/{team_id}?novel_id=... | 提交完整团队配置与当前 revision；作品归属不可变，成功递增 revision，过期 revision 返回 409。 |
+| DELETE /api/agent-studio/teams/{team_id}?novel_id=...&revision=N | 仅按当前 revision 删除；过期 revision 返回 409。 |
+
+每名成员可设置职责和 depends_on Agent ID 列表；团队最多 64 名唯一成员。成员必须为全局档案或属于该作品；负责人必须是团队成员，依赖只能指向其他团队成员且不能形成环。团队定义当前不接入 run 执行，不包含并行/失败调度、成员身份/ACL 或作品包备份。
 
 ## 命名模型 Provider
 

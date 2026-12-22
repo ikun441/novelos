@@ -28,6 +28,8 @@ APPLICATION_TABLES = {
     "audit_events",
     "agent_profiles",
     "agent_providers",
+    "agent_teams",
+    "agent_team_members",
     "character_states",
     "character_knowledge",
     "character_appearances",

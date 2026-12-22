@@ -88,3 +88,93 @@ class AgentProfileRecord(BaseModel):
     revision: int
     created_at: str
     updated_at: str
+
+
+class AgentTeamMemberInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile_id: str = Field(min_length=1, max_length=120)
+    responsibility: str = Field(default="", max_length=1000)
+    depends_on: list[str] = Field(default_factory=list, max_length=64)
+
+    @field_validator("profile_id")
+    @classmethod
+    def validate_profile_id(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Agent 标识不能为空。")
+        return value
+
+    @field_validator("responsibility")
+    @classmethod
+    def trim_responsibility(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("depends_on")
+    @classmethod
+    def unique_dependencies(cls, values: list[str]) -> list[str]:
+        normalized = [value.strip() for value in values]
+        if any(not value for value in normalized) or len(normalized) != len(set(normalized)):
+            raise ValueError("依赖列表包含空项或重复 Agent。")
+        return normalized
+
+
+class AgentTeamCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    novel_id: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    leader_profile_id: str | None = Field(default=None, max_length=120)
+    members: list[AgentTeamMemberInput] = Field(min_length=1, max_length=64)
+
+    @field_validator("novel_id", "name")
+    @classmethod
+    def trim_required_values(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("该字段不能为空。")
+        return value
+
+    @field_validator("description")
+    @classmethod
+    def trim_description(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("leader_profile_id")
+    @classmethod
+    def trim_leader(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @field_validator("members")
+    @classmethod
+    def unique_member_profiles(cls, values: list[AgentTeamMemberInput]) -> list[AgentTeamMemberInput]:
+        profile_ids = [member.profile_id for member in values]
+        if len(profile_ids) != len(set(profile_ids)):
+            raise ValueError("团队成员不能重复。")
+        return values
+
+
+class AgentTeamUpdate(AgentTeamCreate):
+    revision: int = Field(ge=1, strict=True)
+
+
+class AgentTeamMemberRecord(AgentTeamMemberInput):
+    name: str
+    role: str
+    position: int
+
+
+class AgentTeamRecord(BaseModel):
+    id: str
+    novel_id: str
+    name: str
+    description: str
+    leader_profile_id: str | None
+    members: list[AgentTeamMemberRecord]
+    revision: int
+    created_at: str
+    updated_at: str

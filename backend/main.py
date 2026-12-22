@@ -19,6 +19,7 @@ from backend.app.core.errors import install_error_handlers
 from backend.app.core.request_limits import RequestSizeLimit
 from backend.app.api.audit import audit_router
 from backend.app.api.agents import agent_profiles_router
+from backend.app.api.agent_teams import agent_teams_router
 from backend.app.api.providers import agent_providers_router
 from backend.app.services.agent_runtime import execute_run
 from backend.app.services.model_provider import generate_text
@@ -120,6 +121,7 @@ app.include_router(foreshadowing_router(lambda: unit_of_work()))
 app.include_router(plot_router(lambda: unit_of_work()))
 app.include_router(audit_router(lambda: unit_of_work()))
 app.include_router(agent_profiles_router(lambda: unit_of_work()))
+app.include_router(agent_teams_router(lambda: unit_of_work()))
 app.include_router(agent_providers_router(lambda: unit_of_work(), SECRET_STORE, generate_text))
 app.include_router(backups_router(lambda: database()))
 install_error_handlers(app)

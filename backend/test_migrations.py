@@ -94,7 +94,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count FROM writing_log").fetchone()[0], 127)
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0029_run_recovery",
+                "0030_agent_teams",
             )
             versions = connection.execute(
                 "SELECT revision,title,content,source FROM chapter_versions WHERE chapter_id='legacy-chapter' ORDER BY revision"
@@ -187,7 +187,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0029_run_recovery",
+                "0030_agent_teams",
             )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
         backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
@@ -207,6 +207,7 @@ class DatabaseMigrations(unittest.TestCase):
                 "world_maps", "world_map_versions", "world_rule_evidence",
                 "story_plot_lines", "story_plot_node_lines", "agent_profiles",
                 "story_plot_node_versions", "story_plot_edge_versions",
+                "agent_teams", "agent_team_members",
             }
             self.assertTrue(expected_tables.issubset(tables))
             novel_columns = {row[1]: row for row in connection.execute("PRAGMA table_info(novels)")}
@@ -230,7 +231,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertIn("character_id", run_columns)
             run_foreign_keys = {row[3]: row[2] for row in connection.execute("PRAGMA foreign_key_list(runs)")}
             self.assertEqual(run_foreign_keys.get("character_id"), "entities")
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0029_run_recovery")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0030_agent_teams")
         self.assertFalse((self.database_path.parent / "backups").exists())
 
     def test_character_profile_database_upgrades_without_rewriting_existing_data(self):
@@ -269,7 +270,7 @@ class DatabaseMigrations(unittest.TestCase):
             )
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0029_run_recovery",
+                "0030_agent_teams",
             )
 
     def test_run_recovery_migration_repairs_partial_schema_safely(self):
@@ -300,7 +301,7 @@ class DatabaseMigrations(unittest.TestCase):
                 connection.execute("SELECT id,prompt,images_requested,recovery_supported,resumed_from_id FROM runs").fetchone(),
                 ("partial-run", "保留记录", 0, 0, None),
             )
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0029_run_recovery")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0030_agent_teams")
 
     def test_concurrent_upgrade_calls_are_serialized(self):
         self.create_legacy_database()
@@ -313,7 +314,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0029_run_recovery",
+                "0030_agent_teams",
             )
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
@@ -327,7 +328,7 @@ class DatabaseMigrations(unittest.TestCase):
             command.downgrade(configuration, "0001_initial_schema")
 
         with sqlite3.connect(self.database_path) as connection:
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0029_run_recovery")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0030_agent_teams")
             columns = {row[1] for row in connection.execute("PRAGMA table_info(entities)")}
             self.assertIn("tags_json", columns)
             self.assertTrue(connection.execute("SELECT 1 FROM sqlite_master WHERE name='entity_versions'").fetchone())

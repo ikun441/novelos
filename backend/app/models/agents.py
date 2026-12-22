@@ -20,6 +20,7 @@ class AgentProfile(Base):
         Index("ix_agent_profiles_enabled_role", "enabled", "role", "name", "id"),
         Index("ix_agent_profiles_novel_enabled_role", "novel_id", "enabled", "role", "name", "id"),
         Index("ix_agent_profiles_provider_id", "provider_id"),
+        Index("ux_agent_profiles_id_novel", "id", "novel_id", unique=True),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
