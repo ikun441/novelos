@@ -143,6 +143,7 @@ export function Editor({
   const [assistEntityIds, setAssistEntityIds] = useState<string[]>([]);
   const [assistImages, setAssistImages] = useState<EditorAssistImage[]>([]);
   const [assistImagesReading, setAssistImagesReading] = useState(false);
+  const [assistImageDropActive, setAssistImageDropActive] = useState(false);
   const [assistDraft, setAssistDraft] = useState<EditorAssistDraft | null>(null);
   const [assistOpen, setAssistOpen] = useState(false);
   const [assistBusy, setAssistBusy] = useState(false);
@@ -175,6 +176,7 @@ export function Editor({
   const richRef = useRef<MarkdownEditorHandle>(null);
   const suggestionRef = useRef<HTMLTextAreaElement>(null);
   const assistImageInputRef = useRef<HTMLInputElement>(null);
+  const assistImageReadRef = useRef<number | null>(null);
   const assistRequestRef = useRef(0);
   const assistImageSessionRef = useRef(0);
   const [richHistory, setRichHistory] = useState({ undo: false, redo: false });
@@ -452,35 +454,50 @@ export function Editor({
   function closeEditorAssist() {
     assistRequestRef.current += 1;
     assistImageSessionRef.current += 1;
+    assistImageReadRef.current = null;
     setAssistBusy(false);
     setAssistImages([]);
     setAssistImagesReading(false);
+    setAssistImageDropActive(false);
     setAssistOpen(false);
   }
 
-  async function addAssistImages(files: FileList | null) {
+  async function addAssistImages(files: FileList | File[] | null) {
     if (!files?.length) return;
     const imageSession = assistImageSessionRef.current;
-    const selectedFiles = Array.from(files);
-    if (assistImages.length + selectedFiles.length > 3) {
-      setAssistError("选区辅助最多附加 3 张图片。");
+    if (!modelConfigured) {
+      setAssistError("请先配置模型服务，再附加图片。");
       if (assistImageInputRef.current) assistImageInputRef.current.value = "";
       return;
     }
+    if (assistImageReadRef.current === imageSession) {
+      setAssistError("上一组图片仍在读取，请稍后再添加。");
+      return;
+    }
+    const selectedFiles = Array.from(files);
+    const imageFiles = selectedFiles.filter(file => ["image/png", "image/jpeg", "image/webp"].includes(file.type));
+    const errors = selectedFiles
+      .filter(file => !["image/png", "image/jpeg", "image/webp"].includes(file.type))
+      .map(file => `${file.name}：仅支持 PNG、JPEG、WebP`);
+    if (!imageFiles.length) {
+      if (errors.length) setAssistError(`图片未添加：${errors.join("；")}`);
+      if (assistImageInputRef.current) assistImageInputRef.current.value = "";
+      return;
+    }
+    assistImageReadRef.current = imageSession;
     setAssistImagesReading(true);
     setAssistError("");
     const accepted: EditorAssistImage[] = [];
-    const errors: string[] = [];
     let totalBytes = assistImages.reduce((total, image) => total + image.size, 0);
     try {
-      for (const file of selectedFiles) {
+      for (const file of imageFiles) {
         if (imageSession !== assistImageSessionRef.current) return;
-        if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-          errors.push(`${file.name}：仅支持 PNG、JPEG、WebP`);
-          continue;
-        }
         if (file.size > 2 * 1024 * 1024) {
           errors.push(`${file.name}：单张不能超过 2 MiB`);
+          continue;
+        }
+        if (assistImages.length + accepted.length >= 3) {
+          errors.push(`${file.name}：选区辅助最多附加 3 张图片`);
           continue;
         }
         if (totalBytes + file.size > 6 * 1024 * 1024) {
@@ -514,6 +531,7 @@ export function Editor({
       if (accepted.length) setAssistImages(current => [...current, ...accepted]);
       if (errors.length) setAssistError(`部分图片未添加：${errors.join("；")}`);
     } finally {
+      if (assistImageReadRef.current === imageSession) assistImageReadRef.current = null;
       if (imageSession === assistImageSessionRef.current) {
         setAssistImagesReading(false);
         if (assistImageInputRef.current) assistImageInputRef.current.value = "";
@@ -1529,14 +1547,53 @@ export function Editor({
             <GlassSelect label="辅助动作" value={assistAction} onValueChange={value => value && setAssistAction(value as ChapterAssistAction)} options={assistActions.map(action => ({ value: action.value, label: action.label }))} className="novel-glass-select" />
             <label className="editor-assist-instruction">
               <span>补充要求</span>
-              <textarea value={assistInstruction} maxLength={1000} rows={3} onChange={event => setAssistInstruction(event.target.value)} placeholder="可选：指定语气、叙事视角或修改边界" />
+              <textarea value={assistInstruction} maxLength={1000} rows={3} onPaste={event => {
+                const files = Array.from(event.clipboardData.items)
+                  .filter(item => item.kind === "file" && item.type.startsWith("image/"))
+                  .map(item => item.getAsFile())
+                  .filter((file): file is File => file !== null);
+                if (files.length) { event.preventDefault(); void addAssistImages(files); }
+              }} onChange={event => setAssistInstruction(event.target.value)} placeholder="可选：指定语气、叙事视角或修改边界" />
             </label>
-            <div className="editor-assist-attachments" aria-label="选区辅助参考图片">
+            <div
+              className={`editor-assist-attachments${assistImageDropActive ? " is-image-drop-active" : ""}`}
+              aria-label="选区辅助参考图片，可在此粘贴或拖放"
+              onDragEnter={event => {
+                if (Array.from(event.dataTransfer.types).includes("Files")) setAssistImageDropActive(true);
+              }}
+              onDragOver={event => {
+                if (Array.from(event.dataTransfer.types).includes("Files")) {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "copy";
+                  setAssistImageDropActive(true);
+                }
+              }}
+              onDragLeave={event => {
+                const nextTarget = event.relatedTarget;
+                if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) setAssistImageDropActive(false);
+              }}
+              onDrop={event => {
+                if (Array.from(event.dataTransfer.types).includes("Files")) {
+                  event.preventDefault();
+                  void addAssistImages(event.dataTransfer.files);
+                }
+                setAssistImageDropActive(false);
+              }}
+              onPaste={event => {
+                const files = Array.from(event.clipboardData.items)
+                  .filter(item => item.kind === "file" && item.type.startsWith("image/"))
+                  .map(item => item.getAsFile())
+                  .filter((file): file is File => file !== null);
+                if (files.length) { event.preventDefault(); void addAssistImages(files); }
+              }}
+              tabIndex={0}
+            >
+              {assistImageDropActive && <div className="editor-assist-drop-hint" role="status"><ImagePlus size={14} />松开以添加参考图</div>}
               <input ref={assistImageInputRef} className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="选择选区辅助参考图片" onChange={event => void addAssistImages(event.target.files)} tabIndex={-1} />
               <GlassButton size="sm" material="tinted" disabled={!modelConfigured || assistImagesReading || assistImages.length >= 3} onClick={() => assistImageInputRef.current?.click()}>
                 <ImagePlus size={13} />{assistImagesReading ? "读取图片…" : "添加参考图"}
               </GlassButton>
-              <small>PNG、JPEG、WebP · 最多 3 张，每张 2 MiB、合计 6 MiB、2000 万像素</small>
+              <small>PNG、JPEG、WebP · 最多 3 张，每张 2 MiB、合计 6 MiB、2000 万像素 · 可粘贴或拖入</small>
               <small>图片及原有元数据会发送至当前配置的模型服务。</small>
               {!modelConfigured && <small>配置模型服务后可发送图片。</small>}
               {assistImages.map(image => <div className="editor-assist-image" key={image.id}>

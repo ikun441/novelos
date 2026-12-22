@@ -63,6 +63,7 @@ import {
 import { Cover, OrbitArtwork } from "@/components/artwork";
 import {
   AgentRole,
+  AgentTeam,
   agents,
   api,
   Bootstrap,
@@ -70,6 +71,7 @@ import {
   Note,
   Novel,
   Run,
+  RunCreateRequest,
   RunContextOptions,
   RunContextSelection,
   Settings,
@@ -1126,6 +1128,9 @@ function AgentWorkspace({
   ]);
   const [agentProfiles, setAgentProfiles] = useState<AgentProfileOption[]>([]);
   const [agentProviders, setAgentProviders] = useState<AgentProviderOption[]>([]);
+  const [agentTeams, setAgentTeams] = useState<AgentTeam[]>([]);
+  const [agentTeamId, setAgentTeamId] = useState("");
+  const [agentTeamError, setAgentTeamError] = useState("");
   const [agentProfileIds, setAgentProfileIds] = useState<Partial<Record<AgentRole, string>>>({});
   const [agentProfileError, setAgentProfileError] = useState("");
   const [prompt, setPrompt] = useState(
@@ -1154,6 +1159,11 @@ function AgentWorkspace({
   const novel =
     data.novels.find((item) => item.id === novelId) || data.novels[0];
   const latest = data.runs.find((item) => item.novel_id === novelId);
+  const selectedTeam = agentTeams.find((team) => team.id === agentTeamId);
+  const selectedTeamProfiles = (selectedTeam?.members || []).map((member) => ({
+    member,
+    profile: agentProfiles.find((profile) => profile.id === member.profile_id),
+  }));
   const roleHasModel = (role: AgentRole) => {
     const profile = agentProfiles.find((item) => item.id === agentProfileIds[role]);
     if (!profile?.provider_id) return data.settings.has_key;
@@ -1165,8 +1175,22 @@ function AgentWorkspace({
     if (!profileId) return true;
     return agentProfiles.find((profile) => profile.id === profileId)?.capabilities.includes("read_images") ?? false;
   });
-  const imageRecipientNames = imageRecipientRoles.map((role) => agents.find((agent) => agent.role === role)?.name ?? role);
-  const activeModelLabels = [...new Set(roles.flatMap((role) => {
+  const teamImageRecipients = selectedTeamProfiles.filter(({ profile }) => {
+    if (!profile?.provider_id) return data.settings.has_key;
+    return agentProviders.some((provider) => provider.id === profile.provider_id && provider.has_api_key);
+  }).filter(({ profile }) => profile?.capabilities.includes("read_images"));
+  const effectiveImageRecipientNames = agentTeamId
+    ? teamImageRecipients.map(({ member }) => member.name)
+    : imageRecipientRoles.map((role) => agents.find((agent) => agent.role === role)?.name ?? role);
+  const canSendImages = agentTeamId ? teamImageRecipients.length > 0 : imageRecipientRoles.length > 0;
+  const activeModelLabels = [...new Set(agentTeamId ? selectedTeamProfiles.flatMap(({ profile }) => {
+    if (!profile) return [];
+    if (profile.provider_id) {
+      const provider = agentProviders.find((item) => item.id === profile.provider_id);
+      return provider?.has_api_key ? [profile.model || provider.model] : [];
+    }
+    return data.settings.has_key ? [profile.model || data.settings.model] : [];
+  }) : roles.flatMap((role) => {
     const profile = agentProfiles.find((item) => item.id === agentProfileIds[role]);
     if (profile?.provider_id) {
       const provider = agentProviders.find((item) => item.id === profile.provider_id);
@@ -1210,6 +1234,20 @@ function AgentWorkspace({
     }).catch((error) => {
       if (active) setAgentProfileError((error as Error).message);
     });
+    return () => { active = false; };
+  }, [novelId]);
+  useEffect(() => {
+    let active = true;
+    setAgentTeams([]);
+    setAgentTeamId("");
+    setAgentTeamError("");
+    void api<AgentTeam[]>(`/agent-studio/teams?novel_id=${encodeURIComponent(novelId)}`)
+      .then((teams) => {
+        if (active) setAgentTeams(teams);
+      })
+      .catch((error) => {
+        if (active) setAgentTeamError((error as Error).message);
+      });
     return () => { active = false; };
   }, [novelId]);
   useEffect(() => {
@@ -1313,27 +1351,29 @@ function AgentWorkspace({
     }
   }
   async function start() {
-    if (!novel || !prompt.trim() || !roles.length)
-      throw new Error("请填写创作目标，并至少选择一位 Agent。");
-    if (images.length && !imageRecipientRoles.length)
+    if (!novel || !prompt.trim() || (!agentTeamId && !roles.length))
+      throw new Error("请填写创作目标，并选择 Agent 角色或团队。");
+    if (images.length && !canSendImages)
       throw new Error("当前所选 Agent 档案都未获准读取图片，请在 Agent 工作室开启“本次运行附带图片”权限。");
     if (contextLoading || !contextOptions)
       throw new Error("正在核对上下文，请稍候再启动。");
     if (!contextOptions.preview.can_run)
       throw new Error("所选上下文超过容量，请减少章节或设定后再启动。");
     try {
+      const request: RunCreateRequest = {
+        novel_id: novel.id,
+        prompt: prompt.trim(),
+        roles,
+        agent_profile_ids: agentTeamId ? {} : Object.fromEntries(
+          roles.flatMap((role) => agentProfileIds[role] ? [[role, agentProfileIds[role]]] : []),
+        ),
+        context: contextSelection,
+        images: images.map((image) => ({ data_url: image.dataUrl })),
+        team_id: agentTeamId || undefined,
+      };
       const created = await api<Run>("/runs", {
         method: "POST",
-        body: JSON.stringify({
-          novel_id: novel.id,
-          prompt: prompt.trim(),
-          roles,
-          agent_profile_ids: Object.fromEntries(
-            roles.flatMap((role) => agentProfileIds[role] ? [[role, agentProfileIds[role]]] : []),
-          ),
-          context: contextSelection,
-          images: images.map((image) => ({ data_url: image.dataUrl })),
-        }),
+        body: JSON.stringify(request),
       });
       setImages([]);
       setRun(created);
@@ -1515,14 +1555,14 @@ function AgentWorkspace({
             icon={readingImages ? <Loader2 className="agent-image-spinner" /> : <ImagePlus />}
             iconPosition="start"
             className="agent-image-add"
-            disabled={!imageRecipientRoles.length || readingImages || images.length >= 3}
+            disabled={!canSendImages || readingImages || images.length >= 3}
             onClick={() => imageInput.current?.click()}
           >
             {readingImages ? "读取中" : "添加图片"}
           </GlassButton>
           <small>PNG、JPEG、WebP · 最多 3 张，每张 2 MiB · 可点击、粘贴或拖入 · 仅用于本轮</small>
-          {images.length > 0 && imageRecipientNames.length > 0 && <small role="status">图片将发送给：{imageRecipientNames.join("、")}。未获授权的 Agent 不会收到图片。</small>}
-          {images.length > 0 && imageRecipientNames.length === 0 && <small className="agent-image-warning" role="status">当前所选 Agent 档案均未获准读取图片；请在 Agent 工作室授予“本次运行附带图片”权限。</small>}
+          {images.length > 0 && effectiveImageRecipientNames.length > 0 && <small role="status">图片将发送给：{effectiveImageRecipientNames.join("、")}。未获授权的 Agent 不会收到图片。</small>}
+          {images.length > 0 && effectiveImageRecipientNames.length === 0 && <small className="agent-image-warning" role="status">当前所选 Agent 档案均未获准读取图片；请在 Agent 工作室授予“本次运行附带图片”权限。</small>}
           {images.map((image) => (
             <div className="agent-image-preview" key={image.id}>
               <img src={image.dataUrl} alt={image.name} title={image.name} />
@@ -1537,9 +1577,9 @@ function AgentWorkspace({
               </button>
             </div>
           ))}
-          {!imageRecipientRoles.length && <small className="agent-image-model-hint">请先配置可用模型密钥；使用 Agent 档案时，至少一位参与者需获准读取图片。</small>}
+          {!canSendImages && <small className="agent-image-model-hint">请先配置可用模型密钥；使用 Agent 档案或团队时，至少一位参与者需获准读取图片。</small>}
         </div>
-        <div className="agent-role-selector">
+        {!agentTeamId && <div className="agent-role-selector">
           <span>参与角色</span>
           {agents.map((agent) => (
             <button
@@ -1563,8 +1603,9 @@ function AgentWorkspace({
               <Check size={13} />
             </button>
           ))}
-        </div>
-        {roles.length > 0 && <div className="agent-profile-run-selectors" aria-label="选择已保存的 Agent 档案">
+        </div>}
+        <div className="agent-profile-run-selectors" aria-label="选择运行团队和角色档案">
+          {!agentTeamId && <>
           <div><strong>本轮角色配置</strong><small>可为选中的固定角色加载已启用档案；档案内容会在启动时冻结为任务快照。</small></div>
           {agentProfileError ? <p role="status">暂时无法读取 Agent 档案：{agentProfileError}</p> : agentProfiles.filter((item) => item.enabled).length === 0 ? <p>暂无已启用档案，可在 Agent 工作室中新建。</p> : roles.map((role) => {
             const selected = agents.find((item) => item.role === role);
@@ -1582,7 +1623,16 @@ function AgentWorkspace({
               className="novel-glass-select agent-profile-run-glass-select"
             /></label>;
           })}
-        </div>}
+          </>}
+          <label><span>Agent 团队</span><GlassSelect
+            label={<span className="sr-only">选择 Agent 团队</span>}
+            value={agentTeamId || "__none__"}
+            options={[{ value: "__none__", label: "不使用团队" }, ...agentTeams.map((team) => ({ value: team.id, label: `${team.name} · ${team.members.length} 位成员` }))]}
+            onValueChange={(value) => setAgentTeamId(value && value !== "__none__" ? value : "")}
+            className="novel-glass-select agent-profile-run-glass-select"
+          /></label>
+          {agentTeamError && <p role="status">暂时无法读取 Agent 团队：{agentTeamError}</p>}
+        </div>
         <section className="agent-context-manager" aria-label="选择 Agent 创作上下文">
           <div className="agent-context-heading">
             <div><span className="section-kicker">CONTEXT MANAGER</span><h3>本轮参考资料</h3><p>默认只提供当前章节；你可以明确添加其他内容。</p></div>

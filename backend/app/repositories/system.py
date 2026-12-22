@@ -6,7 +6,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import selectinload
 
-from backend.app.models import AgentProfile, AgentProvider, Chapter, Entity, Novel, Run, Setting, Task, WritingLog
+from backend.app.models import AgentProfile, AgentProvider, AgentTeam, AgentTeamMember, Chapter, Entity, Novel, Run, Setting, Task, WritingLog
 from backend.app.repositories.writing import record_values
 from backend.app.services.profile import DEFAULT_PROFILE
 from backend.app.services.run_context import resolve_run_context
@@ -81,6 +81,8 @@ class RunRepository:
             context_data = {}
         preview = context_data.get("preview")
         result["context"] = preview if isinstance(preview, dict) and preview.get("selected") else None
+        team_snapshot = context_data.get("agent_team")
+        result["agent_team"] = team_snapshot if isinstance(team_snapshot, dict) else None
         if include_context_payload:
             result["_context_payload"] = context_data.get("included", [])
             result["_workspace_model_config"] = context_data.get("workspace_model")
@@ -146,13 +148,27 @@ class RunRepository:
         if active:
             raise HTTPException(409, "该作品已有协作进行中，请等待完成或取消。")
         stamp = self.now()
+        team = None
+        team_members = []
+        if payload.team_id:
+            if payload.agent_profile_ids:
+                raise HTTPException(422, "使用 Agent 团队时，请清除单独的角色档案选择。")
+            team = self.session.scalar(select(AgentTeam).options(
+                selectinload(AgentTeam.members).selectinload(AgentTeamMember.profile)
+            ).where(AgentTeam.id == payload.team_id, AgentTeam.novel_id == payload.novel_id))
+            if team is None:
+                raise HTTPException(404, "此作品中不存在该 Agent 团队。")
+            team_members = list(team.members)
+            if not team_members:
+                raise HTTPException(422, "Agent 团队没有可执行的成员。")
         roles = list(dict.fromkeys(payload.roles))
         profile_ids = payload.agent_profile_ids
         if set(profile_ids) - set(roles):
             raise HTTPException(422, "只能为本次参与的角色指定 Agent 档案。")
-        profiles = self.session.scalars(select(AgentProfile).where(AgentProfile.id.in_(set(profile_ids.values())))).all() if profile_ids else []
+        requested_profile_ids = set(profile_ids.values()) | {member.profile_id for member in team_members}
+        profiles = self.session.scalars(select(AgentProfile).where(AgentProfile.id.in_(requested_profile_ids))).all() if requested_profile_ids else []
         profiles_by_id = {profile.id: profile for profile in profiles}
-        if set(profiles_by_id) != set(profile_ids.values()):
+        if set(profiles_by_id) != requested_profile_ids:
             raise HTTPException(422, "所选 Agent 档案不存在。")
         if any(profile.novel_id not in (None, payload.novel_id) for profile in profiles):
             raise HTTPException(422, "所选 Agent 档案属于其他作品，不能用于当前协作。")
@@ -189,31 +205,103 @@ class RunRepository:
                 "capabilities": json.loads(profile.capabilities_json),
                 "failure_policy": profile.failure_policy,
             }
+        team_ordered_members = []
+        team_snapshot = None
+        if team is not None:
+            if any(not profiles_by_id[member.profile_id].enabled for member in team_members):
+                raise HTTPException(422, "已停用的 Agent 档案不能用于新团队任务。")
+            remaining_members = sorted(team_members, key=lambda member: (member.position, member.profile_id))
+            resolved_members = set()
+            while remaining_members:
+                ready_index = next((index for index, member in enumerate(remaining_members)
+                                    if set(json.loads(member.depends_on_json)).issubset(resolved_members)), None)
+                if ready_index is None:
+                    raise HTTPException(422, "Agent 团队依赖已失效或形成循环，请修复团队配置。")
+                member = remaining_members.pop(ready_index)
+                team_ordered_members.append(member)
+                resolved_members.add(member.profile_id)
+            task_ids = {member.profile_id: self.identifier("task") for member in team_ordered_members}
+            for member in team_ordered_members:
+                profile = profiles_by_id[member.profile_id]
+                provider = providers_by_id.get(profile.provider_id) if profile.provider_id else None
+                if profile.provider_id and provider is None:
+                    raise HTTPException(422, "所选 Agent 的 Provider 不存在。")
+                dependencies = json.loads(member.depends_on_json)
+                profile_snapshots[task_ids[member.profile_id]] = {
+                    "id": profile.id, "name": profile.name, "role": profile.role,
+                    "revision": profile.revision, "system_prompt": profile.system_prompt,
+                    "model": profile.model,
+                    "provider": ({
+                        "id": provider.id, "name": provider.name, "base_url": provider.base_url,
+                        "model": provider.model, "api_format": provider.api_format,
+                        "streaming": provider.streaming, "revision": provider.revision,
+                        "secret_ref": f"agent-provider-{provider.id}",
+                    } if provider else None),
+                    "model_params": json.loads(profile.model_params_json),
+                    "capabilities": json.loads(profile.capabilities_json),
+                    "failure_policy": profile.failure_policy,
+                    "team_member": {
+                        "responsibility": member.responsibility,
+                        "position": member.position,
+                        "depends_on_profile_ids": dependencies,
+                        "depends_on_task_ids": [task_ids[profile_id] for profile_id in dependencies],
+                    },
+                }
+            team_snapshot = {
+                "id": team.id, "name": team.name, "revision": team.revision,
+                "leader_profile_id": team.leader_profile_id,
+                "members": [{
+                    "profile_id": member.profile_id,
+                    "name": profiles_by_id[member.profile_id].name,
+                    "role": profiles_by_id[member.profile_id].role,
+                    "responsibility": member.responsibility,
+                    "position": member.position,
+                    "depends_on": json.loads(member.depends_on_json),
+                } for member in team_ordered_members],
+            }
         if payload.images and not any(
+            "read_images" in snapshot["capabilities"]
+            for snapshot in profile_snapshots.values()
+        ) and (team is not None or not roles):
+            raise HTTPException(403, "图片未发送：所选 Agent 档案均未授权读取本次运行附带的图片。")
+        if payload.images and team is None and not any(
             task_role not in profile_snapshots
             or "read_images" in profile_snapshots[task_role]["capabilities"]
             for task_role in roles
         ):
             raise HTTPException(403, "图片未发送：所选 Agent 档案均未授权读取本次运行附带的图片。")
         context_data = {"included": context["included"], "preview": context["preview"]}
+        if team_snapshot is not None:
+            context_data["agent_team"] = team_snapshot
         if model_settings is not None:
             context_data["workspace_model"] = {
                 key: model_settings[key] for key in ("base_url", "model", "api_format", "streaming")
             }
-        run = Run(id=self.identifier("run"), novel_id=payload.novel_id, character_id=character_id,
-                  prompt=payload.prompt,
-                  mode=mode, status="queued", images_requested=bool(payload.images),
-                  recovery_supported=not payload.images and (mode == "local" or model_settings is not None),
-                  created_at=stamp, updated_at=stamp,
-                  context_json=json.dumps(context_data, ensure_ascii=False, separators=(",", ":")),
-                  tasks=[Task(
-                      id=self.identifier("task"), role=role, position=position, status="queued",
-                      agent_profile_snapshot_json=(
-                          json.dumps(profile_snapshots[role], ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-                          if role in profile_snapshots else None
-                      ),
-                  )
-                         for position, role in enumerate(roles)])
+        if team is not None:
+            tasks = [Task(
+                id=task_ids[member.profile_id], role=profiles_by_id[member.profile_id].role,
+                position=position, status="queued",
+                agent_profile_snapshot_json=json.dumps(
+                    profile_snapshots[task_ids[member.profile_id]],
+                    ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+                ),
+            ) for position, member in enumerate(team_ordered_members)]
+        else:
+            tasks = [Task(
+                id=self.identifier("task"), role=role, position=position, status="queued",
+                agent_profile_snapshot_json=(
+                    json.dumps(profile_snapshots[role], ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+                    if role in profile_snapshots else None
+                ),
+            ) for position, role in enumerate(roles)]
+        run = Run(
+            id=self.identifier("run"), novel_id=payload.novel_id, character_id=character_id,
+            prompt=payload.prompt, mode=mode, status="queued", images_requested=bool(payload.images),
+            recovery_supported=team is None and not payload.images and (mode == "local" or model_settings is not None),
+            created_at=stamp, updated_at=stamp,
+            context_json=json.dumps(context_data, ensure_ascii=False, separators=(",", ":")),
+            tasks=tasks,
+        )
         self.session.add(run)
         self.session.flush()
         self.audit.record("run.created", "run", run.id, {
@@ -222,9 +310,10 @@ class RunRepository:
             "context_items": len(context["preview"]["selected"]),
             "estimated_tokens": context["preview"]["estimated_tokens"],
             "agent_profiles": [
-                {"role": task_role, "profile_id": profile["id"], "revision": profile["revision"]}
-                for task_role, profile in profile_snapshots.items()
+                {"role": profile["role"], "profile_id": profile["id"], "revision": profile["revision"]}
+                for profile in profile_snapshots.values()
             ],
+            "agent_team": ({"team_id": team.id, "revision": team.revision} if team else None),
         })
         return self.view(run)
 
@@ -280,6 +369,19 @@ class RunRepository:
         self.session.expire_all()
         return True
 
+    def skip_task(self, run_id, task_id):
+        changed = self.session.execute(update(Task).where(
+            Task.id == task_id, Task.run_id == run_id, Task.status == "queued", self._running(run_id)
+        ).values(
+            status="skipped", error="依赖任务未成功完成。", finished_at=self.now(),
+        ).execution_options(synchronize_session=False)).rowcount
+        self.session.expire_all()
+        if changed:
+            self.audit.record("run.task_skipped", "run", run_id, {
+                "task_id": task_id, "reason": "dependency_not_completed",
+            })
+        return bool(changed)
+
     def complete(self, run_id, allow_task_errors=False):
         pending = select(Task.id).where(Task.run_id == run_id, Task.status.in_(("queued", "running"))).exists()
         failed = select(Task.id).where(Task.run_id == run_id, Task.status == "failed").exists()
@@ -316,6 +418,8 @@ class RunRepository:
         if locked != 1 or original.novel_id != novel_id:
             raise HTTPException(404, "当前作品中不存在此协作。")
         original_view = self.view(original, include_context_payload=True)
+        if original_view["agent_team"] is not None:
+            raise HTTPException(409, "Agent 团队协作暂不支持中断续跑，请使用当前团队配置重新创建。")
         if not original_view["can_resume"]:
             raise HTTPException(409, "此协作无法继续：仅支持本版新建、无图片且尚未续跑的中断记录。")
         active = self.session.scalar(select(Run.id).where(

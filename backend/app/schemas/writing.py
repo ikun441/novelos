@@ -714,6 +714,7 @@ class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     novel_id: str
+    team_id: str | None = Field(default=None, max_length=120)
     character_id: str | None = Field(default=None, max_length=120)
     prompt: str = Field(min_length=1, max_length=6000)
     roles: list[Literal["planner", "world", "writer", "editor"]] = Field(default=["planner", "world", "writer", "editor"], min_length=1, max_length=4)
@@ -727,6 +728,14 @@ class RunCreate(BaseModel):
         if any(not profile_id.strip() or len(profile_id) > 120 for profile_id in values.values()):
             raise ValueError("Agent 档案标识无效。")
         return values
+
+    @field_validator("team_id")
+    @classmethod
+    def validate_team_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
 
     @model_validator(mode="after")
     def validate_image_total(self):

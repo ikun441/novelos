@@ -307,15 +307,32 @@ async def create_run(payload: RunCreate):
     with unit_of_work() as work:
         settings = settings_data(work.settings.values())
         workspace_has_key = bool(settings["api_key"])
+        selected_profile_ids = set(payload.agent_profile_ids.values())
+        if payload.team_id:
+            team = work.agent_teams.get(payload.team_id, payload.novel_id)
+            team_profile_ids = {member.profile_id for member in team.members}
+            selected_profile_ids.update(team_profile_ids)
+            team_profiles = {
+                profile["id"]: profile for profile in work.agents.list(payload.novel_id)
+                if profile["id"] in team_profile_ids
+            }
+            for profile_id in team_profile_ids:
+                profile = team_profiles.get(profile_id)
+                has_member_key = (
+                    SECRET_STORE.has_for_reference(f"agent-provider-{profile['provider_id']}")
+                    if profile and profile["provider_id"] else workspace_has_key
+                )
+                if not has_member_key:
+                    raise HTTPException(400, "团队中的每位 Agent 都需要可用的模型密钥，请先配置工作区密钥或各自的 Provider。")
         has_provider_key = any(
             SECRET_STORE.has_for_reference(f"agent-provider-{provider_id}")
-            for provider_id in work.agents.provider_ids(set(payload.agent_profile_ids.values()))
+            for provider_id in work.agents.provider_ids(selected_profile_ids)
         )
         mode = "model" if workspace_has_key or has_provider_key else "local"
         if payload.images and mode != "model":
             raise HTTPException(400, "发送图片需要先在设置中配置模型服务。")
-        if payload.agent_profile_ids and mode != "model":
-            raise HTTPException(400, "使用 Agent 档案运行前，请先在设置中配置并测试模型服务。")
+        if (payload.agent_profile_ids or payload.team_id) and mode != "model":
+            raise HTTPException(400, "使用 Agent 档案或团队运行前，请先在设置中配置并测试模型服务。")
         result = work.runs.create(payload, mode, settings)
         if payload.images:
             tasks = work.runs.view(result["id"], include_context_payload=True)["tasks"]

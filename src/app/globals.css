@@ -2707,14 +2707,17 @@ html .agent-image-add[data-glass-host] { height: 27px; min-height: 27px; gap: 5p
 .editor-assist-trigger { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; color: var(--control-text); border: 1px solid var(--line); border-radius: 999px; background: var(--control-soft); font-size: 10px; font-weight: 600; transition: background-color 160ms ease, transform 160ms ease; }
 .editor-assist-trigger:hover:not(:disabled) { background: color-mix(in srgb, var(--control-color) 18%, transparent); transform: translateY(-1px); }
 .editor-assist-trigger:disabled { cursor: not-allowed; opacity: 0.45; }
-.editor-assist-dialog { display: grid; gap: 13px; color: var(--control-text); }
+.editor-assist-dialog { position: relative; display: grid; gap: 13px; color: var(--control-text); }
+.editor-assist-dialog.is-image-drop-active { border-radius: 14px; }
+.editor-assist-drop-hint { position: absolute; z-index: 5; inset: 0; display: grid; place-content: center; justify-items: center; gap: 7px; border: 1px dashed color-mix(in srgb, var(--control-color) 42%, var(--line)); border-radius: 14px; color: var(--control-text); background: color-mix(in srgb, var(--control-bg) 78%, transparent); backdrop-filter: blur(10px); font-size: 11px; pointer-events: none; }
 .editor-assist-dialog .novel-glass-select { width: 100%; }
 .editor-assist-selection, .editor-assist-analysis, .editor-assist-references { border: 1px solid var(--line); border-radius: 12px; background: var(--control-soft); }
 .editor-assist-selection { padding: 10px 12px; }
 .editor-assist-selection > span, .editor-assist-instruction > span, .editor-assist-suggestion > span, .editor-assist-analysis > strong, .editor-assist-sources > strong { color: var(--muted); font-size: 10px; font-weight: 650; }
 .editor-assist-selection p { max-height: 100px; overflow: auto; margin: 7px 0 0; color: var(--control-text); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .editor-assist-instruction, .editor-assist-suggestion { display: grid; gap: 6px; }
-.editor-assist-attachments { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.editor-assist-attachments { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.editor-assist-attachments.is-image-drop-active { padding: 8px; border: 1px dashed color-mix(in srgb, var(--control-color) 38%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--control-color) 6%, transparent); }
 .editor-assist-attachments > small { color: var(--muted); font-size: 9px; }
 .editor-assist-image { position: relative; width: 42px; height: 42px; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: var(--control-soft); }
 .editor-assist-image img { width: 100%; height: 100%; object-fit: cover; }

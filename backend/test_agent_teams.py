@@ -10,6 +10,10 @@ from sqlalchemy.exc import IntegrityError
 from backend import main
 from backend.app.models import AgentTeamMember
 from backend.app.repositories.writing import AuditRepository
+from backend.app.schemas.writing import RunCreate
+from backend.app.services.agent_runtime import execute_run
+import asyncio
+import json
 
 
 class AgentTeamApiTests(unittest.TestCase):
@@ -36,9 +40,10 @@ class AgentTeamApiTests(unittest.TestCase):
         self.first_agent = self.create_agent("甲作品写手", self.first_novel["id"])
         self.second_agent = self.create_agent("乙作品写手", self.second_novel["id"])
 
-    def create_agent(self, name, novel_id=None):
+    def create_agent(self, name, novel_id=None, failure_policy="stop"):
         payload = {
             "name": name, "role": "writer", "system_prompt": "按作品设定完成职责。",
+            "failure_policy": failure_policy,
         }
         if novel_id:
             payload["novel_id"] = novel_id
@@ -163,6 +168,100 @@ class AgentTeamApiTests(unittest.TestCase):
                 ))
                 work.session.flush()
             work.session.rollback()
+
+    def test_team_run_freezes_revision_and_schedules_members_topologically(self):
+        payload = self.team_payload()
+        payload["members"] = list(reversed(payload["members"]))
+        team_response = self.client.post("/api/agent-studio/teams", json=payload)
+        self.assertEqual(team_response.status_code, 201, team_response.text)
+        team = team_response.json()
+        with main.unit_of_work() as work:
+            run = work.runs.create(RunCreate(
+                novel_id=self.first_novel["id"], prompt="按团队职责推进", team_id=team["id"],
+            ), "model", {"base_url": "https://model.example/v1", "model": "test-model",
+                       "api_format": "openai_chat_completions", "streaming": False})
+            saved = work.runs.view(run["id"], include_context_payload=True)
+        self.assertEqual([task["agent_profile"]["id"] for task in saved["tasks"]], [
+            self.global_agent["id"], self.first_agent["id"],
+        ])
+        self.assertEqual(saved["agent_team"]["revision"], team["revision"])
+        self.assertFalse(saved["can_resume"])
+        self.assertEqual(
+            saved["tasks"][1]["_agent_profile_config"]["team_member"]["responsibility"], "撰写",
+        )
+        self.assertEqual(
+            saved["tasks"][1]["_agent_profile_config"]["team_member"]["depends_on_task_ids"],
+            [saved["tasks"][0]["id"]],
+        )
+        self.assertEqual(self.client.post("/api/runs", json={
+            "novel_id": self.second_novel["id"], "prompt": "跨作品运行", "team_id": team["id"],
+        }).status_code, 404)
+
+    def test_team_runtime_exposes_only_direct_dependency_artifacts(self):
+        agents = [self.global_agent, self.first_agent]
+        third_agent = self.create_agent("下游整理")
+        independent_agent = self.create_agent("独立检查")
+        payload = self.team_payload() | {"members": [
+            {"profile_id": agents[0]["id"], "responsibility": "先行分析"},
+            {"profile_id": agents[1]["id"], "responsibility": "加工分析", "depends_on": [agents[0]["id"]]},
+            {"profile_id": third_agent["id"], "responsibility": "下游整理", "depends_on": [agents[1]["id"]]},
+            {"profile_id": independent_agent["id"], "responsibility": "独立核对"},
+        ]}
+        team = self.client.post("/api/agent-studio/teams", json=payload).json()
+        with main.unit_of_work() as work:
+            run = work.runs.create(RunCreate(
+                novel_id=self.first_novel["id"], prompt="执行团队", team_id=team["id"],
+            ), "model")
+        prompts = []
+
+        async def generate(_client, _settings, _system_prompt, user_prompt, _max_tokens, _params=None, **_kwargs):
+            prompts.append(json.loads(user_prompt.split("参考材料：", 1)[1]))
+            return ["root artifact", "child artifact", "grandchild artifact", "independent artifact"][len(prompts) - 1]
+
+        asyncio.run(execute_run(
+            run["id"], main.unit_of_work, main.settings_data, main.ROLES, main.local_analysis, generate,
+        ))
+        self.assertEqual(prompts[1]["previous_agents"][0]["output"], "root artifact")
+        self.assertEqual(prompts[2]["previous_agents"][0]["output"], "child artifact")
+        self.assertNotIn("root artifact", json.dumps(prompts[2], ensure_ascii=False))
+        self.assertEqual(prompts[3]["previous_agents"], [])
+        self.assertEqual(self.client.get(f"/api/runs/{run['id']}").json()["status"], "completed")
+
+    def test_failed_dependencies_skip_transitive_members_but_allow_independent_members(self):
+        failed_agent = self.create_agent("容错失败源", failure_policy="continue")
+        dependent_agent = self.create_agent("依赖成员")
+        transitive_agent = self.create_agent("传递依赖成员")
+        independent_agent = self.create_agent("独立成员")
+        payload = self.team_payload() | {"leader_profile_id": failed_agent["id"], "members": [
+            {"profile_id": failed_agent["id"], "responsibility": "会失败"},
+            {"profile_id": dependent_agent["id"], "depends_on": [failed_agent["id"]]},
+            {"profile_id": transitive_agent["id"], "depends_on": [dependent_agent["id"]]},
+            {"profile_id": independent_agent["id"]},
+        ]}
+        team = self.client.post("/api/agent-studio/teams", json=payload).json()
+        with main.unit_of_work() as work:
+            run = work.runs.create(RunCreate(
+                novel_id=self.first_novel["id"], prompt="执行容错团队", team_id=team["id"],
+            ), "model")
+        calls = []
+
+        async def generate(_client, _settings, system_prompt, _user_prompt, _max_tokens, _params=None, **_kwargs):
+            calls.append(system_prompt)
+            if failed_agent["name"] in system_prompt:
+                raise ValueError("provider failure")
+            return "独立成果"
+
+        asyncio.run(execute_run(
+            run["id"], main.unit_of_work, main.settings_data, main.ROLES, main.local_analysis, generate,
+        ))
+        saved = self.client.get(f"/api/runs/{run['id']}").json()
+        self.assertEqual([task["status"] for task in saved["tasks"]], [
+            "failed", "skipped", "skipped", "completed",
+        ])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(saved["status"], "completed")
+        actions = [event["action"] for event in self.client.get("/api/audit-events").json()]
+        self.assertEqual(actions.count("run.task_skipped"), 2)
 
 
 if __name__ == "__main__":

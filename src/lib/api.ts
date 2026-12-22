@@ -417,9 +417,28 @@ export type Note = {
   created_at: string;
 };
 export type AgentRole = "planner" | "world" | "writer" | "editor";
+export type AgentTeamMember = {
+  profile_id: string;
+  responsibility: string;
+  depends_on: string[];
+  name: string;
+  role: string;
+  position: number;
+};
+export type AgentTeam = {
+  id: string;
+  novel_id: string;
+  name: string;
+  description: string;
+  leader_profile_id: string | null;
+  members: AgentTeamMember[];
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
 export type Task = {
   id: string;
-  role: AgentRole;
+  role: string;
   position: number;
   status: string;
   output: string;
@@ -451,6 +470,15 @@ export type RunContextSelection = {
   chapter_ids: string[];
   neighbor_count: number;
   entity_ids: string[];
+};
+export type RunCreateRequest = {
+  novel_id: string;
+  prompt: string;
+  roles: AgentRole[];
+  agent_profile_ids: Partial<Record<AgentRole, string>>;
+  context: RunContextSelection;
+  images: Array<{ data_url: string }>;
+  team_id?: string;
 };
 export type RunContextItem = { type: "project" | "chapter" | "entity"; id: string; title: string; source: string };
 export type RunContextPreview = {
