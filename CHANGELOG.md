@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.6] - 2026-12-22
+
+### Added
+- 中断协作支持安全、显式续跑：原记录保持不变并链接到独立新 run/task；已完成任务沿用已保存产物，只重新执行未完成任务，避免迟到的原 worker 污染续跑结果。
+- `POST /api/runs/{id}/resume` 检查作品归属、活动任务、Agent/Provider revision 和当前密钥；作品级写入锁和唯一来源约束阻止并发重复续跑，审计与新任务同事务提交。旧记录、图片 run、已续跑或不安全的失败记录不可恢复。工作区模型非敏感参数冻结在 run context；密钥仍从本机密钥存储实时读取，不持久化。
+- 新增 `0029_run_recovery`：记录图片请求、恢复资格和唯一 `resumed_from_id`；迁移前的 run 默认不可恢复。
+
+### Verification
+- 后端全量 206 项通过；续跑专项 13 项、迁移专项 11 项覆盖并发恢复、重复启动迁移、进程中断、密钥/Provider/档案 revision、权限过滤、旧 worker 迟到写入和事务回滚。`npm run typecheck`、`npm run build`、剧情布局 5 项、Python `compileall` 和 `git diff --check` 通过。2527 前端与 8787 API 健康检查均返回 `v1.5.6`；变更源码密钥扫描未发现 key-like 值，`.env.local` 未跟踪且被忽略。
+- 这是 Phase 6 的受限顺序 run 恢复，不是持久化 DAG、完整审批工作流或 Phase 6 完成；Phase 7/8/9 与 Phase 10 全程验收仍待开发和实测。
+- 用户确认后才恢复；原 Provider 请求可能已计费，重试可能再次产生计费。
+
 ## [1.5.5] - 2026-12-22
 
 ### Fixed

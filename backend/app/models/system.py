@@ -1,5 +1,5 @@
 """Agent execution, settings, writing statistics, and audit mappings."""
-from sqlalchemy import ForeignKey, Integer, Text
+from sqlalchemy import Boolean, ForeignKey, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.models import Base
@@ -19,6 +19,11 @@ class Run(Base):
     mode: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text)
     applied: Mapped[int] = mapped_column(Integer, default=0)
+    images_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    recovery_supported: Mapped[bool] = mapped_column(Boolean, default=False)
+    resumed_from_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("runs.id", ondelete="SET NULL"), nullable=True, unique=True
+    )
     context_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[str] = mapped_column(Text)

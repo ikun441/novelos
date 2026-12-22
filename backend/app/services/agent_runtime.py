@@ -19,19 +19,33 @@ async def execute_run(
             run = work.runs.view(run_id, include_context_payload=True)
             selected_sources = run.pop("_context_payload", [])
             settings = settings_data(work.settings.values())
+            workspace_model = run.pop("_workspace_model_config", None)
+            if workspace_model:
+                settings.update(workspace_model)
         previous = []
-        continued_failures = False
+        continued_failures = any(task["status"] == "failed" for task in run["tasks"])
         for task in run["tasks"]:
-            with unit_of_work_factory() as work:
-                if not work.runs.start_task(run_id, task["id"]):
-                    return
             profile = task.get("_agent_profile_config") or {}
             grants = profile_capabilities(profile) if profile else None
             task_sources = filter_agent_context(selected_sources, grants) if profile else selected_sources
             task_capabilities = capabilities_for_context(task_sources)
-            task_images = images if images and (grants is None or "read_images" in grants) else None
+            image_access = grants is None or "read_images" in grants
+            task_images = images if images and image_access else None
             if task_images:
                 task_capabilities.add("read_images")
+            elif run.get("images_requested") and image_access:
+                task_capabilities.add("read_images")
+            if task["status"] == "completed":
+                previous.append({
+                    "agent": profile.get("name") or roles[task["role"]]["name"],
+                    "output": task["output"], "capabilities": frozenset(task_capabilities),
+                })
+                continue
+            if task["status"] == "failed" and profile.get("failure_policy") == "continue":
+                continue
+            with unit_of_work_factory() as work:
+                if not work.runs.start_task(run_id, task["id"]):
+                    return
             previous_for_task = [
                 {"agent": item["agent"], "output": item["output"]}
                 for item in previous if item["capabilities"].issubset(task_capabilities)

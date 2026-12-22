@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.5.5。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.5.6。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 通用错误与请求限制
 
@@ -134,7 +134,7 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | POST /api/characters/{id}/state-suggestions/{suggestion_id}/accept、/dismiss | 采纳或忽略结构化 Agent 状态建议；过期 revision 不可直接采纳 |
 | GET/POST /api/characters/{id}/knowledge、/appearances；GET/POST /api/novels/{id}/character-relationships；PUT/DELETE 对应记录路径 | 人物认知、出场、关系 CRUD；提供 revision 保护和历史记录/恢复端点 |
 | PUT /api/settings；POST /api/settings/test | 模型设置及连通性测试；设置包括 `base_url`、`model`、`api_format`、`streaming`、`daily_goal`，API Key 单独保存 |
-| POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply | 顺序创建、查询、取消并采用角色任务。请求 `agent_profile_ids` 是固定角色名到已启用档案 ID 的映射；可选 `images` 最多 3 项，每项为 PNG/JPEG/WebP 的 `data_url`，单张 2 MiB、总量 6 MiB，且需配置模型 API。图片只随本次模型调用传递，不落库、不回显且不进入备份。返回任务只含档案 ID/name/role/revision，完整 prompt/model 参数仅保存在任务快照并供服务执行；run 仍是进程内工作者，不支持 Proposal 审批、DAG 或重启恢复 |
+| POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply、/resume | 顺序创建、查询、取消、采用角色任务；合格的本版无图片中断 run 可由作者显式确认后续跑为独立 run，旧记录默认不可恢复。请求 `agent_profile_ids` 是固定角色名到已启用档案 ID 的映射；可选 `images` 最多 3 项，每项为 PNG/JPEG/WebP 的 `data_url`，单张 2 MiB、总量 6 MiB，且需配置模型 API。图片只随本次模型调用传递，不落库、不回显且不进入备份。返回任务只含档案 ID/name/role/revision，完整 prompt/model 参数仅保存在任务快照并供服务执行；run 仍非持久化 DAG，不支持 Proposal 审批或完整调度恢复 |
 | GET /api/novels/{id}/export | Markdown 正文导出，不是备份 |
 
 ## Agent Studio 配置档案（v1.4.18）
@@ -164,6 +164,16 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 
 Provider 密钥保存于仓库根 `.env.local` 的派生环境变量名下，文件权限限制为 0600；任务快照保存 Provider ID/revision、地址、模型、协议、流式开关和密钥引用，不保存明文密钥。密钥引用不是静态加密，适用于受信任的本机 loopback 部署。
 
+## 中断协作续跑
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| POST `/api/runs/{run_id}/resume` | 请求体为 `{ "novel_id": "…", "confirm_retry": true }`；仅恢复同作品中符合条件的中断 run，成功返回 202 和新 run。 |
+
+协作详情通过 `can_resume`、`images_requested`、`resumed_from_id` 和 `resumed_as_id` 暴露恢复状态。续跑保留原 run 不变，复制其任务快照、冻结上下文与模型非敏感参数；已完成任务输出沿用，只有 interrupted 任务重新排队，原失败策略为 `continue` 的失败任务保留为失败而不重试。作品更新锁及 `resumed_from_id` 唯一约束阻止并发重复续跑；已有 queued/running run、作品/档案/Provider revision 变化、缺少剩余任务密钥或不安全任务状态返回 409，并回滚新 run 与审计。不存在或不属于作品的 run 返回 404。
+
+迁移前记录默认不可续跑；含图片的 run 不可续跑，因为图片只存在于原请求内存中。续跑不保存密钥，执行时从当前本机密钥存储读取；当前编辑器输入不加入恢复请求。UI 需提示原请求可能已由上游计费、重试可能再次计费，并要求作者确认。
+
 v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务输出，失败/跳过任务不混入笔记或章节草稿；没有成功产物时拒绝采用。这是 run 成果采用，不是逐项 Proposal 审批、Agent 权限或持久化工作流。
 
 ## 地图编辑与 SVG 导入边界
@@ -182,7 +192,7 @@ v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务
 
 FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。当前已有人物状态/认知/出场/关系及领域历史、地图 CRUD/历史、世界规则正文证据与引用来源追踪、故事事件/多时间线及只读时间冲突报告、伏笔列表/网络/章节时间线、剧情线/节点多线归属、条件只读评估、结构/一致性报告、自动布局/会话位置撤销，以及 Agent 档案/运行快照/部分成功成果采用。v1.4.20 增量为剧情节点/连线持久历史与已删恢复、v21 备份及副本 ID 重映射；本轮集成和测试结果由主代理补充。
 
-上述只读报告、正文候选和规则证据不构成自动语义一致性判定。全图操作级撤销、人物/地点完整时间约束、Agent 伏笔建议、跨域影响图与审批批量修改仍未完成；Phase 0 文档基线之外各阶段保留部分/待开发/待验收状态。下一步优先 Phase 6 身份与作品/所有者边界、通用逐工具 capability，继续 Phase 7 逐项提案审批与持久化工作流。应用版本按 `1.5.20 → 1.6.0` 推进，不与备份格式版本混用。
+上述只读报告、正文候选和规则证据不构成自动语义一致性判定。全图操作级撤销、人物/地点完整时间约束、Agent 伏笔建议、跨域影响图与审批批量修改仍未完成；受限顺序 run 恢复不等于持久化 DAG。Phase 0 文档基线之外各阶段保留部分/待开发/待验收状态。下一步继续 Phase 6 身份与作品/所有者边界、通用逐工具 capability、团队/依赖/并行及完整持久化工作流，再推进 Phase 7 逐项提案审批。应用版本按 `1.5.20 → 1.6.0` 推进，不与备份格式版本混用。
 
 ## v1.3.11 事务与协作状态
 

@@ -1738,6 +1738,12 @@ html .agent-image-add[data-glass-host] { height: 27px; min-height: 27px; gap: 5p
 .run-apply-row p svg {
   color: #9a83be;
 }
+.run-recovery-hint {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
 .no-run-state {
   display: grid;
   min-height: 180px;

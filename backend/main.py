@@ -28,6 +28,7 @@ from backend.app.schemas.writing import (
     ChapterCreate,
     NoteCreate,
     RunContextSelection,
+    RunResume,
     SettingsPatch,
     RunCreate,
 )
@@ -80,7 +81,7 @@ def initialize():
     with database() as connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("UPDATE runs SET status='interrupted', updated_at=? WHERE status IN ('running','queued')", (now(),))
-        connection.execute("UPDATE tasks SET status='interrupted', error='服务重新启动，请重新创建任务。' WHERE status IN ('running','queued')")
+        connection.execute("UPDATE tasks SET status='interrupted', error='服务中断，请查看协作记录中的续跑选项；不满足条件时请重新创建任务。', finished_at=? WHERE status IN ('running','queued')", (now(),))
         if not connection.execute("SELECT count(*) FROM novels").fetchone()[0]:
             for index, novel in enumerate(NOVELS):
                 stamp = (datetime.now(timezone.utc) - timedelta(days=index)).isoformat()
@@ -161,6 +162,18 @@ def public_settings(settings):
     return {key: settings[key] for key in ("base_url", "model", "api_format", "streaming", "daily_goal")} | {
         "has_key": bool(settings["api_key"])
     }
+
+
+def image_task_is_eligible(task, workspace_has_key):
+    profile = task.get("_agent_profile_config")
+    if profile is None:
+        return workspace_has_key
+    if "read_images" not in profile.get("capabilities", []):
+        return False
+    provider = profile.get("provider")
+    if provider:
+        return SECRET_STORE.has_for_reference(provider["secret_ref"])
+    return workspace_has_key
 
 
 @app.put("/api/settings")
@@ -301,26 +314,10 @@ async def create_run(payload: RunCreate):
             raise HTTPException(400, "发送图片需要先在设置中配置模型服务。")
         if payload.agent_profile_ids and mode != "model":
             raise HTTPException(400, "使用 Agent 档案运行前，请先在设置中配置并测试模型服务。")
-        result = work.runs.create(payload, mode)
+        result = work.runs.create(payload, mode, settings)
         if payload.images:
             tasks = work.runs.view(result["id"], include_context_payload=True)["tasks"]
-            image_recipient_exists = False
-            for task in tasks:
-                profile = task.get("_agent_profile_config")
-                if profile is None:
-                    has_model_key = workspace_has_key
-                    can_read_images = True
-                else:
-                    provider = profile.get("provider")
-                    has_model_key = (
-                        SECRET_STORE.has_for_reference(provider["secret_ref"])
-                        if provider else workspace_has_key
-                    )
-                    can_read_images = "read_images" in profile.get("capabilities", [])
-                if has_model_key and can_read_images:
-                    image_recipient_exists = True
-                    break
-            if not image_recipient_exists:
+            if not any(image_task_is_eligible(task, workspace_has_key) for task in tasks):
                 raise HTTPException(403, "图片未发送：没有同时配置可用模型密钥且获准读取图片的参与角色。")
     worker = asyncio.create_task(execute_run(
         result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text,
@@ -330,6 +327,33 @@ async def create_run(payload: RunCreate):
     WORKERS.add(worker)
     worker.add_done_callback(WORKERS.discard)
     return result
+
+
+@app.post("/api/runs/{run_id}/resume", status_code=202)
+async def resume_run(run_id: str, payload: RunResume):
+    with unit_of_work() as work:
+        resumed = work.runs.resume(run_id, payload.novel_id)
+        if resumed["mode"] == "model":
+            settings = settings_data(work.settings.values())
+            tasks = work.runs.view(resumed["id"], include_context_payload=True)["tasks"]
+            for task in tasks:
+                if task["status"] != "queued":
+                    continue
+                profile = task.get("_agent_profile_config") or {}
+                provider = profile.get("provider")
+                has_key = (
+                    SECRET_STORE.has_for_reference(provider["secret_ref"])
+                    if provider else bool(settings["api_key"])
+                )
+                if not has_key:
+                    raise HTTPException(409, "剩余任务的模型密钥不可用，请先配置密钥后再恢复。")
+    worker = asyncio.create_task(execute_run(
+        resumed["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text,
+        secret_store=SECRET_STORE,
+    ))
+    WORKERS.add(worker)
+    worker.add_done_callback(WORKERS.discard)
+    return resumed
 
 
 @app.post("/api/characters/{character_id}/analysis", status_code=201)
@@ -370,7 +394,7 @@ async def create_character_analysis(character_id: str, payload: CharacterAnalysi
             prompt=prompt,
             roles=["editor"],
             context=RunContextSelection(mode="selected", entity_ids=[character.id]),
-        ), mode)
+        ), mode, settings_data(work.settings.values()))
     worker = asyncio.create_task(execute_run(
         result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text,
         secret_store=SECRET_STORE,

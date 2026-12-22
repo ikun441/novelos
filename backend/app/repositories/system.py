@@ -83,6 +83,14 @@ class RunRepository:
         result["context"] = preview if isinstance(preview, dict) and preview.get("selected") else None
         if include_context_payload:
             result["_context_payload"] = context_data.get("included", [])
+            result["_workspace_model_config"] = context_data.get("workspace_model")
+        result["resumed_as_id"] = self.session.scalar(select(Run.id).where(
+            Run.resumed_from_id == run.id
+        ))
+        result["can_resume"] = bool(
+            run.status == "interrupted" and run.recovery_supported
+            and not run.images_requested and not run.applied and not result["resumed_as_id"]
+        )
         tasks = []
         for task in sorted(run.tasks, key=lambda item: item.position):
             task_data = record_values(task)
@@ -117,7 +125,7 @@ class RunRepository:
         )
         return [self.view(run) for run in runs]
 
-    def create(self, payload, mode):
+    def create(self, payload, mode, model_settings=None):
         character_id = getattr(payload, "character_id", None)
         if character_id:
             character = self.session.get(Entity, character_id)
@@ -187,10 +195,17 @@ class RunRepository:
             for task_role in roles
         ):
             raise HTTPException(403, "图片未发送：所选 Agent 档案均未授权读取本次运行附带的图片。")
+        context_data = {"included": context["included"], "preview": context["preview"]}
+        if model_settings is not None:
+            context_data["workspace_model"] = {
+                key: model_settings[key] for key in ("base_url", "model", "api_format", "streaming")
+            }
         run = Run(id=self.identifier("run"), novel_id=payload.novel_id, character_id=character_id,
                   prompt=payload.prompt,
-                  mode=mode, status="queued", created_at=stamp, updated_at=stamp,
-                  context_json=json.dumps({"included": context["included"], "preview": context["preview"]}, ensure_ascii=False, separators=(",", ":")),
+                  mode=mode, status="queued", images_requested=bool(payload.images),
+                  recovery_supported=not payload.images and (mode == "local" or model_settings is not None),
+                  created_at=stamp, updated_at=stamp,
+                  context_json=json.dumps(context_data, ensure_ascii=False, separators=(",", ":")),
                   tasks=[Task(
                       id=self.identifier("task"), role=role, position=position, status="queued",
                       agent_profile_snapshot_json=(
@@ -292,11 +307,78 @@ class RunRepository:
             self.session.expire_all()
         return self.view(run_id)
 
+    def resume(self, run_id, novel_id):
+        locked = self.session.execute(update(Novel).where(Novel.id == novel_id).values(
+            updated_at=Novel.updated_at
+        )).rowcount
+        self.session.expire_all()
+        original = self.get(run_id)
+        if locked != 1 or original.novel_id != novel_id:
+            raise HTTPException(404, "当前作品中不存在此协作。")
+        original_view = self.view(original, include_context_payload=True)
+        if not original_view["can_resume"]:
+            raise HTTPException(409, "此协作无法继续：仅支持本版新建、无图片且尚未续跑的中断记录。")
+        active = self.session.scalar(select(Run.id).where(
+            Run.novel_id == novel_id, Run.status.in_(("queued", "running"))
+        ).limit(1))
+        if active:
+            raise HTTPException(409, "该作品已有协作进行中，请等待完成或取消。")
+        if not original_view["tasks"]:
+            raise HTTPException(409, "协作缺少任务记录，请重新创建。")
+        if original.mode == "model" and not original_view.get("_workspace_model_config"):
+            raise HTTPException(409, "协作缺少冻结模型配置，请重新创建。")
+        for task in original_view["tasks"]:
+            profile_snapshot = task.get("_agent_profile_config")
+            if profile_snapshot:
+                profile = self.session.get(AgentProfile, profile_snapshot["id"])
+                if (profile is None or not profile.enabled
+                        or profile.novel_id not in (None, novel_id)
+                        or profile.revision != profile_snapshot["revision"]):
+                    raise HTTPException(409, "Agent 档案已修改、停用或删除，请使用当前配置新建协作。")
+                provider_snapshot = profile_snapshot.get("provider")
+                if provider_snapshot:
+                    provider = self.session.get(AgentProvider, provider_snapshot["id"])
+                    if provider is None or provider.revision != provider_snapshot["revision"]:
+                        raise HTTPException(409, "Agent Provider 已修改或删除，请新建协作。")
+            if task["status"] not in ("completed", "interrupted", "failed"):
+                raise HTTPException(409, "协作任务状态不支持恢复，请重新创建。")
+            if task["status"] == "completed" and not task["output"]:
+                raise HTTPException(409, "已完成任务缺少产物，请重新创建。")
+            if task["status"] == "failed" and (
+                not profile_snapshot or profile_snapshot.get("failure_policy") != "continue"
+            ):
+                raise HTTPException(409, "失败任务不支持中断恢复，请重新创建。")
+        stamp = self.now()
+        resumed = Run(
+            id=self.identifier("run"), novel_id=novel_id, character_id=original.character_id,
+            prompt=original.prompt, mode=original.mode, status="queued", applied=0,
+            images_requested=False, recovery_supported=True, resumed_from_id=original.id,
+            context_json=original.context_json, created_at=stamp, updated_at=stamp,
+            tasks=[Task(
+                id=self.identifier("task"), role=task.role, position=task.position,
+                status="queued" if task.status == "interrupted" else task.status,
+                output=task.output if task.status == "completed" else "",
+                error=task.error if task.status == "failed" else None,
+                started_at=task.started_at if task.status in ("completed", "failed") else None,
+                finished_at=task.finished_at if task.status in ("completed", "failed") else None,
+                agent_profile_snapshot_json=task.agent_profile_snapshot_json,
+            ) for task in sorted(original.tasks, key=lambda item: item.position)],
+        )
+        self.session.add(resumed)
+        self.session.flush()
+        self.session.expire_all()
+        self.audit.record("run.resumed", "run", resumed.id, {
+            "novel_id": novel_id, "resumed_from_id": original.id,
+            "queued_tasks": sum(task.status == "queued" for task in resumed.tasks),
+            "reused_tasks": sum(task.status == "completed" for task in resumed.tasks),
+        })
+        return self.view(resumed)
+
     def interrupt(self, run_id):
         if self._transition(run_id, ("queued", "running"), "interrupted", "run.interrupted"):
             self.session.execute(update(Task).where(
                 Task.run_id == run_id, Task.status.in_(("queued", "running"))
-            ).values(status="interrupted", error="服务重新启动，请重新创建任务。", finished_at=self.now())
+            ).values(status="interrupted", error="服务中断，请查看协作记录中的续跑选项；不满足条件时请重新创建任务。", finished_at=self.now())
               .execution_options(synchronize_session=False))
             self.session.expire_all()
 

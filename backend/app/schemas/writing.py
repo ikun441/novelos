@@ -734,6 +734,13 @@ class RunCreate(BaseModel):
         return self
 
 
+class RunResume(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    novel_id: str = Field(min_length=1, max_length=120)
+    confirm_retry: Literal[True]
+
+
 class CharacterAnalysisRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

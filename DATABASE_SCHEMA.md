@@ -2,13 +2,13 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-文档同步至 v1.5.4：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，并为 Agent 档案增加可空 Provider 外键；密钥只存于本机 `.env.local`，不进入数据库。作品备份仍为 v21，尚未包含 Agent 档案或 Provider。图片只在当前请求中转发，不新增数据库字段或媒体表。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案与 Provider 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+文档同步至 v1.5.6：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，`0029_run_recovery` 为 run 增加图片请求、受限恢复标记及唯一续跑来源关系；密钥只存于本机 `.env.local`，不进入数据库。作品备份仍为 v21，尚未包含 Agent 档案或 Provider。图片只在当前请求中转发，不存入 run/task。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案与 Provider 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
 
 ## 当前连接和迁移
 
 SQLAlchemy 2.x Engine 管理 SQLite 连接；写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图和 Agent 配置档案使用 declarative ORM、Session、repositories 与 UnitOfWork。Alembic `0002_worldbuilding` 增加世界设定字段与版本表，`0003_character_profiles` 增加人物档案/荣格八维/八字字段，`0004_ocean_character_profile` 增加独立 OCEAN 字段，`0005_chapter_versions` 建立章节完整版本，`0006_chapter_version_order` 增加章节目录并发保护，`0007_character_domain` 建立人物动态记录与历史，`0008_character_history_ownership` 加强人物历史归属，`0009_character_analysis_runs` 关联分析执行，`0010_character_state_suggestions` 建立人物状态建议，`0011_world_maps` 建立世界地图表及当前绑定删除保护，`0012_world_map_versions` 新建空的地图历史表，不回填当前状态或伪造既往历史，`0013_world_rule_evidence` 增加规则独立版本号与正文证据表，`0014_story_events_timelines` 增加故事事件、实体/章节引用、时间线和有序成员表，`0015_foreshadowings` 建立伏笔、章节/段落、关联目标、回收计划与状态表，`0016_story_plot_graph` 建立有向剧情节点与连线表，`0017_plot_node_references` 建立节点到人物/设定、章节和故事事件的关联表，`0018_plot_condition_expressions` 为连线增加可选 condition_json，`0019_plot_reference_targets` 扩展节点关联到时间线与伏笔，`0020_story_event_time_semantics` 增加作者时间、叙事模式与结构化排序字段，`0021_chapter_deletion_archives` 建立作品级章节删除归档，`0022_story_plot_lines` 建立作品级剧情线和同作品节点多对多归属，`0023_agent_profiles` 建立全局 Agent 配置档案；应用启动自动执行至 head。旧库迁移前通过 SQLite online backup 保存副本到数据库同目录 backups 子目录，目录权限 0700、备份文件 0600。downgrade 被禁用以防数据丢失；当前迁移仅支持 SQLite，不支持 offline SQL 或自动生成迁移。
 
-后续 `0024_run_agent_profiles` 为任务增加 `agent_profile_snapshot_json`，冻结该次运行选择的档案与模型配置；`0025_plot_graph_history` 建立 `story_plot_node_versions`、`story_plot_edge_versions`；`0026_agent_profile_novel_scope` 为档案增加可空 `novel_id`，null 表示全局共享，非空值通过 `ON DELETE CASCADE` 绑定作品；`0027_agent_context_capabilities` 为 `agent_profiles` 增加非空 `capabilities_json`，默认 `[]`；`0028_agent_providers` 新建 `agent_providers`，并增加可空 `agent_profiles.provider_id`（`ON DELETE RESTRICT`）。Provider 表保存名称、地址、模型、API 格式、流式开关、revision 和时间戳，不保存密钥。当前 head 为 `0028_agent_providers`。剧情历史不对活动节点/连线建立外键，因此删除对象后仍可保留历史；迁移不回填旧状态。既有 Agent 档案在迁移后保持 null 作品范围及空能力、Provider。
+后续 `0024_run_agent_profiles` 为任务增加 `agent_profile_snapshot_json`，冻结该次运行选择的档案与模型配置；`0025_plot_graph_history` 建立 `story_plot_node_versions`、`story_plot_edge_versions`；`0026_agent_profile_novel_scope` 为档案增加可空 `novel_id`，null 表示全局共享，非空值通过 `ON DELETE CASCADE` 绑定作品；`0027_agent_context_capabilities` 为 `agent_profiles` 增加非空 `capabilities_json`，默认 `[]`；`0028_agent_providers` 新建 `agent_providers`，并增加可空 `agent_profiles.provider_id`（`ON DELETE RESTRICT`）。Provider 表保存名称、地址、模型、API 格式、流式开关、revision 和时间戳，不保存密钥。`0029_run_recovery` 为 `runs` 添加非空 `images_requested`、`recovery_supported`，以及可空、唯一且自引用的 `resumed_from_id`；迁移为既有行提供 false 默认值，因此历史 run 默认不可续跑。当前 head 为 `0029_run_recovery`。剧情历史不对活动节点/连线建立外键，因此删除对象后仍可保留历史；迁移不回填旧状态。既有 Agent 档案在迁移后保持 null 作品范围及空能力、Provider。
 
 迁移验证仅涵盖实际运行的 SQLite 升级与数据保留，不作为 PostgreSQL 验证结论。Agent 档案虽支持作品范围，仍未进入作品包导入/导出；该数据往返属于后续待完成项。
 
@@ -56,11 +56,11 @@ Alembic `0016_story_plot_graph` 新增 `story_plot_nodes` 与 `story_plot_edges`
 | story_plot_edge_versions | 连线原 ID、作品 ID、revision、完整 snapshot_json、归档 source 与 created_at | `(edge_id, revision)` 唯一；只对作品建级联外键，删除连线不删除历史 |
 | story_plot_node_references | 剧情节点到同作品人物/设定、章节、故事事件、时间线和伏笔的关系与证据 | 每个目标只能关联一次；目标 ID 由业务校验，删除目标时由迁移触发器清理 |
 | notes | 灵感/协作源文本，可关联作品或全局 | 阅读层渲染 Markdown；全局笔记不进入项目备份 |
-| runs/tasks | 固定角色执行记录及原始输出；task 可包含 `agent_profile_snapshot_json`，保存该次运行使用的档案 ID、名称、role/revision、prompt、模型、参数、失败策略与 capability | API 仅返回档案摘要，不返回完整快照；图片附件只在当前请求/进程参数中存在，不写入 run/task、审计或作品包；已支持部分成功成果采用，失败/跳过输出不进入正文；进程内执行，重启标记 interrupted，不会恢复 |
+| runs/tasks | 固定角色执行记录及原始输出；run 保存图片是否请求、是否符合本版恢复条件、唯一续跑来源；task 可包含 `agent_profile_snapshot_json`，保存该次运行使用的档案 ID、名称、role/revision、prompt、模型、参数、失败策略与 capability | API 仅返回档案摘要，不返回完整快照；图片附件只在当前请求/进程参数中存在，不写入 run/task、审计或作品包；已支持部分成功成果采用，失败/跳过输出不进入正文；run/task 仍由进程内 worker 执行，启动时将活跃 run 标为 interrupted；仅本版新建且无图片的合格记录可创建独立续跑 run，非完整 DAG 或任务调度恢复 |
 | settings | Provider 地址、模型、请求格式、流式选项、目标、作者资料等 | API Key 不在此表持久化；旧库遗留值会于启动迁移到本机配置文件 |
 | writing_log | 每日字数 | 非审计日志 |
 | audit_events | 有限操作 action、target、details、时间 | 无 actor 身份列、防篡改或全量覆盖 |
-| alembic_version | 当前迁移版本 | 0001–0028；0007–0010 人物领域，0011 世界地图，0012 地图历史，0013 规则正文证据，0014 事件/时间线，0015 伏笔，0016 剧情图，0017 节点跨域关联，0018 声明式条件，0019 时间线/伏笔目标，0020 故事时间语义，0021 章节删除归档，0022 剧情线和节点多线归属，0023 Agent 档案，0024 run 任务档案快照，0025 剧情节点/连线历史，0026 Agent 档案作品范围，0027 Agent 只读上下文能力，0028 命名 Agent Provider |
+| alembic_version | 当前迁移版本 | 0001–0029；0007–0010 人物领域，0011 世界地图，0012 地图历史，0013 规则正文证据，0014 事件/时间线，0015 伏笔，0016 剧情图，0017 节点跨域关联，0018 声明式条件，0019 时间线/伏笔目标，0020 故事时间语义，0021 章节删除归档，0022 剧情线和节点多线归属，0023 Agent 档案，0024 run 任务档案快照，0025 剧情节点/连线历史，0026 Agent 档案作品范围，0027 Agent 只读上下文能力，0028 命名 Agent Provider，0029 受限 run 续跑 |
 
 世界条目状态为草稿、待整理、待确认、已确认或已归档。关联目标在写入时校验属于同一作品；规则包含生效条件、适用范围、例外、关联规则和首次出现章节。更新通过 revision 做并发冲突检查；恢复版本会新增 revision。规则专属 `rule_revision` 仅在规则分类、正文、适用范围或结构化条款变化时递增；普通条目的正文编辑不推进它。证据创建必须提交当前 rule/chapter revision，服务端验证选定章节的连续原文；可提交 `quote_start` 区分重复段落，未提交时定位首次匹配。影响分析只读列出显式实体/章节及人物结构化引用，并通过独立 `map_references` 数组返回地图区域对象的实体绑定，规则证据则列为章节引用并带过期状态；每条引用携带 `source_type`、`source_id`、`source_field` 和 `source_revision`，规则证据另带其规则/章节 revision。对本作品各章节正文进行精确名称匹配，按章节返回首次上下文与命中次数，计入 `candidate_count` 并标为待人工核验；该候选不表示语义关系。`count` 包含普通引用和地图引用，不自动修改内容。
 
@@ -114,4 +114,4 @@ v1.2.0 的 7 种内置模板、自定义 typed schema 及字段值属于历史�
 
 已有白名单 AND/OR/NOT 只读评估、结构/一致性报告、结构化时间冲突分析、自动布局、会话位置撤销/重做、剧情历史恢复，以及伏笔网络/章节时间线；不再将这些写成未建模。全图操作级撤销、自定义等级、人物/地点完整时间约束、Agent 伏笔建议、规则自动语义一致性和完整跨域影响图仍未完成。
 
-Agent 档案 CRUD、全局/作品范围、Provider 绑定/密钥引用、运行前跨作品校验、固定角色运行快照和部分成功成果采用已有实现；受限只读上下文 capability 已接入 runtime，但尚非通用工具授权。下一步 Phase 6 补身份/所有者边界、逐工具授权、团队/任务恢复；Phase 7 建立 Proposal 逐项审批和持久 DAG。Decision、研究/检索、平行分支、未来全域备份和最终验收仍保留。实体删除入口保护已知关联，事件/时间线/伏笔删除会清理节点引用，章节删除提供保护与归档，但多态目标 ID 没有全部数据库外键。按 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) 继续开发和验收，不以局部实现宣称 Phase 完成。应用为 `1.5.4`，与备份 v21 独立。
+Agent 档案 CRUD、全局/作品范围、Provider 绑定/密钥引用、运行前跨作品校验、固定角色运行快照和部分成功成果采用已有实现；受限只读上下文 capability 已接入 runtime，但尚非通用工具授权。v1.5.6 增加受限、显式 run 续跑；完整身份/所有者边界、逐工具授权、团队、DAG/任务恢复仍待完成。Phase 7 Proposal 逐项审批和持久 DAG、Decision、研究/检索、平行分支、未来全域备份和最终验收仍保留。实体删除入口保护已知关联，事件/时间线/伏笔删除会清理节点引用，章节删除提供保护与归档，但多态目标 ID 没有全部数据库外键。按 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) 继续开发和验收，不以局部实现宣称 Phase 完成。应用为 `1.5.6`，与备份 v21 独立。

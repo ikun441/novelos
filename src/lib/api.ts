@@ -435,6 +435,10 @@ export type Run = {
   mode: "model" | "local";
   status: string;
   applied: number;
+  images_requested: boolean;
+  can_resume: boolean;
+  resumed_from_id: string | null;
+  resumed_as_id: string | null;
   created_at: string;
   updated_at: string;
   context?: RunContextPreview | null;

@@ -107,8 +107,14 @@ def upgrade_database(database_path: str | Path) -> None:
     engine = make_engine(path)
     configuration = Config(str(BACKEND_DIRECTORY / "alembic.ini"))
     try:
-        with engine.begin() as connection:
+        with engine.connect() as connection:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
             configuration.attributes["connection"] = connection
-            command.upgrade(configuration, "head")
+            try:
+                command.upgrade(configuration, "head")
+                connection.commit()
+            except BaseException:
+                connection.rollback()
+                raise
     finally:
         engine.dispose()

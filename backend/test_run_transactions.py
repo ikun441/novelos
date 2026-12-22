@@ -41,7 +41,7 @@ class RunTransactionTests(unittest.TestCase):
         with main.unit_of_work() as work:
             return work.runs.create(RunCreate(
                 novel_id="novel-moon", prompt="保持原文的创作任务", roles=roles or ["planner", "editor"], context=context or {}
-            ), mode)
+            ), mode, main.settings_data(work.settings.values()))
 
     def completed_run(self, mode="local", roles=None, output="已完成的创作产物。"):
         run = self.create_run(mode, roles)
@@ -134,6 +134,59 @@ class RunTransactionTests(unittest.TestCase):
         self.assertTrue(all(task["status"] == "cancelled" for task in cancelled["tasks"]))
         events = self.client.get("/api/audit-events").json()
         self.assertEqual(sum(event["action"] == "run.cancelled" for event in events), 1)
+
+    def test_interrupted_run_forks_and_preserves_completed_outputs(self):
+        run = self.create_run(mode="model", roles=["planner", "editor"])
+        first, second = run["tasks"]
+        with main.unit_of_work() as work:
+            self.assertTrue(work.runs.start(run["id"]))
+            self.assertTrue(work.runs.start_task(run["id"], first["id"]))
+            self.assertTrue(work.runs.finish_task(run["id"], first["id"], "保留的规划成果。"))
+            self.assertTrue(work.runs.start_task(run["id"], second["id"]))
+            work.runs.interrupt(run["id"])
+            resumed = work.runs.resume(run["id"], "novel-moon")
+
+        self.assertNotEqual(resumed["id"], run["id"])
+        self.assertEqual(resumed["resumed_from_id"], run["id"])
+        self.assertEqual([task["status"] for task in resumed["tasks"]], ["completed", "queued"])
+        self.assertEqual(resumed["tasks"][0]["output"], "保留的规划成果。")
+        self.assertFalse(self.client.get(f"/api/runs/{run['id']}").json()["can_resume"])
+
+    def test_resume_execution_skips_completed_tasks_and_reuses_permitted_output(self):
+        run = self.create_run(mode="model", roles=["planner", "editor"])
+        first, second = run["tasks"]
+        with main.unit_of_work() as work:
+            self.assertTrue(work.runs.start(run["id"]))
+            self.assertTrue(work.runs.start_task(run["id"], first["id"]))
+            self.assertTrue(work.runs.finish_task(run["id"], first["id"], "保留的规划成果。"))
+            self.assertTrue(work.runs.start_task(run["id"], second["id"]))
+            work.runs.interrupt(run["id"])
+            resumed = work.runs.resume(run["id"], "novel-moon")
+        received = []
+
+        async def generate(_client, _settings, _system_prompt, prompt, _max_tokens):
+            received.append(json.loads(prompt.split(chr(10) * 2 + "参考材料：", 1)[1]))
+            return "续跑后的审校成果。"
+
+        asyncio.run(execute_run(
+            resumed["id"], main.unit_of_work, main.settings_data, main.ROLES, main.local_analysis, generate
+        ))
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0]["previous_agents"][0]["output"], "保留的规划成果。")
+        saved = self.client.get(f"/api/runs/{resumed['id']}").json()
+        self.assertEqual(saved["status"], "completed")
+        self.assertEqual([task["status"] for task in saved["tasks"]], ["completed", "completed"])
+
+    def test_resume_rejects_cross_novel_and_non_interrupted_runs(self):
+        run = self.create_run()
+        wrong_novel = self.client.post(f"/api/runs/{run['id']}/resume", json={
+            "novel_id": "missing-novel", "confirm_retry": True,
+        })
+        self.assertEqual(wrong_novel.status_code, 404, wrong_novel.text)
+        response = self.client.post(f"/api/runs/{run['id']}/resume", json={
+            "novel_id": "novel-moon", "confirm_retry": True,
+        })
+        self.assertEqual(response.status_code, 409, response.text)
 
     def test_cancelled_running_run_keeps_completed_output_and_rejects_late_writes(self):
         run = self.create_run()

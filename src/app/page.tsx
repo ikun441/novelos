@@ -1133,6 +1133,7 @@ function AgentWorkspace({
   );
   const [images, setImages] = useState<AgentRunImage[]>([]);
   const [readingImages, setReadingImages] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const imageInput = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
@@ -1343,6 +1344,24 @@ function AgentWorkspace({
       notify("协作已取消。");
     } catch (error) {
       notify((error as Error).message, true);
+    }
+  }
+  async function resume() {
+    if (!run?.can_resume || resuming) return;
+    if (!window.confirm("继续原协作？将使用原轮冻结的资料和模型配置，保留已完成产物，仅重试未完成步骤。中断时未返回的模型请求可能已计费，重试可能再次计费。当前输入框的改动不会加入此次续跑。")) return;
+    setResuming(true);
+    try {
+      const continued = await api<Run>(`/runs/${run.id}/resume`, {
+        method: "POST", body: JSON.stringify({ novel_id: run.novel_id, confirm_retry: true }),
+      });
+      setRun(continued);
+      setSelectedTask(null);
+      notify("已从未完成的 Agent 步骤继续；已完成成果保留在本次记录中。");
+      await onRefresh();
+    } catch (error) {
+      notify((error as Error).message, true);
+    } finally {
+      setResuming(false);
     }
   }
   async function apply() {
@@ -1688,6 +1707,22 @@ function AgentWorkspace({
                   activeTask.agent_profile?.name ?? agents.find((agent) => agent.role === activeTask.role)?.name
                 }{" "}
                 {activeTask.status === "running" ? "正在整理材料…" : "即将开始"}
+              </div>
+            )}
+            {run.status === "interrupted" && !run.can_resume && (
+              <p className="run-recovery-hint" role="status">
+                {run.resumed_as_id ? "此记录已有独立续跑记录，请在协作记录中查看后续进度。" : run.images_requested
+                  ? "原图片只在运行期间使用，不会保存；请重新发起协作并附加图片。"
+                  : "此历史记录不满足安全续跑条件，请按当前 Agent 配置重新发起协作。"}
+              </p>
+            )}
+            {run.resumed_from_id && <p className="run-recovery-hint">此为中断协作的独立续跑记录，已完成步骤沿用原轮产物。</p>}
+            {run.can_resume && (
+              <div className="run-apply-row">
+                <p><Clock3 size={16} />服务中断前已完成的角色成果会保留，只重试尚未完成的步骤。</p>
+                <GlassButton size="sm" disabled={resuming} onClick={() => void resume()}>
+                  {resuming ? "正在安全恢复…" : "继续未完成步骤"}
+                </GlassButton>
               </div>
             )}
             {selectedTask && (

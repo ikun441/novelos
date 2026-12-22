@@ -1,5 +1,6 @@
 import sqlite3
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -93,7 +94,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count FROM writing_log").fetchone()[0], 127)
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0028_agent_providers",
+                "0029_run_recovery",
             )
             versions = connection.execute(
                 "SELECT revision,title,content,source FROM chapter_versions WHERE chapter_id='legacy-chapter' ORDER BY revision"
@@ -186,7 +187,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0028_agent_providers",
+                "0029_run_recovery",
             )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
         backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
@@ -229,7 +230,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertIn("character_id", run_columns)
             run_foreign_keys = {row[3]: row[2] for row in connection.execute("PRAGMA foreign_key_list(runs)")}
             self.assertEqual(run_foreign_keys.get("character_id"), "entities")
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0028_agent_providers")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0029_run_recovery")
         self.assertFalse((self.database_path.parent / "backups").exists())
 
     def test_character_profile_database_upgrades_without_rewriting_existing_data(self):
@@ -268,8 +269,53 @@ class DatabaseMigrations(unittest.TestCase):
             )
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0028_agent_providers",
+                "0029_run_recovery",
             )
+
+    def test_run_recovery_migration_repairs_partial_schema_safely(self):
+        configuration = Config(str(BACKEND_DIRECTORY / "alembic.ini"))
+        configuration.set_main_option("sqlalchemy.url", f"sqlite:///{self.database_path}")
+        command.upgrade(configuration, "0028_agent_providers")
+        with sqlite3.connect(self.database_path) as connection:
+            connection.execute(
+                "INSERT INTO novels (id,title,genre,cover,target,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                ("partial-novel", "部分迁移作品", "幻想", "moon", 10000, "created", "updated"),
+            )
+            connection.execute(
+                "INSERT INTO runs (id,novel_id,prompt,mode,status,applied,created_at,updated_at,context_json) VALUES (?,?,?,?,?,?,?,?,?)",
+                ("partial-run", "partial-novel", "保留记录", "local", "interrupted", 0, "created", "updated", "{}"),
+            )
+            connection.execute("ALTER TABLE runs ADD COLUMN images_requested BOOLEAN NOT NULL DEFAULT 0")
+            connection.execute("ALTER TABLE runs ADD COLUMN recovery_supported BOOLEAN NOT NULL DEFAULT 0")
+            connection.execute("ALTER TABLE runs ADD COLUMN resumed_from_id TEXT")
+        command.upgrade(configuration, "head")
+        with sqlite3.connect(self.database_path) as connection:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(runs)")}
+            foreign_keys = {row[2] for row in connection.execute("PRAGMA foreign_key_list(runs)")}
+            index = connection.execute("PRAGMA index_list(runs)").fetchall()
+            self.assertTrue({"images_requested", "recovery_supported", "resumed_from_id"}.issubset(columns))
+            self.assertIn("runs", foreign_keys)
+            self.assertTrue(any(row[1] == "ux_runs_resumed_from_id" and row[2] for row in index))
+            self.assertEqual(
+                connection.execute("SELECT id,prompt,images_requested,recovery_supported,resumed_from_id FROM runs").fetchone(),
+                ("partial-run", "保留记录", 0, 0, None),
+            )
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0029_run_recovery")
+
+    def test_concurrent_upgrade_calls_are_serialized(self):
+        self.create_legacy_database()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(upgrade_database, self.database_path) for _ in range(2)]
+            for future in futures:
+                future.result()
+
+        with sqlite3.connect(self.database_path) as connection:
+            self.assertEqual(
+                connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
+                "0029_run_recovery",
+            )
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_worldbuilding_downgrade_is_blocked_without_dropping_structured_data(self):
         self.create_legacy_database()
@@ -281,7 +327,7 @@ class DatabaseMigrations(unittest.TestCase):
             command.downgrade(configuration, "0001_initial_schema")
 
         with sqlite3.connect(self.database_path) as connection:
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0028_agent_providers")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0029_run_recovery")
             columns = {row[1] for row in connection.execute("PRAGMA table_info(entities)")}
             self.assertIn("tags_json", columns)
             self.assertTrue(connection.execute("SELECT 1 FROM sqlite_master WHERE name='entity_versions'").fetchone())
