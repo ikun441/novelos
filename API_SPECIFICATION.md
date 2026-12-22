@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.5.2。Agent Studio 档案支持全局共享或单作品归属，并可配置 default-deny 只读能力；run 创建时拒绝跨作品档案，固定角色任务冻结模型、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；图片及原有元数据会发送到当前配置的模型服务，只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.5.4。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片按实际模型密钥和档案读图权限启用，只发给获准接收的角色。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 通用错误与请求限制
 
@@ -142,12 +142,27 @@ GET /api/audit-events?limit=50&before=<timestamp>。limit 为 1–200；before �
 | 方法与路径 | 行为 |
 | --- | --- |
 | GET `/api/agent-studio/agents?novel_id=...` | 按作品列出该作品档案和全局档案；省略参数时列出所有档案。 |
-| POST `/api/agent-studio/agents` | 创建档案并返回 201；要求 `name`、`role`、`system_prompt`，可选 `novel_id`（省略/null 为全局共享）、`description`、`model`、受限 `model_params`、`failure_policy` 和 `enabled`。 |
+| POST `/api/agent-studio/agents` | 创建档案并返回 201；要求 `name`、`role`、`system_prompt`，可选 `novel_id`（省略/null 为全局共享）、`description`、`model`、`provider_id`、受限 `model_params`、`failure_policy` 和 `enabled`。 |
 | GET `/api/agent-studio/agents/{profile_id}?novel_id=...` | 读取全局档案或该作品档案；指定其他作品时返回 404。 |
 | PUT `/api/agent-studio/agents/{profile_id}?novel_id=...` | 替换档案字段并提交当前 `revision`；作品范围不可变，成功递增 revision，过期 revision 返回 409。 |
 | DELETE `/api/agent-studio/agents/{profile_id}?revision=N&novel_id=...` | 仅按当前 revision 删除；指定其他作品时返回 404，过期 revision 返回 409。 |
 
-`model_params` 仅接受 `temperature` 0–2、`top_p` 0–1、`max_output_tokens` 1–64000 和列举的 `reasoning_effort`；Responses 将推理强度发为 `reasoning.effort`，Chat Completions 发为 `reasoning_effort`。未知字段（包括 `api_key`）拒绝；数据库审计只记录作品 ID、角色与 revision，不记录系统指令。创建 run 前，`agent_profile_ids` 仅可指向本次 `roles` 中的角色，所选档案必须存在、已启用且为全局共享或属于当前作品；档案名、固定角色及 revision 随任务返回，完整快照仅供内部执行读取。作品范围在创建后不可变；删作品会级联删除其档案。只读 context capability 随任务快照冻结，并在 runtime 与作者本次选择的上下文求交集；带图请求若没有获准接收的角色则返回 403，不静默丢弃图片。当前仍无身份认证、成员 ACL、通用逐工具授权或 Provider 密钥引用；作品范围校验不构成用户级授权。失败策略 `stop` 终止后续任务，`retry` 最多执行三次，`continue` 记录失败并继续；至少一个任务产出内容后 run 才能完成。
+`model_params` 仅接受 `temperature` 0–2、`top_p` 0–1、`max_output_tokens` 1–64000 和列举的 `reasoning_effort`；Responses 将推理强度发为 `reasoning.effort`，Chat Completions 发为 `reasoning_effort`。未知字段（包括 `api_key`）拒绝；数据库审计只记录作品 ID、角色与 revision，不记录系统指令。创建 run 前，`agent_profile_ids` 仅可指向本次 `roles` 中的角色，所选档案必须存在、已启用且为全局共享或属于当前作品；档案名、固定角色及 revision 随任务返回，完整快照仅供内部执行读取。作品范围在创建后不可变；删作品会级联删除其档案。只读 context capability 随任务快照冻结，并在 runtime 与作者本次选择的上下文求交集；带图请求若没有获准接收且模型密钥可用的角色则返回 403，不静默丢弃图片。当前仍无身份认证、成员 ACL 或通用逐工具授权；Provider 密钥引用现已支持，但作品范围校验不构成用户级授权。失败策略 `stop` 终止后续任务，`retry` 最多执行三次，`continue` 记录失败并继续；至少一个任务产出内容后 run 才能完成。
+
+## 命名模型 Provider
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| GET `/api/agent-studio/providers` | 列出 Provider 基础配置和 `has_api_key` 布尔状态，不返回密钥。 |
+| POST `/api/agent-studio/providers` | 创建 Provider：`name`、`base_url`、`model`、`api_format`（`responses` / `chat_completions`）和 `streaming`。Base URL 仅接受无凭据、查询和片段的 HTTP(S) URL。 |
+| GET `/api/agent-studio/providers/{provider_id}` | 读取单项基础配置和密钥是否存在。 |
+| PUT `/api/agent-studio/providers/{provider_id}` | 按 `revision` 乐观锁替换基础配置。 |
+| PUT `/api/agent-studio/providers/{provider_id}/secret` | 写入 `api_key`；响应仅返回 `has_api_key`，不会回显密钥。 |
+| DELETE `/api/agent-studio/providers/{provider_id}/secret` | 清除本机密钥引用对应的密钥。 |
+| POST `/api/agent-studio/providers/{provider_id}/test` | 使用已保存配置发送连接测试请求；不把密钥或上游异常正文返回客户端。 |
+| DELETE `/api/agent-studio/providers/{provider_id}?revision=N` | 按 revision 删除未被 Agent 档案引用的 Provider；正在使用时返回 409。 |
+
+Provider 密钥保存于仓库根 `.env.local` 的派生环境变量名下，文件权限限制为 0600；任务快照保存 Provider ID/revision、地址、模型、协议、流式开关和密钥引用，不保存明文密钥。密钥引用不是静态加密，适用于受信任的本机 loopback 部署。
 
 v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务输出，失败/跳过任务不混入笔记或章节草稿；没有成功产物时拒绝采用。这是 run 成果采用，不是逐项 Proposal 审批、Agent 权限或持久化工作流。
 
@@ -163,11 +178,11 @@ v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务
 
 `PUT /api/settings` 接受 `api_format`=`responses` 或 `chat_completions`，以及布尔 `streaming`。Responses 格式请求 `/responses` 并读取 `output_text` 或消息输出；Chat Completions 格式请求 `/chat/completions` 并读取首个 choice。两种格式都支持 SSE 流式与 JSON 非流式响应。省略新字段时分别默认为 `responses` 和 `true`。
 
-连接测试和 Agent 生成共用当前保存的 Provider 设置。`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT` 环境变量可覆盖对应保存值；未通过 API 返回密钥。界面提交的新密钥以 0600 权限保存在仓库根 `.env.local`，不写入 SQLite 或作品备份；旧 SQLite 密钥会在初始化时迁移。
+连接测试和 Agent 生成共用当前保存的 Provider 设置。`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT` 环境变量可覆盖工作区默认配置；命名 Provider 的密钥使用各自的 `NOVELOS_PROVIDER_KEY_<digest>` 环境变量名和本机 `.env.local` 项。未通过 API 返回密钥；默认配置的旧 SQLite 密钥会在初始化时迁移。
 
 FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。当前已有人物状态/认知/出场/关系及领域历史、地图 CRUD/历史、世界规则正文证据与引用来源追踪、故事事件/多时间线及只读时间冲突报告、伏笔列表/网络/章节时间线、剧情线/节点多线归属、条件只读评估、结构/一致性报告、自动布局/会话位置撤销，以及 Agent 档案/运行快照/部分成功成果采用。v1.4.20 增量为剧情节点/连线持久历史与已删恢复、v21 备份及副本 ID 重映射；本轮集成和测试结果由主代理补充。
 
-上述只读报告、正文候选和规则证据不构成自动语义一致性判定。全图操作级撤销、人物/地点完整时间约束、Agent 伏笔建议、跨域影响图与审批批量修改仍未完成；Phase 0 文档基线之外各阶段保留部分/待开发/待验收状态。下一步优先 Phase 6 身份与作品/所有者边界、Provider 密钥引用、工具 capability，继续 Phase 7 逐项提案审批与持久化工作流。应用版本按 `1.4.20 → 1.5.0` 推进，不与备份格式版本混用。
+上述只读报告、正文候选和规则证据不构成自动语义一致性判定。全图操作级撤销、人物/地点完整时间约束、Agent 伏笔建议、跨域影响图与审批批量修改仍未完成；Phase 0 文档基线之外各阶段保留部分/待开发/待验收状态。下一步优先 Phase 6 身份与作品/所有者边界、通用逐工具 capability，继续 Phase 7 逐项提案审批与持久化工作流。应用版本按 `1.5.20 → 1.6.0` 推进，不与备份格式版本混用。
 
 ## v1.3.11 事务与协作状态
 

@@ -1,6 +1,6 @@
 # NovelOS 系统架构
 
-## v1.5.2 Agent 权限过滤与编辑器图片输入
+## v1.5.4 Provider-aware 图片输入与 Agent 配置
 
 协作页与编辑器选区 AI 可将 PNG/JPEG/WebP 作为 base64 data URL 发往同源 `/api/runs` 或 `/api/chapters/{id}/assist`；API schema 校验数量、单张/总大小、图像解码、格式一致性及像素上限。编辑器图片只在当前请求内存中传给模型，不进入章节、SQLite、run/task、审计、日志或响应；Responses 请求使用 `store=false`。此功能不提供持久媒体资产库，也不保证上游模型服务的留存策略。
 
@@ -10,7 +10,7 @@ Agent run 的档案能力在任务创建时冻结，运行时与作者本次选�
 
 写作、作者资料、模型设置、初始化读取/统计、审计查询和 Agent run 生命周期使用 SQLAlchemy 仓储及 UnitOfWork。档案可绑定到固定角色；任务创建事务将所选档案的 revision、指令、模型、参数和失败策略写入独立快照，档案后续编辑不改变既有任务。模型请求在事务之外运行；run/task 状态用条件更新保护取消后的迟到写入，Agent 支持停止、最多三次重试和失败后继续。v1.4.19 已支持采用部分成功任务的非空产物，不将失败/跳过文本写入正文；没有成功产物仍拒绝采用。备份和种子/迁移初始化保留旧 SQL 路径；身份/权限和可恢复工作流仍未实现。
 
-本规范同步至 v1.5.2。Agent 档案有全局/作品范围和受限只读 context capability，run 创建校验档案作品归属；身份认证、成员 ACL、通用工具授权和写入审批仍未实现。Phase 0 文档基线之外各阶段仍部分实现、待开发或待验收。规则正文证据在世界知识库规则详情中读写并显示过期状态；世界观冲突检查仅注入显式选择规则当前有效的作者正文依据。影响分析保留来源 ID、字段与修订号，正文名称命中为待核验候选。事件/多时间线包含世界、叙事、作者时间及有序成员；伏笔工作台包含列表、网络、章节时间线和超期提示。剧情图包含独立剧情线/多线归属、跨域关联、白名单条件只读评估、结构/一致性报告、自动布局、会话位置撤销及对象历史恢复。章节历史使用 `chapter_versions`；作品备份使用 v21 JSON/安全 ZIP，兼容 v1–v20；Alembic head 为 `0027_agent_context_capabilities`。
+本规范同步至 v1.5.4。Agent 档案支持全局/作品范围、受限只读 context capability 与命名 Provider 绑定；Provider 独立保存非敏感连接配置，密钥只通过本机 secret reference 读取。协作图片 UI 依据已选角色的实际 Provider 密钥和 `read_images` 权限显示发送能力。身份认证、成员 ACL、通用逐工具授权和写入审批仍未实现。Phase 0 文档基线之外各阶段仍部分实现、待开发或待验收。规则正文证据在世界知识库规则详情中读写并显示过期状态；世界观冲突检查仅注入显式选择规则当前有效的作者正文依据。影响分析保留来源 ID、字段与修订号，正文名称命中为待核验候选。事件/多时间线包含世界、叙事、作者时间及有序成员；伏笔工作台包含列表、网络、章节时间线和超期提示。剧情图包含独立剧情线/多线归属、跨域关联、白名单条件只读评估、结构/一致性报告、自动布局、会话位置撤销及对象历史恢复。章节历史使用 `chapter_versions`；作品备份使用 v21 JSON/安全 ZIP，兼容 v1–v20；Alembic head 为 `0028_agent_providers`。
 
 ## 本轮目标请求与数据路径
 
@@ -28,13 +28,13 @@ core/database.py → SQLAlchemy Engine / Session（写作 CRUD）
 SQLite：novels / chapters / chapter_versions / snapshots / chapter_deletion_archives
         entities / entity_versions / notes / 人物领域表
         world_maps / world_map_versions / world_rule_evidence / foreshadowings
-        runs / tasks(agent_profile_snapshot_json) / agent_profiles / settings / writing_log / audit_events
+        runs / tasks(agent_profile_snapshot_json) / agent_profiles / agent_providers / settings / writing_log / audit_events
         story_events / story_event_references / story_timelines / story_timeline_events
         story_plot_nodes / story_plot_edges / story_plot_node_references
         story_plot_lines / story_plot_node_lines
         story_plot_node_versions / story_plot_edge_versions
         project_types / novels 模板列（仅旧备份兼容）
-        Alembic 0001_initial_schema … 0027_agent_context_capabilities / alembic_version
+        Alembic 0001_initial_schema … 0028_agent_providers / alembic_version
 ~~~
 
 写作 CRUD、人物领域、地图 CRUD/历史、世界规则正文证据、故事事件/时间线、伏笔和剧情图已 ORM 化并使用 repository/unit-of-work；其他 API 路由仍有 raw SQL，数据库 schema 由 Alembic 管理，迁移不是自动生成。事件引用、timeline scope 和伏笔关联目标在写入时检查作品归属；删除入口保护或清理已知关联。章节删除已提供影响预览、revision/目录/影响摘要确认、完整归档及恢复，恢复时重验关联并返回无法重建的警告。规则证据由作者手工标注，不包含自动语义一致性分析；SQLite 是唯一实现的数据后端。
@@ -43,7 +43,7 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 
 ### 剧情历史与恢复事务
 
-`0025_plot_graph_history` 为节点/连线建立独立历史表，只对作品建立级联外键，不对活动对象建立外键，保留已删除对象的身份与快照；不回填迁移前历史。更新、删除、归属/布局变化及恢复前归档被替换状态，`source` 表示归档操作。删除节点时先归档相连连线，再删除活动数据。`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键；既有档案保持全局共享，作品范围在创建后不可变，run 创建时拒绝跨作品档案。`0027_agent_context_capabilities` 增加默认空的只读 capability 配置，并随任务快照冻结；runtime 按档案权限与本次手选上下文过滤输入和跨 Agent 产物。该边界不提供用户身份、团队隔离或通用工具授权。
+`0025_plot_graph_history` 为节点/连线建立独立历史表，只对作品建立级联外键，不对活动对象建立外键，保留已删除对象的身份与快照；不回填迁移前历史。更新、删除、归属/布局变化及恢复前归档被替换状态，`source` 表示归档操作。删除节点时先归档相连连线，再删除活动数据。`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键；既有档案保持全局共享，作品范围在创建后不可变，run 创建时拒绝跨作品档案。`0027_agent_context_capabilities` 增加默认空的只读 capability 配置，并随任务快照冻结；runtime 按档案权限与本次手选上下文过滤输入和跨 Agent 产物。`0028_agent_providers` 增加命名 Provider 并用 `provider_id` 绑定档案；任务快照记录安全配置和密钥引用，不保存密钥值。该边界不提供用户身份、团队隔离或通用工具授权。
 
 恢复现有对象必须提交当前 `expected_revision`；已删除对象用空请求恢复，revision 取该对象全部历史最大值加一。恢复校验跨域目标、剧情线和连线端点，不自动恢复相连连线。历史快照、正式状态和审计在同一 UnitOfWork 提交或回滚；已恢复对象从已删列表排除。持久化对象版本恢复与会话位置撤销并存，但不构成全图操作级 undo/redo。错误语义和字段见 API_SPECIFICATION.md、DATABASE_SCHEMA.md。
 
@@ -72,7 +72,7 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 | projects | novels/genre、归档、JSON/ZIP 新副本；遗留模板数据仅为兼容 | 完整生命周期/全域数据交换验收、成员级作品隔离；不再扩展模板 |
 | editor | 自动/手动保存、revision、完整 chapter_versions 来源/摘要/标记/diff/恢复；旧 snapshots 单独兼容；上下文容量预览、选区 AI 审阅和 Markdown 阅读/分栏 | 细项交互及完整旅程验收、选区提案逐项/部分审批，不以旧快照数量限制完整版本链 |
 | characters/world/plot | 人物档案/动态记录与历史、地图/规则证据；事件/多时间线、伏笔网络/章节视图、只读时间冲突；剧情线/多线归属、条件评估/一致性报告、自动布局/会话撤销、节点/连线历史与已删恢复；章节删除归档 | 完整人物/地点时间约束、自定义等级、全图操作级撤销、Agent 伏笔建议、语义一致性/跨域影响图与审批批量修改、阶段验收 |
-| agents/collaboration | 四角色顺序执行、双协议 Provider、流式/非流式；档案 CRUD 与角色选择、冻结 prompt/model/受限参数/失败策略；stop/retry/continue 与部分成功成果采用 | 身份和作品/团队归属、Provider 密钥引用、工具 capability、分层记忆、Proposal 审批、持久化 DAG/重启恢复、Blueprint |
+| agents/collaboration | 四角色顺序执行、双协议 Provider、流式/非流式；命名 Provider 独立密钥引用、档案 CRUD 与角色选择、冻结 prompt/model/受限参数/失败策略；stop/retry/continue 与部分成功成果采用 | 身份和所有者边界、通用逐工具 capability、团队/依赖/并行、分层记忆、Proposal 审批、持久化 DAG/重启恢复、Blueprint |
 | research/analysis | 灵感及写作字数统计 | 研究文件、FTS5/向量接口、证据报告、决策、Branch/Fork/Merge |
 | storage/security | SQLite 迁移备份、项目 JSON 新副本、请求边界、写作域 ORM/事务仓储、本机密钥文件 | 其余路由 ORM 迁移、完整权限/密钥治理、恢复演练、完整资产包和安全验收 |
 
@@ -82,4 +82,4 @@ main 保留启动、bootstrap、模型设置及 run 接口；写作 CRUD 已拆�
 
 scripts/serve.py 启动 loopback Next.js 2527 与 Uvicorn 8787。--dev 开启 Uvicorn --reload；Next 开发使用 .next-dev，生产 build/start 使用 .next，因此开发运行时可以构建生产产物。脚本拒绝复用已占用端口；这不表示两个完整服务实例能共享这两个端口同时启动。
 
-历史后端、TypeScript、构建及局部浏览器检查只作为对应版本证据，不替代 v1.5.2 本轮验证。本轮全量测试、迁移、构建、恢复/并发与浏览器结果按实施计划实际记录；此文档更新不声明完整 Phase 或 DOCX 旅程完成。应用补丁号达到 20 后下一个版本推进次版本并归零：`1.4.20 → 1.5.0`，备份 v21 独立递增。详见 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。
+历史后端、TypeScript、构建及局部浏览器检查只作为对应版本证据，不替代 v1.5.4 本轮验证。本轮全量测试、迁移、构建、恢复/并发与浏览器结果按实施计划实际记录；此文档更新不声明完整 Phase 或 DOCX 旅程完成。应用补丁号达到 20 后下一个版本推进次版本并归零：`1.5.20 → 1.6.0`，备份 v21 独立递增。详见 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md)。

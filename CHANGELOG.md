@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.4] - 2026-12-22
+
+### Fixed
+- Agent 协作图片输入现在按所选角色的实际模型配置判断：使用命名 Provider 时检查该 Provider 的密钥，不再误用全局密钥状态；图片仍只发送给同时有可用模型且获准读取图片的角色。页脚同步显示本轮实际可用模型。
+
+### Verification
+- 后端全量测试 186 项通过；`npm run typecheck`、`npm run build`、剧情布局测试 5 项、Python `compileall` 与 `git diff --check` 通过。
+- 全量后端套件覆盖 Provider、密钥存储与 Agent runtime 回归；前端通过类型检查和生产构建。变更差异密钥扫描未发现 key-like 值，测试未调用真实模型服务。
+
 ## [1.5.3] - 2026-12-22
 
 ### Added

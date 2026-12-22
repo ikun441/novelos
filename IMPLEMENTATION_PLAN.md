@@ -1,5 +1,18 @@
 # NovelOS 实施计划
 
+## v1.5.4 Provider-aware 协作图片输入
+
+- 修复 Agent 协作图片选择器误用工作区全局 `has_key` 的问题。现在按当前角色绑定档案/Provider 的密钥状态判断；只把图片发给同时满足模型密钥可用与 `read_images` 授权的角色，页脚显示本轮可用模型。
+- 图片仍仅在本轮请求内存中处理，不写入 run/task/审计/作品包；无有效接收方时前端禁用选择并提示原因，后端保持最终校验。
+- 不改变编辑器选区 AI 使用工作区默认 Provider 的行为；不宣称通用工具授权或 Phase 6 完成。
+- 验证：后端全量 186 项、TypeScript 检查、生产构建、剧情布局 5 项、Python `compileall` 和 `git diff --check` 通过；变更差异密钥扫描未发现 key-like 值。
+
+## v1.5.3 命名 Provider 与密钥引用（已发布）
+
+- 工作区设置支持 Provider 创建、编辑、连接测试、独立密钥更新/清除、删除保护与 revision；密钥不通过 API 返回、不写 SQLite，落在权限 0600 的本机 `.env.local`。
+- Agent 档案可绑定 Provider；run 创建时冻结地址、模型、请求格式、流式状态和 secret reference，运行期才从本机密钥文件读取明文密钥。新增迁移 `0028_agent_providers`。
+- 后端全量 186 项与 Provider/secret 25 项专项、TypeScript 检查、生产构建、剧情布局 5 项、Python compileall、diff 检查通过。Phase 6 仍未完成：身份/所有者边界、通用逐工具授权、团队职责、依赖/并行、分层记忆和持久恢复仍保留。
+
 ## v1.5.2 Agent 只读能力与选区 AI 图片输入
 
 - Agent 档案可配置受限只读能力，旧档案与新档案默认空权限；任务快照冻结权限，runtime 将权限与本次手选上下文取交集，并防止较窄权限的 Agent 收到前序越权产物。此本机上下文过滤不构成用户认证或通用工具授权。
@@ -294,7 +307,7 @@ Phase 0 文档基线已建立；**Phase 1 进行中，完整 DOCX 来源需求�
 
 ## Phase 6 — Agent 工作室（进行中；v1.4.17 档案 CRUD 与 v1.4.18 固定角色运行接入已交付）
 
-可配置 Agent/Provider/密钥引用/模型参数/角色 prompt/失败策略/分层记忆和能力，明确任务输入/输出/最小 context；团队职责与依赖；以 RBAC + 每个工具调用 server-side capability checks 实现权限；真实 API、持久化读取和越权测试。已交付全局/作品级档案 CRUD、角色选择、执行快照、有限模型参数、stop/retry/continue、部分成功成果采用及受限只读上下文 capability 过滤。v1.5.2 的 capability 只过滤 Agent runtime 收到的已选上下文和跨 Agent 产物，不等于用户身份、资源所有权或每工具授权。下一步补身份/所有者与作品边界、Provider 密钥引用和逐工具检查，再补团队职责、Agent 依赖/并行、分层记忆及重启恢复。Mock/local fallback 只能标注为测试或本地演示，不能当 production 模型运行。
+可配置 Agent/Provider/密钥引用/模型参数/角色 prompt/失败策略/分层记忆和能力，明确任务输入/输出/最小 context；团队职责与依赖；以 RBAC + 每个工具调用 server-side capability checks 实现权限；真实 API、持久化读取和越权测试。已交付全局/作品级档案 CRUD、角色选择、执行快照、有限模型参数、stop/retry/continue、部分成功成果采用、受限只读上下文 capability 过滤及 v1.5.3 命名 Provider/密钥引用。v1.5.2 的 capability 只过滤 Agent runtime 收到的已选上下文和跨 Agent 产物，不等于用户身份、资源所有权或每工具授权。下一步补身份/所有者与作品边界和逐工具检查，再补团队职责、Agent 依赖/并行、分层记忆及重启恢复。Mock/local fallback 只能标注为测试或本地演示，不能当 production 模型运行。
 
 ## Phase 7 — 审批与工作流
 

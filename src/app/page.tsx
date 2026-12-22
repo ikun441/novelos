@@ -87,7 +87,8 @@ type View =
   | PlanningView;
 
 type AgentHubSection = "collaboration" | "studio";
-type AgentProfileOption = { id: string; novel_id: string | null; name: string; role: string; enabled: boolean; capabilities: string[] };
+type AgentProfileOption = { id: string; novel_id: string | null; name: string; role: string; model: string | null; enabled: boolean; capabilities: string[]; provider_id: string | null };
+type AgentProviderOption = { id: string; name: string; model: string; has_api_key: boolean };
 type AgentRunImage = { id: string; name: string; size: number; dataUrl: string };
 
 const viewLabels: Record<View, string> = {
@@ -1124,6 +1125,7 @@ function AgentWorkspace({
     "editor",
   ]);
   const [agentProfiles, setAgentProfiles] = useState<AgentProfileOption[]>([]);
+  const [agentProviders, setAgentProviders] = useState<AgentProviderOption[]>([]);
   const [agentProfileIds, setAgentProfileIds] = useState<Partial<Record<AgentRole, string>>>({});
   const [agentProfileError, setAgentProfileError] = useState("");
   const [prompt, setPrompt] = useState(
@@ -1150,12 +1152,26 @@ function AgentWorkspace({
   const novel =
     data.novels.find((item) => item.id === novelId) || data.novels[0];
   const latest = data.runs.find((item) => item.novel_id === novelId);
+  const roleHasModel = (role: AgentRole) => {
+    const profile = agentProfiles.find((item) => item.id === agentProfileIds[role]);
+    if (!profile?.provider_id) return data.settings.has_key;
+    return agentProviders.some((provider) => provider.id === profile.provider_id && provider.has_api_key);
+  };
   const imageRecipientRoles = roles.filter((role) => {
     const profileId = agentProfileIds[role];
+    if (!roleHasModel(role)) return false;
     if (!profileId) return true;
     return agentProfiles.find((profile) => profile.id === profileId)?.capabilities.includes("read_images") ?? false;
   });
   const imageRecipientNames = imageRecipientRoles.map((role) => agents.find((agent) => agent.role === role)?.name ?? role);
+  const activeModelLabels = [...new Set(roles.flatMap((role) => {
+    const profile = agentProfiles.find((item) => item.id === agentProfileIds[role]);
+    if (profile?.provider_id) {
+      const provider = agentProviders.find((item) => item.id === profile.provider_id);
+      return provider?.has_api_key ? [profile.model || provider.model] : [];
+    }
+    return data.settings.has_key ? [profile?.model || data.settings.model] : [];
+  }))];
   useEffect(() => {
     let active = true;
     setContextLoading(true);
@@ -1177,10 +1193,15 @@ function AgentWorkspace({
   useEffect(() => {
     let active = true;
     setAgentProfiles([]);
+    setAgentProviders([]);
     setAgentProfileError("");
-    void api<AgentProfileOption[]>(`/agent-studio/agents?novel_id=${encodeURIComponent(novelId)}`).then((items) => {
+    void Promise.all([
+      api<AgentProfileOption[]>(`/agent-studio/agents?novel_id=${encodeURIComponent(novelId)}`),
+      api<AgentProviderOption[]>("/agent-studio/providers"),
+    ]).then(([items, providers]) => {
       if (active) {
         setAgentProfiles(items);
+        setAgentProviders(providers);
         const available = new Set(items.filter((item) => item.enabled).map((item) => item.id));
         setAgentProfileIds((current) => Object.fromEntries(Object.entries(current).filter(([, profileId]) => profileId && available.has(profileId))));
       }
@@ -1428,7 +1449,7 @@ function AgentWorkspace({
             icon={readingImages ? <Loader2 className="agent-image-spinner" /> : <ImagePlus />}
             iconPosition="start"
             className="agent-image-add"
-            disabled={!data.settings.has_key || readingImages || images.length >= 3}
+            disabled={!imageRecipientRoles.length || readingImages || images.length >= 3}
             onClick={() => imageInput.current?.click()}
           >
             {readingImages ? "读取中" : "添加图片"}
@@ -1450,7 +1471,7 @@ function AgentWorkspace({
               </button>
             </div>
           ))}
-          {!data.settings.has_key && <small className="agent-image-model-hint">配置模型服务后可发送图片。</small>}
+          {!imageRecipientRoles.length && <small className="agent-image-model-hint">当前角色需要可用的模型密钥，并且所选 Agent 档案需获准读取图片。</small>}
         </div>
         <div className="agent-role-selector">
           <span>参与角色</span>
@@ -1541,8 +1562,8 @@ function AgentWorkspace({
         <div className="agent-console-footer">
           <small>
             <Zap size={14} />
-            {data.settings.has_key
-              ? `将使用 ${data.settings.model}${images.length ? ` · ${images.length} 张图片` : ""}`
+            {activeModelLabels.length
+              ? `将使用 ${activeModelLabels.join("、")}${images.length ? ` · ${images.length} 张图片` : ""}`
               : "当前使用本地分析模式"}
           </small>
           {run && ["queued", "running"].includes(run.status) ? (
