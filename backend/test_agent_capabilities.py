@@ -1,7 +1,7 @@
 import unittest
 
 from backend.app.services.agent_capabilities import (
-    filter_agent_context, profile_capabilities, validate_capability_values,
+    capabilities_for_context, filter_agent_context, profile_capabilities, validate_capability_values,
 )
 
 
@@ -41,6 +41,25 @@ class AgentCapabilityFilteringTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             validate_capability_values(["read_character_psychology"])
+        self.assertEqual(validate_capability_values(["read_story_graph"]), ["read_story_graph"])
+
+    def test_story_graph_access_does_not_expose_character_profile_data(self):
+        sources = [
+            {"type": "entity", "content": {"kind": "角色", "name": "主角", "content": "私密档案"}},
+            {"type": "character_domain", "content": {
+                "knowledge_boundary": [{"secret": "私密认知"}],
+                "current_state": {"mental_state": "焦虑"},
+                "appearances_and_story_nodes": [{"summary": "公开剧情节点"}],
+            }},
+        ]
+
+        filtered = filter_agent_context(sources, {"read_story_graph"})
+
+        self.assertEqual(filtered, [{
+            "type": "character_domain",
+            "content": {"appearances_and_story_nodes": [{"summary": "公开剧情节点"}]},
+        }])
+        self.assertEqual(capabilities_for_context(filtered), {"read_story_graph"})
 
 
 if __name__ == "__main__":

@@ -12,7 +12,6 @@ AGENT_CAPABILITY_CODES = (
 )
 AGENT_CAPABILITY_DEPENDENCIES = {
     "read_character_psychology": "read_characters",
-    "read_story_graph": "read_characters",
 }
 _CAPABILITY_SET = frozenset(AGENT_CAPABILITY_CODES)
 _CHARACTER_PRIVATE_FIELDS = (
@@ -114,6 +113,5 @@ def capabilities_for_context(sources: list[dict]) -> set[str]:
             if "relationships" in content:
                 capabilities.add("read_relationships")
             if "appearances_and_story_nodes" in content:
-                capabilities.add("read_characters")
                 capabilities.add("read_story_graph")
     return capabilities

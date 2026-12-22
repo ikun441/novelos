@@ -1,14 +1,14 @@
 # NovelOS Agent 权限模型
 
-## 当前边界（v1.5.5）
+## 当前边界（v1.5.11）
 
-Phase 6 进行中。Agent 档案支持全局共享或绑定单一作品，并可配置一组受限只读能力；新档案默认空权限。命名 Provider 支持独立模型设置和独立密钥引用；运行快照冻结非敏感连接配置，密钥只从本机 0600 `.env.local` 读取，未静态加密。运行时将档案快照权限与本次手选上下文取交集，按任务过滤项目、章节、人物/心理、关系、世界观、剧情记录和图片；带图 run 还会在事务提交前要求至少一个同一角色同时通过实际密钥可用与 `read_images` 校验；不满足权限包含关系的前序 Agent 产物不会传给后续任务。此实现仅覆盖 Agent 运行上下文，不是用户认证、成员 ACL、全站 RBAC、通用逐工具授权器或正式数据写入审批；本地无档案内置角色继续接收作者本次显式选择的输入。作品范围约束与档案能力都不等于用户身份授权。
+Phase 6 进行中。Agent 档案支持全局共享或绑定单一作品，并可配置一组受限只读能力；新档案默认空权限。命名 Provider 支持独立模型设置和独立密钥引用；运行快照冻结非敏感连接配置，密钥只从本机 0600 `.env.local` 读取，未静态加密。运行时将档案快照权限与本次手选上下文取交集，按任务过滤项目、章节、人物/心理、关系、世界观、剧情记录和图片；v1.5.11 起 `read_story_graph` 可独立授权，不隐含人物基础或心理资料。v1.5.9 起团队运行会冻结团队和成员配置、按依赖顺序执行，并限制 Agent 只接收 capability 允许的直接依赖产物；尚无并行调度、团队 run 恢复或完整持久化 DAG。带图 run 还会在事务提交前要求至少一个同一角色同时通过实际密钥可用与 `read_images` 校验。此实现仅覆盖 Agent 运行上下文，不是用户认证、成员 ACL、全站 RBAC、通用逐工具授权器或正式数据写入审批；本地无档案内置角色继续接收作者本次显式选择的输入。作品范围约束与档案能力都不等于用户身份授权。
 
 v1.2.0 基线已有统一错误/request ID（包括 500 header）、3 MiB 常规请求及 10 MiB restore 边界、项目 JSON 副本备份和有限操作审计。v1.3.0 撤销作品模板 UI、新建/修改处理及活动端点，旧元数据仅为旧备份兼容保留，不做破坏性迁移；genre 仍为题材。上述能力不能替代身份/授权、全局限流、密钥加密或完整审计归因。API key 不返回客户端，但如保存在 settings 中仍无静态加密；仅适合受信任账户 loopback 本机运行。
 
 项目 JSON 排除 key、profile、全局笔记和 run/task；迁移整库快照含原库完整数据，须限制访问。旧包 relation 的映射及包外引用校验仅为兼容，不代表跨用户项目授权已实现。
 
-本轮后端全量 182 项及 161 个子测试、图片/权限专项 19 项、TypeScript 检查、生产构建、剧情布局 5 项、Python compileall 与差异检查已通过。默认 Tiptap 实时写作与源码/分栏/阅读往返、共享 Markdown 安全展示、按钮裁切修复和模板退役/兼容的完整交互验收仍需单独覆盖。阅读层 `react-markdown` + `remark-gfm` 不执行原始 HTML、过滤危险链接，但不构成 Agent 工具授权或防提示注入完成。下方 capability 字典区分当前实现与完整授权目标；见 REQUIREMENTS_TRACEABILITY.md。
+v1.5.11 后端全量 214 项、Agent capability/profile/runtime/team 专项 21 项、生产构建、TypeScript 检查、进度回归 2 项、剧情布局 5 项及 `git diff --check` 通过；2527/8787 均返回 v1.5.11。默认 Tiptap 实时写作与源码/分栏/阅读往返、共享 Markdown 安全展示、按钮裁切修复和模板退役/兼容的完整交互验收仍需单独覆盖。阅读层 `react-markdown` + `remark-gfm` 不执行原始 HTML、过滤危险链接，但不构成 Agent 工具授权或防提示注入完成。下方 capability 字典区分当前实现与完整授权目标；见 REQUIREMENTS_TRACEABILITY.md。
 
 ## 完整授权目标与当前检查边界
 
@@ -29,7 +29,7 @@ Agent 不得修改自己的 permissions，不能从用户正文、Prompt 注入�
 | 修改 | edit_chapter, edit_character, edit_world, edit_plot, edit_timeline, edit_foreshadowing, edit_knowledge, edit_project_structure | 默认仅提案；只有相应授权和作者批准可写正式数据；以目标 revision 防冲突 |
 | 管理 | manage_agents, manage_workflows, assign_tasks, manage_agent_permissions, manage_project_settings, approve_proposals, manage_backups | 默认不授予 Agent；涉及作者/admin 明确控制面 |
 
-当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_story_graph`、`read_images`。未支持的能力会被拒绝；世界地图、剧情线、时间线、伏笔、研究资料、写入与管理能力仍未接入 Agent runtime。
+当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_story_graph`、`read_images`。`read_story_graph` 仅允许已选上下文中的人物出场与关联剧情节点，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、剧情线、时间线、伏笔、研究资料、写入与管理能力仍未接入 Agent runtime。
 
 ## 默认拒绝和人类控制
 

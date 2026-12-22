@@ -125,7 +125,7 @@ const agentCapabilityOptions: { id: AgentCapability; label: string; detail: stri
   { id: "read_character_psychology", label: "人物档案与心理", detail: "档案、荣格八维、八字、OCEAN 与动态状态" },
   { id: "read_relationships", label: "人物关系", detail: "关系记录与双方认知" },
   { id: "read_world", label: "世界观与地点", detail: "仅限本次运行选中的设定" },
-  { id: "read_story_graph", label: "人物出场与剧情节点", detail: "出场记录与关联节点" },
+  { id: "read_story_graph", label: "人物出场与剧情节点", detail: "仅限剧情节点与出场记录，不附带人物档案" },
   { id: "read_images", label: "本次运行附带图片", detail: "协作消息中临时附加的图片" },
 ];
 
@@ -1433,14 +1433,13 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
       const next = new Set(current.capabilities);
       if (enabled) {
         next.add(capability);
-        if (capability === "read_character_psychology" || capability === "read_story_graph") {
+        if (capability === "read_character_psychology") {
           next.add("read_characters");
         }
       } else {
         next.delete(capability);
         if (capability === "read_characters") {
           next.delete("read_character_psychology");
-          next.delete("read_story_graph");
         }
       }
       return { ...current, capabilities: [...next].sort() };

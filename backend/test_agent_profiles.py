@@ -112,7 +112,13 @@ class AgentProfileApiTests(unittest.TestCase):
         created = self.client.post("/api/agent-studio/agents", json=self.payload())
         self.assertEqual(created.status_code, 201, created.text)
         self.assertEqual(created.json()["capabilities"], [])
-        for capabilities in (["read_unknown"], ["read_character_psychology"], ["read_story_graph"], ["read_project", "read_project"]):
+        graph_reader = self.client.post(
+            "/api/agent-studio/agents",
+            json=self.payload() | {"name": "独立剧情读取档案", "capabilities": ["read_story_graph"]},
+        )
+        self.assertEqual(graph_reader.status_code, 201, graph_reader.text)
+        self.assertEqual(graph_reader.json()["capabilities"], ["read_story_graph"])
+        for capabilities in (["read_unknown"], ["read_character_psychology"], ["read_project", "read_project"]):
             with self.subTest(capabilities=capabilities):
                 rejected = self.client.post(
                     "/api/agent-studio/agents", json=self.payload() | {"capabilities": capabilities},

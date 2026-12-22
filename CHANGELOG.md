@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.11] - 2026-12-22
+
+### Improved
+- `read_story_graph` 现在可独立授权，仅让 Agent 读取所选人物出场/关联剧情节点；不再隐式授予人物档案、心理状态或人物认知信息。
+- Agent 工作室的权限说明明确剧情图权限不附带人物档案，减少最小权限配置中的意外数据暴露。
+
+### Verification
+- 后端全量 214 项及 Agent capability/profile/runtime/team 专项 21 项、`npm run build`、`npm run typecheck`、进度回归 2 项、剧情布局 5 项和 `git diff --check` 通过。
+- 新增回归验证：仅有剧情图权限的 Agent 可获得剧情上下文，但不能看到人物基础资料或心理状态。
+- 2527/8787 健康检查均返回 v1.5.11。
+- 用户身份、团队 ACL、通用逐工具授权、写入审批、并行和完整 DAG 仍未实现；Phase 6/7 继续进行。
+
 ## [1.5.10] - 2026-12-22
 
 ### Improved
