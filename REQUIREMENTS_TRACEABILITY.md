@@ -1,5 +1,10 @@
 # NovelOS 需求追踪与验收矩阵
 
+## v1.5.12 Agent 团队图片输入
+
+- RQ-05/RQ-21：图片附件收件人按当前选择的 Agent 团队或固定角色计算。团队模式不再因固定角色权限列表不匹配而拒绝附件；非团队模式不会将未选团队成员误作收件人。
+- 验证：`npm run test:agent-image-access`（2 项）、类型检查、生产构建、后端全量测试与 diff 检查；图片仍只用于本次请求。
+
 ## v1.5.11 Agent 剧情图最小授权
 
 - RQ-05/RQ-21：`read_story_graph` 可独立授权，只暴露手选人物上下文中的出场记录/关联剧情节点；不再隐式附带人物档案、认知边界或心理状态。`read_character_psychology` 仍依赖 `read_characters`。

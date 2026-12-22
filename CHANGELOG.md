@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.12] - 2026-12-22
+
+### Fixed
+- Agent 协作选择团队时，附件入口现在按团队成员的模型密钥与 `read_images` 权限判断；此前固定角色列表为空或不匹配时，会错误阻止团队成员发送图片。粘贴、拖放、文件选择和启动校验共用同一组有效收件人。
+
+### Verification
+- `npm run test:agent-image-access`（2 项）、`npm run typecheck`、`npm run build`、后端全量测试及 `git diff --check` 通过。
+- 修复仅调整图片收件人选择，不保存临时图片，也不放宽 Agent 授权边界。
+
 ## [1.5.11] - 2026-12-22
 
 ### Improved

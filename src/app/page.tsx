@@ -62,6 +62,7 @@ import {
 } from "@/components/workspace-tools";
 import { Cover, OrbitArtwork } from "@/components/artwork";
 import { summarizeRunTaskProgress } from "@/lib/run-progress";
+import { resolveImageRecipientNames } from "@/lib/agent-image-access";
 import {
   AgentRole,
   AgentTeam,
@@ -1180,10 +1181,12 @@ function AgentWorkspace({
     if (!profile?.provider_id) return data.settings.has_key;
     return agentProviders.some((provider) => provider.id === profile.provider_id && provider.has_api_key);
   }).filter(({ profile }) => profile?.capabilities.includes("read_images"));
-  const effectiveImageRecipientNames = agentTeamId
-    ? teamImageRecipients.map(({ member }) => member.name)
-    : imageRecipientRoles.map((role) => agents.find((agent) => agent.role === role)?.name ?? role);
-  const canSendImages = agentTeamId ? teamImageRecipients.length > 0 : imageRecipientRoles.length > 0;
+  const effectiveImageRecipientNames = resolveImageRecipientNames(
+    Boolean(agentTeamId),
+    imageRecipientRoles.map((role) => agents.find((agent) => agent.role === role)?.name ?? role),
+    teamImageRecipients.map(({ member }) => member.name),
+  );
+  const canSendImages = effectiveImageRecipientNames.length > 0;
   const activeModelLabels = [...new Set(agentTeamId ? selectedTeamProfiles.flatMap(({ profile }) => {
     if (!profile) return [];
     if (profile.provider_id) {
@@ -1290,7 +1293,7 @@ function AgentWorkspace({
   async function addImages(files: FileList | File[] | null) {
     const selectedFiles = files ? Array.from(files) : [];
     if (!selectedFiles.length) return;
-    if (!imageRecipientRoles.length) {
+    if (!canSendImages) {
       notify("请先配置可用模型密钥；选用 Agent 档案时，还需至少一位获准读取图片。", true);
       if (imageInput.current) imageInput.current.value = "";
       return;

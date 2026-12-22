@@ -1,6 +1,6 @@
 {
   "name": "novelos",
-  "version": "1.5.11",
+  "version": "1.5.12",
   "private": true,
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 2527",
@@ -8,7 +8,8 @@
     "start": "next start --hostname 127.0.0.1 --port 2527",
     "typecheck": "tsc --noEmit",
     "test:plot-layout": "node --test scripts/test-plot-layout.mjs",
-    "test:run-progress": "node --test scripts/test-run-progress.mjs"
+    "test:run-progress": "node --test scripts/test-run-progress.mjs",
+    "test:agent-image-access": "node --test scripts/test-agent-image-access.mjs"
   },
   "dependencies": {
     "@tiptap/extension-image": "^3.35.2",
