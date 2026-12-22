@@ -1860,6 +1860,144 @@ function NewNovelModal({
   );
 }
 
+type WorkspaceProvider = {
+  id: string;
+  name: string;
+  base_url: string;
+  model: string;
+  api_format: Settings["api_format"];
+  streaming: boolean;
+  has_api_key: boolean;
+  revision: number;
+};
+
+function ProviderManager({ notify }: { notify: (text: string, error?: boolean) => void }) {
+  const [providers, setProviders] = useState<WorkspaceProvider[]>([]);
+  const [editing, setEditing] = useState<WorkspaceProvider | null>(null);
+  const [draft, setDraft] = useState({
+    name: "", base_url: "https://openminds.one/v1", model: "",
+    api_format: "responses" as Settings["api_format"], streaming: true, api_key: "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [testingId, setTestingId] = useState("");
+
+  async function refresh() {
+    setProviders(await api<WorkspaceProvider[]>("/agent-studio/providers"));
+  }
+
+  useEffect(() => {
+    let active = true;
+    api<WorkspaceProvider[]>("/agent-studio/providers")
+      .then((items) => { if (active) setProviders(items); })
+      .catch((error: Error) => { if (active) notify(error.message, true); });
+    return () => { active = false; };
+  }, []);
+
+  function beginEdit(provider: WorkspaceProvider) {
+    setEditing(provider);
+    setDraft({
+      name: provider.name, base_url: provider.base_url, model: provider.model,
+      api_format: provider.api_format, streaming: provider.streaming, api_key: "",
+    });
+  }
+
+  function resetDraft() {
+    setEditing(null);
+    setDraft({ name: "", base_url: "https://openminds.one/v1", model: "", api_format: "responses", streaming: true, api_key: "" });
+  }
+
+  async function saveProvider(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const { api_key, ...values } = draft;
+      const saved = await api<WorkspaceProvider>(
+        editing ? `/agent-studio/providers/${encodeURIComponent(editing.id)}` : "/agent-studio/providers",
+        {
+          method: editing ? "PUT" : "POST",
+          body: JSON.stringify(editing ? { ...values, revision: editing.revision } : values),
+        },
+      );
+      if (api_key.trim()) {
+        await api(`/agent-studio/providers/${encodeURIComponent(saved.id)}/secret`, {
+          method: "PUT", body: JSON.stringify({ api_key }),
+        });
+      }
+      await refresh();
+      resetDraft();
+      notify(editing ? "Provider 配置已更新。" : "Provider 已添加。");
+    } catch (error) {
+      notify((error as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function testProvider(provider: WorkspaceProvider) {
+    setTestingId(provider.id);
+    try {
+      await api(`/agent-studio/providers/${encodeURIComponent(provider.id)}/test`, { method: "POST" });
+      notify(`${provider.name} 连接成功。`);
+    } catch (error) {
+      notify((error as Error).message, true);
+    } finally {
+      setTestingId("");
+    }
+  }
+
+  async function clearProviderKey(provider: WorkspaceProvider) {
+    if (!window.confirm(`确定清除「${provider.name}」已保存的 API Key 吗？`)) return;
+    try {
+      await api(`/agent-studio/providers/${encodeURIComponent(provider.id)}/secret`, { method: "DELETE" });
+      await refresh();
+      notify("Provider API Key 已从本机密钥文件移除。");
+    } catch (error) {
+      notify((error as Error).message, true);
+    }
+  }
+
+  async function removeProvider(provider: WorkspaceProvider) {
+    if (!window.confirm(`确定删除 Provider「${provider.name}」吗？正在使用它的 Agent 必须先解除关联。`)) return;
+    try {
+      await api(`/agent-studio/providers/${encodeURIComponent(provider.id)}?revision=${provider.revision}`, { method: "DELETE" });
+      await refresh();
+      if (editing?.id === provider.id) resetDraft();
+      notify("Provider 已删除。");
+    } catch (error) {
+      notify((error as Error).message, true);
+    }
+  }
+
+  return (
+    <section className="provider-manager" aria-labelledby="provider-manager-heading">
+      <div className="provider-manager-heading"><div><span className="planning-eyebrow">NAMED PROVIDERS</span><h3 id="provider-manager-heading">独立模型 Provider</h3><p>密钥保存在本机受限配置文件中；Agent 可选择自己的模型服务。</p></div></div>
+      <form className="tools-form provider-manager-form" onSubmit={saveProvider}>
+        <div className="provider-manager-fields">
+          <label>名称<input required maxLength={120} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="例如：主力写作模型" /></label>
+          <label>API Base URL<input required type="url" maxLength={2048} value={draft.base_url} onChange={(event) => setDraft({ ...draft, base_url: event.target.value })} /></label>
+          <label>模型名称<input required maxLength={120} value={draft.model} onChange={(event) => setDraft({ ...draft, model: event.target.value })} placeholder="模型 ID" /></label>
+          <GlassSelect label="请求格式" value={draft.api_format} onValueChange={(value) => value && setDraft({ ...draft, api_format: value as Settings["api_format"] })} options={[{ value: "responses", label: "Responses API" }, { value: "chat_completions", label: "Chat Completions API" }]} className="novel-glass-select settings-glass-select" />
+          <label className="model-stream-setting"><span>启用流式请求</span><input type="checkbox" checked={draft.streaming} onChange={(event) => setDraft({ ...draft, streaming: event.target.checked })} /></label>
+          <label>API Key<input type="password" autoComplete="new-password" value={draft.api_key} onChange={(event) => setDraft({ ...draft, api_key: event.target.value })} placeholder={editing?.has_api_key ? "已保存；留空保持不变" : "保存到本机密钥文件"} /></label>
+        </div>
+        <div className="provider-manager-actions">
+          {editing && <button type="button" className="quiet-button" onClick={resetDraft}>取消编辑</button>}
+          <button type="submit" className="glass-primary" disabled={busy}>{busy ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}{editing ? "保存 Provider" : "添加 Provider"}</button>
+        </div>
+      </form>
+      <div className="provider-manager-list">
+        {providers.length ? providers.map((provider) => (
+          <article className="provider-manager-card" key={provider.id}>
+            <div className="provider-manager-copy"><strong>{provider.name}</strong><small>{provider.model} · {provider.api_format === "responses" ? "Responses" : "Chat Completions"}</small><small>{provider.base_url}</small></div>
+            <span className={`provider-key-status${provider.has_api_key ? " is-ready" : ""}`}>{provider.has_api_key ? "密钥已保存" : "需配置密钥"}</span>
+            <div className="provider-manager-actions"><button type="button" className="quiet-button" onClick={() => beginEdit(provider)}>编辑</button><button type="button" className="quiet-button" disabled={!provider.has_api_key || testingId === provider.id} onClick={() => void testProvider(provider)}>{testingId === provider.id ? <Loader2 size={13} className="spin" /> : <Zap size={13} />}测试</button>{provider.has_api_key && <button type="button" className="quiet-button" onClick={() => void clearProviderKey(provider)}>清除密钥</button>}<button type="button" className="quiet-button" onClick={() => void removeProvider(provider)}><Trash2 size={13} />删除</button></div>
+          </article>
+        )) : <p className="planning-empty">还没有命名 Provider。现有工作区默认模型设置保持不变。</p>}
+      </div>
+    </section>
+  );
+}
+
 function SettingsModal({
   settings,
   novels,
@@ -1980,7 +2118,7 @@ function SettingsModal({
       ) : settingsTab === "backup" ? (
         <BackupPanel novels={novels} notify={notify} onRestored={onSaved} />
       ) : (
-      <form id="model-settings-form" className="tools-form" onSubmit={save}>
+      <div className="settings-model-panel"><form id="model-settings-form" className="tools-form" onSubmit={save}>
         <div className="settings-callout">
           <Globe2 size={17} />
           <span>
@@ -2047,7 +2185,7 @@ function SettingsModal({
             }
           />
         </label>
-      </form>
+      </form><ProviderManager notify={notify} /></div>
       )}
     </AppDialog>
   );

@@ -19,6 +19,7 @@ from backend.app.core.errors import install_error_handlers
 from backend.app.core.request_limits import RequestSizeLimit
 from backend.app.api.audit import audit_router
 from backend.app.api.agents import agent_profiles_router
+from backend.app.api.providers import agent_providers_router
 from backend.app.services.agent_runtime import execute_run
 from backend.app.services.model_provider import generate_text
 from backend.app.api.writing import writing_router
@@ -118,6 +119,7 @@ app.include_router(foreshadowing_router(lambda: unit_of_work()))
 app.include_router(plot_router(lambda: unit_of_work()))
 app.include_router(audit_router(lambda: unit_of_work()))
 app.include_router(agent_profiles_router(lambda: unit_of_work()))
+app.include_router(agent_providers_router(lambda: unit_of_work(), SECRET_STORE, generate_text))
 app.include_router(backups_router(lambda: database()))
 install_error_handlers(app)
 app.add_middleware(RequestSizeLimit)
@@ -288,7 +290,11 @@ def local_analysis(role, novel, chapters, entities, prompt, character_domains=No
 @app.post("/api/runs", status_code=201)
 async def create_run(payload: RunCreate):
     with unit_of_work() as work:
-        mode = "model" if settings_data(work.settings.values())["api_key"] else "local"
+        has_provider_key = any(
+            SECRET_STORE.has_for_reference(f"agent-provider-{provider_id}")
+            for provider_id in work.agents.provider_ids(set(payload.agent_profile_ids.values()))
+        )
+        mode = "model" if settings_data(work.settings.values())["api_key"] or has_provider_key else "local"
         if payload.images and mode != "model":
             raise HTTPException(400, "发送图片需要先在设置中配置模型服务。")
         if payload.agent_profile_ids and mode != "model":
@@ -297,6 +303,7 @@ async def create_run(payload: RunCreate):
     worker = asyncio.create_task(execute_run(
         result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text,
         images=[image.data_url for image in payload.images],
+        secret_store=SECRET_STORE,
     ))
     WORKERS.add(worker)
     worker.add_done_callback(WORKERS.discard)
@@ -343,7 +350,8 @@ async def create_character_analysis(character_id: str, payload: CharacterAnalysi
             context=RunContextSelection(mode="selected", entity_ids=[character.id]),
         ), mode)
     worker = asyncio.create_task(execute_run(
-        result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text
+        result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text,
+        secret_store=SECRET_STORE,
     ))
     WORKERS.add(worker)
     worker.add_done_callback(WORKERS.discard)

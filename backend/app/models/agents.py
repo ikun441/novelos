@@ -19,12 +19,18 @@ class AgentProfile(Base):
         CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_agent_profiles_revision"),
         Index("ix_agent_profiles_enabled_role", "enabled", "role", "name", "id"),
         Index("ix_agent_profiles_novel_enabled_role", "novel_id", "enabled", "role", "name", "id"),
+        Index("ix_agent_profiles_provider_id", "provider_id"),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     novel_id: Mapped[str | None] = mapped_column(
         Text, ForeignKey(
             "novels.id", ondelete="CASCADE", name="fk_agent_profiles_novel_id_novels",
+        ),
+    )
+    provider_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey(
+            "agent_providers.id", ondelete="RESTRICT", name="fk_agent_profiles_provider_id_agent_providers",
         ),
     )
     name: Mapped[str] = mapped_column(Text, nullable=False)

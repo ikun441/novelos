@@ -137,6 +137,7 @@ type AgentProfile = {
   description: string;
   system_prompt: string;
   model: string | null;
+  provider_id: string | null;
   model_params: AgentModelParameters;
   capabilities: AgentCapability[];
   failure_policy: "stop" | "continue" | "retry";
@@ -144,6 +145,13 @@ type AgentProfile = {
   revision: number;
   created_at: string;
   updated_at: string;
+};
+
+type AgentProviderOption = {
+  id: string;
+  name: string;
+  model: string;
+  has_api_key: boolean;
 };
 
 type AgentProfileDraft = Omit<AgentProfile, "id" | "revision" | "created_at" | "updated_at"> & {
@@ -1295,6 +1303,7 @@ function StoryStructurePage({ novelTitle, novelId, onNotify }: Pick<PlanningPage
 
 function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<PlanningPageProps, "novelTitle" | "novelId" | "novels" | "onNotify">) {
   const [agents, setAgents] = useState<AgentProfile[]>([]);
+  const [providers, setProviders] = useState<AgentProviderOption[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [draft, setDraft] = useState<AgentProfileDraft | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1302,6 +1311,14 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const active = agents.find((agent) => agent.id === selectedId);
+
+  useEffect(() => {
+    let current = true;
+    api<AgentProviderOption[]>("/agent-studio/providers")
+      .then((items) => { if (current) setProviders(items); })
+      .catch((loadError: Error) => { if (current) setError(loadError.message); });
+    return () => { current = false; };
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -1330,7 +1347,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
     setNotice("");
     setDraft({
       novel_id: novelId || null, name: "", role: "custom-agent", description: "", system_prompt: "",
-      model: null, model_params: {}, capabilities: [], failure_policy: "stop", enabled: true,
+      model: null, provider_id: null, model_params: {}, capabilities: [], failure_policy: "stop", enabled: true,
     });
   }
 
@@ -1340,7 +1357,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
     setDraft({
       id: agent.id, revision: agent.revision, novel_id: agent.novel_id, name: agent.name, role: agent.role,
       description: agent.description, system_prompt: agent.system_prompt,
-      model: agent.model, model_params: agent.model_params, capabilities: agent.capabilities,
+      model: agent.model, provider_id: agent.provider_id, model_params: agent.model_params, capabilities: agent.capabilities,
       failure_policy: agent.failure_policy, enabled: agent.enabled,
     });
   }
@@ -1469,7 +1486,8 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
                 </label>)}</div>
               </section>
               <div className="agent-profile-parameter-grid">
-                <label className="character-form-field"><span>模型（留空使用全局设置）</span><input maxLength={120} value={draft.model ?? ""} onChange={(event) => setDraft({ ...draft, model: event.target.value || null })} placeholder="全局模型" /></label>
+                <label className="character-form-field"><span>模型 Provider</span><GlassSelect label={<span className="sr-only">选择 Agent 模型 Provider</span>} value={draft.provider_id ?? "__global__"} onValueChange={(value) => setDraft({ ...draft, provider_id: value === "__global__" ? null : value ?? null })} options={[{ value: "__global__", label: "使用工作区默认模型" }, ...providers.map((provider) => ({ value: provider.id, label: `${provider.name} · ${provider.has_api_key ? provider.model : "未配置密钥"}` }))]} className="novel-glass-select agent-profile-scope-select" /></label>
+                <label className="character-form-field"><span>模型覆盖（可留空）</span><input maxLength={120} value={draft.model ?? ""} onChange={(event) => setDraft({ ...draft, model: event.target.value || null })} placeholder={providers.find((provider) => provider.id === draft.provider_id)?.model ?? "使用 Provider 或全局模型"} /></label>
                 <label className="character-form-field"><span>Temperature</span><input type="number" min="0" max="2" step="0.1" value={draft.model_params.temperature ?? ""} onChange={(event) => updateModelParameter("temperature", event.target.value === "" ? undefined : Number(event.target.value))} /></label>
                 <label className="character-form-field"><span>Top P</span><input type="number" min="0" max="1" step="0.05" value={draft.model_params.top_p ?? ""} onChange={(event) => updateModelParameter("top_p", event.target.value === "" ? undefined : Number(event.target.value))} /></label>
                 <label className="character-form-field"><span>最大输出 token</span><input type="number" min="1" max="64000" step="1" value={draft.model_params.max_output_tokens ?? ""} onChange={(event) => updateModelParameter("max_output_tokens", event.target.value === "" ? undefined : Number(event.target.value))} /></label>
@@ -1482,7 +1500,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
               <div className="agent-role-field"><label>角色标识</label><div className="planning-input-like">{active.role}</div></div>
               <div className="agent-role-field"><label>角色目标</label><div className="planning-input-like">{active.description || "尚未填写"}</div></div>
               <div className="agent-role-field"><label>系统指令</label><div className="planning-textarea-like">{active.system_prompt}</div></div>
-              <div className="agent-profile-summary-grid"><div><small>所属范围</small><strong>{active.novel_id ? novels.find((novel) => novel.id === active.novel_id)?.title ?? "指定作品" : "全局共享"}</strong></div><div><small>模型</small><strong>{active.model || "使用全局设置"}</strong></div><div><small>读取权限</small><strong>{active.capabilities.length ? active.capabilities.map((capability) => agentCapabilityOptions.find((option) => option.id === capability)?.label ?? capability).join("、") : "默认拒绝 · 未授权作品数据"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
+              <div className="agent-profile-summary-grid"><div><small>所属范围</small><strong>{active.novel_id ? novels.find((novel) => novel.id === active.novel_id)?.title ?? "指定作品" : "全局共享"}</strong></div><div><small>Provider</small><strong>{providers.find((provider) => provider.id === active.provider_id)?.name ?? (active.provider_id ? "Provider 不可用" : "工作区默认")}</strong></div><div><small>模型</small><strong>{active.model || providers.find((provider) => provider.id === active.provider_id)?.model || "使用全局设置"}</strong></div><div><small>读取权限</small><strong>{active.capabilities.length ? active.capabilities.map((capability) => agentCapabilityOptions.find((option) => option.id === capability)?.label ?? capability).join("、") : "默认拒绝 · 未授权作品数据"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
               <p className="planning-footnote">新建协作运行时会冻结所选档案配置；后续修改不会影响已创建的任务。</p>
             </div> : <p className="planning-empty">选择左侧档案，或新增 Agent 配置开始设置。</p>}
           </Surface>

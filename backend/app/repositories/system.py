@@ -6,7 +6,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import selectinload
 
-from backend.app.models import AgentProfile, Chapter, Entity, Novel, Run, Setting, Task, WritingLog
+from backend.app.models import AgentProfile, AgentProvider, Chapter, Entity, Novel, Run, Setting, Task, WritingLog
 from backend.app.repositories.writing import record_values
 from backend.app.services.profile import DEFAULT_PROFILE
 from backend.app.services.run_context import resolve_run_context
@@ -151,8 +151,15 @@ class RunRepository:
         if any(not profile.enabled for profile in profiles):
             raise HTTPException(422, "已停用的 Agent 档案不能用于新任务。")
         profile_snapshots = {}
+        providers = self.session.scalars(select(AgentProvider).where(
+            AgentProvider.id.in_({profile.provider_id for profile in profiles if profile.provider_id})
+        )).all() if any(profile.provider_id for profile in profiles) else []
+        providers_by_id = {provider.id: provider for provider in providers}
         for task_role, profile_id in profile_ids.items():
             profile = profiles_by_id[profile_id]
+            provider = providers_by_id.get(profile.provider_id) if profile.provider_id else None
+            if profile.provider_id and provider is None:
+                raise HTTPException(422, "所选 Agent 的 Provider 不存在。")
             profile_snapshots[task_role] = {
                 "id": profile.id,
                 "name": profile.name,
@@ -160,6 +167,16 @@ class RunRepository:
                 "revision": profile.revision,
                 "system_prompt": profile.system_prompt,
                 "model": profile.model,
+                "provider": ({
+                    "id": provider.id,
+                    "name": provider.name,
+                    "base_url": provider.base_url,
+                    "model": provider.model,
+                    "api_format": provider.api_format,
+                    "streaming": provider.streaming,
+                    "revision": provider.revision,
+                    "secret_ref": f"agent-provider-{provider.id}",
+                } if provider else None),
                 "model_params": json.loads(profile.model_params_json),
                 "capabilities": json.loads(profile.capabilities_json),
                 "failure_policy": profile.failure_policy,

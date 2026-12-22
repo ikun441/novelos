@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.5.3] - 2026-12-22
+
+### Added
+- 工作区设置支持命名模型 Provider 的新增、编辑、连接测试、密钥更新/清除和删除；密钥仅存放于权限受限的本机配置文件，API、审计与数据库不回传或保存密钥内容。
+- Agent 档案可绑定独立 Provider；创建 run 时冻结 Provider 地址、模型、请求格式、流式选项与密钥引用，运行时再从本机密钥存储读取实际密钥。既有全局模型设置继续可用。
+- 新增 `0028_agent_providers` 迁移；被 Agent 使用的 Provider 不能删除，需先解除关联。
+
+### Verification
+- 后端全量测试 186 项通过；命名 Provider 与密钥存储专项 25 项通过。
+- `npm run typecheck`、`npm run build`、剧情布局测试 5 项、Python `compileall` 与 `git diff --check` 通过。
+- 变更源码密钥扫描未发现 key-like 值；测试使用模拟模型响应，不调用真实模型服务。
+
+### Scope / Status
+- 本轮完成 Phase 6 Provider 配置与密钥引用的一段；用户/团队认证、完整 RBAC/工具授权、Agent 调度和其他原始开发文档功能仍待继续。
+
 ## [1.5.2] - 2026-12-21
 
 ### Added

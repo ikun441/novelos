@@ -27,6 +27,7 @@ APPLICATION_TABLES = {
     "project_types",
     "audit_events",
     "agent_profiles",
+    "agent_providers",
     "character_states",
     "character_knowledge",
     "character_appearances",

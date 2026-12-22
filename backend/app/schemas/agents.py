@@ -24,6 +24,7 @@ class AgentProfileCreate(BaseModel):
     description: str = Field(default="", max_length=1000)
     system_prompt: str = Field(min_length=1, max_length=20000)
     model: str | None = Field(default=None, max_length=120)
+    provider_id: str | None = Field(default=None, max_length=120)
     model_params: AgentModelParameters = Field(default_factory=AgentModelParameters)
     capabilities: list[str] = Field(default_factory=list, max_length=8)
     failure_policy: Literal["stop", "continue", "retry"] = "stop"
@@ -40,6 +41,14 @@ class AgentProfileCreate(BaseModel):
     @field_validator("model")
     @classmethod
     def trim_model(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @field_validator("provider_id")
+    @classmethod
+    def trim_provider_id(cls, value: str | None) -> str | None:
         if value is None:
             return None
         value = value.strip()
@@ -71,6 +80,7 @@ class AgentProfileRecord(BaseModel):
     description: str
     system_prompt: str
     model: str | None
+    provider_id: str | None
     model_params: AgentModelParameters
     capabilities: list[str]
     failure_policy: str

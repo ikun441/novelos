@@ -11,6 +11,7 @@ from backend.app.repositories.system import (
     StatisticsRepository,
 )
 from backend.app.repositories.agents import AgentProfileRepository
+from backend.app.repositories.providers import AgentProviderRepository
 from backend.app.repositories.characters import CharacterRepository
 from backend.app.repositories.maps import WorldMapRepository
 from backend.app.repositories.world_rules import WorldRuleEvidenceRepository
@@ -32,6 +33,7 @@ class UnitOfWork:
         self.session = Session(self.engine, expire_on_commit=False)
         self.audit = AuditRepository(self.session, identifier, now)
         self.agents = AgentProfileRepository(self.session, identifier, now, self.audit)
+        self.providers = AgentProviderRepository(self.session, identifier, now, self.audit)
         self.novels = NovelRepository(self.session, identifier, now, words, self.audit)
         self.chapters = ChapterRepository(self.session, identifier, now, words, self.audit)
         self.notes = NoteRepository(self.session, identifier, now)

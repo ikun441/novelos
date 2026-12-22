@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from backend.app.models import AgentProfile, Novel
+from backend.app.models import AgentProfile, AgentProvider, Novel
 from backend.app.repositories.writing import AuditRepository
 from backend.app.schemas.agents import AgentProfileCreate, AgentProfileUpdate
 
@@ -27,6 +27,7 @@ class AgentProfileRepository:
             "description": profile.description,
             "system_prompt": profile.system_prompt,
             "model": profile.model,
+            "provider_id": profile.provider_id,
             "model_params": json.loads(profile.model_params_json),
             "capabilities": json.loads(profile.capabilities_json),
             "failure_policy": profile.failure_policy,
@@ -59,6 +60,13 @@ class AgentProfileRepository:
         ))
         return [self.view(profile) for profile in profiles]
 
+    def provider_ids(self, profile_ids: set[str]) -> tuple[str, ...]:
+        if not profile_ids:
+            return ()
+        return tuple(self.session.scalars(select(AgentProfile.provider_id).where(
+            AgentProfile.id.in_(profile_ids), AgentProfile.provider_id.is_not(None),
+        )))
+
     def _validate_novel_id(self, novel_id: str | None) -> None:
         if novel_id is not None and self.session.get(Novel, novel_id) is None:
             raise HTTPException(422, "Agent 档案所属作品不存在。")
@@ -71,6 +79,7 @@ class AgentProfileRepository:
             "description": payload.description,
             "system_prompt": payload.system_prompt,
             "model": payload.model,
+            "provider_id": payload.provider_id,
             "model_params_json": json.dumps(
                 payload.model_params.model_dump(exclude_none=True),
                 ensure_ascii=False,
@@ -84,6 +93,8 @@ class AgentProfileRepository:
 
     def create(self, payload: AgentProfileCreate) -> dict:
         self._validate_novel_id(payload.novel_id)
+        if payload.provider_id is not None and self.session.get(AgentProvider, payload.provider_id) is None:
+            raise HTTPException(422, "Agent 档案所选 Provider 不存在。")
         stamp = self.now()
         profile = AgentProfile(
             id=self.identifier("agent-profile"),
@@ -106,11 +117,16 @@ class AgentProfileRepository:
         profile = self.get(profile_id, novel_id)
         if "novel_id" in payload.model_fields_set and payload.novel_id != profile.novel_id:
             raise HTTPException(422, "Agent 档案创建后不能更改所属作品；请为目标范围新建档案。")
+        if payload.provider_id is not None and self.session.get(AgentProvider, payload.provider_id) is None:
+            raise HTTPException(422, "Agent 档案所选 Provider 不存在。")
+        values = self._values(payload)
+        if "provider_id" not in payload.model_fields_set:
+            values.pop("provider_id")
         changed = self.session.execute(update(AgentProfile).where(
             AgentProfile.id == profile.id,
             AgentProfile.revision == payload.revision,
         ).values(
-            **self._values(payload),
+            **values,
             revision=AgentProfile.revision + 1,
             updated_at=self.now(),
         ).execution_options(synchronize_session=False))
