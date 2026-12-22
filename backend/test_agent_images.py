@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from fastapi import FastAPI
@@ -143,6 +143,62 @@ class AgentImageRunTests(unittest.TestCase):
             })
         self.assertEqual(response.status_code, 403, response.text)
         self.assertIn("未授权读取", response.json()["error"]["message"])
+
+    def test_run_rejects_images_when_key_and_permission_belong_to_different_roles(self):
+        provider = self.client.post("/api/agent-studio/providers", json={
+            "name": "仅审校 Provider", "base_url": "https://provider.example/v1",
+            "model": "vision-model", "api_format": "responses", "streaming": False,
+        }).json()
+        self.client.put(f"/api/agent-studio/providers/{provider['id']}/secret", json={
+            "api_key": "provider-test-secret",
+        })
+        provider_profile = self.client.post("/api/agent-studio/agents", json={
+            "novel_id": "novel-moon", "name": "模型可用但不读图", "role": "planner",
+            "system_prompt": "规划故事。", "provider_id": provider["id"],
+            "capabilities": [],
+        }).json()
+        image_profile = self.client.post("/api/agent-studio/agents", json={
+            "novel_id": "novel-moon", "name": "获准读图但无密钥", "role": "writer",
+            "system_prompt": "参考获准材料。", "capabilities": ["read_images"],
+        }).json()
+
+        response = self.client.post("/api/runs", json={
+            "novel_id": "novel-moon", "prompt": "检查图片",
+            "roles": ["planner", "writer"],
+            "agent_profile_ids": {
+                "planner": provider_profile["id"], "writer": image_profile["id"],
+            },
+            "images": [{"data_url": png_data_url()}],
+        })
+
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn("同时配置可用模型密钥且获准读取图片", response.json()["error"]["message"])
+        with main.unit_of_work() as work:
+            self.assertEqual(work.runs.recent(), [])
+
+    def test_run_accepts_images_for_a_provider_role_with_key_and_permission(self):
+        provider = self.client.post("/api/agent-studio/providers", json={
+            "name": "视觉 Provider", "base_url": "https://provider.example/v1",
+            "model": "vision-model", "api_format": "responses", "streaming": False,
+        }).json()
+        self.client.put(f"/api/agent-studio/providers/{provider['id']}/secret", json={
+            "api_key": "provider-test-secret",
+        })
+        profile = self.client.post("/api/agent-studio/agents", json={
+            "novel_id": "novel-moon", "name": "视觉写手", "role": "writer",
+            "system_prompt": "只依据授权材料。", "provider_id": provider["id"],
+            "capabilities": ["read_images"],
+        }).json()
+
+        with patch.object(main, "execute_run", new_callable=AsyncMock):
+            response = self.client.post("/api/runs", json={
+                "novel_id": "novel-moon", "prompt": "参考图片", "roles": ["writer"],
+                "agent_profile_ids": {"writer": profile["id"]},
+                "images": [{"data_url": png_data_url()}],
+            })
+
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["mode"], "model")
 
     def test_run_explains_when_model_rejects_image_input(self):
         with main.unit_of_work() as work:

@@ -1,5 +1,10 @@
 # NovelOS 需求追踪与验收矩阵
 
+## v1.5.5 同角色密钥与图片授权
+
+- `/api/runs` 在事务内基于已冻结的角色配置检查：至少一个同一参与角色同时具备实际 Provider/工作区密钥与 `read_images` 授权；只有权限角色和密钥角色彼此不同的请求返回 403，不创建 run。
+- 正向 Provider 角色读图、跨角色错配拒绝与回滚用例已加入 `backend/test_agent_images.py`；后端全量 188 项、类型检查、生产构建、剧情布局 5 项、Python compileall 和 diff 检查通过。2527/8787 返回 v1.5.5，差异密钥扫描无 key-like 值。
+
 ## v1.5.4 Provider-aware 协作图片输入
 
 - 修复协作图片输入只检查工作区 `settings.has_key` 的 UI 逻辑；改为按选中角色实际绑定 Provider 的密钥状态判断。只有模型密钥可用且 Agent 档案获准 `read_images` 的角色列为图片接收方；无有效接收方时禁用图片选择。
@@ -294,7 +299,7 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | 10 | 人物管理系统 | 档案/荣格/八字/OCEAN、动态状态/变量、认知、出场、关系、领域历史、分析报告及状态建议已实现并支持备份；完整剧情/事件联动及最终验收仍保留。 |
 | 11 | 小说编辑器 | 已有 Markdown 编辑器；完整需求见 RQ-11。 |
 | 12 | 数据导入导出 | 当前已建模作品 JSON/ZIP/Markdown/TXT 及新副本恢复；v21 纳入剧情历史，兼容 v1–v20；未来领域/附件及全量往返尚未完成，本轮验证由主代理补充。 |
-| 13 | 自动化测试 | v1.5.3 发布前后端全量 186 项、Provider/secret 专项 25 项通过；v1.5.4 后端全量 186 项、TypeScript、生产构建、剧情布局 5 项、Python compileall 和 git diff --check 通过，差异密钥扫描无 key-like 值。全量需求矩阵尚未验收。 |
+| 13 | 自动化测试 | v1.5.3 发布前后端全量 186 项、Provider/secret 专项 25 项通过；v1.5.4 后端全量 186 项、前端检查通过；v1.5.5 后端全量 188 项、TypeScript、生产构建、剧情布局 5 项、Python compileall、diff 检查及端口健康检查通过，差异密钥扫描无 key-like 值。全量需求矩阵尚未验收。 |
 | 14 | OpenAPI 文档 | FastAPI 可生成 /docs、/openapi.json；内容限现有 endpoints，完整 API 未实现。 |
 | 15 | README.md | 仅保留当前功能与部署说明。 |
 | 16 | INSTALLATION.md | 已记录 2527/8787 本机运行、自动迁移、迁移前数据库快照与作品备份兼容；已同步 v1.3.18。 |

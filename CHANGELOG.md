@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.5] - 2026-12-22
+
+### Fixed
+- 协作图片的服务端接收校验改为逐角色判断：同一参与角色必须同时有实际可用的 Provider/工作区密钥并获准 `read_images`。无合格接收方时返回 403 且回滚新 run，避免“一个角色有密钥、另一个角色有权限”却接受附件。
+
+### Verification
+- 后端全量测试 188 项通过；`npm run typecheck`、`npm run build`、剧情布局测试 5 项、Python `compileall` 与 `git diff --check` 通过。
+- 2527 前端与 8787 API 健康检查返回 v1.5.5；密钥扫描覆盖自 v1.5.3 起的项目差异，未发现 key-like 值，`.env.local` 未跟踪且被忽略。
+
 ## [1.5.4] - 2026-12-22
 
 ### Fixed

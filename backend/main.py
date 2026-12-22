@@ -290,16 +290,38 @@ def local_analysis(role, novel, chapters, entities, prompt, character_domains=No
 @app.post("/api/runs", status_code=201)
 async def create_run(payload: RunCreate):
     with unit_of_work() as work:
+        settings = settings_data(work.settings.values())
+        workspace_has_key = bool(settings["api_key"])
         has_provider_key = any(
             SECRET_STORE.has_for_reference(f"agent-provider-{provider_id}")
             for provider_id in work.agents.provider_ids(set(payload.agent_profile_ids.values()))
         )
-        mode = "model" if settings_data(work.settings.values())["api_key"] or has_provider_key else "local"
+        mode = "model" if workspace_has_key or has_provider_key else "local"
         if payload.images and mode != "model":
             raise HTTPException(400, "发送图片需要先在设置中配置模型服务。")
         if payload.agent_profile_ids and mode != "model":
             raise HTTPException(400, "使用 Agent 档案运行前，请先在设置中配置并测试模型服务。")
         result = work.runs.create(payload, mode)
+        if payload.images:
+            tasks = work.runs.view(result["id"], include_context_payload=True)["tasks"]
+            image_recipient_exists = False
+            for task in tasks:
+                profile = task.get("_agent_profile_config")
+                if profile is None:
+                    has_model_key = workspace_has_key
+                    can_read_images = True
+                else:
+                    provider = profile.get("provider")
+                    has_model_key = (
+                        SECRET_STORE.has_for_reference(provider["secret_ref"])
+                        if provider else workspace_has_key
+                    )
+                    can_read_images = "read_images" in profile.get("capabilities", [])
+                if has_model_key and can_read_images:
+                    image_recipient_exists = True
+                    break
+            if not image_recipient_exists:
+                raise HTTPException(403, "图片未发送：没有同时配置可用模型密钥且获准读取图片的参与角色。")
     worker = asyncio.create_task(execute_run(
         result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text,
         images=[image.data_url for image in payload.images],

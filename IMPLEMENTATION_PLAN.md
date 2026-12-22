@@ -1,5 +1,11 @@
 # NovelOS 实施计划
 
+## v1.5.5 同角色密钥与图片授权校验
+
+- `/api/runs` 基于已冻结的任务配置，确认至少一个角色同时拥有其实际 Provider/工作区模型密钥和 `read_images` 权限；不满足时在事务提交前拒绝图片请求并回滚 run。
+- 新增跨角色权限/密钥错配拒绝测试及 Provider 角色正常读图测试。
+- 验证：后端全量 188 项、TypeScript 检查、生产构建、剧情布局 5 项、Python `compileall` 与 `git diff --check` 通过；2527/8787 健康检查为 v1.5.5，密钥扫描未发现 key-like 值。
+
 ## v1.5.4 Provider-aware 协作图片输入
 
 - 修复 Agent 协作图片选择器误用工作区全局 `has_key` 的问题。现在按当前角色绑定档案/Provider 的密钥状态判断；只把图片发给同时满足模型密钥可用与 `read_images` 授权的角色，页脚显示本轮可用模型。
