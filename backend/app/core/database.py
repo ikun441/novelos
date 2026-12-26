@@ -31,6 +31,7 @@ APPLICATION_TABLES = {
     "agent_teams",
     "agent_team_members",
     "proposals",
+    "proposal_reanalyses",
     "character_states",
     "character_knowledge",
     "character_appearances",

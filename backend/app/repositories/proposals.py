@@ -4,10 +4,10 @@ from __future__ import annotations
 import json
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.orm import Session
 
-from backend.app.models import AgentProfile, Chapter, Entity, Note, Novel, Proposal, Run, Task
+from backend.app.models import AgentProfile, Chapter, Entity, Note, Novel, Proposal, ProposalReanalysis, Run, Task
 from backend.app.repositories.writing import record_values
 from backend.app.schemas.proposals import ProposalAction, ProposalCreate, ProposalDecision
 from backend.app.schemas.writing import ChapterPatch
@@ -46,11 +46,57 @@ class ProposalRepository:
         rows = self.session.scalars(statement.order_by(Proposal.created_at.desc(), Proposal.id.desc()).limit(200))
         return [self.view(item) for item in rows]
 
+    def inbox(self, novel_id: str, status: str | None, offset: int, limit: int) -> dict:
+        if self.session.get(Novel, novel_id) is None:
+            raise HTTPException(404, "作品不存在，或已被删除。")
+        scope = Proposal.novel_id == novel_id
+        counts = dict(self.session.execute(select(Proposal.status, func.count()).where(scope).group_by(Proposal.status)).all())
+        statement = select(Proposal.id, Proposal.title, Proposal.agent_name, Proposal.status, Proposal.created_at).where(scope)
+        if status:
+            statement = statement.where(Proposal.status == status)
+        rows = self.session.execute(statement.order_by(Proposal.created_at.desc(), Proposal.id.desc()).offset(offset).limit(limit))
+        return {
+            "items": [dict(row) for row in rows.mappings()], "pending_count": counts.get("pending", 0),
+            "total": counts.get(status, 0) if status else sum(counts.values()),
+        }
+
+    def detail(self, proposal_id: str, novel_id: str) -> dict:
+        proposal = self.get(proposal_id)
+        if proposal.novel_id != novel_id:
+            raise HTTPException(404, "当前作品中不存在此提案。")
+        result = self.view(proposal)
+        chapter = self.session.get(Chapter, proposal.chapter_id)
+        if chapter is None or chapter.novel_id != novel_id:
+            raise HTTPException(409, "目标章节已不可用。")
+        result["chapter_title"] = chapter.title
+        if result["is_stale"] and proposal.status == "pending":
+            result["current_content"] = chapter.content
+        latest = self.latest_review(proposal_id)
+        if latest:
+            run = self.session.get(Run, latest.run_id)
+            if run is None or run.novel_id != novel_id:
+                raise HTTPException(409, "重新分析记录与当前作品不匹配。")
+            task = run.tasks[0] if len(run.tasks) == 1 else None
+            result["reanalysis"] = {
+                "run_id": run.id, "status": run.status, "target_revision": latest.target_revision,
+                "replacement_id": latest.replacement_id, "created_at": latest.created_at,
+                "output": task.output if task and task.status == "completed" and run.status == "completed" else None,
+                "error": task.error if task else None,
+            }
+        return result
+
+    def latest_review(self, proposal_id: str) -> ProposalReanalysis | None:
+        return self.session.scalar(select(ProposalReanalysis).where(
+            ProposalReanalysis.proposal_id == proposal_id,
+        ).order_by(ProposalReanalysis.created_at.desc(), ProposalReanalysis.run_id.desc()).limit(1))
+
     def sources(self, novel_id: str) -> list[dict]:
         if self.session.get(Novel, novel_id) is None:
             raise HTTPException(404, "作品不存在，或已被删除。")
+        context = case((func.json_valid(Run.context_json), Run.context_json), else_="null")
         rows = self.session.execute(select(Task, Run).join(Run, Task.run_id == Run.id).where(
             Run.novel_id == novel_id, Run.mode == "model", Run.status == "completed",
+            func.json_type(context) == "object", func.json_type(context, "$.proposal_review").is_(None),
             Task.role == "writer", Task.status == "completed",
             Task.output != "",
         ).order_by(Run.created_at.desc(), Task.position, Task.id).limit(30))
@@ -75,7 +121,7 @@ class ProposalRepository:
             agent_name if isinstance(agent_name, str) and agent_name.strip() else task.role,
         )
 
-    def create(self, novel_id: str, chapter_id: str, payload: ProposalCreate) -> dict:
+    def create(self, novel_id: str, chapter_id: str, payload: ProposalCreate, *, review=None) -> dict:
         novel = self.session.get(Novel, novel_id)
         chapter = self.session.get(Chapter, chapter_id)
         task = self.session.get(Task, payload.task_id)
@@ -90,6 +136,14 @@ class ProposalRepository:
         run = self.session.get(Run, task.run_id)
         if run is None or run.novel_id != novel_id:
             raise HTTPException(422, "来源任务必须属于当前作品。")
+        try:
+            context = json.loads(run.context_json)
+        except (TypeError, ValueError):
+            context = None
+        if not isinstance(context, dict):
+            raise HTTPException(409, "来源任务缺少有效的上下文快照。")
+        if "proposal_review" in context and (review is None or review.run_id != run.id):
+            raise HTTPException(409, "请在原提案中核对重新分析结果后创建替代提案。")
         if (run.mode != "model" or task.role != "writer" or run.status != "completed"
                 or task.status != "completed" or not task.output.strip()):
             raise HTTPException(409, "只有模型模式下已完成且包含产物的 writer 任务可以创建章节提案。")
@@ -153,6 +207,8 @@ class ProposalRepository:
         accepted = proposal.suggested_content if decision == "approve" else payload.content
         if accepted is None:
             raise HTTPException(422, "请提供要写入的最终正文。")
+        if accepted == chapter.content:
+            raise HTTPException(422, "最终稿与当前章节相同，无需创建新版本。")
         chapter_payload = ChapterPatch(
             title=chapter.title, content=accepted, status=chapter.status,
             revision=proposal.base_revision, source="agent",
@@ -201,6 +257,7 @@ class ProposalRepository:
             raise HTTPException(409, "提案已在其他窗口处理，请刷新后查看。")
         self.session.expire(proposal)
         self.audit.record("proposal." + decision, "proposal", proposal.id, {
+            "novel_id": proposal.novel_id,
             "status": status, "chapter_id": proposal.chapter_id,
             "base_revision": proposal.base_revision,
             "result_revision": proposal.base_revision + 1 if accepted_content is not None else None,

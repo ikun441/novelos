@@ -22,6 +22,7 @@ import {
   Map,
   MoreHorizontal,
   Network,
+  RefreshCw,
   Plus,
   Search,
   Trash2,
@@ -36,13 +37,16 @@ import {
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { CreateButton } from "@/components/create-button";
+import { AgentTeamManager } from "@/components/agent-team-manager";
+import { ProposalPin, ProposalReview } from "@/components/proposal-review";
 import { MarkdownContent } from "@/components/markdown-content";
+import { NovelAudit } from "@/components/novel-audit";
 import { CharacterProfilePanel } from "@/components/character-profile-panel";
 import { WorldMapPage } from "@/components/world-map-page";
 import { PlotGraphWorkspace } from "@/components/plot-graph-workspace";
 import { StoryTimelineWorkspace } from "@/components/story-timeline-workspace";
 import { ForeshadowingWorkspace } from "@/components/foreshadowing-workspace";
-import { api, type Chapter, type Entity, type EntityVersion, type Novel, type NovelDetail, type OceanProfile, type Proposal, type ProposalSource, type Run } from "@/lib/api";
+import { api, type Chapter, type Entity, type EntityVersion, type Novel, type NovelDetail, type OceanProfile, type Proposal, type ProposalInbox, type ProposalSource, type Run } from "@/lib/api";
 
 export type PlanningView =
   | "characters"
@@ -425,6 +429,7 @@ function characterPayload(character: Character) {
 
 export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel, onNotify }: PlanningPageProps) {
   const common = { novelTitle, onNotify };
+  const guard = useRef<(() => boolean) | null>(null);
   let page: React.ReactNode;
   switch (view) {
     case "characters":
@@ -440,7 +445,7 @@ export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel,
       page = <AgentStudioPage {...common} novels={novels} novelId={novelId} />;
       break;
     case "approvals":
-      page = <ApprovalsPage key={novelId} {...common} novelId={novelId} />;
+      page = <ApprovalsPage key={novelId} {...common} novelId={novelId} guard={guard} />;
       break;
     case "blueprint":
       page = <BlueprintPage {...common} />;
@@ -454,7 +459,7 @@ export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel,
     <div className="planning-workspace">
       <div className="planning-book-context">
         <label htmlFor="planning-book-select"><BookOpen size={14} />关联书籍</label>
-        <GlassSelect label={<span className="sr-only">选择关联书籍</span>} value={novelId || null} placeholder="暂无作品" disabled={!novels.length} onValueChange={value => value && onSelectNovel(value)} options={novels.map((novel, index) => ({ value: novel.id, label: `${novel.title}${novel.archived ? "（已归档）" : index === 0 ? "（默认）" : ""}` }))} className="novel-glass-select planning-book-glass-select" />
+        <GlassSelect label={<span className="sr-only">选择关联书籍</span>} value={novelId || null} placeholder="暂无作品" disabled={!novels.length} onValueChange={value => { if (value && value !== novelId && guard.current?.() !== false) onSelectNovel(value); }} options={novels.map((novel, index) => ({ value: novel.id, label: `${novel.title}${novel.archived ? "（已归档）" : index === 0 ? "（默认）" : ""}` }))} className="novel-glass-select planning-book-glass-select" />
         <span className="planning-book-context-note">页面内容将关联至所选作品</span>
       </div>
       {page}
@@ -1302,6 +1307,7 @@ function StoryStructurePage({ novelTitle, novelId, onNotify }: Pick<PlanningPage
 }
 
 function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<PlanningPageProps, "novelTitle" | "novelId" | "novels" | "onNotify">) {
+  const [section, setSection] = useState("profiles");
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [providers, setProviders] = useState<AgentProviderOption[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -1448,7 +1454,10 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
 
   return (
     <div className="planning-page">
-      <PageHeading eyebrow="AGENT STUDIO · 配置档案" title="维护可复用的 Agent 配置" description={`为《${novelTitle}》所在工作区查看与编辑 Agent 档案。`} action={<CreateButton onClick={createDraft}>新增 Agent</CreateButton>} />
+      <PageHeading prototype={false} connectedLabel="团队工作室 · 已连接作品" eyebrow="AGENT STUDIO · 团队工作室" title={section === "profiles" ? "维护可复用的 Agent 配置" : "安排团队分工与任务依赖"} description={"管理《" + novelTitle + "》的角色、职责与协作关系。"} action={section === "profiles" && <CreateButton onClick={createDraft}>新增 Agent</CreateButton>} />
+      <GlassTabs<string> aria-label="工作室设置" value={section} onValueChange={setSection} size="sm" className="planning-tabs"
+        options={[{ value: "profiles", label: "Agent 档案" }, { value: "teams", label: "团队管理" }]} />
+      {section === "teams" ? <AgentTeamManager novelId={novelId} onNotify={onNotify} /> : <>
       <div className="agent-studio-status"><span><CheckCircle2 size={14} />档案保存至本机数据库</span><span><Shield size={14} />运行时按档案权限过滤上下文</span></div>
       {error && <div className="agent-studio-message is-error" role="alert">{error}</div>}
       {notice && <div className="agent-studio-message" role="status">{notice}</div>}
@@ -1490,8 +1499,12 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
                 <label className="character-form-field"><span>Temperature</span><input type="number" min="0" max="2" step="0.1" value={draft.model_params.temperature ?? ""} onChange={(event) => updateModelParameter("temperature", event.target.value === "" ? undefined : Number(event.target.value))} /></label>
                 <label className="character-form-field"><span>Top P</span><input type="number" min="0" max="1" step="0.05" value={draft.model_params.top_p ?? ""} onChange={(event) => updateModelParameter("top_p", event.target.value === "" ? undefined : Number(event.target.value))} /></label>
                 <label className="character-form-field"><span>最大输出 token</span><input type="number" min="1" max="64000" step="1" value={draft.model_params.max_output_tokens ?? ""} onChange={(event) => updateModelParameter("max_output_tokens", event.target.value === "" ? undefined : Number(event.target.value))} /></label>
-                <label className="character-form-field"><span>推理强度</span><select value={draft.model_params.reasoning_effort ?? ""} onChange={(event) => updateModelParameter("reasoning_effort", (event.target.value || undefined) as AgentModelParameters["reasoning_effort"])}><option value="">使用服务默认值</option>{["none", "minimal", "low", "medium", "high", "xhigh"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
-                <label className="character-form-field"><span>失败策略</span><select value={draft.failure_policy} onChange={(event) => setDraft({ ...draft, failure_policy: event.target.value as AgentProfileDraft["failure_policy"] })}><option value="stop">停止任务</option><option value="continue">继续后续任务</option><option value="retry">重试任务</option></select></label>
+                <GlassSelect label="推理强度" density="compact" className="novel-glass-select" value={draft.model_params.reasoning_effort ?? "default"}
+                  onValueChange={(value) => updateModelParameter("reasoning_effort", (value === "default" ? undefined : value) as AgentModelParameters["reasoning_effort"])}
+                  options={[{ value: "default", label: "使用服务默认值" }, ...["none", "minimal", "low", "medium", "high", "xhigh"].map((value) => ({ value, label: value }))]} />
+                <GlassSelect label="失败策略" density="compact" className="novel-glass-select" value={draft.failure_policy}
+                  onValueChange={(value) => { if (value) setDraft({ ...draft, failure_policy: value as AgentProfileDraft["failure_policy"] }); }}
+                  options={[{ value: "stop", label: "停止任务" }, { value: "continue", label: "继续后续任务" }, { value: "retry", label: "重试任务" }]} />
               </div>
               <label className="agent-profile-enabled"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} /><span>启用此 Agent 配置</span></label>
               <div className="agent-profile-form-actions"><button type="button" className="planning-secondary" onClick={() => setDraft(null)}>取消</button><button type="submit" className="planning-primary" disabled={saving}>{saving ? "正在保存…" : "保存配置"}</button></div>
@@ -1506,25 +1519,35 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
           <Surface className="agent-policy-card agent-runtime-notice"><div className="planning-panel-title"><div><span className="planning-eyebrow">RUNTIME STATUS</span><h3>配置与运行状态</h3></div><Shield size={17} /></div><p>档案会在新建协作任务时冻结；服务端先按档案权限过滤数据，再与本次手动选择范围取交集。</p><p className="planning-footnote">未获准的前序 Agent 产物不会传给权限范围更窄的后续角色。</p></Surface>
         </div>
       </div>
+      </>}
     </div>
   );
 }
 
-function ApprovalsPage({ novelId, novelTitle, onNotify }: Pick<PlanningPageProps, "novelId" | "novelTitle" | "onNotify">) {
+function ApprovalsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPageProps, "novelId" | "novelTitle" | "onNotify"> & {
+  guard: React.RefObject<(() => boolean) | null>;
+}) {
   const [tab, setTab] = useState("提案收件箱");
   const [statusFilter, setStatusFilter] = useState<Proposal["status"] | "all">("pending");
-  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [proposals, setProposals] = useState<ProposalInbox["items"]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [pendingCount, setPendingCount] = useState(0);
-  const [editContent, setEditContent] = useState("");
-  const [decisionReason, setDecisionReason] = useState("");
+  const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [reload, setReload] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const [pinned, setPinned] = useState<string[]>([]);
+  const pageSize = 25;
   const [composeOpen, setComposeOpen] = useState(false);
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceRows, setSourceRows] = useState<ProposalSource[]>([]);
   const [sourceTaskId, setSourceTaskId] = useState("");
+  const [loadedTaskId, setLoadedTaskId] = useState("");
+  const [composeDirty, setComposeDirty] = useState(false);
+  const sourceReady = !!sourceTaskId && sourceTaskId === loadedTaskId;
   const [targetChapterId, setTargetChapterId] = useState("");
   const [chapterRows, setChapterRows] = useState<Chapter[]>([]);
   const [proposalTitle, setProposalTitle] = useState("");
@@ -1533,33 +1556,70 @@ function ApprovalsPage({ novelId, novelTitle, onNotify }: Pick<PlanningPageProps
   const [creating, setCreating] = useState(false);
   const sourceRequest = useRef(0);
   const listRequest = useRef(0);
-  const loadProposals = useCallback(async () => {
+  const notifyRef = useRef(onNotify);
+  notifyRef.current = onNotify;
+  useEffect(() => {
     const requestId = ++listRequest.current;
+    const controller = new AbortController();
     setLoading(true);
     setError("");
-    try {
-      const query = statusFilter === "all" ? "" : `?status=${statusFilter}`;
-      const requests = [api<Proposal[]>(`/novels/${novelId}/proposals${query}`)];
-      if (statusFilter !== "pending") requests.push(api<Proposal[]>(`/novels/${novelId}/proposals?status=pending`));
-      const [result, pending] = await Promise.all(requests);
+    const query = new URLSearchParams({ offset: String(offset), limit: String(pageSize) });
+    if (statusFilter !== "all") query.set("status", statusFilter);
+    void api<ProposalInbox>("/novels/" + novelId + "/proposal-inbox?" + query, { signal: controller.signal }).then((result) => {
       if (requestId !== listRequest.current) return;
-      setProposals(result);
-      setPendingCount(statusFilter === "pending" ? result.length : (pending ?? []).length);
-      setSelectedId((current) => result.some((item) => item.id === current) ? current : result[0]?.id ?? null);
-    } catch (loadError) {
-      if (requestId === listRequest.current) setError((loadError as Error).message);
-    } finally {
-      if (requestId === listRequest.current) setLoading(false);
+      if (!result.items.length && offset > 0) {
+        setOffset(Math.max(0, offset - pageSize));
+        return;
+      }
+      setProposals(result.items);
+      setTotal(result.total);
+      setPendingCount(result.pending_count);
+      setSelectedId((current) => result.items.some((item) => item.id === current) ? current : result.items[0]?.id ?? null);
+    }).catch((failure) => {
+      if (!controller.signal.aborted) setError((failure as Error).message);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => { controller.abort(); listRequest.current++; };
+  }, [novelId, statusFilter, offset, reload]);
+  function canLeaveReview() {
+    if (busy || creating || (dirty && !window.confirm("切换后将放弃当前提案的未提交修改。继续？"))) return false;
+    if (composeOpen) {
+      if (composeDirty && !window.confirm("关闭后将放弃未保存的提案。继续？")) return false;
+      sourceRequest.current++;
+      setComposeOpen(false);
+      setComposeDirty(false);
     }
-  }, [novelId, statusFilter]);
-  useEffect(() => { void loadProposals(); }, [loadProposals]);
-  const proposal = proposals.find((item) => item.id === selectedId) ?? null;
+    setDirty(false);
+    return true;
+  }
   useEffect(() => {
-    setEditContent(proposal?.suggested_content ?? "");
-    setDecisionReason("");
-  }, [proposal?.id, proposal?.suggested_content]);
+    guard.current = canLeaveReview;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    if (dirty || composeDirty || creating || busy) window.addEventListener("beforeunload", warn);
+    return () => {
+      guard.current = null;
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, [guard, dirty, composeOpen, composeDirty, creating, busy]);
+  function reviewComplete(replacementId?: string) {
+    if (!composeOpen) setPinned((ids) => ids.filter((id) => id !== selectedId));
+    setComposeDirty(false);
+    setDirty(false);
+    if (replacementId) {
+      setOffset(0);
+      setStatusFilter("pending");
+      setSelectedId(replacementId);
+    } else {
+      setSelectedId(null);
+    }
+    setReload((value) => value + 1);
+  }
   async function openProposalComposer() {
+    if (composeOpen || !canLeaveReview()) return;
     const requestId = ++sourceRequest.current;
+    setComposeDirty(false);
+    setLoadedTaskId("");
     setComposeOpen(true);
     setSourceLoading(true);
     setSourceRows([]);
@@ -1588,6 +1648,10 @@ function ApprovalsPage({ novelId, novelTitle, onNotify }: Pick<PlanningPageProps
     const source = sourceRows.find((item) => item.task_id === sourceTaskId);
     if (!source) return;
     let active = true;
+    setProposalTitle("");
+    setProposalContent("");
+    setProposalReason("");
+    setLoadedTaskId("");
     void api<Run>(`/runs/${source.run_id}`).then((run) => {
       if (!active) return;
       const task = run.tasks.find((item) => item.id === source.task_id);
@@ -1597,13 +1661,14 @@ function ApprovalsPage({ novelId, novelTitle, onNotify }: Pick<PlanningPageProps
       setProposalTitle(`${source.agent_name} · 章节正文建议`);
       setProposalContent(task.output);
       setProposalReason(source.prompt);
+      setLoadedTaskId(source.task_id);
     }).catch((sourceError) => {
-      if (active) onNotify((sourceError as Error).message);
+      if (active) notifyRef.current((sourceError as Error).message);
     });
     return () => { active = false; };
-  }, [composeOpen, onNotify, sourceRows, sourceTaskId]);
+  }, [composeOpen, sourceRows, sourceTaskId]);
   async function createProposal() {
-    if (creating || !sourceTaskId || !targetChapterId || !proposalTitle.trim() || !proposalContent.trim()) return;
+    if (creating || !sourceReady || !targetChapterId || !proposalTitle.trim() || !proposalContent.trim()) return;
     setCreating(true);
     try {
       const created = await api<Proposal>(`/novels/${novelId}/chapters/${targetChapterId}/proposals`, {
@@ -1614,81 +1679,66 @@ function ApprovalsPage({ novelId, novelTitle, onNotify }: Pick<PlanningPageProps
         }),
       });
       setComposeOpen(false);
-      setStatusFilter("pending");
-      setProposals(await api<Proposal[]>(`/novels/${novelId}/proposals?status=pending`));
-      setSelectedId(created.id);
+      reviewComplete(created.id);
       onNotify("提案已保存为待审阅项；章节正文尚未修改。");
     } catch (createError) { onNotify((createError as Error).message); } finally { setCreating(false); }
-  }
-  async function decide(decision: "approve" | "revise" | "partial") {
-    if (!proposal || busy) return;
-    setBusy(true);
-    try {
-      await api<Proposal>(`/proposals/${proposal.id}/decision`, { method: "POST", body: JSON.stringify({
-        decision, target_revision: proposal.base_revision, content: decision === "approve" ? undefined : editContent,
-        reason: decisionReason.trim() || (decision === "approve" ? "" : "作者确认并调整了最终正文。"),
-      }) });
-      onNotify(decision === "approve" ? "提案已批准并生成章节新版本。" : "提案已按修改内容批准。");
-      await loadProposals();
-    } catch (decisionError) { onNotify((decisionError as Error).message); } finally { setBusy(false); }
-  }
-  async function act(decision: "reject" | "reanalyse") {
-    if (!proposal || busy) return;
-    if (decision === "reject" && !decisionReason.trim()) {
-      onNotify("拒绝提案前请填写处理原因。");
-      return;
-    }
-    setBusy(true);
-    try {
-      await api<Proposal>(`/proposals/${proposal.id}/actions`, { method: "POST", body: JSON.stringify({ decision, reason: decisionReason.trim() || (decision === "reject" ? "" : "作者请求复核来源任务与当前章节。") }) });
-      onNotify(decision === "reject" ? "提案已拒绝。" : "已记录重新分析请求；当前尚未自动启动 Agent 任务。");
-      await loadProposals();
-    } catch (actionError) { onNotify((actionError as Error).message); } finally { setBusy(false); }
   }
   return (
     <div className="planning-page">
       <PageHeading
+        prototype={tab === "工作流"}
+        connectedLabel={tab + " · 已连接作品"}
         eyebrow="REVIEW DESK · 提案与工作流"
         title="让每项重要改动都有清晰来路"
         description={"审阅《" + novelTitle + "》的 Agent 建议，检查差异后再决定是否写入。"}
-        action={tab === "工作流" ? <CreateButton icon={<Workflow size={16} />} onClick={() => onNotify(prototypeMessage)}>新建工作流</CreateButton> : <CreateButton icon={<Plus size={16} />} onClick={() => void openProposalComposer()}>从 Agent 任务创建提案</CreateButton>}
+        action={tab === "工作流" ? <CreateButton icon={<Workflow size={16} />} onClick={() => onNotify(prototypeMessage)}>新建工作流</CreateButton> : tab === "提案收件箱" && <CreateButton disabled={busy || composeOpen} icon={<Plus size={16} />} onClick={() => void openProposalComposer()}>从 Agent 任务创建提案</CreateButton>}
       />
       <div className="story-toolbar">
         <GlassTabs<string>
           aria-label="审批与工作流分区"
           value={tab}
-          onValueChange={setTab}
+          onValueChange={(next) => { if (next !== tab && canLeaveReview()) setTab(next); }}
           options={[{ value: "提案收件箱", label: "提案收件箱" }, { value: "工作流", label: "工作流画布" }, { value: "审计记录", label: "操作记录" }]}
           className="planning-tabs"
           size="sm"
         />
-        <div className="story-toolbar-right"><span className="planning-chip">{pendingCount} 项待处理</span><GlassSelect label="提案状态" value={statusFilter} onValueChange={(value) => setStatusFilter(value as Proposal["status"] | "all")} options={[{ value: "pending", label: "待审阅" }, { value: "all", label: "全部提案" }, { value: "approved", label: "已批准" }, { value: "revised", label: "已修改" }, { value: "rejected", label: "已拒绝" }, { value: "superseded", label: "已取代" }, { value: "cancelled", label: "已取消" }]} className="proposal-filter-select" /></div>
+        {tab === "提案收件箱" && !composeOpen && <div className="story-toolbar-right"><span className="planning-chip">{pendingCount} 项待处理</span>
+          <GlassSelect label={<span className="sr-only">提案状态</span>} density="compact" value={statusFilter} onValueChange={(value) => {
+            if (!value || value === statusFilter || !canLeaveReview()) return;
+            setOffset(0);
+            setStatusFilter(value as Proposal["status"] | "all");
+          }} options={[{ value: "pending", label: "待审阅" }, { value: "all", label: "全部提案" }, { value: "approved", label: "已批准" }, { value: "revised", label: "已修改" }, { value: "rejected", label: "已拒绝" }, { value: "superseded", label: "已取代" }, { value: "cancelled", label: "已取消" }]} className="novel-glass-select proposal-filter-select" /></div>}
       </div>
       {composeOpen && <Surface className="proposal-compose">
-        <div className="planning-panel-title"><div><span className="planning-eyebrow">NEW PROPOSAL</span><h3>从已完成的 Agent 正文任务建立提案</h3></div><button className="planning-icon-button" aria-label="关闭提案创建" onClick={() => { sourceRequest.current += 1; setComposeOpen(false); }}><span aria-hidden="true">×</span></button></div>
+        <div className="planning-panel-title"><div><span className="planning-eyebrow">NEW PROPOSAL</span><h3>从已完成的 Agent 正文任务建立提案</h3></div><button className="planning-icon-button" disabled={creating} aria-label="关闭提案创建" onClick={canLeaveReview}><span aria-hidden="true">×</span></button></div>
         {sourceLoading ? <p className="planning-footnote">正在载入已完成任务…</p> : sourceRows.length === 0 ? <p className="planning-footnote">当前作品没有可用于章节提案的模型正文任务。仅模型模式下已完成的 writer 任务会显示；本地示例不会作为 Agent 提案。</p> : <div className="proposal-compose-grid">
-          <label>来源任务<GlassSelect label="来源 Agent 任务" value={sourceTaskId} onValueChange={(value) => setSourceTaskId(value ?? "")} options={sourceRows.map((source) => ({ value: source.task_id, label: `${source.agent_name} · ${source.prompt.slice(0, 54)}` }))} /></label>
-          <label>目标章节<GlassSelect label="目标章节" value={targetChapterId} onValueChange={(value) => setTargetChapterId(value ?? "")} options={chapterRows.map((chapter) => ({ value: chapter.id, label: chapter.title }))} /></label>
-          <label className="proposal-compose-wide">提案标题<input value={proposalTitle} onChange={(event) => setProposalTitle(event.target.value)} maxLength={160} /></label>
-          <label className="proposal-compose-wide">修改原因<textarea value={proposalReason} onChange={(event) => setProposalReason(event.target.value)} rows={2} maxLength={4000} /></label>
-          <label className="proposal-compose-wide">建议正文（必须是完整章节正文）<textarea value={proposalContent} onChange={(event) => setProposalContent(event.target.value)} rows={8} maxLength={200000} /></label>
+          <div><GlassSelect label="来源 Agent 任务" className="novel-glass-select" density="compact" value={sourceTaskId} disabled={creating} onValueChange={(value) => {
+            if (!value || value === sourceTaskId || (composeDirty && !window.confirm("更换来源将覆盖已编辑的提案。继续？"))) return;
+            setComposeDirty(false);
+            setLoadedTaskId("");
+            setSourceTaskId(value);
+          }} options={sourceRows.map((source) => ({ value: source.task_id, label: `${source.agent_name} · ${source.prompt.slice(0, 54)}` }))} /></div>
+          <div><GlassSelect label="目标章节" className="novel-glass-select" density="compact" disabled={creating} value={targetChapterId} onValueChange={(value) => { if (value) { setTargetChapterId(value); setComposeDirty(true); } }} options={chapterRows.map((chapter) => ({ value: chapter.id, label: chapter.title }))} /></div>
+          <label className="proposal-compose-wide">提案标题<input value={proposalTitle} disabled={!sourceReady || creating} onChange={(event) => { setComposeDirty(true); setProposalTitle(event.target.value); }} maxLength={160} /></label>
+          <label className="proposal-compose-wide">修改原因<textarea value={proposalReason} disabled={!sourceReady || creating} onChange={(event) => { setComposeDirty(true); setProposalReason(event.target.value); }} rows={2} maxLength={4000} /></label>
+          <label className="proposal-compose-wide">建议正文（必须是完整章节正文）<textarea value={proposalContent} disabled={!sourceReady || creating} onChange={(event) => { setComposeDirty(true); setProposalContent(event.target.value); }} rows={8} maxLength={200000} /></label>
           <p className="proposal-compose-warning proposal-compose-wide">创建只会进入收件箱，不会改动章节。批准时将用此正文替换当前章节；请先确认内容是完整正文，并核对 revision。</p>
-          <div className="proposal-compose-actions proposal-compose-wide"><button className="planning-secondary" disabled={creating} onClick={() => { sourceRequest.current += 1; setComposeOpen(false); }}>取消</button><button className="planning-primary" disabled={creating || sourceLoading || !sourceTaskId || !targetChapterId || !proposalTitle.trim() || !proposalContent.trim()} onClick={() => void createProposal()}>{creating ? "正在保存…" : "加入待审阅"}</button></div>
+          <div className="proposal-compose-actions proposal-compose-wide"><button className="planning-secondary" disabled={creating} onClick={canLeaveReview}>取消</button><button className="planning-primary" disabled={creating || sourceLoading || !sourceReady || !targetChapterId || !proposalTitle.trim() || !proposalContent.trim()} onClick={() => void createProposal()}>{creating ? "正在保存…" : "加入待审阅"}</button></div>
         </div>}
       </Surface>}
-      {tab === "提案收件箱" && (
+      {tab === "提案收件箱" && !composeOpen && (
         <div className="approval-layout">
           <Surface className="proposal-list">
             <div className="planning-panel-title">
-              <div><span className="planning-eyebrow">PROPOSALS</span><h3>待审阅的提案</h3></div>
-              <button className="planning-icon-button" aria-label="提案列表选项"><MoreHorizontal size={17} /></button>
+              <div><span className="planning-eyebrow">PROPOSALS</span><h3>提案收件箱 · {total}</h3></div>
+              <button className="planning-icon-button" aria-label="刷新提案列表" disabled={loading || busy} onClick={() => { if (canLeaveReview()) setReload((value) => value + 1); }}><RefreshCw size={15} /></button>
             </div>
             {loading ? <Surface className="proposal-empty-state">正在载入提案…</Surface> : error ? <Surface className="proposal-empty-state">{error}</Surface> : proposals.length ? <GlassTabs<string>
               aria-label="提案收件箱列表"
               orientation="vertical"
               size="sm"
               value={String(selectedId)}
-              onValueChange={(id) => setSelectedId(id)}
+              onValueChange={(id) => { if (selectedId !== id && canLeaveReview()) setSelectedId(id); }}
               className="proposal-inbox-glass workbench-glass-tabs"
               highlightClassName="workbench-glass-highlight"
               options={proposals.map((item) => ({
@@ -1702,21 +1752,33 @@ function ApprovalsPage({ novelId, novelTitle, onNotify }: Pick<PlanningPageProps
                   </span>
                 ),
               }))}
-            /> : <Surface className="proposal-empty-state">当前作品还没有可显示的提案。</Surface>}
+            /> : <Surface className="proposal-empty-state">当前筛选条件下没有提案。</Surface>}
+            {!loading && !error && total > pageSize && <nav className="proposal-pager" aria-label="提案分页">
+              <button className="planning-secondary" disabled={busy || !offset} onClick={() => { if (canLeaveReview()) setOffset(offset - pageSize); }}>上一页</button>
+              <span>{offset + 1}–{Math.min(offset + pageSize, total)} / {total}</span>
+              <button className="planning-secondary" disabled={busy || offset + pageSize >= total} onClick={() => { if (canLeaveReview()) setOffset(offset + pageSize); }}>下一页</button>
+            </nav>}
           </Surface>
-          <Surface className="proposal-detail">{proposal ? <>
-            <div className="proposal-detail-head"><div><span className="planning-eyebrow">PROPOSAL · {proposal.id.slice(0, 8)}</span><h2>{proposal.title}</h2><span className="planning-chip">章节正文 · revision {proposal.base_revision}{proposal.is_stale ? ` → ${proposal.current_revision ?? "已删除"}` : " · 最新"}</span></div><button className="planning-icon-button" aria-label="提案选项"><MoreHorizontal size={17} /></button></div>
-            <p className="proposal-summary">{proposal.reason || "Agent 未提供额外说明。"}</p>
-            <div className="diff-heading"><span>建议差异</span><small>来源：{proposal.agent_name} · task {proposal.task_id.slice(0, 8)}</small></div>
-            <div className="proposal-diff"><div className="diff-line diff-remove"><span>−</span><p>{proposal.original_content || "（原章节为空）"}</p></div><div className="diff-line diff-add"><span>+</span><textarea value={editContent} onChange={(event) => setEditContent(event.target.value)} aria-label="提案建议正文" disabled={proposal.status !== "pending" || proposal.is_stale} /></div></div>
-            <div className="proposal-evidence"><FileText size={14} /><span><strong>依据证据</strong><small>{proposal.evidence.length ? proposal.evidence.map((item) => item.label).join("、") : "未附加结构化证据"}</small></span></div>
-            {proposal.status === "pending" ? <>{proposal.is_stale && <p className="proposal-conflict-note" role="alert">章节已从 revision {proposal.base_revision} 更新至 {proposal.current_revision ?? "不可用"}。为避免覆盖新稿，正文编辑与批准操作已锁定；请重新比较并创建基于当前版本的新提案。</p>}<label className="proposal-decision-note">处理说明<span>拒绝时必填</span><textarea value={decisionReason} onChange={(event) => setDecisionReason(event.target.value)} rows={2} maxLength={4000} placeholder="记录这次审批的依据或后续动作…" /></label><div className="proposal-actions"><button className="planning-secondary" disabled={busy} onClick={() => void act("reject")}>拒绝</button><button className="planning-secondary" disabled={busy} onClick={() => void act("reanalyse")}>记录重新分析请求</button><button className="planning-secondary" disabled={busy || proposal.is_stale} onClick={() => void decide("partial")}>部分接受</button><button className="planning-secondary" disabled={busy || proposal.is_stale} onClick={() => void decide("revise")}>修改后批准</button><button className="planning-primary" disabled={busy || proposal.is_stale} onClick={() => void decide("approve")}><Check size={14} />批准并生成新版本</button></div></> : <p className="planning-footnote">该提案已完成逐项处理：{proposal.status}。{proposal.decision_reason ? ` 处理说明：${proposal.decision_reason}` : ""}</p>}
-          </> : <div className="proposal-empty-state">选择左侧提案查看差异与审批操作。</div>}</Surface>
+          <div className="proposal-review-stack">
+          {pinned.length > 0 && <Surface className="proposal-pins">
+            <div className="planning-panel-title"><h3>对照提案 · {pinned.length} / 3</h3><span className="planning-footnote">仅审阅下方当前项</span></div>
+            <div className="proposal-pin-grid">{pinned.map((id) => <ProposalPin key={id + ":" + reload} novelId={novelId} proposalId={id}
+              selected={selectedId === id} onRemove={() => setPinned((ids) => ids.filter((item) => item !== id))}
+              onSelect={() => { if (canLeaveReview()) setSelectedId(id); }} />)}</div>
+          </Surface>}
+          <Surface className="proposal-detail">{selectedId && !error && !loading ?
+            <ProposalReview key={selectedId} novelId={novelId} proposalId={selectedId} onNotify={onNotify}
+              onBusy={setBusy} onDirty={setDirty} onComplete={reviewComplete}
+              pinned={pinned.includes(selectedId)} full={pinned.length >= 3}
+              onPin={() => setPinned((ids) => ids.includes(selectedId) ? ids.filter((id) => id !== selectedId) : [...ids, selectedId].slice(0, 3))} /> :
+            <div className="proposal-empty-state">{loading ? "正在载入…" : "选择左侧提案查看差异与审批操作。"}</div>}
+          </Surface>
+          </div>
         </div>
       )}
       {tab === "工作流" && <WorkflowPage onNotify={onNotify} />}
-      {tab === "审计记录" && <AuditPreview />}
-      <PrototypeNote /></div>
+      {tab === "审计记录" && <NovelAudit novelId={novelId} onNotify={onNotify} />}
+      {tab === "工作流" && <PrototypeNote />}</div>
   );
 }
 
@@ -1725,10 +1787,6 @@ function WorkflowPage({ onNotify }: { onNotify: (message: string) => void }) {
 }
 
 function ZapIcon() { return <Sparkles size={17} />; }
-
-function AuditPreview() {
-  return <Surface className="audit-preview"><div className="planning-panel-title"><div><span className="planning-eyebrow">AUDIT TRAIL</span><h3>最近的操作</h3></div><button className="planning-secondary">导出记录 <ArrowUpRight size={13} /></button></div>{[{ time: "今天 10:42", actor: "故事架构师 Agent", action: "提交人物动机提案", detail: "提案 #003 · 待作者审阅" }, { time: "今天 09:18", actor: "林深", action: "保存章节修订", detail: "第 4 章 · revision 12" }, { time: "昨天 16:08", actor: "世界观守护者 Agent", action: "记录设定冲突", detail: "月光邮局 · 营业时间" }].map((item) => <div className="audit-row" key={item.time}><time>{item.time}</time><span className="audit-avatar"><Activity size={13} /></span><span><strong>{item.actor}</strong><small>{item.action}</small></span><span className="audit-detail">{item.detail}</span><ArrowUpRight size={14} /></div>)}</Surface>;
-}
 
 function BlueprintPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify">) {
   const [step, setStep] = useState(0);

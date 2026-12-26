@@ -4939,6 +4939,31 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .proposal-decision-note span { margin-left: 6px; color: #d8b58f; font-size: 8px; }
 .proposal-decision-note textarea { width: 100%; min-height: 56px; padding: 8px 10px; color: var(--control-text); border: 1px solid var(--control-border); border-radius: 9px; outline: none; background: var(--control-bg); font: inherit; font-size: 10px; line-height: 1.6; resize: vertical; }
 .proposal-decision-note textarea:focus { border-color: var(--control-focus-border); box-shadow: 0 0 0 2px var(--control-focus-ring); }
+.proposal-review-stack { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.proposal-list, .proposal-detail-head > div, .proposal-compose-grid > div, .proposal-evidence > span { min-width: 0; }
+.proposal-detail, .proposal-pins, .proposal-inbox-copy small { overflow-wrap: anywhere; }
+.proposal-detail .proposal-summary, .proposal-evidence p { white-space: pre-wrap; }
+.proposal-detail .proposal-actions, .proposal-detail .diff-heading { flex-wrap: wrap; gap: 7px; }
+.proposal-detail-head .proposal-detail-tools, .proposal-pager, .proposal-pin-grid article > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.proposal-detail-head .proposal-detail-tools { flex-shrink: 0; align-self: start; }
+.proposal-pager, .proposal-empty-state, .proposal-pin-grid small { color: var(--muted); font-size: 10px; line-height: 1.65; }
+.proposal-pager { flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 9px; }
+.proposal-pager .planning-secondary { padding-inline: 8px; min-height: 26px; }
+.proposal-empty-state { display: grid; justify-items: center; padding: 24px 12px; gap: 8px; }
+.proposal-detail summary { cursor: pointer; color: var(--control-text); font-size: 11px; }
+.proposal-followup, .proposal-pin-grid article { display: grid; min-width: 0; gap: 7px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-panel); color: var(--control-text); font-size: 11px; }
+.proposal-followup > button, .proposal-pin-grid article > button { justify-self: start; }
+.proposal-followup .planning-panel-title, .proposal-pins .planning-panel-title { margin: 0; }
+.proposal-followup pre, .proposal-pin-grid pre { max-height: 210px; margin: 6px 0; padding-right: 6px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12px; line-height: 1.75; scrollbar-width: thin; }
+.proposal-pin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); margin-top: 8px; gap: 8px; }
+.proposal-pin-grid article { grid-template-rows: auto auto 1fr auto; }
+.proposal-pin-grid article[data-selected="true"] { border-color: var(--control-edge); background: var(--control-soft); }
+.proposal-pin-grid pre { max-height: 125px; }
+html .planning-page .proposal-filter-select, html .planning-page .pc-version-select { width: 137px !important; }
+.planning-page .proposal-inbox-option .proposal-agent-icon { color: var(--control-text); background: var(--control-soft); }
+.planning-page .proposal-evidence { color: var(--control-text); background: var(--control-soft); border-color: var(--control-edge); }
+.planning-page .proposal-evidence strong { color: var(--control-text); }
+.planning-page .proposal-evidence small { color: var(--muted); }
 .workflow-layout { display: grid; grid-template-columns: minmax(0, 1fr) 225px; gap: 14px; align-items: start; }
 .workflow-track { display: flex; align-items: center; justify-content: space-between; gap: 7px; min-height: 210px; padding: 12px 0; }
 .workflow-node { display: grid; width: 23%; min-height: 125px; align-content: start; gap: 8px; padding: 13px; border: 1px solid rgba(231, 216, 248, 0.09); border-radius: 13px; background: linear-gradient(145deg, rgba(47, 42, 55, 0.85), rgba(31, 29, 37, 0.86)); }

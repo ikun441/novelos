@@ -715,6 +715,7 @@ class RunCreate(BaseModel):
 
     novel_id: str
     team_id: str | None = Field(default=None, max_length=120)
+    team_parallel: bool = Field(default=False, strict=True)
     character_id: str | None = Field(default=None, max_length=120)
     prompt: str = Field(min_length=1, max_length=6000)
     roles: list[Literal["planner", "world", "writer", "editor"]] = Field(default=["planner", "world", "writer", "editor"], min_length=1, max_length=4)
@@ -738,7 +739,9 @@ class RunCreate(BaseModel):
         return value or None
 
     @model_validator(mode="after")
-    def validate_image_total(self):
+    def validate_run_options(self):
+        if not self.team_id and "team_parallel" in self.model_fields_set:
+            raise ValueError("仅使用 Agent 团队时可以指定并行执行选项。")
         _validate_image_total(self.images, "本次协作")
         return self
 

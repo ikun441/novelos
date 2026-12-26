@@ -74,6 +74,17 @@ class ProposalDecision(BaseModel):
         return self
 
 
+class ProposalReanalysisTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    novel_id: str = Field(min_length=1, max_length=120)
+    target_revision: int = Field(ge=1, strict=True)
+
+
+class ProposalReanalysisRequest(ProposalReanalysisTarget):
+    reason: str = Field(default="", max_length=4000)
+
+
 class ProposalAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

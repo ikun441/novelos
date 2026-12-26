@@ -1,0 +1,166 @@
+.proposal-comparison {
+  --pc-subtle: color-mix(in srgb, var(--muted) 73%, var(--control-text));
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  color: var(--control-text);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.proposal-comparison .pc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.proposal-comparison .pc-tabs {
+  gap: 2px;
+  padding: 3px;
+  max-width: 100%;
+}
+
+.proposal-comparison .pc-tabs [role="radio"] {
+  min-width: 0;
+  height: 28px;
+  padding-inline: 10px;
+  color: var(--pc-subtle);
+  font-size: 11px;
+}
+
+.proposal-comparison :is(select, input[type="number"], textarea, .pc-pager button, .pc-choice button, .pc-warning button) {
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 9px;
+  color: var(--control-text);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-raised);
+  font: inherit;
+}
+
+.proposal-comparison :is(.pc-pager, .pc-choice, .pc-warning) button:hover:not(:disabled) {
+  border-color: var(--control-edge);
+  background: var(--control-soft);
+}
+
+.proposal-comparison .pc-choice button[aria-pressed="true"] {
+  font-weight: 600;
+  border-color: var(--control-edge);
+  background: var(--control-highlight);
+}
+
+.proposal-comparison button:disabled { opacity: 0.5; }
+.proposal-comparison :is(button, input, select, textarea, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--control-accent);
+  outline-offset: 2px;
+}
+
+.proposal-comparison :is(.pc-toggle, .pc-choice, .pc-pager label) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.proposal-comparison .pc-toggle { min-height: 28px; cursor: pointer; }
+.proposal-comparison .pc-pager { justify-content: center; }
+.proposal-comparison .pc-pager input { width: 8ch; padding-inline: 5px; text-align: center; }
+.proposal-comparison :is(.pc-summary, .pc-context, .pc-hint, .pc-empty, .pc-editor > span) {
+  color: var(--pc-subtle);
+  font-size: 11px;
+  margin: 0;
+}
+
+.proposal-comparison strong { color: var(--control-text); font-weight: 600; }
+.proposal-comparison .pc-summary strong { font-size: 12px; }
+.proposal-comparison .pc-list {
+  max-height: clamp(280px, 44vh, 540px);
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-panel);
+}
+
+.proposal-comparison :is(.pc-list, .pc-text, textarea) {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.proposal-comparison :is(.pc-change, .pc-editor) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+
+.proposal-comparison .pc-change { padding: 10px 0; }
+.proposal-comparison .pc-change + .pc-change { border-top: 1px solid var(--line); }
+.proposal-comparison .pc-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.proposal-comparison .pc-side {
+  --pc-tone: rgb(137 65 77);
+  padding: 8px 10px;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 11px;
+}
+
+.proposal-comparison .pc-side + .pc-side { --pc-tone: rgb(73 122 83); }
+.proposal-comparison .pc-side[data-selected="true"] { border-color: var(--control-edge); }
+.proposal-comparison :is(.pc-context, .pc-text, textarea) {
+  overflow-wrap: anywhere;
+  white-space: break-spaces;
+  tab-size: 4;
+}
+
+.proposal-comparison .pc-text {
+  margin-top: 4px;
+  max-height: 12em;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.proposal-comparison .pc-full .pc-text { max-height: clamp(260px, 42vh, 510px); }
+.proposal-comparison mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--pc-tone) 19%, transparent);
+  text-decoration: underline color-mix(in srgb, var(--pc-tone) 64%, var(--control-text));
+  text-underline-offset: 3px;
+}
+
+.proposal-comparison .pc-warning {
+  padding: 8px 10px;
+  border: 1px solid var(--control-edge);
+  border-radius: 10px;
+  background: var(--control-soft);
+}
+
+.proposal-comparison .pc-editor textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 130px;
+  padding: 10px 12px;
+  resize: vertical;
+  font-size: 13px;
+  line-height: 1.8;
+  caret-color: var(--control-color);
+}
+
+.proposal-comparison .pc-editor textarea:read-only { background: var(--surface-panel); }
+
+@container (max-width: 480px) {
+  .proposal-comparison .pc-columns { grid-template-columns: minmax(0, 1fr); }
+  .proposal-comparison .pc-choice { flex-wrap: wrap; }
+}
+
+@media (forced-colors: active) {
+  .proposal-comparison .pc-choice button[aria-pressed="true"] { border: 2px solid Highlight; }
+}

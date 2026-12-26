@@ -1,7 +1,10 @@
 import os
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -9,6 +12,8 @@ from fastapi.testclient import TestClient
 from backend import main
 from backend.app.repositories.writing import AuditRepository
 from backend.app.schemas.writing import RunCreate
+from backend.app.schemas.proposals import ProposalReanalysisRequest
+from backend.app.services.proposal_reanalysis import start_review
 
 
 class ProposalApiTests(unittest.TestCase):
@@ -34,10 +39,11 @@ class ProposalApiTests(unittest.TestCase):
         self.novel_id = "novel-moon"
         self.chapter_id = self.client.get(f"/api/novels/{self.novel_id}").json()["chapters"][0]["id"]
 
-    def completed_task(self, output="Agent 建议正文。", novel_id=None, mode="model", role="writer"):
+    def completed_task(self, output="Agent 建议正文。", novel_id=None, mode="model", role="writer", profile_id=None):
         with main.unit_of_work() as work:
             run = work.runs.create(RunCreate(
                 novel_id=novel_id or self.novel_id, prompt="生成章节正文提案", roles=[role],
+                agent_profile_ids={role: profile_id} if profile_id else {},
             ), mode, main.settings_data(work.settings.values()))
             self.assertTrue(work.runs.start(run["id"]))
             task = run["tasks"][0]
@@ -57,6 +63,198 @@ class ProposalApiTests(unittest.TestCase):
             f"/api/novels/{novel_id or self.novel_id}/chapters/{chapter_id or self.chapter_id}/proposals",
             json=payload,
         )
+
+    def start_review(self, proposal, **changes):
+        return self.client.post(f"/api/proposals/{proposal['id']}/reanalyses", json={
+            "novel_id": self.novel_id, "target_revision": proposal["current_revision"], "reason": "遵循新版情节。",
+        } | changes)
+
+    def proposal_detail(self, proposal):
+        response = self.client.get(f"/api/novels/{self.novel_id}/proposals/{proposal['id']}")
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def replacement(self, proposal, run_id):
+        return self.client.post(f"/api/proposals/{proposal['id']}/reanalyses/{run_id}/replacement", json={
+            "novel_id": self.novel_id, "target_revision": proposal["current_revision"],
+        })
+
+    def finish_review(self, proposal, output="  新复核稿。\n"):
+        prompts = []
+
+        async def generate(_client, _settings, _system, prompt, _limit, *_extra):
+            prompts.append(prompt)
+            return output
+
+        with patch.object(main.SECRET_STORE, "get", return_value="test-only"), patch.object(main, "generate_text", generate):
+            response = self.start_review(proposal)
+            self.assertEqual(response.status_code, 202, response.text)
+            run_id = response.json()["id"]
+            for _attempt in range(100):
+                run = self.client.get(f"/api/runs/{run_id}").json()
+                if run["status"] not in ("queued", "running"):
+                    break
+                time.sleep(0.02)
+            self.assertEqual(run["status"], "completed", run)
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("遵循新版情节。", prompts[0])
+        self.assertIn(proposal["suggested_content"], prompts[0])
+        self.assertEqual([item["id"] for item in run["context"]["selected"]], [self.chapter_id])
+        self.assertTrue(run["is_proposal_review"])
+        return run
+
+    def test_inbox_is_scoped_paginated_and_does_not_fetch_chapter_bodies(self):
+        first, second = self.create_proposal().json(), self.create_proposal().json()
+        path = f"/api/novels/{self.novel_id}/proposal-inbox?limit=1"
+        inbox = self.client.get(path).json()
+        self.assertEqual((inbox["pending_count"], inbox["total"]), (2, 2))
+        self.assertEqual(inbox["items"][0]["id"], second["id"])
+        self.assertNotIn("original_content", inbox["items"][0])
+        self.assertEqual(self.client.get(path + "&offset=1").json()["items"][0]["id"], first["id"])
+        self.assertEqual(self.client.get(path + "&status=rejected").json(), {"pending_count": 2, "total": 0, "items": []})
+        self.assertEqual(self.client.get(f"/api/novels/missing/proposals/{first['id']}").status_code, 404)
+
+    def test_review_requires_explicit_replacement_then_separate_approval(self):
+        original = self.create_proposal().json()
+        run = self.finish_review(original)
+        detail = self.proposal_detail(original)
+        self.assertEqual(detail["reanalysis_count"], 1)
+        self.assertEqual(detail["reanalysis"]["output"], "  新复核稿。\n")
+        self.assertEqual(detail["status"], "pending")
+        self.assertEqual(self.client.post(f"/api/runs/{run['id']}/apply").status_code, 409)
+        self.assertEqual(self.create_proposal(task_id=run["tasks"][0]["id"]).status_code, 409)
+        self.assertNotIn(run["id"], self.client.get(f"/api/novels/{self.novel_id}/proposal-sources").text)
+        response = self.replacement(original, run["id"])
+        self.assertEqual(response.status_code, 201, response.text)
+        replacement = response.json()
+        self.assertEqual(replacement["suggested_content"], "  新复核稿。\n")
+        self.assertEqual(replacement["reason"], "遵循新版情节。")
+        self.assertEqual(replacement["status"], "pending")
+        self.assertEqual(self.proposal_detail(original)["status"], "superseded")
+        self.assertEqual(self.replacement(original, run["id"]).status_code, 409)
+        self.assertEqual(self.proposal_detail(replacement)["current_revision"], original["base_revision"])
+        approved = self.client.post(f"/api/proposals/{replacement['id']}/decision", json={
+            "decision": "approve", "target_revision": original["base_revision"],
+        })
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(approved.json()["current_revision"], original["base_revision"] + 1)
+
+    def test_review_requires_model_access_and_respects_profile_capabilities(self):
+        original = self.create_proposal().json()
+        self.assertEqual(self.start_review(original).status_code, 409)
+        self.assertEqual(self.start_review(original, novel_id="missing").status_code, 404)
+        self.assertEqual(self.start_review(original, target_revision=True).status_code, 422)
+        self.assertEqual(self.proposal_detail(original)["reanalysis_count"], 0)
+        profile = self.client.post("/api/agent-studio/agents", json={
+            "name": "限制读取", "role": "writer", "system_prompt": "审阅章节", "novel_id": self.novel_id,
+        }).json()
+        restricted = self.create_proposal(task_id=self.completed_task(profile_id=profile["id"])).json()
+        with patch.object(main.SECRET_STORE, "get", return_value="test-only"):
+            self.assertEqual(self.start_review(restricted).status_code, 403)
+            oversized = self.create_proposal(suggested_content="稿" * 50000).json()
+            self.assertEqual(self.start_review(oversized).status_code, 413)
+        self.assertEqual(self.proposal_detail(restricted)["reanalysis_count"], 0)
+
+    def test_latest_review_cannot_overwrite_changed_chapter_or_reuse_prior_results(self):
+        original = self.create_proposal().json()
+        first = self.finish_review(original)
+        latest = self.finish_review(original)
+        self.assertEqual(self.replacement(original, first["id"]).status_code, 409)
+        updated = self.client.patch(f"/api/chapters/{self.chapter_id}", json={
+            "revision": original["base_revision"], "title": "新版", "content": "作者新版正文",
+        })
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(self.replacement(original, latest["id"]).status_code, 409)
+        self.assertEqual(self.start_review(original).status_code, 409)
+        stale = self.proposal_detail(original)
+        self.assertEqual(stale["current_content"], "作者新版正文")
+        refreshed = self.finish_review(stale)
+        replacement = self.replacement(stale, refreshed["id"]).json()
+        self.assertEqual(replacement["original_content"], "作者新版正文")
+        self.assertEqual(replacement["base_revision"], updated.json()["revision"])
+
+    def interrupted_review(self, original):
+        with main.unit_of_work() as work, patch.object(main.SECRET_STORE, "get", return_value="test-only"):
+            payload = ProposalReanalysisRequest(novel_id=self.novel_id, target_revision=original["current_revision"], reason="保留章节结尾。")
+            run = start_review(work, original["id"], payload, main.settings_data(work.settings.values()), main.SECRET_STORE)
+            work.runs.interrupt(run["id"])
+        return run["id"]
+
+    def test_resume_tracks_replacement_and_rejects_duplicate_promotion(self):
+        original = self.create_proposal().json()
+        previous_id = self.interrupted_review(original)
+        payload = {"novel_id": self.novel_id, "confirm_retry": True}
+        with patch.object(main.SECRET_STORE, "get", return_value="test-only"), patch.object(main, "generate_text", return_value="续跑复核正文"):
+            response = self.client.post(f"/api/runs/{previous_id}/resume", json=payload)
+            self.assertEqual(response.status_code, 202, response.text)
+            resumed_id = response.json()["id"]
+            for _attempt in range(100):
+                latest = self.proposal_detail(original)["reanalysis"]
+                if latest["status"] == "completed":
+                    break
+                time.sleep(0.02)
+            self.assertEqual(latest["run_id"], resumed_id)
+            self.assertEqual(latest["output"], "续跑复核正文")
+            self.assertEqual(self.client.post(f"/api/runs/{previous_id}/resume", json=payload).status_code, 409)
+        self.assertEqual(self.client.post(f"/api/runs/{resumed_id}/apply").status_code, 409)
+        self.assertEqual(self.replacement(original, previous_id).status_code, 409)
+        barrier = Barrier(2)
+
+        def promote():
+            barrier.wait(timeout=5)
+            return self.replacement(original, resumed_id)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [pool.submit(promote) for _attempt in range(2)]
+            responses = [result.result(timeout=15) for result in results]
+        self.assertCountEqual([result.status_code for result in responses], [201, 409])
+        replacement = next(result.json() for result in responses if result.status_code == 201)
+        self.assertEqual(replacement["reason"], "保留章节结尾。")
+        self.assertEqual(self.proposal_detail(replacement)["current_revision"], original["base_revision"])
+
+    def test_stale_or_revoked_review_cannot_resume_or_leak_a_new_run(self):
+        profile = self.client.post("/api/agent-studio/agents", json={
+            "name": "复核作者", "role": "writer", "system_prompt": "核对正文", "novel_id": self.novel_id,
+            "capabilities": ["read_chapters"],
+        }).json()
+        original = self.create_proposal(task_id=self.completed_task(profile_id=profile["id"])).json()
+        previous_id = self.interrupted_review(original)
+        payload = {"novel_id": self.novel_id, "confirm_retry": True}
+        with main.unit_of_work() as work:
+            agent = work.agents.get(profile["id"], self.novel_id)
+            agent.capabilities_json = "[]"
+            agent.revision += 1
+        with patch.object(main.SECRET_STORE, "get", return_value="test-only"), patch.object(main, "generate_text") as generate:
+            self.assertEqual(self.start_review(original).status_code, 403)
+            self.assertEqual(self.client.post(f"/api/runs/{previous_id}/resume", json=payload).status_code, 409)
+            second = self.create_proposal().json()
+            interrupted_id = self.interrupted_review(second)
+            changed = self.client.patch(f"/api/chapters/{self.chapter_id}", json={
+                "title": "新版本", "content": "不允许自动覆盖。", "revision": second["current_revision"],
+            })
+            self.assertEqual(changed.status_code, 200)
+            self.assertEqual(self.client.post(f"/api/runs/{interrupted_id}/resume", json=payload).status_code, 409)
+            generate.assert_not_called()
+        for identifier in (previous_id, interrupted_id):
+            self.assertIsNone(self.client.get(f"/api/runs/{identifier}").json()["resumed_as_id"])
+
+    def test_review_start_and_replacement_roll_back_when_audit_fails(self):
+        original = self.create_proposal().json()
+        original_audit = AuditRepository.record
+
+        def fail_audit(repository, action, *args, **kwargs):
+            if action in ("proposal.reanalysis_started", "proposal.reanalysis_completed"):
+                raise RuntimeError("simulated audit error")
+            return original_audit(repository, action, *args, **kwargs)
+
+        with patch.object(main.SECRET_STORE, "get", return_value="test-only"), patch.object(AuditRepository, "record", fail_audit):
+            self.assertEqual(self.start_review(original).status_code, 500)
+        self.assertEqual(self.proposal_detail(original)["reanalysis_count"], 0)
+        run = self.finish_review(original)
+        with patch.object(AuditRepository, "record", fail_audit):
+            self.assertEqual(self.replacement(original, run["id"]).status_code, 500)
+        self.assertEqual(self.proposal_detail(original)["status"], "pending")
+        self.assertEqual(len(self.client.get(f"/api/novels/{self.novel_id}/proposals").json()), 1)
 
     def test_create_requires_completed_same_novel_task_and_preserves_base(self):
         task_id = self.completed_task()

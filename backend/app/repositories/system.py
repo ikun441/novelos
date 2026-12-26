@@ -79,10 +79,14 @@ class RunRepository:
             context_data = json.loads(result.pop("context_json", "{}") or "{}")
         except (TypeError, ValueError):
             context_data = {}
+        if not isinstance(context_data, dict):
+            context_data = {}
         preview = context_data.get("preview")
         result["context"] = preview if isinstance(preview, dict) and preview.get("selected") else None
         team_snapshot = context_data.get("agent_team")
         result["agent_team"] = team_snapshot if isinstance(team_snapshot, dict) else None
+        result["is_proposal_review"] = context_data.get("proposal_review") is True
+        result["team_parallel"] = isinstance(team_snapshot, dict) and team_snapshot.get("team_parallel") is True
         if include_context_payload:
             result["_context_payload"] = context_data.get("included", [])
             result["_workspace_model_config"] = context_data.get("workspace_model")
@@ -127,7 +131,7 @@ class RunRepository:
         )
         return [self.view(run) for run in runs]
 
-    def create(self, payload, mode, model_settings=None):
+    def create(self, payload, mode, model_settings=None, *, review_suggestion=None, review_reason=None):
         character_id = getattr(payload, "character_id", None)
         if character_id:
             character = self.session.get(Entity, character_id)
@@ -135,7 +139,7 @@ class RunRepository:
                 raise HTTPException(422, "分析人物必须属于当前作品。")
         context = resolve_run_context(
             self.session, payload.novel_id, payload.context, for_run=True,
-            character_id=character_id,
+            character_id=character_id, review_suggestion=review_suggestion,
         )
         locked = self.session.execute(update(Novel).where(Novel.id == payload.novel_id).values(
             updated_at=Novel.updated_at
@@ -250,6 +254,7 @@ class RunRepository:
             team_snapshot = {
                 "id": team.id, "name": team.name, "revision": team.revision,
                 "leader_profile_id": team.leader_profile_id,
+                "team_parallel": payload.team_parallel,
                 "members": [{
                     "profile_id": member.profile_id,
                     "name": profiles_by_id[member.profile_id].name,
@@ -271,6 +276,9 @@ class RunRepository:
         ):
             raise HTTPException(403, "图片未发送：所选 Agent 档案均未授权读取本次运行附带的图片。")
         context_data = {"included": context["included"], "preview": context["preview"]}
+        if review_suggestion is not None:
+            context_data["proposal_review"] = True
+            context_data["review_reason"] = review_reason
         if team_snapshot is not None:
             context_data["agent_team"] = team_snapshot
         if model_settings is not None:
@@ -305,7 +313,7 @@ class RunRepository:
         self.session.add(run)
         self.session.flush()
         self.audit.record("run.created", "run", run.id, {
-            "novel_id": payload.novel_id, "mode": mode, "roles": roles,
+            "novel_id": payload.novel_id, "mode": mode, "roles": [task.role for task in tasks],
             "character_id": character_id,
             "context_items": len(context["preview"]["selected"]),
             "estimated_tokens": context["preview"]["estimated_tokens"],
@@ -313,7 +321,8 @@ class RunRepository:
                 {"role": profile["role"], "profile_id": profile["id"], "revision": profile["revision"]}
                 for profile in profile_snapshots.values()
             ],
-            "agent_team": ({"team_id": team.id, "revision": team.revision} if team else None),
+            "agent_team": ({"team_id": team.id, "revision": team.revision,
+                            "team_parallel": payload.team_parallel} if team else None),
         })
         return self.view(run)
 
@@ -332,6 +341,9 @@ class RunRepository:
     def _running(self, run_id):
         return select(Run.id).where(Run.id == run_id, Run.status == "running").exists()
 
+    def is_running(self, run_id):
+        return self.session.scalar(select(self._running(run_id)))
+
     def start_task(self, run_id, task_id):
         changed = self.session.execute(update(Task).where(
             Task.id == task_id, Task.run_id == run_id, Task.status == "queued", self._running(run_id)
@@ -347,22 +359,25 @@ class RunRepository:
         return bool(changed)
 
     def fail_task(self, run_id, task_id, message, continue_run=False):
+        changed = self.session.execute(update(Task).where(
+            Task.id == task_id, Task.run_id == run_id, Task.status == "running", self._running(run_id)
+        ).values(status="failed", error=message, finished_at=self.now())
+          .execution_options(synchronize_session=False)).rowcount
+        self.session.expire_all()
+        if changed != 1:
+            return False
         if continue_run:
-            changed = self.session.execute(update(Task).where(
-                Task.id == task_id, Task.run_id == run_id, Task.status == "running", self._running(run_id)
-            ).values(status="failed", error=message, finished_at=self.now())
-              .execution_options(synchronize_session=False)).rowcount
-            if changed != 1:
-                return False
             self.audit.record("run.task_failed_continued", "run", run_id, {"task_id": task_id})
-            self.session.expire_all()
             return True
+        return self.fail_run(run_id)
+
+    def fail_run(self, run_id):
         if not self._transition(run_id, ("running",), "failed", "run.failed"):
             return False
         stamp = self.now()
         self.session.execute(update(Task).where(
-            Task.id == task_id, Task.run_id == run_id, Task.status == "running"
-        ).values(status="failed", error=message, finished_at=stamp).execution_options(synchronize_session=False))
+            Task.run_id == run_id, Task.status == "running"
+        ).values(status="cancelled", finished_at=stamp).execution_options(synchronize_session=False))
         self.session.execute(update(Task).where(Task.run_id == run_id, Task.status == "queued").values(
             status="skipped", finished_at=stamp
         ).execution_options(synchronize_session=False))
@@ -398,7 +413,7 @@ class RunRepository:
         return bool(changed)
 
     def fail_run_without_output(self, run_id):
-        return self._transition(run_id, ("running",), "failed", "run.failed")
+        return self.fail_run(run_id)
 
     def cancel(self, run_id):
         self.get(run_id)
@@ -487,7 +502,8 @@ class RunRepository:
             self.session.expire_all()
 
     def claim_apply(self, run_id):
-        self.get(run_id)
+        if self.view(run_id)["is_proposal_review"]:
+            raise HTTPException(409, "重新分析产物须回到提案收件箱单独审阅。")
         changed = self.session.execute(update(Run).where(
             Run.id == run_id, Run.status == "completed", Run.applied == 0
         ).values(applied=1).execution_options(synchronize_session=False)).rowcount

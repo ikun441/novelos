@@ -455,6 +455,9 @@ export type Run = {
   status: string;
   applied: number;
   images_requested: boolean;
+  is_proposal_review: boolean;
+  team_parallel: boolean;
+  agent_team: Pick<AgentTeam, "id" | "name" | "revision" | "members" | "leader_profile_id"> | null;
   can_resume: boolean;
   resumed_from_id: string | null;
   resumed_as_id: string | null;
@@ -503,6 +506,24 @@ export type ProposalSource = {
   output_preview: string;
   finished_at: string | null;
 };
+export type ProposalInbox = {
+  items: Pick<Proposal, "id" | "title" | "agent_name" | "status" | "created_at">[];
+  total: number;
+  pending_count: number;
+};
+export type ProposalDetail = Proposal & {
+  chapter_title: string;
+  current_content?: string;
+  reanalysis?: {
+    run_id: string;
+    status: string;
+    target_revision: number;
+    replacement_id: string | null;
+    created_at: string;
+    output: string | null;
+    error: string | null;
+  };
+};
 export type ProposalCreateRequest = {
   task_id: string;
   target_revision: number;
@@ -522,11 +543,12 @@ export type RunContextSelection = {
 export type RunCreateRequest = {
   novel_id: string;
   prompt: string;
-  roles: AgentRole[];
+  roles?: AgentRole[];
   agent_profile_ids: Partial<Record<AgentRole, string>>;
   context: RunContextSelection;
   images: Array<{ data_url: string }>;
   team_id?: string;
+  team_parallel?: boolean;
 };
 export type RunContextItem = { type: "project" | "chapter" | "entity"; id: string; title: string; source: string };
 export type RunContextPreview = {

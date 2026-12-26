@@ -7,11 +7,63 @@ from backend.app.services.agent_capabilities import (
     capabilities_for_context, filter_agent_context, profile_capabilities,
 )
 
+MAX_TEAM_CONCURRENCY = 4
+
+
+def _team_dependencies(run):
+    team = run.get("agent_team")
+    if team is None:
+        if any("team_member" in (task.get("_agent_profile_config") or {}) for task in run["tasks"]):
+            raise ValueError("团队运行缺少快照。")
+        return {}
+    members = {member["profile_id"]: member for member in team["members"]}
+    task_ids = {}
+    dependencies = {}
+    for task in run["tasks"]:
+        profile = task["_agent_profile_config"]
+        member = members[profile["id"]]
+        required = [task_ids[profile_id] for profile_id in member["depends_on"]]
+        if required != profile["team_member"]["depends_on_task_ids"]:
+            raise ValueError("团队任务依赖与快照不一致。")
+        dependencies[task["id"]] = required
+        task_ids[profile["id"]] = task["id"]
+    if len(task_ids) != len(team["members"]) or len(task_ids) != len(run["tasks"]):
+        raise ValueError("团队成员与任务快照不一致。")
+    return dependencies
+
+
+async def _run_tasks(run, dependencies, resolved, execute_task, is_running, active):
+    if not run.get("team_parallel") or not dependencies:
+        for task in run["tasks"]:
+            if not await execute_task(task):
+                return False
+            await asyncio.sleep(0)
+        return True
+
+    pending = {task["id"]: task for task in run["tasks"]}
+    while pending or active:
+        for task_id in list(pending):
+            if len(active) >= MAX_TEAM_CONCURRENCY:
+                break
+            if all(required in resolved for required in dependencies[task_id]):
+                active.add(asyncio.create_task(execute_task(pending.pop(task_id))))
+        if not active:
+            raise ValueError("团队没有可调度的任务。")
+        done, _ = await asyncio.wait(active, timeout=0.5, return_when=asyncio.FIRST_COMPLETED)
+        if not done and not is_running():
+            return False
+        for worker in done:
+            active.remove(worker)
+            if not worker.result():
+                return False
+    return True
+
 
 async def execute_run(
     run_id, unit_of_work_factory, settings_data, roles, local_analysis, generate_text,
     images=None, secret_store=None,
 ):
+    active = set()
     try:
         with unit_of_work_factory() as work:
             if not work.runs.start(run_id):
@@ -22,10 +74,19 @@ async def execute_run(
             workspace_model = run.pop("_workspace_model_config", None)
             if workspace_model:
                 settings.update(workspace_model)
-        previous = []
+        try:
+            dependencies = _team_dependencies(run)
+        except (KeyError, TypeError, ValueError):
+            with unit_of_work_factory() as work:
+                work.runs.fail_run(run_id)
+            return
         completed_by_task_id = {}
-        continued_failures = any(task["status"] == "failed" for task in run["tasks"])
-        for task in run["tasks"]:
+
+        def is_running():
+            with unit_of_work_factory() as work:
+                return work.runs.is_running(run_id)
+
+        async def execute_task(task):
             profile = task.get("_agent_profile_config") or {}
             grants = profile_capabilities(profile) if profile else None
             task_sources = filter_agent_context(selected_sources, grants) if profile else selected_sources
@@ -37,39 +98,30 @@ async def execute_run(
             elif run.get("images_requested") and image_access:
                 task_capabilities.add("read_images")
             if task["status"] == "completed":
-                completed_item = {
+                completed_by_task_id[task["id"]] = {
                     "agent": profile.get("name") or roles[task["role"]]["name"],
                     "output": task["output"], "capabilities": frozenset(task_capabilities),
                 }
-                previous.append(completed_item)
-                completed_by_task_id[task["id"]] = completed_item
-                continue
+                return True
             if task["status"] == "failed" and profile.get("failure_policy") == "continue":
                 completed_by_task_id[task["id"]] = None
-                continue
-            team_member = profile.get("team_member") or {}
-            dependency_task_ids = team_member.get("depends_on_task_ids", [])
-            if "team_member" in profile:
-                dependencies = [completed_by_task_id.get(dependency_id) for dependency_id in dependency_task_ids]
-                if any(item is None for item in dependencies):
+                return True
+            previous = completed_by_task_id.values()
+            if task["id"] in dependencies:
+                previous = [completed_by_task_id[required] for required in dependencies[task["id"]]]
+                if any(item is None for item in previous):
+                    with unit_of_work_factory() as work:
+                        if not work.runs.skip_task(run_id, task["id"]):
+                            return False
                     completed_by_task_id[task["id"]] = None
-                    if task["status"] == "queued":
-                        with unit_of_work_factory() as work:
-                            if not work.runs.skip_task(run_id, task["id"]):
-                                return
-                    continue
-                previous_for_task = [
-                    {"agent": item["agent"], "output": item["output"]}
-                    for item in dependencies if item["capabilities"].issubset(task_capabilities)
-                ]
-            else:
-                previous_for_task = [
-                    {"agent": item["agent"], "output": item["output"]}
-                    for item in previous if item["capabilities"].issubset(task_capabilities)
-                ]
+                    return True
+            previous_for_task = [
+                {"agent": item["agent"], "output": item["output"]}
+                for item in previous if item is not None and item["capabilities"].issubset(task_capabilities)
+            ]
             with unit_of_work_factory() as work:
                 if not work.runs.start_task(run_id, task["id"]):
-                    return
+                    return False
             chapters = [item["content"] for item in task_sources if item["type"] == "chapter"]
             entities = [item["content"] for item in task_sources if item["type"] == "entity"]
             character_domains = [item["content"] for item in task_sources if item["type"] == "character_domain"]
@@ -79,6 +131,8 @@ async def execute_run(
             output = None
             last_error = None
             for attempt in range(attempts):
+                if attempt and not is_running():
+                    return False
                 try:
                     if run["mode"] == "model":
                         context = json.dumps({"novel": project_context, "selected_sources": task_sources,
@@ -137,6 +191,10 @@ async def execute_run(
                     last_error = error
                     if attempt + 1 < attempts:
                         await asyncio.sleep(min(0.5 * (attempt + 1), 2))
+                except Exception:
+                    with unit_of_work_factory() as work:
+                        work.runs.fail_task(run_id, task["id"], "任务执行异常，已停止本次协作。")
+                    return False
             if last_error is not None:
                 if isinstance(last_error, httpx.HTTPStatusError):
                     status_code = last_error.response.status_code
@@ -148,34 +206,39 @@ async def execute_run(
                 else:
                     message = "模型响应失败或超时，请检查服务连接后重试。"
                 with unit_of_work_factory() as work:
-                    work.runs.fail_task(
+                    changed = work.runs.fail_task(
                         run_id, task["id"], message, continue_run=failure_policy == "continue",
                     )
-                if failure_policy == "continue":
-                    continued_failures = True
+                if changed and failure_policy == "continue":
                     completed_by_task_id[task["id"]] = None
-                    continue
-                return
+                    return True
+                return False
             with unit_of_work_factory() as work:
                 if not work.runs.finish_task(run_id, task["id"], output):
-                    return
+                    return False
                 if (run.get("character_id") and task["role"] == "editor"
                         and run["prompt"].startswith("【人物状态建议】")):
                     work.characters.capture_state_suggestion(run_id, run["character_id"], output)
-            completed_item = {
+            completed_by_task_id[task["id"]] = {
                 "agent": profile.get("name") or roles[task["role"]]["name"],
                 "output": output, "capabilities": frozenset(task_capabilities),
             }
-            previous.append(completed_item)
-            completed_by_task_id[task["id"]] = completed_item
-            await asyncio.sleep(0)
+            return True
+
+        finished = await _run_tasks(run, dependencies, completed_by_task_id, execute_task, is_running, active)
         with unit_of_work_factory() as work:
-            finished = work.runs.view(run_id)["tasks"]
-            if not any(task_item["status"] == "completed" for task_item in finished):
+            if not finished:
+                work.runs.interrupt(run_id)
+            elif not any(completed_by_task_id.values()):
                 work.runs.fail_run_without_output(run_id)
-            else:
-                work.runs.complete(run_id, allow_task_errors=continued_failures)
-    except asyncio.CancelledError:
+            elif not work.runs.complete(run_id, allow_task_errors=None in completed_by_task_id.values()):
+                work.runs.interrupt(run_id)
+    except (asyncio.CancelledError, Exception):
         with unit_of_work_factory() as work:
             work.runs.interrupt(run_id)
         raise
+    finally:
+        for worker in active:
+            worker.cancel()
+        if active:
+            await asyncio.gather(*active, return_exceptions=True)

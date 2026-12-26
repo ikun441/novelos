@@ -46,28 +46,166 @@ def record_values(record) -> dict:
 
 
 class AuditRepository:
+    _summary_fields = (
+        "revision", "base_revision", "result_revision", "target_revision", "source_revision",
+        "restored_from_revision", "rule_revision", "chapter_revision", "structure_revision",
+        "reanalysis_count",
+    )
+    _metadata_fields = {
+        "id", "novel_id", "chapter_id", "entity_id", "task_id", "run_id", "replacement_id",
+        "character_id", "left_character_id", "right_character_id", "event_entity_id", "event_id",
+        "suggestion_id", "scope_id", "item_id", "version_id", "node_id", "archive_id",
+        "resumed_from_id", "leader_profile_id", "source_novel_id", "project_type_id",
+        "source", "target", "kind", "mode", "role", "algorithm", "evidence_type", "status",
+    }
+    _count_fields = {
+        "count", "node_count", "object_count", "layer_count", "member_count", "link_count",
+        "event_count", "reference_count", "unlinked_node_count", "unlinked_reference_count",
+        "deleted_edge_count", "context_items", "estimated_tokens", "queued_tasks", "reused_tasks",
+        "chapters", "snapshots", "entities", "notes", "world_maps", "world_map_versions",
+        "world_rule_evidence", "story_events", "story_timelines", "plot_nodes", "plot_lines",
+        "plot_node_lines", "plot_node_references", "plot_edges", "plot_node_versions",
+        "plot_edge_versions", "character_records", "chapter_versions", "chapter_archives", "foreshadowings",
+    }
+
     def __init__(self, session: Session, identifier, now):
         self.session = session
         self.identifier = identifier
         self.now = now
 
-    def list(self, limit=50, before=None):
+    @staticmethod
+    def _novel_scope(novel_id: str):
+        from sqlalchemy import case
+
+        from backend.app.models import AgentProfile, AgentTeam, Proposal, StoryPlotEdge, StoryPlotLine, Task
+
+        target = AuditEvent.target_id
+        details = case((func.json_valid(AuditEvent.details), AuditEvent.details), else_="null")
+        declared = func.json_extract(details, "$.novel_id")
+
+        def owner(model, identifier=target):
+            return select(model.novel_id).where(model.id == identifier).scalar_subquery()
+
+        chapter_archive = select(ChapterDeletionArchive.novel_id).where(
+            ChapterDeletionArchive.original_chapter_id == target
+        ).scalar_subquery()
+        task_owner = select(Run.novel_id).join(Task, Task.run_id == Run.id).where(
+            Task.id == target
+        ).scalar_subquery()
+        evidence_owner = select(Entity.novel_id).join(
+            WorldRuleEvidence, WorldRuleEvidence.entity_id == Entity.id
+        ).where(WorldRuleEvidence.id == target).scalar_subquery()
+        profile_owner = select(func.coalesce(AgentProfile.novel_id, "")).where(
+            AgentProfile.id == target
+        ).scalar_subquery()
+        resource_owner = case({
+            "novel": target,
+            "chapter": func.coalesce(owner(Chapter), chapter_archive),
+            "entity": case(
+                (AuditEvent.action.startswith("character.relationship_", autoescape=True), owner(CharacterRelationship)),
+                else_=owner(Entity),
+            ),
+            "world_rule_evidence": func.coalesce(evidence_owner, owner(Entity, func.json_extract(details, "$.entity_id"))),
+            "story_event": owner(StoryEvent),
+            "story_timeline": owner(StoryTimeline),
+            "story_plot_node": owner(StoryPlotNode),
+            "story_plot_edge": owner(StoryPlotEdge),
+            "story_plot_line": owner(StoryPlotLine),
+            "foreshadowing": owner(Foreshadowing),
+            "world_map": owner(WorldMap),
+            "agent_profile": profile_owner,
+            "agent_team": owner(AgentTeam),
+            "proposal": owner(Proposal),
+            "run": owner(Run),
+            "task": task_owner,
+        }, value=AuditEvent.target_type, else_="")
+        return (
+            (func.json_type(details) == "object")
+            & (func.json_type(details, "$.novel_id").is_(None) | (declared == novel_id))
+            & (func.coalesce(resource_owner, declared) == novel_id)
+        )
+
+    @classmethod
+    def _public_details(cls, raw, novel_id):
+        try:
+            details = json.loads(raw)
+        except (ValueError, RecursionError):
+            return {}
+        if not isinstance(details, dict):
+            return {}
+        if novel_id is not None:
+            return {"novel_id": novel_id} | {
+                key: details[key] for key in cls._summary_fields
+                if type(details.get(key)) is int and 0 <= details[key] <= 2**53 - 1
+            }
+
+        def metadata(values, keys):
+            return {key: value for key, value in values.items()
+                    if key in keys and (value is None or isinstance(value, (str, int)))}
+
+        result = metadata(details, cls._metadata_fields)
+        for key, value in details.items():
+            if key in cls._summary_fields or key in cls._count_fields:
+                if value is None or type(value) is int:
+                    result[key] = value
+            elif key in ("roles", "fields", "capabilities", "changed_fields", "plot_line_ids") and isinstance(value, list):
+                result[key] = [item for item in value if isinstance(item, str)]
+            elif key == "agent_profiles" and isinstance(value, list):
+                result[key] = [metadata(item, {"role", "profile_id", "revision"})
+                               for item in value if isinstance(item, dict)]
+            elif key == "agent_team" and (value is None or isinstance(value, dict)):
+                result[key] = None if value is None else metadata(value, {"team_id", "revision", "team_parallel"})
+            elif key == "reason" and value == "dependency_not_completed":
+                result[key] = value
+        return result
+
+    def list(self, limit=50, before=None, *, novel_id=None, before_id=None):
         statement = select(AuditEvent)
+        if novel_id is not None:
+            if not self.session.scalar(select(Novel.id).where(Novel.id == novel_id)):
+                raise HTTPException(404, "作品不存在，或已被删除。")
+            statement = statement.where(self._novel_scope(novel_id))
         if before:
-            statement = statement.where(AuditEvent.created_at < before)
+            older = AuditEvent.created_at < before
+            if before_id is not None:
+                older |= (AuditEvent.created_at == before) & (AuditEvent.id < before_id)
+            statement = statement.where(older)
         events = self.session.scalars(
             statement.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(limit)
         )
-        return [record_values(event) | {"details": json.loads(event.details)} for event in events]
+        return [record_values(event) | {"details": self._public_details(event.details, novel_id)} for event in events]
+
+    def _record_owner(self, action, target_type, target_id, details):
+        from backend.app.models import AgentProfile, Proposal
+
+        if target_type == "world_rule_evidence":
+            target_id = details.get("entity_id")
+            model = Entity
+        elif target_type == "entity":
+            model = CharacterRelationship if action.startswith("character.relationship_") else Entity
+        elif target_type == "agent_profile":
+            model = AgentProfile
+        elif target_type == "proposal":
+            model = Proposal
+        else:
+            return None
+        with self.session.no_autoflush:
+            resource = self.session.get(model, target_id) if target_id else None
+            return resource.novel_id if resource is not None else None
 
     def record(self, action: str, target_type: str, target_id: str, details=None) -> None:
+        details = details or {}
+        if "novel_id" not in details:
+            novel_id = self._record_owner(action, target_type, target_id, details)
+            if novel_id:
+                details = {**details, "novel_id": novel_id}
         self.session.add(
             AuditEvent(
                 id=self.identifier("event"),
                 action=action,
                 target_type=target_type,
                 target_id=target_id,
-                details=json.dumps(details or {}, ensure_ascii=False),
+                details=json.dumps(details, ensure_ascii=False),
                 created_at=self.now(),
             )
         )

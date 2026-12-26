@@ -147,7 +147,7 @@ def _character_domain_data(session, character, novel_id, entity_by_id, chapter_b
     }
 
 
-def resolve_run_context(session, novel_id, selection, *, for_run=False, character_id=None):
+def resolve_run_context(session, novel_id, selection, *, for_run=False, character_id=None, review_suggestion=None):
     novel = session.get(Novel, novel_id)
     if novel is None:
         raise HTTPException(404, "作品不存在，或已被删除。")
@@ -222,6 +222,12 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
             "content": _character_domain_data(session, character, novel_id, entity_by_id, chapter_by_id),
             "selected": True,
         })
+
+    if review_suggestion is not None:
+        candidates = [item for item in candidates if item["type"] == "chapter" and item["selected"]]
+        if len(candidates) != 1:
+            raise HTTPException(422, "重新分析必须指定唯一目标章节。")
+        candidates[0]["content"]["previous_suggestion"] = review_suggestion
 
     included = []
     excluded = []

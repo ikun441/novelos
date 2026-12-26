@@ -41,3 +41,17 @@ class Proposal(Base):
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
     decided_at: Mapped[str | None] = mapped_column(Text)
+
+
+class ProposalReanalysis(Base):
+    __tablename__ = "proposal_reanalyses"
+    __table_args__ = (
+        CheckConstraint("typeof(target_revision) = 'integer' AND target_revision >= 1", name="ck_reanalysis_revision"),
+        Index("ix_reanalysis_proposal_created", "proposal_id", "created_at"),
+    )
+
+    run_id: Mapped[str] = mapped_column(Text, ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    proposal_id: Mapped[str] = mapped_column(Text, ForeignKey("proposals.id", ondelete="CASCADE"), nullable=False)
+    target_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    replacement_id: Mapped[str | None] = mapped_column(Text, ForeignKey("proposals.id", ondelete="SET NULL"), unique=True)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)

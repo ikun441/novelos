@@ -1132,6 +1132,7 @@ function AgentWorkspace({
   const [agentProviders, setAgentProviders] = useState<AgentProviderOption[]>([]);
   const [agentTeams, setAgentTeams] = useState<AgentTeam[]>([]);
   const [agentTeamId, setAgentTeamId] = useState("");
+  const [teamParallel, setTeamParallel] = useState(false);
   const [agentTeamError, setAgentTeamError] = useState("");
   const [agentProfileIds, setAgentProfileIds] = useState<Partial<Record<AgentRole, string>>>({});
   const [agentProfileError, setAgentProfileError] = useState("");
@@ -1366,13 +1367,14 @@ function AgentWorkspace({
       const request: RunCreateRequest = {
         novel_id: novel.id,
         prompt: prompt.trim(),
-        roles,
+        roles: agentTeamId ? undefined : roles,
         agent_profile_ids: agentTeamId ? {} : Object.fromEntries(
           roles.flatMap((role) => agentProfileIds[role] ? [[role, agentProfileIds[role]]] : []),
         ),
         context: contextSelection,
         images: images.map((image) => ({ data_url: image.dataUrl })),
         team_id: agentTeamId || undefined,
+        team_parallel: agentTeamId ? teamParallel : undefined,
       };
       const created = await api<Run>("/runs", {
         method: "POST",
@@ -1631,9 +1633,22 @@ function AgentWorkspace({
             label={<span className="sr-only">选择 Agent 团队</span>}
             value={agentTeamId || "__none__"}
             options={[{ value: "__none__", label: "不使用团队" }, ...agentTeams.map((team) => ({ value: team.id, label: `${team.name} · ${team.members.length} 位成员` }))]}
-            onValueChange={(value) => setAgentTeamId(value && value !== "__none__" ? value : "")}
+            onValueChange={(value) => {
+              setAgentTeamId(value && value !== "__none__" ? value : "");
+              setTeamParallel(false);
+            }}
             className="novel-glass-select agent-profile-run-glass-select"
           /></label>
+          {selectedTeam && <>
+            <label><span>执行方式</span><GlassSelect
+              label={<span className="sr-only">团队执行方式</span>} density="compact"
+              value={teamParallel ? "parallel" : "sequential"}
+              options={[{ value: "sequential", label: "按依赖顺序执行" }, { value: "parallel", label: "并行执行独立任务" }]}
+              onValueChange={(value) => setTeamParallel(value === "parallel")}
+              className="novel-glass-select agent-profile-run-glass-select"
+            /></label>
+            <p>{teamParallel ? "最多同时执行 4 个任务，依赖完成后再启动后续成员。" : "按团队依赖和成员顺序逐项执行。"}</p>
+          </>}
           {agentTeamError && <p role="status">暂时无法读取 Agent 团队：{agentTeamError}</p>}
         </div>
         <section className="agent-context-manager" aria-label="选择 Agent 创作上下文">
@@ -1729,7 +1744,7 @@ function AgentWorkspace({
         <div className="run-board-head">
           <div>
             <span className="section-kicker">RUN MONITOR</span>
-            <h2>{run ? "本次协作进度" : "还没有进行中的协作"}</h2>
+            <h2>{run?.agent_team ? run.agent_team.name + (run.team_parallel ? " · 并行" : " · 顺序") : run ? "本次协作进度" : "还没有进行中的协作"}</h2>
           </div>
           {run && (
             <div className={`run-status status-${run.status}`}>
@@ -1836,7 +1851,8 @@ function AgentWorkspace({
                 onClose={() => setSelectedTask(null)}
               />
             )}
-            {run.status === "completed" && !run.applied && (
+            {run.is_proposal_review && <p className="planning-footnote">请在提案收件箱中核对复核稿并单独审批。</p>}
+            {run.status === "completed" && !run.applied && !run.is_proposal_review && (
               <div className="run-apply-row">
                 <p>
                   <Sparkles size={16} />

@@ -23,6 +23,7 @@ from backend.app.api.agents import agent_profiles_router
 from backend.app.api.agent_teams import agent_teams_router
 from backend.app.api.providers import agent_providers_router
 from backend.app.services.agent_runtime import execute_run
+from backend.app.services.proposal_reanalysis import link_resumed_review
 from backend.app.services.model_provider import generate_text
 from backend.app.api.writing import writing_router
 from backend.app.schemas.writing import (
@@ -303,6 +304,15 @@ def local_analysis(role, novel, chapters, entities, prompt, character_domains=No
     return f"## 文稿体检\n\n- 正文总字数：{words(content):,}\n- 自然段：{len(paragraphs)}\n- 句子：{len(sentences)}\n- 超过 60 字的长句：{len(long_sentences)}\n- 完全重复的长句：{len(repeats)}\n\n### 建议复查\n\n" + ("\n".join(f"- {sentence[:100]}" for sentence in long_sentences[:5]) or "未发现过长句子，当前段落较为轻盈。") + "\n\n本地体检使用实际文本统计。文学风格与情节逻辑的深入审校需连接模型。"
 
 
+def schedule_run(run_id, images=None):
+    worker = asyncio.create_task(execute_run(
+        run_id, unit_of_work, settings_data, ROLES, local_analysis, generate_text,
+        images=images, secret_store=SECRET_STORE,
+    ))
+    WORKERS.add(worker)
+    worker.add_done_callback(WORKERS.discard)
+
+
 @app.post("/api/runs", status_code=201)
 async def create_run(payload: RunCreate):
     with unit_of_work() as work:
@@ -339,13 +349,7 @@ async def create_run(payload: RunCreate):
             tasks = work.runs.view(result["id"], include_context_payload=True)["tasks"]
             if not any(image_task_is_eligible(task, workspace_has_key) for task in tasks):
                 raise HTTPException(403, "图片未发送：没有同时配置可用模型密钥且获准读取图片的参与角色。")
-    worker = asyncio.create_task(execute_run(
-        result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text,
-        images=[image.data_url for image in payload.images],
-        secret_store=SECRET_STORE,
-    ))
-    WORKERS.add(worker)
-    worker.add_done_callback(WORKERS.discard)
+    schedule_run(result["id"], [image.data_url for image in payload.images])
     return result
 
 
@@ -353,6 +357,8 @@ async def create_run(payload: RunCreate):
 async def resume_run(run_id: str, payload: RunResume):
     with unit_of_work() as work:
         resumed = work.runs.resume(run_id, payload.novel_id)
+        if resumed["is_proposal_review"]:
+            link_resumed_review(work, run_id, resumed)
         if resumed["mode"] == "model":
             settings = settings_data(work.settings.values())
             tasks = work.runs.view(resumed["id"], include_context_payload=True)["tasks"]
@@ -367,12 +373,7 @@ async def resume_run(run_id: str, payload: RunResume):
                 )
                 if not has_key:
                     raise HTTPException(409, "剩余任务的模型密钥不可用，请先配置密钥后再恢复。")
-    worker = asyncio.create_task(execute_run(
-        resumed["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text,
-        secret_store=SECRET_STORE,
-    ))
-    WORKERS.add(worker)
-    worker.add_done_callback(WORKERS.discard)
+    schedule_run(resumed["id"])
     return resumed
 
 
@@ -415,12 +416,7 @@ async def create_character_analysis(character_id: str, payload: CharacterAnalysi
             roles=["editor"],
             context=RunContextSelection(mode="selected", entity_ids=[character.id]),
         ), mode, settings_data(work.settings.values()))
-    worker = asyncio.create_task(execute_run(
-        result["id"], unit_of_work, settings_data, ROLES, local_analysis, generate_text,
-        secret_store=SECRET_STORE,
-    ))
-    WORKERS.add(worker)
-    worker.add_done_callback(WORKERS.discard)
+    schedule_run(result["id"])
     return result
 
 
@@ -479,4 +475,4 @@ def unit_of_work():
 
 
 app.include_router(writing_router(unit_of_work, settings_data, generate_text))
-app.include_router(proposals_router(unit_of_work))
+app.include_router(proposals_router(unit_of_work, settings_data, SECRET_STORE, schedule_run))
