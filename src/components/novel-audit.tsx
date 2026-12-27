@@ -28,6 +28,7 @@ const resources = new Map(Object.entries({
   decision: "创作决策",
   chapter_volumes: "卷结构",
   analysis_report: "分析报告",
+  story_branch: "实验分支",
   novel: "作品", chapter: "章节", entity: "设定", proposal: "提案", run: "协作任务", task: "子任务",
   agent_profile: "智能体", agent_team: "智能体团队", world_map: "世界地图", world_rule_evidence: "规则证据",
   story_event: "故事事件", story_timeline: "时间线", story_plot_line: "情节线", story_plot_node: "情节节点",
@@ -36,6 +37,8 @@ const resources = new Map(Object.entries({
 
 const actions = new Map(Object.entries({
   "volumes.updated": "保存卷结构与章节归属",
+  "branch.created": "创建实验分支", "branch.forked": "复制实验分支", "branch.edited": "保存实验稿",
+  "branch.rebased": "更新分支基线", "branch.merged": "合并所选实验稿到正式作品",
   "report.queued": "提交分析报告", "report.running": "开始分析",
   "report.completed": "分析报告已存档", "report.failed": "分析失败",
   "report.cancelled": "取消分析", "report.interrupted": "分析中断",

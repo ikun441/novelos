@@ -39,6 +39,7 @@ import { VolumePlanner } from "@/components/volume-planner";
 import { AnalysisReports } from "@/components/analysis-reports";
 import { ResearchWorkspace } from "@/components/research-workspace";
 import { DecisionLog } from "@/components/decision-log";
+import { BranchWorkspace } from "@/components/branch-workspace";
 import { ProposalPin, ProposalReview } from "@/components/proposal-review";
 import { ProposalEvidencePicker } from "@/components/proposal-evidence-picker";
 import { MarkdownContent } from "@/components/markdown-content";
@@ -61,10 +62,12 @@ export type PlanningView =
   | "blueprint"
   | "research"
   | "decisions"
+  | "branches"
   | "insights";
 
 type PlanningPageProps = {
   view: PlanningView;
+  onMerged?: () => void;
   navigationGuard?: React.RefObject<(() => boolean) | null>;
   novels: Novel[];
   notes?: Note[];
@@ -435,7 +438,7 @@ function characterPayload(character: Character) {
   };
 }
 
-export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelectNovel, onNotify, navigationGuard }: PlanningPageProps) {
+export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelectNovel, onNotify, navigationGuard, onMerged }: PlanningPageProps) {
   const common = { novelTitle, onNotify };
   const localGuard = useRef<(() => boolean) | null>(null);
   const guard = navigationGuard ?? localGuard;
@@ -461,6 +464,14 @@ export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelec
       break;
     case "insights":
       page = <InsightsPage {...common} novelId={novelId} guard={guard} />;
+      break;
+    case "branches":
+      page = <div className="planning-page">
+        <PageHeading eyebrow="STORY BRANCHES · 平行世界" title="实验分支"
+          description={novelId ? "为《" + novelTitle + "》试写另一种结局，对照人物命运和剧情走向。只有确认合并后才会修改正式作品。" : "选择作品后创建实验分支。"}
+          prototype={false} connectedLabel={novelId ? "实验分支 · 已关联作品" : "实验分支 · 未关联作品"} />
+        <BranchWorkspace novelId={novelId} onNotify={onNotify} guard={guard} onMerged={onMerged} />
+      </div>;
       break;
     case "decisions":
       page = <div className="planning-page">

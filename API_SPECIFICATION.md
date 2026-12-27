@@ -2,7 +2,16 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.6.1。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。卷结构、研究资料及引文与剧情历史使用 v22 作品备份（兼容 v1–v21）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.6.2。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。卷结构、研究资料及引文与剧情历史使用 v22 作品备份（兼容 v1–v21）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+
+## 实验分支
+
+以 `/api/novels/{novel_id}/branches` 为基址。引用为 `{kind, target_id}`，kind 可取 chapter（正文，20 万字符）、character（档案 ending，2000 字符）、plot_node（摘要，12000 字符）。同一请求不得重复引用，字符串不允许空字符。
+
+- GET /options 列出可选目标，GET 基址列出分支摘要；GET /{id} 返回条目、内部连线和修订记录。GET /{id}/versions/{revision} 返回该版标题、实验稿 draft、基线 base 和 base_revision，不混入当前正式内容。
+- POST 基址传 name（去首尾空白后 1–80 字符，书内唯一）、targets（1–100 项）、可选布尔 include_descendants。沿出边复制的下游节点也计入上限。POST /{id}/fork 传 name、revision，按指定的当前版本复制实验稿和原基线。两者均返回 201。
+- PUT /{id} 传 revision、changes（1–100 项，每项为引用加 draft），只允许修改分支内目标。详情同时提供 current、current_revision 和状态 unchanged、changed、upstream、conflict、identical、missing。
+- POST /{id}/rebase 或 /{id}/merge 传 revision、targets（1–100 项，每项为引用加 current_revision），以及对应的布尔 confirm_rebase 或 confirm_merge，必须为 true。更新基线仅处理 upstream、conflict、identical；其中 upstream 同步正式稿，其余保留实验稿。合并仅处理 changed，正式稿写入新版本后同步对应基线。目标已删除时不可操作。版本或状态冲突返回 409，整批不写入。
 
 ## 跨库检索
 

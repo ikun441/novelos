@@ -34,6 +34,7 @@ from backend.app.models import (
     ResearchDocument,
     Run,
     Snapshot,
+    StoryBranch,
     StoryEvent,
     StoryEventReference,
     StoryPlotNode,
@@ -110,6 +111,7 @@ class AuditRepository:
             "novel": target,
             "chapter_volumes": target,
             "analysis_report": owner(AnalysisReport),
+            "story_branch": owner(StoryBranch),
             "chapter": func.coalesce(owner(Chapter), chapter_archive),
             "entity": case(
                 (AuditEvent.action.startswith("character.relationship_", autoescape=True), owner(CharacterRelationship)),
@@ -404,13 +406,15 @@ class ChapterRepository:
             changes.append(f"正文字符数 {delta:+,}")
         return "、".join(changes) or "更新章节状态"
 
-    def update(self, chapter_id: str, payload, action: str = "chapter.saved") -> Chapter:
+    def update(self, chapter_id: str, payload, action: str = "chapter.saved", *, content_only: bool = False) -> Chapter:
         chapter = self.get(chapter_id)
         if chapter.revision != payload.revision:
             raise HTTPException(409, "这一章节已在其他窗口更新。请先复制当前内容，再重新加载。")
-        title = payload.title.strip()
-        if not title:
+        title = chapter.title if content_only else payload.title.strip()
+        if not title.strip():
             raise HTTPException(422, "章节标题不能为空。")
+        if content_only and payload.status != chapter.status:
+            raise HTTPException(409, "章节状态已变化，请重新核对。")
         old_title = chapter.title
         old_content = chapter.content
         old_status = chapter.status

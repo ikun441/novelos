@@ -15,6 +15,7 @@ import {
   Feather,
   Globe2,
   GitBranch,
+  GitFork,
   ImagePlus,
   LayoutDashboard,
   Library,
@@ -113,10 +114,11 @@ const viewLabels: Record<View, string> = {
   insights: "创作分析中心",
   research: "研究资料库",
   decisions: "创作决策记录",
+  branches: "实验分支",
 };
 
 function isPlanningView(view: View): view is PlanningView {
-  return ["characters", "map", "plot", "studio", "approvals", "blueprint", "insights", "research", "decisions"].includes(view);
+  return ["characters", "map", "plot", "studio", "approvals", "blueprint", "insights", "research", "decisions", "branches"].includes(view);
 }
 const defaultNewNovel = {
   title: "",
@@ -318,6 +320,11 @@ export default function Page() {
                 value: "decisions",
                 label: <span className="sidebar-nav-label">创作决策记录</span>,
                 icon: <NotebookPen />,
+              },
+              {
+                value: "branches",
+                label: <span className="sidebar-nav-label">实验分支</span>,
+                icon: <GitFork />,
               },
             ]}
           />
@@ -521,6 +528,7 @@ export default function Page() {
               <PlanningPage
                 view={view}
                 navigationGuard={planningGuard}
+                onMerged={() => void load()}
                 novels={data.novels}
                 notes={data.notes}
                 novelId={activeNovelId}

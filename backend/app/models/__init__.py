@@ -16,6 +16,7 @@ from backend.app.models.research import ResearchCitation, ResearchDocument
 from backend.app.models.decisions import DecisionLink, DecisionRecord
 from backend.app.models.volumes import ChapterVolume, VolumeChapter
 from backend.app.models.reports import AnalysisReport
+from backend.app.models.branches import StoryBranch, StoryBranchVersion
 from backend.app.models.providers import AgentProvider
 from backend.app.models.chapter_archives import ChapterDeletionArchive
 from backend.app.models.characters import CharacterAppearance, CharacterDomainVersion, CharacterKnowledge, CharacterRelationship, CharacterState, CharacterStateSuggestion
@@ -61,6 +62,8 @@ __all__ = [
     "Run",
     "Setting",
     "Snapshot",
+    "StoryBranch",
+    "StoryBranchVersion",
     "StoryEvent",
     "StoryEventReference",
     "StoryPlotEdge",

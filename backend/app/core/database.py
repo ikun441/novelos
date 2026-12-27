@@ -38,6 +38,7 @@ APPLICATION_TABLES = {
     "decision_records", "decision_links",
     "chapter_volumes", "volume_chapters",
     "analysis_reports",
+    "story_branches", "story_branch_versions",
     "character_states",
     "character_knowledge",
     "character_appearances",

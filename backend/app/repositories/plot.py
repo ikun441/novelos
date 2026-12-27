@@ -762,26 +762,36 @@ class StoryPlotRepository:
 
     def update_node(self, node_id: str, payload: PlotNodeUpdate) -> dict:
         node = self.get_node(node_id)
+        fields = {
+            "title": payload.title, "summary": payload.summary, "kind": payload.kind, "level": payload.level,
+            "position_json": self._encode_position(payload.position), "status": payload.status,
+        }
+        self._save_node(node, payload.revision, fields, payload.references)
+        return self.node_view(node)
+
+    def update_summary(self, node: StoryPlotNode, revision: int, summary: str) -> int:
+        self._save_node(node, revision, {"summary": summary})
+        return node.revision
+
+    def _save_node(self, node: StoryPlotNode, revision: int, fields: dict,
+                   references: list[PlotNodeReferenceInput] | None = None) -> None:
         self._record_node_version(node, "update")
         changed = self.session.execute(update(StoryPlotNode).where(
             StoryPlotNode.id == node.id, StoryPlotNode.novel_id == node.novel_id,
-            StoryPlotNode.revision == payload.revision,
+            StoryPlotNode.revision == revision,
         ).values(
-            title=payload.title, summary=payload.summary, kind=payload.kind,
-            level=payload.level, position_json=self._encode_position(payload.position),
-            status=payload.status, revision=StoryPlotNode.revision + 1,
-            updated_at=self.now(),
+            **fields, revision=StoryPlotNode.revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
         if changed.rowcount != 1:
             raise HTTPException(409, "剧情节点已在其他窗口更新，请重新加载后再保存。")
         self.session.flush()
         self.session.refresh(node)
-        self._replace_references(node, payload.references)
-        self.session.flush()
+        if references is not None:
+            self._replace_references(node, references)
+            self.session.flush()
         self.audit.record("story_plot_node.updated", "story_plot_node", node.id, {
             "novel_id": node.novel_id, "revision": node.revision,
         })
-        return self.node_view(node)
 
     def delete_node(self, node_id: str, revision: int) -> None:
         node = self.get_node(node_id)

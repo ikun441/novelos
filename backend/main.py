@@ -44,6 +44,7 @@ from backend.app.api.knowledge import knowledge_router
 from backend.app.api.decisions import decisions_router
 from backend.app.api.volumes import volumes_router
 from backend.app.api.reports import reports_router
+from backend.app.api.branches import branches_router
 from backend.app.services.report_runtime import execute_report
 from backend.app.services.blueprint_runtime import execute_blueprint
 from backend.app.services.workflow_runtime import execute_workflow
@@ -527,4 +528,5 @@ app.include_router(research_router(unit_of_work))
 app.include_router(knowledge_router(unit_of_work))
 app.include_router(decisions_router(unit_of_work))
 app.include_router(volumes_router(unit_of_work))
+app.include_router(branches_router(unit_of_work))
 app.include_router(reports_router(unit_of_work, settings_data, SECRET_STORE, schedule_report, cancel_report))
