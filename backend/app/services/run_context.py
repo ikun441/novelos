@@ -5,7 +5,7 @@ import math
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from backend.app.models import Chapter, Entity, Novel
+from backend.app.models import Chapter, DecisionRecord, Entity, Novel
 from backend.app.models.characters import (
     CharacterAppearance,
     CharacterDomainVersion,
@@ -170,8 +170,8 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
     if selection.mode == "current":
         selected_chapters = [chapter_by_id[anchor_id]]
     elif selection.mode == "selected":
-        if not selection.chapter_ids and not selection.entity_ids:
-            raise HTTPException(422, "请至少选择一个章节或设定作为上下文。")
+        if not selection.chapter_ids and not selection.entity_ids and not selection.decision_ids:
+            raise HTTPException(422, "请至少选择一个章节、设定或决策作为上下文。")
         if any(chapter_id not in chapter_by_id for chapter_id in selection.chapter_ids):
             raise HTTPException(422, "上下文包含不属于当前作品的章节。")
         chapter_ids = set(selection.chapter_ids)
@@ -183,6 +183,7 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         selected_chapters = chapters[start:end]
     else:
         selected_chapters = chapters
+    selected_chapter_ids = {chapter.id for chapter in selected_chapters}
     selected_entity_ids = set(selection.entity_ids)
     if selection.mode == "full_book":
         selected_entity_ids = set(entity_by_id)
@@ -204,7 +205,7 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         "content": {
             "id": chapter.id, "title": chapter.title, "status": chapter.status,
             "position": chapter.position, "content": chapter.content,
-        }, "selected": chapter.id in {item.id for item in selected_chapters},
+        }, "selected": chapter.id in selected_chapter_ids,
     } for chapter in chapters)
     candidates.extend({
         "type": "entity", "id": entity.id, "title": entity.name,
@@ -223,6 +224,23 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
             "selected": True,
         })
 
+    if selection.decision_ids:
+        if review_suggestion is not None:
+            raise HTTPException(422, "提案复核不能附加决策记录。")
+        rows = session.execute(select(
+            DecisionRecord.id, DecisionRecord.title, DecisionRecord.status, DecisionRecord.original_status,
+            DecisionRecord.revision, DecisionRecord.reason, DecisionRecord.author_decision, DecisionRecord.created_at,
+        ).where(DecisionRecord.novel_id == novel_id, DecisionRecord.id.in_(selection.decision_ids))).mappings()
+        decisions = {row["id"]: dict(row) for row in rows}
+        if len(decisions) != len(selection.decision_ids):
+            raise HTTPException(422, "所选创作决策不存在或不属于当前作品。")
+        for decision_id in selection.decision_ids:
+            item = decisions[decision_id]
+            candidates.append({
+                "type": "decision", "id": decision_id, "title": item["title"],
+                "source": f"决策摘要 · {item['title']} · r{item['revision']}", "content": item, "selected": True,
+            })
+
     if review_suggestion is not None:
         candidates = [item for item in candidates if item["type"] == "chapter" and item["selected"]]
         if len(candidates) != 1:
@@ -235,13 +253,13 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
     used_tokens = 0
     requested_overflow = False
     for item in candidates:
-        item_chars, item_tokens = _item_size(item)
         if not item["selected"]:
             excluded.append({
                 "type": item["type"], "id": item["id"], "title": item["title"],
                 "source": item["source"], "reason": "未选择",
             })
             continue
+        item_chars, item_tokens = _item_size(item)
         if used_chars + item_chars > MAX_CONTEXT_CHARS or used_tokens + item_tokens > MAX_CONTEXT_TOKENS:
             requested_overflow = True
             excluded.append({
@@ -256,13 +274,12 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         used_chars += item_chars
         used_tokens += item_tokens
 
-    included_ids = {item["id"] for item in included}
-    preview_excluded = excluded
+    preview_excluded = sorted(excluded, key=lambda item: item["reason"] == "未选择")
     preview = {
         "selected": [{key: item[key] for key in ("type", "id", "title", "source")} for item in included],
         "excluded": preview_excluded[:PREVIEW_EXCLUSION_LIMIT],
         "excluded_count": len(excluded),
-        "excluded_capacity_count": len(preview_excluded),
+        "excluded_capacity_count": sum(item["reason"] == "超过上下文容量" for item in excluded),
         "exclusion_list_truncated": len(preview_excluded) > PREVIEW_EXCLUSION_LIMIT,
         "chars": used_chars, "estimated_tokens": used_tokens,
         "can_run": not requested_overflow,
@@ -270,13 +287,14 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
             "mode": selection.mode, "anchor_chapter_id": anchor_id,
             "chapter_ids": [chapter.id for chapter in selected_chapters],
             "entity_ids": [entity.id for entity in selected_entities],
+            "decision_ids": selection.decision_ids,
             "neighbor_count": selection.neighbor_count,
         },
     }
     available = {
         "chapters": [{
             "id": chapter.id, "title": chapter.title, "position": chapter.position,
-            "status": chapter.status, "selected": chapter.id in {item.id for item in selected_chapters},
+            "status": chapter.status, "selected": chapter.id in selected_chapter_ids,
         } for chapter in chapters],
         "entities": [{
             "id": entity.id, "name": entity.name, "kind": entity.kind,
@@ -284,5 +302,5 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         } for entity in entities],
     }
     if for_run and not preview["can_run"]:
-        raise HTTPException(413, "所选上下文超过安全容量，请缩小所选章节或设定后再启动。")
+        raise HTTPException(413, "所选上下文超过安全容量，请减少所选章节、设定或决策后再启动。")
     return {"included": included, "preview": preview, "available": available}

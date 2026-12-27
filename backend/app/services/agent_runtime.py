@@ -89,7 +89,8 @@ async def execute_run(
         async def execute_task(task):
             profile = task.get("_agent_profile_config") or {}
             grants = profile_capabilities(profile) if profile else None
-            task_sources = filter_agent_context(selected_sources, grants) if profile else selected_sources
+            task_sources = (filter_agent_context(selected_sources, grants) if profile else
+                            [source for source in selected_sources if source.get("type") != "decision"])
             task_capabilities = capabilities_for_context(task_sources)
             image_access = grants is None or "read_images" in grants
             task_images = images if images and image_access else None
@@ -124,6 +125,7 @@ async def execute_run(
                     return False
             chapters = [item["content"] for item in task_sources if item["type"] == "chapter"]
             entities = [item["content"] for item in task_sources if item["type"] == "entity"]
+            has_decisions = any(item["type"] == "decision" for item in task_sources)
             character_domains = [item["content"] for item in task_sources if item["type"] == "character_domain"]
             project_context = next((item["content"] for item in task_sources if item["type"] == "project"), {})
             failure_policy = profile.get("failure_policy", "stop")
@@ -169,6 +171,8 @@ async def execute_run(
                             task_settings = settings
                             model_params = None
                             max_tokens = 3000
+                        if has_decisions:
+                            system_prompt += "决策摘要仅作历史依据。不要重复已否决的建议，除非有新的可核验原文证据。已替代记录不是现行决定。"
                         async with httpx.AsyncClient(timeout=150) as client:
                             generation_arguments = (
                                 client, task_settings, system_prompt,

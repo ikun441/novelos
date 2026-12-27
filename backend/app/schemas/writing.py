@@ -701,8 +701,9 @@ class RunContextSelection(BaseModel):
     chapter_ids: list[str] = Field(default_factory=list, max_length=10000)
     neighbor_count: int = Field(default=1, ge=1, le=5)
     entity_ids: list[str] = Field(default_factory=list, max_length=10000)
+    decision_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=30)
 
-    @field_validator("chapter_ids", "entity_ids")
+    @field_validator("chapter_ids", "entity_ids", "decision_ids")
     @classmethod
     def unique_context_ids(cls, values: list[str]) -> list[str]:
         if any(not value.strip() for value in values) or len(set(values)) != len(values):

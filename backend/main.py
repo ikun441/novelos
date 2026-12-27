@@ -40,6 +40,7 @@ from backend.app.api.workflows import workflows_router
 from backend.app.api.blueprints import blueprints_router
 from backend.app.api.insights import insights_router
 from backend.app.api.research import research_router
+from backend.app.api.decisions import decisions_router
 from backend.app.services.blueprint_runtime import execute_blueprint
 from backend.app.services.workflow_runtime import execute_workflow
 from backend.app.api.characters import characters_router
@@ -189,11 +190,11 @@ def public_settings(settings):
     }
 
 
-def image_task_is_eligible(task, workspace_has_key):
+def task_is_eligible(task, workspace_has_key, capability):
     profile = task.get("_agent_profile_config")
     if profile is None:
-        return workspace_has_key
-    if "read_images" not in profile.get("capabilities", []):
+        return capability == "read_images" and workspace_has_key
+    if capability not in profile.get("capabilities", []):
         return False
     provider = profile.get("provider")
     if provider:
@@ -366,10 +367,12 @@ async def create_run(payload: RunCreate):
         if (payload.agent_profile_ids or payload.team_id) and mode != "model":
             raise HTTPException(400, "使用 Agent 档案或团队运行前，请先在设置中配置并测试模型服务。")
         result = work.runs.create(payload, mode, settings)
-        if payload.images:
+        if payload.images or payload.context.decision_ids:
             tasks = work.runs.view(result["id"], include_context_payload=True)["tasks"]
-            if not any(image_task_is_eligible(task, workspace_has_key) for task in tasks):
+            if payload.images and not any(task_is_eligible(task, workspace_has_key, "read_images") for task in tasks):
                 raise HTTPException(403, "图片未发送：没有同时配置可用模型密钥且获准读取图片的参与角色。")
+            if payload.context.decision_ids and not any(task_is_eligible(task, workspace_has_key, "read_decisions") for task in tasks):
+                raise HTTPException(403, "未发送决策：没有同时配置可用模型密钥且获准读取创作决策的参与角色。")
     schedule_run(result["id"], [image.data_url for image in payload.images])
     return result
 
@@ -501,3 +504,4 @@ app.include_router(workflows_router(unit_of_work, settings_data, SECRET_STORE, s
 app.include_router(blueprints_router(unit_of_work, settings_data, SECRET_STORE, schedule_blueprint))
 app.include_router(insights_router(unit_of_work))
 app.include_router(research_router(unit_of_work))
+app.include_router(decisions_router(unit_of_work))

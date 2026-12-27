@@ -19,6 +19,7 @@ import {
   LayoutDashboard,
   Library,
   LibraryBig,
+  NotebookPen,
   Loader2,
   Menu,
   Map,
@@ -44,6 +45,7 @@ import { followGlass } from "@/components/liquid-glass/glass-layer";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
+import { DecisionContext } from "@/components/decision-context";
 import { PlanningPage, PlanningView } from "@/components/planning-pages";
 import { BackupPanel } from "@/components/backup-panel";
 import { GenrePicker } from "@/components/genre-picker";
@@ -110,10 +112,11 @@ const viewLabels: Record<View, string> = {
   blueprint: "整书蓝图",
   insights: "创作分析中心",
   research: "研究资料库",
+  decisions: "创作决策记录",
 };
 
 function isPlanningView(view: View): view is PlanningView {
-  return ["characters", "map", "plot", "studio", "approvals", "blueprint", "insights", "research"].includes(view);
+  return ["characters", "map", "plot", "studio", "approvals", "blueprint", "insights", "research", "decisions"].includes(view);
 }
 const defaultNewNovel = {
   title: "",
@@ -310,6 +313,11 @@ export default function Page() {
                 value: "research",
                 label: <span className="sidebar-nav-label">研究资料库</span>,
                 icon: <LibraryBig />,
+              },
+              {
+                value: "decisions",
+                label: <span className="sidebar-nav-label">创作决策记录</span>,
+                icon: <NotebookPen />,
               },
             ]}
           />
@@ -514,6 +522,7 @@ export default function Page() {
                 view={view}
                 navigationGuard={planningGuard}
                 novels={data.novels}
+                notes={data.notes}
                 novelId={activeNovelId}
                 novelTitle={data.novels.find((novel) => novel.id === activeNovelId)?.title || "当前作品"}
                 onSelectNovel={setActiveNovelId}
@@ -1157,7 +1166,7 @@ function AgentWorkspace({
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
   const [contextSelection, setContextSelection] = useState<RunContextSelection>(() => ({
     mode: "current", anchor_chapter_id: initialChapterId || null,
-    chapter_ids: [], neighbor_count: 1, entity_ids: [],
+    chapter_ids: [], neighbor_count: 1, entity_ids: [], decision_ids: [],
   }));
   const [contextOptions, setContextOptions] = useState<RunContextOptions | null>(null);
   const [contextLoading, setContextLoading] = useState(true);
@@ -1187,10 +1196,14 @@ function AgentWorkspace({
     if (!profileId) return true;
     return agentProfiles.find((profile) => profile.id === profileId)?.capabilities.includes("read_images") ?? false;
   });
-  const teamImageRecipients = selectedTeamProfiles.filter(({ profile }) => {
+  const teamModelRecipients = selectedTeamProfiles.filter(({ profile }) => {
     if (!profile?.provider_id) return data.settings.has_key;
     return agentProviders.some((provider) => provider.id === profile.provider_id && provider.has_api_key);
-  }).filter(({ profile }) => profile?.capabilities.includes("read_images"));
+  });
+  const teamImageRecipients = teamModelRecipients.filter(({ profile }) => profile?.capabilities.includes("read_images"));
+  const decisionRecipients = (agentTeamId ? teamModelRecipients.map(({ profile }) => profile) :
+    roles.filter(roleHasModel).map(role => agentProfiles.find(profile => profile.id === agentProfileIds[role])))
+    .flatMap(profile => profile?.enabled && profile.capabilities.includes("read_decisions") ? [profile.name] : []);
   const effectiveImageRecipientNames = resolveImageRecipientNames(
     Boolean(agentTeamId),
     imageRecipientRoles.map((role) => agents.find((agent) => agent.role === role)?.name ?? role),
@@ -1368,6 +1381,8 @@ function AgentWorkspace({
       throw new Error("请填写创作目标，并选择 Agent 角色或团队。");
     if (images.length && !canSendImages)
       throw new Error("当前所选 Agent 档案都未获准读取图片，请在 Agent 工作室开启“本次运行附带图片”权限。");
+    if (contextSelection.decision_ids.length && !decisionRecipients.length)
+      throw new Error("请为参与角色选择可读取创作决策的模型档案，或清空已选决策。");
     if (contextLoading || !contextOptions)
       throw new Error("正在核对上下文，请稍候再启动。");
     if (!contextOptions.preview.can_run)
@@ -1693,6 +1708,8 @@ function AgentWorkspace({
             {!contextOptions?.available.entities.length && <p className="agent-context-hint">本书还没有人物或设定条目。</p>}
           </div>}
           {contextSelection.mode === "full_book" && <p className="agent-context-hint">此范围会包含所有章节与设定；超过容量时启动会被阻止，并列出超限来源。</p>}
+          <DecisionContext novelId={novelId} recipients={decisionRecipients} selected={contextSelection.decision_ids}
+            onChange={decision_ids => setContextSelection(current => ({ ...current, decision_ids }))} />
           <div className="agent-context-preview" aria-live="polite">
             {contextLoading ? <span>正在核对作品内资料与上下文容量…</span> : contextOptions ? <>
               <div><strong>已选择 {contextOptions.preview.selected.length} 项</strong><span>{formatNumber(contextOptions.preview.chars)} 字符 · 估算 {formatNumber(contextOptions.preview.estimated_tokens)} tokens</span></div>

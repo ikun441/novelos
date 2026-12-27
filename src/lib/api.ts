@@ -539,6 +539,7 @@ export type RunContextSelection = {
   chapter_ids: string[];
   neighbor_count: number;
   entity_ids: string[];
+  decision_ids: string[];
 };
 export type RunCreateRequest = {
   novel_id: string;
@@ -550,7 +551,7 @@ export type RunCreateRequest = {
   team_id?: string;
   team_parallel?: boolean;
 };
-export type RunContextItem = { type: "project" | "chapter" | "entity"; id: string; title: string; source: string };
+export type RunContextItem = { type: "project" | "chapter" | "entity" | "character_domain" | "decision"; id: string; title: string; source: string };
 export type RunContextPreview = {
   selected: RunContextItem[];
   excluded: Array<RunContextItem & { reason: string }>;

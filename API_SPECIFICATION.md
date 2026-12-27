@@ -2,7 +2,17 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.5.18。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.5.19。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+
+## 创作决策记录
+
+以下路径相对 `/api/novels/{novel_id}/decisions`，仅读写当前作品。
+
+- GET 根路径：q（最多 120 字）、status、target_type、target_id、limit（1–100，默认 30）、offset。按目标 ID 筛选须同时传类型。GET /targets 返回候选对象；GET /{decision_id} 返回原始设定、建议设定、关联与替代关系。
+- POST 根路径（201）：title、reason、author_decision、status 为必填；original_content 和 suggested_content 至少一项非空。status 取 accepted、rejected 或 revised。links 最多 50 个不重复的 {target_type, target_id}，类型为 character、chapter、plot_node 或 proposal。
+- POST /{decision_id}/supersede（201）：传入同样的完整新记录及旧 revision，原记录标记 superseded。并发冲突为 409，不提供原位编辑和删除。
+- 章节提案审批、取代与决策写入同一事务。已否决的同书同章相同建议必须补充可核验的新章节、设定或灵感摘录，否则创建返回 409。比较忽略空白、部分不可见字符、兼容字形和大小写，非语义推断。每条证据最多 2,000 码点，最多 100 条。
+- 协作 context.decision_ids 可手选最多 30 条摘要，要求同一可用角色具备 read_decisions；全书模式不会自动加入。提案、决策与研究资料不在 v21 作品包内。
 
 ## 研究资料库
 

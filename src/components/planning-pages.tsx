@@ -36,7 +36,9 @@ import { AgentTeamManager } from "@/components/agent-team-manager";
 import { BlueprintStudio } from "@/components/blueprint-studio";
 import { InsightsWorkspace } from "@/components/insights-workspace";
 import { ResearchWorkspace } from "@/components/research-workspace";
+import { DecisionLog } from "@/components/decision-log";
 import { ProposalPin, ProposalReview } from "@/components/proposal-review";
+import { ProposalEvidencePicker } from "@/components/proposal-evidence-picker";
 import { MarkdownContent } from "@/components/markdown-content";
 import { NovelAudit } from "@/components/novel-audit";
 import { WorkflowDesigner } from "@/components/workflow-designer";
@@ -46,7 +48,7 @@ import { WorldMapPage } from "@/components/world-map-page";
 import { PlotGraphWorkspace } from "@/components/plot-graph-workspace";
 import { StoryTimelineWorkspace } from "@/components/story-timeline-workspace";
 import { ForeshadowingWorkspace } from "@/components/foreshadowing-workspace";
-import { api, type Chapter, type Entity, type EntityVersion, type Novel, type NovelDetail, type OceanProfile, type Proposal, type ProposalInbox, type ProposalSource, type Run } from "@/lib/api";
+import { api, type Chapter, type Entity, type EntityVersion, type Note, type Novel, type NovelDetail, type OceanProfile, type Proposal, type ProposalEvidence, type ProposalInbox, type ProposalSource, type Run } from "@/lib/api";
 
 export type PlanningView =
   | "characters"
@@ -56,12 +58,14 @@ export type PlanningView =
   | "approvals"
   | "blueprint"
   | "research"
+  | "decisions"
   | "insights";
 
 type PlanningPageProps = {
   view: PlanningView;
   navigationGuard?: React.RefObject<(() => boolean) | null>;
   novels: Novel[];
+  notes?: Note[];
   novelId: string;
   novelTitle: string;
   onSelectNovel: (novelId: string) => void;
@@ -120,6 +124,7 @@ type AgentCapability =
   | "read_relationships"
   | "read_world"
   | "read_story_graph"
+  | "read_decisions"
   | "read_images";
 
 const agentCapabilityOptions: { id: AgentCapability; label: string; detail: string }[] = [
@@ -131,6 +136,7 @@ const agentCapabilityOptions: { id: AgentCapability; label: string; detail: stri
   { id: "read_world", label: "世界观与地点", detail: "仅限本次运行选中的设定" },
   { id: "read_story_graph", label: "人物出场与剧情节点", detail: "仅限剧情节点与出场记录，不附带人物档案" },
   { id: "read_images", label: "本次运行附带图片", detail: "协作消息中临时附加的图片" },
+  { id: "read_decisions", label: "创作决策", detail: "仅限本轮手选的历史决策摘要，不含原稿与建议正文" },
 ];
 
 type AgentProfile = {
@@ -427,7 +433,7 @@ function characterPayload(character: Character) {
   };
 }
 
-export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel, onNotify, navigationGuard }: PlanningPageProps) {
+export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelectNovel, onNotify, navigationGuard }: PlanningPageProps) {
   const common = { novelTitle, onNotify };
   const localGuard = useRef<(() => boolean) | null>(null);
   const guard = navigationGuard ?? localGuard;
@@ -446,13 +452,21 @@ export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel,
       page = <AgentStudioPage {...common} novels={novels} novelId={novelId} />;
       break;
     case "approvals":
-      page = <ApprovalsPage key={novelId} {...common} novelId={novelId} guard={guard} />;
+      page = <ApprovalsPage key={novelId} {...common} novelId={novelId} notes={notes} guard={guard} />;
       break;
     case "blueprint":
       page = <BlueprintPage {...common} novelId={novelId} guard={guard} />;
       break;
     case "insights":
       page = <InsightsPage {...common} novelId={novelId} />;
+      break;
+    case "decisions":
+      page = <div className="planning-page">
+        <PageHeading eyebrow="DECISION LOG · 作者决定" title="创作决策记录"
+          description={novelId ? "回顾《" + novelTitle + "》的设定取舍、修改原因和提案审批。新的决定保留原记录，不会改写正文。" : "选择作品后查看决策。"}
+          prototype={false} connectedLabel={novelId ? "决策记录 · 已关联作品" : "决策记录 · 未关联作品"} />
+        <DecisionLog novelId={novelId} onNotify={onNotify} guard={guard} />
+      </div>;
       break;
     case "research":
       page = <div className="planning-page">
@@ -1533,7 +1547,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
   );
 }
 
-function ApprovalsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPageProps, "novelId" | "novelTitle" | "onNotify"> & {
+function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard }: Pick<PlanningPageProps, "novelId" | "novelTitle" | "notes" | "onNotify"> & {
   guard: React.RefObject<(() => boolean) | null>;
 }) {
   const [tab, setTab] = useState("提案收件箱");
@@ -1559,6 +1573,8 @@ function ApprovalsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPa
   const sourceReady = !!sourceTaskId && sourceTaskId === loadedTaskId;
   const [targetChapterId, setTargetChapterId] = useState("");
   const [chapterRows, setChapterRows] = useState<Chapter[]>([]);
+  const [entityRows, setEntityRows] = useState<Entity[]>([]);
+  const [evidence, setEvidence] = useState<ProposalEvidence[]>([]);
   const [proposalTitle, setProposalTitle] = useState("");
   const [proposalReason, setProposalReason] = useState("");
   const [proposalContent, setProposalContent] = useState("");
@@ -1644,6 +1660,7 @@ function ApprovalsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPa
       if (requestId !== sourceRequest.current) return;
       setSourceRows(sources);
       setChapterRows(novel.chapters);
+      setEntityRows(novel.entities);
       setTargetChapterId(novel.chapters.find((chapter) => chapter.status === "写作中")?.id ?? novel.chapters[0]?.id ?? "");
       if (sources[0]) setSourceTaskId(sources[0].task_id);
     } catch (sourceError) {
@@ -1661,6 +1678,7 @@ function ApprovalsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPa
     setProposalContent("");
     setProposalReason("");
     setLoadedTaskId("");
+    setEvidence([]);
     void api<Run>(`/runs/${source.run_id}`).then((run) => {
       if (!active) return;
       const task = run.tasks.find((item) => item.id === source.task_id);
@@ -1684,7 +1702,7 @@ function ApprovalsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPa
         method: "POST", body: JSON.stringify({
           task_id: sourceTaskId,
           target_revision: chapterRows.find((chapter) => chapter.id === targetChapterId)?.revision,
-          title: proposalTitle, reason: proposalReason, suggested_content: proposalContent,
+          title: proposalTitle, reason: proposalReason, suggested_content: proposalContent, evidence,
         }),
       });
       setComposeOpen(false);
@@ -1731,6 +1749,8 @@ function ApprovalsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPa
           <label className="proposal-compose-wide">提案标题<input value={proposalTitle} disabled={!sourceReady || creating} onChange={(event) => { setComposeDirty(true); setProposalTitle(event.target.value); }} maxLength={160} /></label>
           <label className="proposal-compose-wide">修改原因<textarea value={proposalReason} disabled={!sourceReady || creating} onChange={(event) => { setComposeDirty(true); setProposalReason(event.target.value); }} rows={2} maxLength={4000} /></label>
           <label className="proposal-compose-wide">建议正文（必须是完整章节正文）<textarea value={proposalContent} disabled={!sourceReady || creating} onChange={(event) => { setComposeDirty(true); setProposalContent(event.target.value); }} rows={8} maxLength={200000} /></label>
+          <ProposalEvidencePicker key={sourceTaskId} novelId={novelId} chapters={chapterRows} entities={entityRows} notes={notes}
+            disabled={!sourceReady || creating} evidence={evidence} onChange={items => { setEvidence(items); setComposeDirty(true); }} />
           <p className="proposal-compose-warning proposal-compose-wide">创建只会进入收件箱，不会改动章节。批准时将用此正文替换当前章节；请先确认内容是完整正文，并核对 revision。</p>
           <div className="proposal-compose-actions proposal-compose-wide"><button className="planning-secondary" disabled={creating} onClick={canLeaveReview}>取消</button><button className="planning-primary" disabled={creating || sourceLoading || !sourceReady || !targetChapterId || !proposalTitle.trim() || !proposalContent.trim()} onClick={() => void createProposal()}>{creating ? "正在保存…" : "加入待审阅"}</button></div>
         </div>}

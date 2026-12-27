@@ -37,6 +37,7 @@ class ProposalApiTests(unittest.TestCase):
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
         self.novel_id = "novel-moon"
+        self.decisions = f"/api/novels/{self.novel_id}/decisions"
         self.chapter_id = self.client.get(f"/api/novels/{self.novel_id}").json()["chapters"][0]["id"]
 
     def completed_task(self, output="Agent 建议正文。", novel_id=None, mode="model", role="writer", profile_id=None):
@@ -117,6 +118,7 @@ class ProposalApiTests(unittest.TestCase):
     def test_review_requires_explicit_replacement_then_separate_approval(self):
         original = self.create_proposal().json()
         run = self.finish_review(original)
+        self.assertEqual(self.client.get(self.decisions).json()["total"], 0)
         detail = self.proposal_detail(original)
         self.assertEqual(detail["reanalysis_count"], 1)
         self.assertEqual(detail["reanalysis"]["output"], "  新复核稿。\n")
@@ -131,6 +133,7 @@ class ProposalApiTests(unittest.TestCase):
         self.assertEqual(replacement["reason"], "遵循新版情节。")
         self.assertEqual(replacement["status"], "pending")
         self.assertEqual(self.proposal_detail(original)["status"], "superseded")
+        self.assertEqual(self.client.get(self.decisions).json()["items"][0]["status"], "superseded")
         self.assertEqual(self.replacement(original, run["id"]).status_code, 409)
         self.assertEqual(self.proposal_detail(replacement)["current_revision"], original["base_revision"])
         approved = self.client.post(f"/api/proposals/{replacement['id']}/decision", json={
@@ -310,6 +313,84 @@ class ProposalApiTests(unittest.TestCase):
         actions = [event["action"] for event in self.client.get("/api/audit-events").json()]
         self.assertIn("proposal.applied", actions)
         self.assertIn("proposal.approve", actions)
+        self.assertIn("decision.proposal_recorded", actions)
+        self.assertEqual(self.client.get(self.decisions).json()["items"][0]["status"], "accepted")
+
+    def test_only_final_outcomes_create_decisions_and_revisions_preserve_both_texts(self):
+        withdrawn = self.create_proposal().json()
+        for action in ("reanalyse", "cancel"):
+            response = self.client.post(f"/api/proposals/{withdrawn['id']}/actions", json={
+                "decision": action, "reason": "作者需重新考虑。",
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.client.get(self.decisions).json()["total"], 0)
+        for choice in ("revise", "partial"):
+            proposal = self.create_proposal().json()
+            final_text = f"  {choice} 最终版本。\n"
+            response = self.client.post(f"/api/proposals/{proposal['id']}/decision", json={
+                "decision": choice, "target_revision": proposal["base_revision"], "reason": "保留伏笔。",
+                "content": final_text,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            page = self.client.get(self.decisions, params={"target_type": "proposal", "target_id": proposal["id"]}).json()
+            self.assertEqual(page["total"], 1)
+            entry = self.client.get(self.decisions + "/" + page["items"][0]["id"]).json()
+            self.assertEqual((entry["origin"], entry["status"]), ("proposal", "revised"))
+            self.assertEqual(entry["original_content"], proposal["original_content"])
+            self.assertEqual(entry["suggested_content"], final_text)
+            self.assertEqual(entry["author_decision"], "保留伏笔。")
+            self.assertEqual(entry["reason"], proposal["reason"])
+            self.assertEqual({link["target_id"] for link in entry["links"]}, {proposal["id"], self.chapter_id})
+            self.assertEqual(self.proposal_detail(proposal)["suggested_content"], proposal["suggested_content"])
+
+    def test_rejection_blocks_reworded_metadata_and_reused_evidence_until_superseded(self):
+        first = self.create_proposal(suggested_content="北门 A 开放。").json()
+        rejected = self.client.post(f"/api/proposals/{first['id']}/actions", json={
+            "decision": "reject", "reason": "城门已封闭。",
+        })
+        self.assertEqual(rejected.status_code, 200, rejected.text)
+        attempt = {"title": "另一次建议", "suggested_content": "北门\u200b\nａ开放。"}
+        self.assertEqual(self.create_proposal(**attempt).status_code, 409)
+        chapter = self.client.get(f"/api/novels/{self.novel_id}").json()["chapters"][0]
+        evidence = {"source_type": "chapter", "source_id": self.chapter_id, "label": "同书章节"}
+        self.assertEqual(self.create_proposal(**attempt, evidence=[evidence | {"excerpt": "这段原文并不存在。"}]).status_code, 422)
+        evidence["excerpt"] = chapter["content"][:32]
+        renewed = self.create_proposal(**attempt, evidence=[evidence])
+        self.assertEqual(renewed.status_code, 201, renewed.text)
+        self.assertEqual(self.client.post(f"/api/proposals/{renewed.json()['id']}/actions", json={
+            "decision": "reject", "reason": "仍缺少开门的理由。",
+        }).status_code, 200)
+        self.assertEqual(self.create_proposal(**attempt, evidence=[evidence | {"label": "改名"}]).status_code, 409)
+        page = self.client.get(self.decisions, params={"status": "rejected"}).json()
+        self.assertEqual(page["total"], 2)
+        for entry in page["items"]:
+            revised = self.client.post(f"{self.decisions}/{entry['id']}/supersede", json={
+                "title": "决定重新评估", "status": "revised", "reason": "故事走向变化。", "author_decision": "允许复审。",
+                "original_content": "城门封闭", "revision": entry["revision"],
+            })
+            self.assertEqual(revised.status_code, 201, revised.text)
+        self.assertEqual(self.create_proposal(**attempt).status_code, 201)
+
+    def test_decision_audit_failure_also_rolls_back_chapter_history_and_proposal(self):
+        proposal = self.create_proposal().json()
+        history_path = f"/api/chapters/{self.chapter_id}/history"
+        before = self.client.get(history_path).json()
+        original = AuditRepository.record
+
+        def fail_decision(repository, action, *args, **kwargs):
+            if action == "decision.proposal_recorded":
+                raise RuntimeError("simulated decision audit failure")
+            return original(repository, action, *args, **kwargs)
+
+        with patch.object(AuditRepository, "record", fail_decision):
+            response = self.client.post(f"/api/proposals/{proposal['id']}/decision", json={
+                "decision": "approve", "target_revision": proposal["base_revision"],
+            })
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(self.client.get(history_path).json(), before)
+        self.assertEqual(self.proposal_detail(proposal)["status"], "pending")
+        self.assertEqual(self.client.get(self.decisions).json()["total"], 0)
+        self.assertNotIn("proposal.approve", self.client.get("/api/audit-events").text)
 
     def test_sources_only_include_completed_tasks_for_the_requested_novel(self):
         task_id = self.completed_task()

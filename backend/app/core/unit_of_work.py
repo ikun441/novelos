@@ -16,6 +16,7 @@ from backend.app.repositories.proposals import ProposalRepository
 from backend.app.repositories.workflows import WorkflowRepository
 from backend.app.repositories.blueprints import BlueprintRepository
 from backend.app.repositories.research import ResearchRepository
+from backend.app.repositories.decisions import DecisionRepository
 from backend.app.repositories.providers import AgentProviderRepository
 from backend.app.repositories.characters import CharacterRepository
 from backend.app.repositories.maps import WorldMapRepository
@@ -40,13 +41,14 @@ class UnitOfWork:
         self.workflows = WorkflowRepository(self.session, identifier, now, self.audit)
         self.blueprints = BlueprintRepository(self.session, identifier, now, self.audit)
         self.research = ResearchRepository(self.session, identifier, now, self.audit)
+        self.decisions = DecisionRepository(self.session, identifier, now, self.audit)
         self.agents = AgentProfileRepository(self.session, identifier, now, self.audit)
         self.agent_teams = AgentTeamRepository(self.session, identifier, now, self.audit)
         self.providers = AgentProviderRepository(self.session, identifier, now, self.audit)
         self.novels = NovelRepository(self.session, identifier, now, words, self.audit)
         self.chapters = ChapterRepository(self.session, identifier, now, words, self.audit)
         self.proposals = ProposalRepository(
-            self.session, identifier, now, self.audit, self.chapters
+            self.session, identifier, now, self.audit, self.chapters, self.decisions
         )
         self.notes = NoteRepository(self.session, identifier, now)
         self.entities = EntityRepository(self.session, identifier, now, self.audit)

@@ -23,6 +23,7 @@ from backend.app.models import (
     CharacterRelationship,
     CharacterState,
     CharacterStateSuggestion,
+    DecisionRecord,
     Entity,
     EntityVersion,
     Foreshadowing,
@@ -124,6 +125,7 @@ class AuditRepository:
             "book_blueprint": owner(BookBlueprint),
             "book_blueprint_run": owner(BookBlueprintRun),
             "research_document": owner(ResearchDocument),
+            "decision": owner(DecisionRecord),
             "run": owner(Run),
             "task": task_owner,
         }, value=AuditEvent.target_type, else_="")

@@ -1516,6 +1516,11 @@ html .agent-image-add[data-glass-host] { height: 27px; min-height: 27px; gap: 5p
 .agent-context-checklist > label > span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-context-checklist > label > small { color: var(--muted); font-size: 9px; }
 .agent-context-entities { max-height: 220px; }
+.agent-decision-context { min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 11px; color: var(--muted); font-size: 10px; }
+.agent-decision-context summary { cursor: pointer; padding: 3px 4px; color: var(--ink); font-weight: 600; }
+.agent-decision-context .agent-context-hint { margin: 6px 4px; overflow-wrap: anywhere; }
+.agent-decision-context .agent-context-list-heading { padding: 6px 0 0; }
+.agent-decision-context .agent-context-checklist > label:has(:checked) { background: var(--control-soft); }
 .agent-context-search { width: 100%; }
 .agent-context-hint { margin: 2px 4px; color: var(--muted); font-size: 9px; line-height: 1.5; }
 .agent-context-preview,
@@ -4934,6 +4939,12 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .proposal-compose-grid textarea:focus { border-color: var(--control-focus-border); box-shadow: 0 0 0 2px var(--control-focus-ring); }
 .proposal-compose-warning { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.65; }
 .proposal-compose-actions { display: flex; justify-content: flex-end; gap: 7px; }
+.proposal-quote-picker { min-width: 0; padding: 8px 10px; border: 1px solid var(--control-border); border-radius: 11px; background: var(--control-bg); font-size: 11px; color: var(--control-text); }
+.proposal-quote-picker summary { cursor: pointer; font-weight: 600; }
+.proposal-quote-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 8px; }
+.proposal-quote-body .novel-glass-select { width: min(100%, 360px); }
+.proposal-quote-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; border-top: 1px solid var(--control-border); padding-top: 8px; overflow-wrap: anywhere; }
+.proposal-quote-entry blockquote { max-height: 96px; overflow-y: auto; margin-top: 4px; white-space: pre-wrap; line-height: 1.6; color: var(--muted); }
 .proposal-conflict-note { margin: 10px 0 0; padding: 9px 10px; color: #dbb7a4; border: 1px solid rgba(192, 128, 94, 0.18); border-radius: 9px; background: rgba(159, 97, 67, 0.08); font-size: 9px; line-height: 1.65; }
 .proposal-decision-note { display: grid; gap: 6px; margin-top: 10px; color: var(--muted); font-size: 9px; line-height: 1.5; }
 .proposal-decision-note span { margin-left: 6px; color: #d8b58f; font-size: 8px; }

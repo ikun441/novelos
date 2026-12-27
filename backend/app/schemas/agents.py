@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from backend.app.services.agent_capabilities import validate_capability_values
+from backend.app.services.agent_capabilities import AGENT_CAPABILITY_CODES, validate_capability_values
 
 
 class AgentModelParameters(BaseModel):
@@ -26,7 +26,7 @@ class AgentProfileCreate(BaseModel):
     model: str | None = Field(default=None, max_length=120)
     provider_id: str | None = Field(default=None, max_length=120)
     model_params: AgentModelParameters = Field(default_factory=AgentModelParameters)
-    capabilities: list[str] = Field(default_factory=list, max_length=8)
+    capabilities: list[str] = Field(default_factory=list, max_length=len(AGENT_CAPABILITY_CODES))
     failure_policy: Literal["stop", "continue", "retry"] = "stop"
     enabled: bool = True
 

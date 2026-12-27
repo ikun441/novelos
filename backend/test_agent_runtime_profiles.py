@@ -182,6 +182,103 @@ class AgentRuntimeProfileTests(unittest.TestCase):
         self.assertNotIn("章节权限产物", calls[1]["prompt"])
         self.assertIsNone(calls[1]["images"])
 
+    def create_decision(self, **changes):
+        response = self.client.post("/api/novels/novel-moon/decisions", json={
+            "title": "关于密道的决定", "reason": "禁用密道的理由", "author_decision": "换成水路。",
+            "original_content": "不发送的旧章节", "suggested_content": "不发送的新章节", "status": "rejected",
+        } | changes)
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def test_decision_context_is_opt_in_bounded_and_same_novel_only(self):
+        entry = self.create_decision()
+        route = "/api/novels/novel-moon/context-preview"
+        full = self.client.post(route, json={"mode": "full_book"}).json()["preview"]
+        self.assertEqual(full["selection"]["decision_ids"], [])
+        self.assertNotIn("decision", {source["type"] for source in full["selected"]})
+        selection = {"mode": "selected", "decision_ids": [entry["id"]]}
+        preview = self.client.post(route, json=selection)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        data = preview.json()["preview"]
+        self.assertEqual(data["excluded_capacity_count"], 0)
+        self.assertEqual([source["type"] for source in data["selected"]], ["project", "decision"])
+        for field in ("original_content", "suggested_content", "reason", "author_decision"):
+            self.assertNotIn(entry[field], preview.text)
+        other = self.client.post("/api/novels", json={"title": "另一部作品"}).json()
+        self.assertEqual(self.client.post(f"/api/novels/{other['id']}/context-preview", json=selection).status_code, 422)
+        for ids in ([entry["id"]] * 2, [str(index) for index in range(31)], [" "], ["missing"]):
+            self.assertEqual(self.client.post(route, json=selection | {"decision_ids": ids}).status_code, 422)
+        large = [self.create_decision(reason="船" * 4000, author_decision="桥" * 4000)["id"] for _ in range(3)]
+        selection["decision_ids"] = large
+        limited = self.client.post(route, json=selection).json()["preview"]
+        self.assertFalse(limited["can_run"])
+        self.assertGreater(limited["excluded_capacity_count"], 0)
+        self.assertEqual(limited["excluded"][0]["type"], "decision")
+        self.assertEqual(self.client.post("/api/runs", json={
+            "novel_id": "novel-moon", "prompt": "查看决策", "context": selection,
+        }).status_code, 413)
+
+    def test_selected_decisions_reach_only_authorized_profiles_and_never_as_raw_text(self):
+        entry = self.create_decision()
+        allowed = self.create_profile(capabilities=["read_decisions"])
+        denied = self.create_profile(capabilities=["read_project", "read_chapters"])
+        payload = {"novel_id": "novel-moon", "prompt": "分析决定", "roles": ["planner", "world", "writer"],
+                   "context": {"mode": "selected", "decision_ids": [entry["id"]]}}
+        with patch.object(main.SECRET_STORE, "get", return_value="test-only"), patch.object(main, "schedule_run") as schedule:
+            for bindings in ({}, {"planner": denied["id"]}):
+                rejected = self.client.post("/api/runs", json=payload | {"agent_profile_ids": bindings})
+                self.assertEqual(rejected.status_code, 403, rejected.text)
+            schedule.assert_not_called()
+            created = self.client.post("/api/runs", json=payload | {
+                "agent_profile_ids": {"planner": allowed["id"], "world": denied["id"]},
+            })
+            self.assertEqual(created.status_code, 201, created.text)
+            schedule.assert_called_once()
+        self.assertNotIn(entry["author_decision"], created.text)
+        calls = []
+
+        async def generate(_client, _settings, system, prompt, *_args):
+            calls.append((system, json.loads(prompt.split("参考材料：", 1)[1])))
+            return "含有历史决定的输出" if len(calls) == 1 else "普通输出"
+
+        asyncio.run(execute_run(created.json()["id"], main.unit_of_work, main.settings_data,
+                                main.ROLES, main.local_analysis, generate))
+        self.assertEqual(len(calls), 3)
+        self.assertIn("已否决", calls[0][0])
+        self.assertEqual(len(calls[0][1]["selected_sources"]), 1)
+        summary = calls[0][1]["selected_sources"][0]["content"]
+        self.assertEqual(set(summary), {"id", "title", "status", "original_status", "revision", "reason", "author_decision", "created_at"})
+        self.assertEqual(summary["author_decision"], entry["author_decision"])
+        for _, context in calls[1:]:
+            encoded = json.dumps(context, ensure_ascii=False)
+            for value in (entry["title"], entry["author_decision"], entry["reason"], "含有历史决定的输出"):
+                self.assertNotIn(value, encoded)
+        for field in ("original_content", "suggested_content"):
+            self.assertNotIn(entry[field], json.dumps(calls, ensure_ascii=False))
+
+    def test_decision_permission_and_available_model_must_belong_to_the_same_role(self):
+        provider = self.client.post("/api/agent-studio/providers", json={
+            "name": "仅规划模型", "base_url": "https://provider.example/v1", "model": "planner",
+            "api_format": "responses", "streaming": False,
+        }).json()
+        planner = self.client.post("/api/agent-studio/agents", json={
+            "novel_id": "novel-moon", "name": "规划", "role": "planner", "provider_id": provider["id"],
+            "system_prompt": "只看作品资料。", "capabilities": ["read_project"],
+        }).json()
+        writer = self.create_profile(capabilities=["read_decisions"])
+        entry = self.create_decision()
+        with patch.object(main.SECRET_STORE, "has_for_reference", return_value=True), patch.object(main, "schedule_run") as schedule:
+            response = self.client.post("/api/runs", json={
+                "novel_id": "novel-moon", "prompt": "查看决定", "roles": ["planner", "writer"],
+                "agent_profile_ids": {"planner": planner["id"], "writer": writer["id"]},
+                "context": {"mode": "selected", "decision_ids": [entry["id"]]},
+            })
+            self.assertEqual(response.status_code, 403, response.text)
+            self.assertIn("同时配置", response.json()["error"]["message"])
+            schedule.assert_not_called()
+        with main.unit_of_work() as work:
+            self.assertEqual(work.runs.recent(), [])
+
     def test_retry_and_continue_policies_are_applied_to_task_failures(self):
         retry_profile = self.create_profile("retry")
         retry_run = self.create_run(retry_profile)

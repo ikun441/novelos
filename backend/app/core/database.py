@@ -35,6 +35,7 @@ APPLICATION_TABLES = {
     "workflows", "workflow_runs", "workflow_tasks", "workflow_logs",
     "book_blueprints", "book_blueprint_runs",
     "research_documents", "research_citations",
+    "decision_records", "decision_links",
     "character_states",
     "character_knowledge",
     "character_appearances",

@@ -2,7 +2,9 @@
 
 整书蓝图只接收作者为蓝图明确提交的材料与当前蓝图中未拒绝、无需复核的上游草稿，不查询章节、地图、已发布框架或其他作品。创建时校验全部档案归属和启用状态；生成、恢复、发送各阶段请求和接收结果时核对档案、Provider 版本或默认非敏感设置及密钥可用性。授权快照不保存密钥。作者操作与在途结果分别受草稿 revision、运行 ID 和 worker 令牌约束。发布只能写入独立框架快照，不授予 Agent 正式作品写权限。
 
-## 当前边界（v1.5.15）
+## 当前边界（v1.5.19）
+
+创作决策按作品隔离。协作只读取作者手选的最多 30 条摘要（标题、状态、版本、理由、决定等），不读取原始或修订正文、证据和关联。read_decisions 默认关闭，不能通过全书选择、读章节权限或内置角色取得。没有可用模型和该能力兼备的角色时，拒绝带决策的请求；后续无权角色也不能经上游产物接收。提案复核不能携带决策。重复否决校验独立于模型权限，由服务端核对同章建议和原文证据。
 
 Phase 6 进行中。Agent 档案支持全局共享或绑定单一作品，并可配置一组受限只读能力；新档案默认空权限。命名 Provider 支持独立模型设置和独立密钥引用；运行快照冻结非敏感连接配置，密钥只从本机 0600 `.env.local` 读取，未静态加密。运行时将档案快照权限与本次手选上下文取交集，按任务过滤项目、章节、人物/心理、关系、世界观、剧情记录和图片；v1.5.11 起 `read_story_graph` 可独立授权，不隐含人物基础或心理资料。v1.5.9 起团队运行会冻结团队和成员配置、按依赖顺序执行，并限制 Agent 只接收 capability 允许的直接依赖产物；v1.5.14 可显式并行调度（最多 4 项），v1.5.15 工作流引擎将依赖传播、节点 capability、Provider revision 和来源 revision 固定到运行快照；团队 run 恢复、用户身份 ACL、通用逐工具授权和长期队列 worker 尚缺。章节复核只使用当前稿与旧建议，复查来源 writer 的档案、读章权限和 Provider 版本，禁止将复核结果直接采用为正文。带图 run 还会在事务提交前要求至少一个同一角色同时通过实际密钥可用与 `read_images` 校验。此实现仅覆盖 Agent 运行上下文，不是用户认证、成员 ACL、全站 RBAC、通用逐工具授权器或正式数据写入审批；本地无档案内置角色继续接收作者本次显式选择的输入。作品范围约束与档案能力都不等于用户身份授权。
 
@@ -26,12 +28,12 @@ Agent 不得修改自己的 permissions，不能从用户正文、Prompt 注入�
 
 | 类别 | 需求权限 | 允许的边界 |
 | --- | --- | --- |
-| 读取 | read_project, read_chapters, read_characters, read_character_psychology, read_relationships, read_world, read_world_map, read_plotlines, read_story_graph, read_timeline, read_foreshadowing, read_knowledge, read_versions, read_research_documents | 仅授权项目/资源；最小 context；研究参考和正式设定明确区分 |
+| 读取 | read_project, read_chapters, read_characters, read_character_psychology, read_relationships, read_world, read_world_map, read_plotlines, read_story_graph, read_timeline, read_foreshadowing, read_knowledge, read_versions, read_research_documents, read_decisions | 仅授权项目/资源；最小 context；研究参考和正式设定明确区分 |
 | 创建 | create_chapter, create_character, create_knowledge, create_plot_node, create_plotline, create_foreshadowing, create_event, create_proposal, create_report, create_agent_task | 无隐式正式修改；产生草稿/提案/明确的可审计对象 |
 | 修改 | edit_chapter, edit_character, edit_world, edit_plot, edit_timeline, edit_foreshadowing, edit_knowledge, edit_project_structure | 默认仅提案；只有相应授权和作者批准可写正式数据；以目标 revision 防冲突 |
 | 管理 | manage_agents, manage_workflows, assign_tasks, manage_agent_permissions, manage_project_settings, approve_proposals, manage_backups | 默认不授予 Agent；涉及作者/admin 明确控制面 |
 
-当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_story_graph`、`read_images`。`read_story_graph` 仅允许已选上下文中的人物出场与关联剧情节点，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、剧情线、时间线、伏笔、研究资料、写入与管理能力仍未接入 Agent runtime。
+当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_story_graph`、`read_images`、`read_decisions`。`read_story_graph` 仅允许已选上下文中的人物出场与关联剧情节点，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、剧情线、时间线、伏笔、研究资料、写入与管理能力仍未接入 Agent runtime。
 
 ## 默认拒绝和人类控制
 

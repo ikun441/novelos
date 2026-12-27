@@ -11,15 +11,17 @@ from backend.app.models import AgentProfile, Chapter, Entity, Note, Novel, Propo
 from backend.app.repositories.writing import record_values
 from backend.app.schemas.proposals import ProposalAction, ProposalCreate, ProposalDecision
 from backend.app.schemas.writing import ChapterPatch
+from backend.app.services.rejected_suggestions import ensure_new_suggestion
 
 
 class ProposalRepository:
-    def __init__(self, session: Session, identifier, now, audit, chapters):
+    def __init__(self, session: Session, identifier, now, audit, chapters, decisions):
         self.session = session
         self.identifier = identifier
         self.now = now
         self.audit = audit
         self.chapters = chapters
+        self.decisions = decisions
 
     def get(self, proposal_id: str) -> Proposal:
         proposal = self.session.get(Proposal, proposal_id)
@@ -122,11 +124,11 @@ class ProposalRepository:
         )
 
     def create(self, novel_id: str, chapter_id: str, payload: ProposalCreate, *, review=None) -> dict:
-        novel = self.session.get(Novel, novel_id)
+        locked = self.session.execute(update(Novel).where(Novel.id == novel_id).values(updated_at=Novel.updated_at))
+        if not locked.rowcount:
+            raise HTTPException(404, "作品不存在，或已被删除。")
         chapter = self.session.get(Chapter, chapter_id)
         task = self.session.get(Task, payload.task_id)
-        if novel is None:
-            raise HTTPException(404, "作品不存在，或已被删除。")
         if chapter is None or chapter.novel_id != novel_id:
             raise HTTPException(404, "目标章节不属于当前作品，或已被删除。")
         if chapter.revision != payload.target_revision:
@@ -173,6 +175,7 @@ class ProposalRepository:
                     raise HTTPException(422, "提案证据任务必须属于当前作品。")
                 if evidence.excerpt and evidence.excerpt not in source.output:
                     raise HTTPException(422, "提案任务证据摘录必须存在于来源产物中。")
+        ensure_new_suggestion(self.session, novel_id, chapter_id, payload.suggested_content, payload.evidence)
         agent_id, agent_name = self._agent_identity(task)
         if agent_id and self.session.get(AgentProfile, agent_id) is None:
             agent_id = None
@@ -263,4 +266,7 @@ class ProposalRepository:
             "result_revision": proposal.base_revision + 1 if accepted_content is not None else None,
         })
         self.session.flush()
-        return self.view(proposal)
+        result = self.view(proposal)
+        if status != "cancelled":
+            self.decisions.from_proposal(result)
+        return result

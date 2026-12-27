@@ -2,11 +2,17 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-文档同步至 v1.5.18：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，`0029_run_recovery` 为 run 增加图片请求、受限恢复标记及唯一续跑来源关系，`0030_agent_teams` 新增作品级团队及成员职责/依赖数据，`0031_proposals` 新增章节提案与逐项审批，`0032_proposal_reanalysis` 关联复核运行，`0033_workflow_engine` 新增工作流定义、运行、节点任务与日志，`0034_book_blueprints`、`0035_blueprint_grants` 增加蓝图与运行授权快照，`0036_research_library` 新增研究资料与引文；密钥只存于本机 `.env.local`，不进入数据库。作品备份仍为 v21，尚未包含 Agent 档案、Provider、团队、Proposal、工作流、蓝图或研究资料。图片只在当前请求中转发，不存入 run/task。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案/Provider/团队和 Proposal 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+文档同步至 v1.5.19：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，`0029_run_recovery` 为 run 增加图片请求、受限恢复标记及唯一续跑来源关系，`0030_agent_teams` 新增作品级团队及成员职责/依赖数据，`0031_proposals` 新增章节提案与逐项审批，`0032_proposal_reanalysis` 关联复核运行，`0033_workflow_engine` 新增工作流定义、运行、节点任务与日志，`0034_book_blueprints`、`0035_blueprint_grants` 增加蓝图与运行授权快照，`0036_research_library` 新增研究资料与引文，`0037_decision_log` 新增决策记录与关联；密钥只存于本机 `.env.local`，不进入数据库。作品备份仍为 v21，尚未包含 Agent 档案、Provider、团队、Proposal、工作流、蓝图、决策或研究资料。图片只在当前请求中转发，不存入 run/task。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案/Provider/团队和 Proposal 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+
+## 创作决策
+
+当前 head 为 `0037_decision_log`。decision_records 保存作品、来源、设定前后正文、理由、作者决定、原始/当前状态、证据快照和 revision。作者替代使用唯一前后任与延迟复合外键，旧记录不可覆盖。decision_links 以决策、目标类型、目标 ID 去重，目标删除后仍保留历史引用。作品删除级联清理决策和关联。
+
+迁移从已批准、修改、拒绝、被取代的章节提案回填记录。proposal_id 唯一，后续审批在同一事务中写入决策、章节变更和审计；仅请求复核或取消不记作作者决定。v21 不含提案及决策。
 
 ## 研究资料与引文
 
-当前 head 为 `0036_research_library`。research_documents 以显式整数 rowid 对接全文索引，业务 id 唯一，按 novel_id 级联删除。保存标题、来源、分类、标签 JSON、状态、格式、正文和 revision。research_citations 经 (document_id, novel_id) 复合外键归属资料，保存来源版本、码点范围、摘录、备注和可选关联。关联仅在创建时校验，目标删除不抹去摘录。写入、索引和审计在同一事务中。
+迁移 `0036_research_library`：research_documents 以显式整数 rowid 对接全文索引，业务 id 唯一，按 novel_id 级联删除。保存标题、来源、分类、标签 JSON、状态、格式、正文和 revision。research_citations 经 (document_id, novel_id) 复合外键归属资料，保存来源版本、码点范围、摘录、备注和可选关联。关联仅在创建时校验，目标删除不抹去摘录。写入、索引和审计在同一事务中。
 
 支持 FTS5 trigram 的 SQLite 建立 research_documents_fts 外部内容表，迁移时回填并以触发器同步。查询标题、正文、来源和分类时，短于 3 码点或无索引时使用 instr；标签用 json_each 逐值匹配。可通过 session.info 中的 research_retriever 注入其他检索条件，最外层始终限制作品范围。
 
@@ -130,4 +136,4 @@ v1.2.0 的 7 种内置模板、自定义 typed schema 及字段值属于历史�
 
 已有白名单 AND/OR/NOT 只读评估、结构/一致性报告、结构化时间冲突分析、自动布局、会话位置撤销/重做、剧情历史恢复，以及伏笔网络/章节时间线；不再将这些写成未建模。全图操作级撤销、自定义等级、人物/地点完整时间约束、Agent 伏笔建议、规则自动语义一致性和完整跨域影响图仍未完成。
 
-Agent 档案 CRUD、全局/作品范围、Provider 绑定/密钥引用、运行前跨作品校验、固定角色运行快照和部分成功成果采用已有实现；受限只读上下文 capability 已接入 runtime，但尚非通用工具授权。v1.5.6 增加受限、显式 run 续跑；v1.5.7 增加团队/成员职责/依赖配置与 API 环校验，v1.5.14 已支持团队顺序和并行调度；完整身份/所有者边界、逐工具授权、分层记忆、DAG/团队任务恢复仍待完成。Phase 7 章节提案已支持逐项审批与模型复核；持久 DAG 与整书蓝图已接入，Decision、研究/检索、平行分支、未来全域备份和最终验收仍保留。实体删除入口保护已知关联，事件/时间线/伏笔删除会清理节点引用，章节删除提供保护与归档，但多态目标 ID 没有全部数据库外键。按 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) 继续开发和验收，不以局部实现宣称 Phase 完成。应用为 `1.5.17`，与备份 v21 独立。
+Agent 档案 CRUD、全局/作品范围、Provider 绑定/密钥引用、运行前跨作品校验、固定角色运行快照和部分成功成果采用已有实现；受限只读上下文 capability 已接入 runtime，但尚非通用工具授权。v1.5.6 增加受限、显式 run 续跑；v1.5.7 增加团队/成员职责/依赖配置与 API 环校验，v1.5.14 已支持团队顺序和并行调度；完整身份/所有者边界、逐工具授权、分层记忆、DAG/团队任务恢复仍待完成。Phase 7 章节提案已支持逐项审批与模型复核；持久 DAG 与整书蓝图已接入，决策及研究全文检索已接入，语义检索、平行分支、未来全域备份和最终验收仍保留。实体删除入口保护已知关联，事件/时间线/伏笔删除会清理节点引用，章节删除提供保护与归档，但多态目标 ID 没有全部数据库外键。按 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) 继续开发和验收，不以局部实现宣称 Phase 完成。应用为 `1.5.19`，与备份 v21 独立。

@@ -137,15 +137,15 @@ class RunRepository:
             character = self.session.get(Entity, character_id)
             if character is None or character.kind != "角色" or character.novel_id != payload.novel_id:
                 raise HTTPException(422, "分析人物必须属于当前作品。")
-        context = resolve_run_context(
-            self.session, payload.novel_id, payload.context, for_run=True,
-            character_id=character_id, review_suggestion=review_suggestion,
-        )
         locked = self.session.execute(update(Novel).where(Novel.id == payload.novel_id).values(
             updated_at=Novel.updated_at
         )).rowcount
         if locked != 1:
             raise HTTPException(404, "内容不存在，或已被删除。")
+        context = resolve_run_context(
+            self.session, payload.novel_id, payload.context, for_run=True,
+            character_id=character_id, review_suggestion=review_suggestion,
+        )
         active = self.session.scalar(select(Run.id).where(
             Run.novel_id == payload.novel_id, Run.status.in_(("running", "queued"))
         ).limit(1))
@@ -264,6 +264,10 @@ class RunRepository:
                     "depends_on": json.loads(member.depends_on_json),
                 } for member in team_ordered_members],
             }
+        if payload.context.decision_ids and (mode != "model" or not any(
+            "read_decisions" in snapshot["capabilities"] for snapshot in profile_snapshots.values()
+        )):
+            raise HTTPException(403, "请先选择已授权读取创作决策的 Agent 档案。")
         if payload.images and not any(
             "read_images" in snapshot["capabilities"]
             for snapshot in profile_snapshots.values()
