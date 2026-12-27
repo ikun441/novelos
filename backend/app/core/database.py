@@ -37,6 +37,7 @@ APPLICATION_TABLES = {
     "research_documents", "research_citations",
     "decision_records", "decision_links",
     "chapter_volumes", "volume_chapters",
+    "analysis_reports",
     "character_states",
     "character_knowledge",
     "character_appearances",

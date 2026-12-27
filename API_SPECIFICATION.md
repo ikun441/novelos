@@ -2,7 +2,15 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.5.20。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。卷结构、研究资料及引文与剧情历史使用 v22 作品备份（兼容 v1–v21）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.6.0。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。卷结构、研究资料及引文与剧情历史使用 v22 作品备份（兼容 v1–v21）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+
+## Agent 分析报告
+
+以下路径相对于 `/api/novels/{novel_id}/reports`。
+
+- GET /options 返回同书目标和可选档案、权限与模型密钥可用标志，不回传密钥。POST /preview 接收 scope、profile_id、可选 focus（最多 1000 字符）与 target_id。volume、chapter、character 必须指定目标，book、plot、world 不指定。预览不调用模型，返回来源、权限、模型、首轮 input_chars、estimated_tokens、parts 及 snapshot。
+- POST 根路径在预览参数外必须传 expected_snapshot。POST /{report_id}/rerun 只传 profile_id、expected_snapshot，复用原范围、目标和重点，按新材料生成独立记录，均返回 202。预览变化或同书已有活动报告返回 409。POST /{report_id}/cancel 幂等，返回报告详情。
+- GET 根路径支持 scope、target_id、limit（1–100，默认 20）和 offset，返回 total 和 items，活动优先。GET /{report_id} 返回 content、model、sources、previous_id 和 stale，已变更或移除的来源会标为过期。报告不自动进入正式内容或作品包。
 
 ## 卷结构与作品包
 

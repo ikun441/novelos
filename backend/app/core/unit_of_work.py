@@ -18,6 +18,7 @@ from backend.app.repositories.blueprints import BlueprintRepository
 from backend.app.repositories.research import ResearchRepository
 from backend.app.repositories.decisions import DecisionRepository
 from backend.app.repositories.volumes import VolumeRepository
+from backend.app.repositories.reports import ReportRepository
 from backend.app.repositories.providers import AgentProviderRepository
 from backend.app.repositories.characters import CharacterRepository
 from backend.app.repositories.maps import WorldMapRepository
@@ -44,6 +45,7 @@ class UnitOfWork:
         self.research = ResearchRepository(self.session, identifier, now, self.audit)
         self.decisions = DecisionRepository(self.session, identifier, now, self.audit)
         self.volumes = VolumeRepository(self.session, identifier, now, self.audit)
+        self.reports = ReportRepository(self.session, identifier, now, self.audit)
         self.agents = AgentProfileRepository(self.session, identifier, now, self.audit)
         self.agent_teams = AgentTeamRepository(self.session, identifier, now, self.audit)
         self.providers = AgentProviderRepository(self.session, identifier, now, self.audit)

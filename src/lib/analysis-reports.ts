@@ -1,0 +1,237 @@
+export const scopeLabels = { book: "全书", volume: "单卷", chapter: "单章", character: "人物", plot: "剧情", world: "世界观" } as const;
+export const reportStatuses = {
+  queued: "排队中", running: "分析中", completed: "已完成", failed: "失败", cancelled: "已取消", interrupted: "已中断",
+} as const;
+export const reportPageSize = 20;
+export const focusLimit = 1000;
+export type ReportScope = keyof typeof scopeLabels;
+export type ReportStatus = keyof typeof reportStatuses;
+export type ReportSubject = { scope: ReportScope; target_id: string | null };
+export type ReportTarget = ReportSubject & { title: string };
+export type ReportProfile = { id: string; name: string; capabilities: string[]; available: boolean };
+export type ReportOptions = { novel_id: string; targets: ReportTarget[]; profiles: ReportProfile[] };
+export type ReportDraft = ReportSubject & { profile_id: string; focus: string };
+export type ReportFilters = { scope: ReportScope | ""; target_id: string | null };
+export const allReports: ReportFilters = { scope: "", target_id: null };
+export type ReportSummary = ReportDraft & {
+  id: string; novel_id: string; title: string; profile_name: string; status: ReportStatus; previous_id: string | null;
+  created_at: string; updated_at: string; source_count: number; error: string;
+};
+export type ReportPage = { novel_id: string; total: number; items: ReportSummary[] };
+export type ReportSource = { type: string; id: string; title: string; revision: number | null };
+export type ReportPreview = {
+  novel_id: string; profile_id: string; profile_name: string; capabilities: string[]; model: string; sources: ReportSource[]; input_chars: number;
+  estimated_tokens: number; parts: number; snapshot: string;
+};
+export type ReportDetail = ReportSummary & { content: string; sources: ReportSource[]; stale: boolean; model: string };
+export type ReportLink = ReportSubject & Pick<ReportSummary, "novel_id" | "id" | "profile_id" | "previous_id">;
+
+const required = {
+  book: "read_chapters", volume: "read_chapters", chapter: "read_chapters", character: "read_characters",
+  plot: "read_story_graph", world: "read_world",
+} as const;
+const accessLabels = {
+  read_chapters: "章节内容", read_characters: "人物基础信息与知识边界", read_story_graph: "剧情图谱", read_world: "世界观设定",
+};
+const validId = (id: string) => typeof id === "string" && !!id.trim() && id !== "." && id !== ".." && !id.includes("\0");
+const nonnegative = (value: number) => Number.isSafeInteger(value) && value >= 0;
+const isScope = (value: string): value is ReportScope => typeof value === "string" && Object.hasOwn(scopeLabels, value);
+const strings = (values: unknown[]) => values.every(value => typeof value === "string");
+
+export function needsTarget(scope: ReportScope | "") {
+  return scope === "volume" || scope === "chapter" || scope === "character";
+}
+
+function validSubject(item: ReportSubject) {
+  return !!item && isScope(item.scope) && (needsTarget(item.scope) ? item.target_id !== null && validId(item.target_id) : item.target_id === null);
+}
+
+export function sameSubject(left: ReportSubject, right: ReportSubject) {
+  return left.scope === right.scope && left.target_id === right.target_id;
+}
+
+export function reportBase(novelId: string) {
+  if (!validId(novelId)) throw new Error("请先选择作品。");
+  return `/novels/${encodeURIComponent(novelId)}/reports`;
+}
+
+export function reportPath(novelId: string, id: string, action?: "cancel" | "rerun") {
+  if (!validId(id)) throw new Error("报告编号无效。");
+  return `${reportBase(novelId)}/${encodeURIComponent(id)}${action ? "/" + action : ""}`;
+}
+
+export function reportQuery(filters: ReportFilters, offset = 0) {
+  const { scope, target_id } = filters;
+  if ((scope !== "" && !isScope(scope)) || (target_id !== null && (!needsTarget(scope) || !validId(target_id))) || !nonnegative(offset)) {
+    throw new Error("报告筛选条件或分页无效。");
+  }
+  return "?" + new URLSearchParams({ scope, target_id: target_id ?? "", limit: String(reportPageSize), offset: String(offset) });
+}
+
+export function reportLastOffset(total: number) {
+  return Math.max(0, Math.ceil(total / reportPageSize) - 1) * reportPageSize;
+}
+
+export function checkReportOptions(options: ReportOptions, novelId: string) {
+  if (options?.novel_id !== novelId || !Array.isArray(options.targets) || !Array.isArray(options.profiles) ||
+      options.targets.some(target => !validSubject(target) || typeof target.title !== "string") ||
+      new Set(options.targets.map(target => JSON.stringify([target.scope, target.target_id]))).size !== options.targets.length ||
+      options.profiles.some(profile => !profile || !validId(profile.id) || typeof profile.name !== "string" ||
+        typeof profile.available !== "boolean" || !Array.isArray(profile.capabilities) || !strings(profile.capabilities)) ||
+      new Set(options.profiles.map(profile => profile.id)).size !== options.profiles.length) {
+    throw new Error("分析选项无效或与当前作品不符，请刷新。");
+  }
+  return options;
+}
+
+export function profileAccess(scope: ReportScope, profile?: Pick<ReportProfile, "capabilities">) {
+  const labels: string[] = [accessLabels[required[scope]]];
+  if (scope === "volume") labels.unshift("卷摘要");
+  if (scope === "world" && profile?.capabilities.includes("read_relationships")) labels.push("设定关联");
+  if (scope === "character") {
+    if (profile?.capabilities.includes("read_character_psychology")) labels.push("心理档案与状态记录");
+    if (profile?.capabilities.includes("read_relationships")) labels.push("人物关系");
+  }
+  return labels.join("、");
+}
+
+export function eligibleProfiles(options: ReportOptions, scope: ReportScope) {
+  return options.profiles.filter(profile => profile.available && profile.capabilities.includes(required[scope]));
+}
+
+export function focusLength(focus: string) {
+  return Array.from(focus).length;
+}
+
+export function reportChanged(initial: ReportDraft, draft: ReportDraft) {
+  return !sameSubject(initial, draft) || initial.profile_id !== draft.profile_id || initial.focus !== draft.focus;
+}
+
+export function isActive(report: ReportSummary) {
+  return report.status === "queued" || report.status === "running";
+}
+
+export function reportProblem(novelId: string, options: ReportOptions, draft: ReportDraft, previous?: ReportSummary | null) {
+  if (options.novel_id !== novelId || !isScope(draft.scope)) return "分析选项与当前作品或范围不符。";
+  if (previous && (!validSummary(previous, novelId) || isActive(previous) || !sameSubject(previous, draft) || previous.focus !== draft.focus)) {
+    return "追踪只能沿用本书非活动报告的范围、目标和分析重点。";
+  }
+  if (!validSubject(draft)) return needsTarget(draft.scope) ? "请选择本书中的分析目标。" : "此范围无需指定目标。";
+  if (!options.targets.some(target => sameSubject(target, draft))) return "当前目标已不可用，请刷新选项或另建报告。";
+  if (typeof draft.focus !== "string" || draft.focus.includes("\0") || focusLength(draft.focus) > focusLimit) return "分析重点不能包含空字符，且最多 1,000 个字符。";
+  const eligible = eligibleProfiles(options, draft.scope);
+  if (!eligible.length) return `暂无可用档案，请在本书启用具备「${profileAccess(draft.scope)}」读取权限和可用模型的档案。`;
+  if (!eligible.some(profile => profile.id === draft.profile_id)) return "请选择有对应权限的可用档案。";
+  return "";
+}
+
+export function reportRequest(novelId: string, options: ReportOptions, draft: ReportDraft, previous?: ReportSummary | null) {
+  checkReportOptions(options, novelId);
+  const problem = reportProblem(novelId, options, draft, previous);
+  if (problem) throw new Error(problem);
+  const { scope, target_id, profile_id, focus } = draft;
+  return previous ? { path: reportPath(novelId, previous.id, "rerun"), body: { profile_id } }
+    : { path: reportBase(novelId), body: { scope, target_id, profile_id, focus } };
+}
+
+export function reportCancelPath(novelId: string, item: ReportSummary) {
+  if (item.novel_id !== novelId || !isActive(item)) throw new Error("只能取消本书正在排队或分析的报告。");
+  return reportPath(novelId, item.id, "cancel");
+}
+
+function validSummary(item: ReportSummary, novelId: string) {
+  return validSubject(item) && item.novel_id === novelId && validId(item.id) && validId(item.profile_id) &&
+    strings([item.title, item.profile_name, item.focus, item.created_at, item.updated_at, item.error, item.status]) &&
+    Object.hasOwn(reportStatuses, item.status) && nonnegative(item.source_count) &&
+    (item.previous_id === null || (validId(item.previous_id) && item.previous_id !== item.id));
+}
+
+export function checkReportPage(page: ReportPage, novelId: string, filters: ReportFilters) {
+  if (page?.novel_id !== novelId || !Array.isArray(page.items) || !nonnegative(page.total) ||
+      page.items.length > Math.min(page.total, reportPageSize) || page.items.some(item => !validSummary(item, novelId) ||
+        (filters.scope && filters.scope !== item.scope) || (filters.target_id !== null && filters.target_id !== item.target_id)) ||
+      new Set(page.items.map(item => item.id)).size !== page.items.length || page.items.filter(isActive).length > 1) {
+    throw new Error("报告列表无效或与当前筛选不符，请刷新。");
+  }
+  return page;
+}
+
+function validSources(sources: ReportSource[]) {
+  return Array.isArray(sources) && sources.every(source => source && validId(source.id) && validId(source.type) &&
+    typeof source.title === "string" && (source.revision === null || nonnegative(source.revision)));
+}
+
+export function checkReportPreview(item: ReportPreview, novelId: string, draft: ReportDraft) {
+  if (item?.novel_id !== novelId || item.profile_id !== draft.profile_id || !validId(item.profile_name) || !validId(item.model) ||
+      !Array.isArray(item.capabilities) || !strings(item.capabilities) || !item.capabilities.includes(required[draft.scope]) ||
+      !validSources(item.sources) || !item.sources.length || ![item.parts, item.estimated_tokens, item.input_chars].every(count => nonnegative(count) && count > 0) ||
+      item.parts > 128 || item.input_chars > item.parts * 50000 || item.estimated_tokens > item.parts * 16000 ||
+      typeof item.snapshot !== "string" || !/^[0-9a-f]{64}$/.test(item.snapshot)) {
+    throw new Error("分析预览无效或与当前作品、档案不符，请重新预览。");
+  }
+  return item;
+}
+
+export function checkReportDetail(item: ReportDetail, novelId: string, expected?: string | ReportLink) {
+  const id = typeof expected === "string" ? expected : expected?.id;
+  if (!validSummary(item, novelId) || (id !== undefined && item.id !== id) || !strings([item.content, item.model]) ||
+      typeof item.stale !== "boolean" || !validSources(item.sources) || item.sources.length !== item.source_count) {
+    throw new Error("报告详情无效或与当前作品、编号不符。");
+  }
+  if (expected && typeof expected !== "string" && (expected.novel_id !== novelId || !sameSubject(item, expected) ||
+      item.profile_id !== expected.profile_id || item.previous_id !== expected.previous_id)) {
+    throw new Error("报告与选中的目标、档案或追踪关系不符，请刷新。");
+  }
+  return item;
+}
+
+export function checkReportCreated(item: ReportDetail, novelId: string, draft: ReportDraft, previous?: ReportSummary | null) {
+  checkReportDetail(item, novelId);
+  if (!sameSubject(item, draft) || item.profile_id !== draft.profile_id || item.focus.trim() !== draft.focus.trim() ||
+      item.previous_id !== (previous?.id ?? null) || (previous && (previous.novel_id !== novelId || !sameSubject(previous, item)))) {
+    throw new Error("返回的报告与本次提交不符，请先核对历史。");
+  }
+  return item;
+}
+
+export function reportLink({ id, novel_id, scope, target_id, profile_id, previous_id }: ReportSummary): ReportLink {
+  return { id, novel_id, scope, target_id, profile_id, previous_id };
+}
+
+export function checkReportTrace(item: ReportLink, trail: ReportLink[]) {
+  const next = trail[trail.length - 1];
+  if (next && (next.previous_id !== item.id || next.novel_id !== item.novel_id || !sameSubject(next, item) ||
+      trail.some(link => link.id === item.id || link.id === item.previous_id))) {
+    throw new Error("前序报告与当前追踪链不符，已停止跳转。");
+  }
+}
+
+export function compareProblem(baseline: ReportSummary, current: ReportSummary) {
+  if (baseline.novel_id !== current.novel_id || !validSubject(baseline) || !sameSubject(baseline, current)) return "仅可对照同一作品、同范围且同目标的报告。";
+  if (baseline.status !== "completed" || current.status !== "completed") return "只能对照两份已完成的报告。";
+  if (baseline.id === current.id) return "请从历史中选择另一份已完成的报告。";
+  return "";
+}
+
+export function reportRelation(baseline: ReportSummary, current: ReportSummary) {
+  const problem = compareProblem(baseline, current);
+  if (problem) throw new Error(problem);
+  if (current.previous_id === baseline.id) return "当前报告追踪自基准报告";
+  if (baseline.previous_id === current.id) return "基准报告追踪自当前报告";
+  if (current.previous_id && current.previous_id === baseline.previous_id) return "两份报告有同一前序";
+  return "同目标报告，非直接前后序";
+}
+
+export function sourceChanges(baseline: ReportSource[], current: ReportSource[]) {
+  const key = (source: ReportSource) => JSON.stringify([source.type, source.id]);
+  const remaining = new Map(baseline.map(source => [key(source), source]));
+  let added = 0;
+  let changed = 0;
+  for (const source of current) {
+    const previous = remaining.get(key(source));
+    if (!previous) added++;
+    else if (source.revision !== previous.revision || source.title !== previous.title) changed++;
+    remaining.delete(key(source));
+  }
+  return { added, removed: remaining.size, changed };
+}

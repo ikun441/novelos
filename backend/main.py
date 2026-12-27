@@ -42,6 +42,8 @@ from backend.app.api.insights import insights_router
 from backend.app.api.research import research_router
 from backend.app.api.decisions import decisions_router
 from backend.app.api.volumes import volumes_router
+from backend.app.api.reports import reports_router
+from backend.app.services.report_runtime import execute_report
 from backend.app.services.blueprint_runtime import execute_blueprint
 from backend.app.services.workflow_runtime import execute_workflow
 from backend.app.api.characters import characters_router
@@ -53,6 +55,7 @@ from backend.app.repositories.writing import record_values
 
 DATABASE = Path(os.environ.get("NOVELOS_DATABASE", str(Path(__file__).parent / "data" / "novelos.sqlite3")))
 WORKERS: set[asyncio.Task] = set()
+REPORT_WORKERS: dict[str, asyncio.Task] = {}
 SECRET_STORE = LocalSecretStore()
 ROLES = {
     "planner": {"name": "故事架构师", "job": "负责故事结构、冲突设计和章节大纲。输出具体可执行的大纲。"},
@@ -86,6 +89,7 @@ def initialize():
     with unit_of_work() as work:
         work.workflows.interrupt_stale_runs()
         work.blueprints.interrupt_stale_runs()
+        work.reports.interrupt_stale_runs()
     with database() as connection:
         legacy_key = connection.execute("SELECT value FROM settings WHERE key='api_key'").fetchone()
         if legacy_key and legacy_key[0]:
@@ -113,6 +117,20 @@ def initialize():
                 connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?)", (identifier("note"), novel_id, title, content, tag, color, now()))
             if not connection.execute("SELECT 1 FROM settings WHERE key='daily_goal'").fetchone():
                 connection.execute("INSERT INTO settings VALUES ('daily_goal', '1500')")
+
+
+def schedule_report(report_id):
+    worker = asyncio.create_task(execute_report(report_id, unit_of_work, settings_data, SECRET_STORE, generate_text))
+    REPORT_WORKERS[report_id] = worker
+    WORKERS.add(worker)
+    worker.add_done_callback(WORKERS.discard)
+    worker.add_done_callback(lambda _: REPORT_WORKERS.pop(report_id, None))
+
+
+def cancel_report(report_id):
+    worker = REPORT_WORKERS.get(report_id)
+    if worker is not None:
+        worker.cancel()
 
 
 def schedule_blueprint(run_id):
@@ -507,3 +525,4 @@ app.include_router(insights_router(unit_of_work))
 app.include_router(research_router(unit_of_work))
 app.include_router(decisions_router(unit_of_work))
 app.include_router(volumes_router(unit_of_work))
+app.include_router(reports_router(unit_of_work, settings_data, SECRET_STORE, schedule_report, cancel_report))

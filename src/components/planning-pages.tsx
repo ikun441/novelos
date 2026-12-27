@@ -36,6 +36,7 @@ import { AgentTeamManager } from "@/components/agent-team-manager";
 import { BlueprintStudio } from "@/components/blueprint-studio";
 import { InsightsWorkspace } from "@/components/insights-workspace";
 import { VolumePlanner } from "@/components/volume-planner";
+import { AnalysisReports } from "@/components/analysis-reports";
 import { ResearchWorkspace } from "@/components/research-workspace";
 import { DecisionLog } from "@/components/decision-log";
 import { ProposalPin, ProposalReview } from "@/components/proposal-review";
@@ -1824,15 +1825,17 @@ function BlueprintPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPa
   </div>;
 }
 
-type InsightSection = "stats" | "volumes";
+type InsightSection = "stats" | "volumes" | "reports";
 
 function InsightsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPageProps, "novelId" | "novelTitle" | "onNotify"> & {
   guard: React.RefObject<(() => boolean) | null>;
 }) {
   const [section, setSection] = useState<InsightSection>("stats");
-  const description = section === "volumes"
-    ? "整理《" + novelTitle + "》的卷名、摘要和章节归属，保留原稿与章节顺序。"
-    : "核对《" + novelTitle + "》的写作趋势、人物出场、剧情进度与章节依据。";
+  const description = {
+    stats: "核对《" + novelTitle + "》的写作趋势、人物出场、剧情进度与章节依据。",
+    volumes: "整理《" + novelTitle + "》的卷名、摘要和章节归属，保留原稿与章节顺序。",
+    reports: "为《" + novelTitle + "》选择分析范围与 Agent，核对来源并对比历次建议。",
+  }[section];
   return <div className="planning-page">
     <PageHeading eyebrow="STORY INTELLIGENCE · 分析与研究" title="创作分析中心"
       description={novelId ? description : "选择作品后查看创作数据。"}
@@ -1844,9 +1847,11 @@ function InsightsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPag
         options={[
           { value: "stats", label: "创作统计", icon: <Activity size={14} /> },
           { value: "volumes", label: "卷结构", icon: <Layers size={14} /> },
+          { value: "reports", label: "Agent 报告", icon: <Sparkles size={14} /> },
         ]} />
     </div>
     {section === "stats" && <InsightsWorkspace novelId={novelId} onNotify={onNotify} />}
     {section === "volumes" && <VolumePlanner novelId={novelId} onNotify={onNotify} guard={guard} />}
+    {section === "reports" && <AnalysisReports novelId={novelId} onNotify={onNotify} guard={guard} />}
   </div>;
 }

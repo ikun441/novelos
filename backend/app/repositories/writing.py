@@ -11,6 +11,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from backend.app.models import (
+    AnalysisReport,
     AuditEvent,
     BookBlueprint,
     BookBlueprintRun,
@@ -108,6 +109,7 @@ class AuditRepository:
         resource_owner = case({
             "novel": target,
             "chapter_volumes": target,
+            "analysis_report": owner(AnalysisReport),
             "chapter": func.coalesce(owner(Chapter), chapter_archive),
             "entity": case(
                 (AuditEvent.action.startswith("character.relationship_", autoescape=True), owner(CharacterRelationship)),

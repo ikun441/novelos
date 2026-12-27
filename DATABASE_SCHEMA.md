@@ -2,11 +2,15 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-文档同步至 v1.5.20：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，`0029_run_recovery` 为 run 增加图片请求、受限恢复标记及唯一续跑来源关系，`0030_agent_teams` 新增作品级团队及成员职责/依赖数据，`0031_proposals` 新增章节提案与逐项审批，`0032_proposal_reanalysis` 关联复核运行，`0033_workflow_engine` 新增工作流定义、运行、节点任务与日志，`0034_book_blueprints`、`0035_blueprint_grants` 增加蓝图与运行授权快照，`0036_research_library` 新增研究资料与引文，`0037_decision_log` 新增决策记录与关联，`0038_chapter_volumes` 增加卷和章节归属；密钥只存于本机 `.env.local`，不进入数据库。作品备份为 v22，尚未包含 Agent 档案、Provider、团队、Proposal、工作流、蓝图或决策。图片只在当前请求中转发，不存入 run/task。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案/Provider/团队和 Proposal 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+文档同步至 v1.6.0：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，`0029_run_recovery` 为 run 增加图片请求、受限恢复标记及唯一续跑来源关系，`0030_agent_teams` 新增作品级团队及成员职责/依赖数据，`0031_proposals` 新增章节提案与逐项审批，`0032_proposal_reanalysis` 关联复核运行，`0033_workflow_engine` 新增工作流定义、运行、节点任务与日志，`0034_book_blueprints`、`0035_blueprint_grants` 增加蓝图与运行授权快照，`0036_research_library` 新增研究资料与引文，`0037_decision_log` 新增决策记录与关联，`0038_chapter_volumes` 增加卷和章节归属，`0039_analysis_reports` 增加分析报告；密钥只存于本机 `.env.local`，不进入数据库。作品备份为 v22，尚未包含 Agent 档案、Provider、团队、Proposal、工作流、蓝图、决策或分析报告。图片只在当前请求中转发，不存入 run/task。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案/Provider/团队和 Proposal 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+
+## 分析报告
+
+当前 head 为 `0039_analysis_reports`。analysis_reports 保存分析请求、重点、模型名、权限和连接摘要、来源清单与摘要、正文、错误及状态。目标不设活动对象外键，来源被移除后仍可查阅历史并标为过期。previous_id 与 novel_id 组成同书自引用外键，删除作品级联清理报告。部分唯一索引限定每书仅一项 queued/running，另有作品历史与目标索引。仅 running 允许持有 worker_id。审计只记作品与状态，不保存输入材料原文或密钥。报告尚不进入 v22 备份。
 
 ## 章节分卷
 
-当前 head 为 `0038_chapter_volumes`。chapter_volumes 保存卷 ID、作品 ID、卷名、摘要和位置；卷名及从零开始的卷序各自在书内唯一。volume_chapters 使用 chapter_id 主键和两组含 novel_id 的复合外键，防止跨书归属。删除卷或章节仅级联删除归属，不删除对方。旧章节默认未分卷。
+`0038_chapter_volumes` 新增两张表。chapter_volumes 保存卷 ID、作品 ID、卷名、摘要和位置；卷名及从零开始的卷序各自在书内唯一。volume_chapters 使用 chapter_id 主键和两组含 novel_id 的复合外键，防止跨书归属。删除卷或章节仅级联删除归属，不删除对方。旧章节默认未分卷。
 
 卷结构与增删、重排章节共用 novels.structure_revision。整组写入、推进目录版本与 volumes.updated 审计同事务。章节归档保留原卷身份，不按名称猜测归属。v22 备份将归属放入各卷的 chapter_ids，并保留研究资料文本、引文和目标。恢复生成副本 ID，全文索引由触发器重建，不复制索引表或原始附件。
 
