@@ -135,7 +135,7 @@ class BackupResearchVolumeTests(unittest.TestCase):
             "volumes": [{"title": "其他作品分卷", "chapter_ids": [other["last_chapter_id"]]}],
         }).raise_for_status()
         original = self.read(self.base + "/backup")
-        self.assertEqual(original["version"], 22)
+        self.assertEqual(original["version"], 23)
         self.assertEqual(original["volumes"], self.read(self.base + "/volumes")["volumes"])
         self.assertNotIn("其他作品", json.dumps(original, ensure_ascii=False))
         self.assertEqual(original["research_documents"], [{key: value for key, value in source.items() if key != "citations"}])
@@ -147,7 +147,7 @@ class BackupResearchVolumeTests(unittest.TestCase):
                     raw = self.client.get(self.base + "/backup?format=zip").raise_for_status().content
                     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
                         manifest = json.loads(archive.read("manifest.json"))
-                        self.assertEqual(manifest["project_version"], 22)
+                        self.assertEqual(manifest["project_version"], 23)
                         self.assertEqual(len(archive.namelist()), 5)
                         self.assertTrue(all(name in ("manifest.json", "project.json") or name.startswith("chapters/")
                                             for name in archive.namelist()))
@@ -371,31 +371,56 @@ class BackupResearchVolumeTests(unittest.TestCase):
     def test_all_legacy_versions_and_version_gates(self):
         package = self.read(self.base + "/backup")
         legacy = {key: package[key] for key in ("format", "exported_at", "novel", "chapters", "snapshots", "entities", "notes")}
-        for version in range(1, 22):
+        for version in range(1, 23):
             with self.subTest(version=version):
                 payload = (legacy if version % 2 else package) | {"version": version}
                 preview = self.create("/api/backups/preview", **payload)
                 self.assert_counts(preview, (0, 0, 0))
+                self.assertEqual((preview["story_branches"], preview["story_branch_versions"]), (0, 0))
                 restored = self.create("/api/backups/restore", **payload)
                 result = self.read(f"/api/novels/{restored['id']}/backup")
-                for field in ("volumes", "research_documents", "research_citations"):
+                for field in ("volumes", "research_documents", "research_citations", "story_branches", "story_branch_versions"):
                     self.assertEqual(result[field], [])
         self.populate()
         populated = self.read(self.base + "/backup")
         for field in ("volumes", "research_documents", "research_citations"):
             self.assert_invalid(legacy | {"version": 21, field: populated[field]})
-        for version in (True, 22.0, "22", 23):
+        for version in (True, 22.0, "22", 23.0, "23", 24):
             self.assert_invalid(package | {"version": version})
+
+    def test_v22_json_and_zip_restore_research_and_volumes_without_branch_fields(self):
+        source = self.populate()
+        legacy = self.read(self.base + "/backup")
+        legacy["version"] = 22
+        del legacy["story_branches"], legacy["story_branch_versions"]
+        for field in ("volumes", "research_documents", "research_citations"):
+            self.assert_invalid({key: value for key, value in legacy.items() if key != field})
+        for options in ({"json": legacy}, {"content": build_archive(legacy), "headers": {"content-type": "application/zip"}}):
+            with self.subTest(archive="content" in options):
+                preview = self.client.post("/api/backups/preview", **options).raise_for_status().json()
+                self.assertEqual(preview["version"], 22)
+                self.assert_counts(preview, (2, 1, 5))
+                self.assertEqual((preview["story_branches"], preview["story_branch_versions"]), (0, 0))
+                restored = self.client.post("/api/backups/restore", **options).raise_for_status().json()
+                result = self.read(f"/api/novels/{restored['id']}/backup")
+                self.assertEqual(result["version"], 23)
+                self.assertEqual((result["story_branches"], result["story_branch_versions"]), ([], []))
+                self.assertEqual([item["title"] for item in result["volumes"]], ["航路", "空卷"])
+                self.assertEqual(result["research_documents"][0]["content"], source["content"])
+                self.assertEqual([item["stale"] for item in result["research_citations"]], [False] * 4 + [True])
 
     def test_markdown_and_txt_import_empty_research_and_volumes(self):
         for media_type, body in (("text/markdown", "# 新书\n\n## 上篇\n正文"), ("text/plain", "《新书》\n【第1章：上篇】\n正文")):
             options = {"content": body.encode(), "headers": {"content-type": media_type}}
             preview = self.client.post("/api/backups/preview", **options).raise_for_status().json()
             self.assert_counts(preview, (0, 0, 0))
-            self.assertEqual((preview["version"], preview["title"], preview["chapters"]), (22, "新书", 1))
+            self.assertEqual((preview["version"], preview["title"], preview["chapters"]), (23, "新书", 1))
+            self.assertEqual((preview["story_branches"], preview["story_branch_versions"]), (0, 0))
             restored = self.client.post("/api/backups/restore", **options).raise_for_status().json()
             chapter, = self.read(f"/api/novels/{restored['id']}")["chapters"]
             self.assertEqual((chapter["title"], chapter["content"]), ("上篇", "正文"))
+            result = self.read(f"/api/novels/{restored['id']}/backup")
+            self.assertEqual((result["story_branches"], result["story_branch_versions"]), ([], []))
 
     def test_legacy_entity_fields_and_snapshot_versions(self):
         self.create(self.base + "/entities", name="旧港", kind="地点", content="故地")
@@ -449,6 +474,9 @@ class BackupResearchVolumeTests(unittest.TestCase):
         with database_connection(self.path) as connection:
             connection.execute("DROP TABLE volume_chapters")
         self.assertEqual(self.client.get(self.base + "/backup").status_code, 503)
+        self.assertEqual(self.client.post("/api/backups/restore", json=package).status_code, 503)
+        del package["story_branches"], package["story_branch_versions"]
+        package["version"] = 22
         self.assertEqual(self.client.post("/api/backups/restore", json=package).status_code, 503)
         for field in ("volumes", "research_documents", "research_citations"):
             del package[field]

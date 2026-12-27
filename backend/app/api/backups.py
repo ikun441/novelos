@@ -64,6 +64,8 @@ def backups_router(database_factory):
             "volumes": len(package.volumes),
             "research_documents": len(package.research_documents),
             "research_citations": len(package.research_citations),
+            "story_branches": len(package.story_branches),
+            "story_branch_versions": len(package.story_branch_versions),
             "chapter_versions": len(package.chapter_versions),
             "chapter_archives": len(package.chapter_archives),
             "entities": len(package.entities),

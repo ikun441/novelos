@@ -33,7 +33,7 @@ Windows venv 解释器为 .venv/Scripts/python.exe；上述 shell 命令需替�
 在独立检出目录中安装开发依赖，不复制现有数据库或本地模型密钥。先完成 `npm ci`，然后执行：
 
     .venv/bin/python -m pip install -r backend/requirements-dev.txt
-    .venv/bin/python -m mypy backend/app backend/main.py
+    .venv/bin/python -m mypy backend/app backend/main.py backend/seed.py
     .venv/bin/python -m pytest -q backend
     node --test scripts/test-*.mjs
     npm run typecheck

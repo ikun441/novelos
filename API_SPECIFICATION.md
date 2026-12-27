@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.6.5。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。卷结构、研究资料及引文与剧情历史使用 v22 作品备份（兼容 v1–v21）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.6.6。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。卷结构、研究资料及引文与剧情历史使用 v22 作品备份（兼容 v1–v21）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 剧情与事件上下文
 
@@ -42,7 +42,7 @@ GET /api/novels/{novel_id}/knowledge/search 支持 q（最多 120 字符）、ca
 - `GET /api/novels/{novel_id}/volumes` 返回 novel_id、structure_revision、按卷序排列的 volumes 和按章序排列的 chapters 摘要，不含正文。作品详情的 chapter_volumes 把已分卷章节 ID 映射到卷名。
 - `PUT /api/novels/{novel_id}/volumes` 用 structure_revision 和完整 volumes 数组原子替换并返回新目录。每卷提交 title（去首尾空白、不重复，最长 100 字符）、summary（可选，最多 4000 字符）、chapter_ids，已有卷必须带本书 id，新卷省略 id。允许空卷，每书最多 500 卷，每章至多一卷。省略旧卷会解除归属，不改章序、正文或正文修订号。作品不存在返回 404，旧目录返回 409，非法归属或重复项返回 422。
 - 章节删除影响和归档中以 chapter_volume 记录原卷。恢复时仅连接仍存在的同书原卷，否则报告 restoration_warnings 并保留未分卷状态。
-- v22 作品包必须提供 volumes、research_documents 和 research_citations 三个数组。预览返回对应计数。引文保留码点范围、原文、来源版本和失效标记；恢复重映射资料、卷、章节和引文目标。旧 v1–v21 可缺省这些数组或提供空数组，不能夹带非空新数据。Markdown/TXT 仅交换正文，不生成卷或资料。
+- v22 起，作品包必须提供 volumes、research_documents 和 research_citations 三个数组。预览返回对应计数。引文保留码点范围、原文、来源版本和失效标记；恢复重映射资料、卷、章节和引文目标。旧 v1–v21 可缺省这些数组或提供空数组，不能夹带非空新数据。Markdown/TXT 仅交换正文，不生成卷或资料。
 
 ## 创作决策记录
 
@@ -52,7 +52,7 @@ GET /api/novels/{novel_id}/knowledge/search 支持 q（最多 120 字符）、ca
 - POST 根路径（201）：title、reason、author_decision、status 为必填；original_content 和 suggested_content 至少一项非空。status 取 accepted、rejected 或 revised。links 最多 50 个不重复的 {target_type, target_id}，类型为 character、chapter、plot_node 或 proposal。
 - POST /{decision_id}/supersede（201）：传入同样的完整新记录及旧 revision，原记录标记 superseded。并发冲突为 409，不提供原位编辑和删除。
 - 章节提案审批、取代与决策写入同一事务。已否决的同书同章相同建议必须补充可核验的新章节、设定或灵感摘录，否则创建返回 409。比较忽略空白、部分不可见字符、兼容字形和大小写，非语义推断。每条证据最多 2,000 码点，最多 100 条。
-- 协作 context.decision_ids 可手选最多 30 条摘要，要求同一可用角色具备 read_decisions；全书模式不会自动加入。提案与决策不在 v22 作品包内。
+- 协作 context.decision_ids 可手选最多 30 条摘要，要求同一可用角色具备 read_decisions；全书模式不会自动加入。提案与决策不在 v23 作品包内。
 
 ## 研究资料库
 
@@ -86,7 +86,7 @@ GET /api/novels/{novel_id}/knowledge/search 支持 q（最多 120 字符）、ca
 | POST /{blueprint_id}/accept-all | 仅接受有内容、未过期的待审模块；无可接受模块返回 409，不逆转拒绝。 |
 | POST /{blueprint_id}/publish | 需 confirm_publish=true 与非空、不重复的 stages，只允许已接受且无需复核的模块。替换正式框架快照，不写入章节、地图或设定库。 |
 
-生成前后及恢复时复核档案与模型配置；拒绝和待复核稿件不进入下游上下文。暂停不撤回已发出的请求。蓝图不在 v22 作品包中。
+生成前后及恢复时复核档案与模型配置；拒绝和待复核稿件不进入下游上下文。暂停不撤回已发出的请求。蓝图不在 v23 作品包中。
 
 ## 通用错误与请求限制
 
@@ -104,13 +104,19 @@ v1.3.0 撤下整个 `/api/project-types` 活动接口族：集合 GET/POST、资
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| GET `/api/novels/{novel_id}/backup?format=json` 或 `format=zip` | 当前 v22 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
-| POST /api/backups/preview | 校验 JSON/ZIP/Markdown/TXT 并返回作品/章节/章节归档/版本/设定/地图（含地图历史与规则正文证据）/故事事件/时间线/剧情节点/连线/笔记数量与同名冲突预览；含分卷、研究资料、引文及剧情节点/连线历史数量，不写入数据 |
+| GET `/api/novels/{novel_id}/backup?format=json` 或 `format=zip` | 当前 v23 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
+| POST /api/backups/preview | 校验 JSON/ZIP/Markdown/TXT 并返回作品/章节/章节归档/版本/设定/地图（含地图历史与规则正文证据）/故事事件/时间线/剧情节点/连线/笔记数量与同名冲突预览；含实验分支、分支修订、分卷、研究资料、引文及剧情节点/连线历史数量，不写入数据 |
 | POST /api/backups/restore | JSON/ZIP/Markdown/TXT raw body，最大 10 MiB；成功 201 恢复为新副本，不覆盖已有作品；验证失败 422，超限 413 |
 
-JSON 格式当前为 `novelos-project-backup` v22，包含 `plot_node_versions`、`plot_edge_versions`，保留已删除节点/连线的身份与快照；兼容 v1–v21，旧包缺少历史字段时按空列表处理，不补造历史。历史项含 `id`、`node_id` 或 `edge_id`、`novel_id`、`revision`、`snapshot_json`、`source`、`created_at`。导入验证快照身份/归属/revision 与外层一致、修订号唯一、位置有效、连线端点可由活动或历史节点解释、已知关联类型匹配；活动记录的历史 revision 必须小于当前 revision。验证失败返回 422；历史迁移未就绪时恢复返回 503。导出同样校验完整性，损坏或错误跨作品关联返回 409。
+JSON 格式当前为 `novelos-project-backup` v23，包含 `plot_node_versions`、`plot_edge_versions`，保留已删除节点/连线的身份与快照；兼容 v1–v22，旧包缺少历史字段时按空列表处理，不补造历史。历史项含 `id`、`node_id` 或 `edge_id`、`novel_id`、`revision`、`snapshot_json`、`source`、`created_at`。导入验证快照身份/归属/revision 与外层一致、修订号唯一、位置有效、连线端点可由活动或历史节点解释、已知关联类型匹配；活动记录的历史 revision 必须小于当前 revision。验证失败返回 422；历史迁移未就绪时恢复返回 503。导出同样校验完整性，损坏或错误跨作品关联返回 409。
 
-恢复始终创建新作品，重映射剧情线、活动及已删除节点/连线、历史项和快照内 ID、节点跨域目标、多线归属，以及活动/历史条件树中 `reference.target_id` 的 `equals` 字符串值；不对自由文本进行 ID 替换。历史目标已删除时生成副本独立的归档引用，不创建目标对象、不复用源作品 ID，后续历史恢复仍需目标存在且归属正确。章节归档仍包含正文、快照、版本和引用；章节恢复尽可能重建有效关联，缺失或冲突以 `restoration_warnings` 返回。作品包排除 API key/settings、author profile、Agent 档案、团队、提案、决策、工作流、蓝图、全局笔记、runs/tasks 及尚未实现的未来领域/媒体附件。
+恢复始终创建新作品，重映射剧情线、活动及已删除节点/连线、历史项和快照内 ID、节点跨域目标、多线归属，以及活动/历史条件树中 `reference.target_id` 的 `equals` 字符串值；不对自由文本进行 ID 替换。历史目标已删除时生成副本独立的归档引用，不创建目标对象、不复用源作品 ID，后续历史恢复仍需目标存在且归属正确。章节归档仍包含正文、快照、版本和引用；章节恢复尽可能重建有效关联，缺失或冲突以 `restoration_warnings` 返回。作品包排除 API key/settings、author profile、Agent 档案、团队、提案、决策、工作流、蓝图、分析报告、全局笔记、runs/tasks 及尚未实现的未来领域/媒体附件。
+
+### 实验分支（v23 起）
+
+- JSON 和 ZIP 内的 project.json 必须包含 `story_branches` 与 `story_branch_versions` 两个数组，无分支时传空数组。预览返回同名计数。v1–v22 可省略或传空数组，不能降版携带非空分支。
+- 分支保存名称、来源分支与源修订、条目数、内部连线及当前修订。修订按分支从 1 连续编号，保留动作、时间、变更目标、基线和实验稿。拒绝缺失、重复、跨作品、复制来源成环或与来源版本不一致的数据。
+- 恢复仅在新副本重建分支与修订；丢失的目标保留独立身份，绝不按同名对象猜测关联。ZIP 内章节 Markdown 只包含正式稿。
 
 ## 章节删除与归档
 
@@ -294,7 +300,7 @@ v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务
 
 FastAPI `/docs` 和 `/openapi.json` 提供当前接口发现。当前已有人物状态/认知/出场/关系及领域历史、地图 CRUD/历史、世界规则正文证据与引用来源追踪、故事事件/多时间线及只读时间冲突报告、伏笔列表/网络/章节时间线、剧情线/节点多线归属、条件只读评估、结构/一致性报告、自动布局/会话位置撤销，以及 Agent 档案/运行快照/部分成功成果采用。v1.4.20 增量为剧情节点/连线持久历史与已删恢复、v21 备份及副本 ID 重映射；本轮集成和测试结果由主代理补充。
 
-上述只读报告、正文候选和规则证据不构成自动语义一致性判定。全图操作级撤销、人物/地点完整时间约束、Agent 伏笔建议、跨域影响图与审批批量修改仍未完成。Phase 6 身份/所有者边界、通用逐工具授权、团队恢复，以及 Phase 7 持久化工作流和完整验收仍待推进。应用版本按 `1.5.20 → 1.6.0` 推进，不与备份格式版本混用。
+上述只读报告、正文候选和规则证据不构成自动语义一致性判定。全图操作级撤销、人物/地点完整时间约束、Agent 伏笔建议、跨域影响图与审批批量修改仍未完成。Phase 6 身份/所有者边界、通用逐工具授权、团队恢复，以及 Phase 7 跨域审批和完整验收仍待推进。应用版本按 `1.5.20 → 1.6.0` 推进，不与备份格式版本混用。
 
 ## v1.3.11 事务与协作状态
 

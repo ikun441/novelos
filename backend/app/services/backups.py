@@ -21,6 +21,10 @@ from backend.app.schemas.writing import (
     BaziProfile, CharacterProfile, CharacterStateSuggestionChanges, JungProfile, OceanProfile, WorldMapDocument,
 )
 from backend.app.schemas.plot import PlotCondition
+from backend.app.services.backup_branches import (
+    BRANCH_TABLES, BackupBranch, BackupBranchVersion, alias_archived_characters, branch_references, check_branch_owners,
+    read_branches, remap_branch_references, restore_branches, validate_branches,
+)
 from backend.app.services.backup_research_volumes import (
     RESEARCH_VOLUME_TABLES, BackupResearchCitation, BackupResearchDocument, BackupVolume,
     read_research_volumes, restore_research_volumes, validate_research_volumes,
@@ -28,7 +32,7 @@ from backend.app.services.backup_research_volumes import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 22
+BACKUP_VERSION = 23
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -590,6 +594,8 @@ class BackupPackage(StrictModel):
     volumes: list[BackupVolume] = Field(default_factory=list, max_length=500)
     research_documents: list[BackupResearchDocument] = Field(default_factory=list, max_length=100_000)
     research_citations: list[BackupResearchCitation] = Field(default_factory=list, max_length=500_000)
+    story_branches: list[BackupBranch] = Field(default_factory=list, max_length=10_000)
+    story_branch_versions: list[BackupBranchVersion] = Field(default_factory=list, max_length=500_000)
 
     @model_validator(mode="after")
     def validate_version_fields(self):
@@ -599,6 +605,11 @@ class BackupPackage(StrictModel):
                 raise ValueError("incomplete volume and research backup")
         elif self.volumes or self.research_documents or self.research_citations:
             raise ValueError("volume or research data exceeds declared version")
+        if self.version >= 23:
+            if not set(BRANCH_TABLES).issubset(self.model_fields_set):
+                raise ValueError("incomplete branch backup")
+        elif self.story_branches or self.story_branch_versions:
+            raise ValueError("branch data exceeds declared version")
         return self
 
 
@@ -679,16 +690,11 @@ def build_backup(connection, novel_id):
             raise HTTPException(409, "作品关联的自定义类型不存在，无法备份。")
         try:
             schema = json.loads(type_row["schema_json"])
-            checked_type = LegacyProjectType.model_validate(
+            project_type = LegacyProjectType.model_validate(
                 {"name": type_row["name"], "description": type_row["description"], "fields": schema}
             )
         except (TypeError, ValueError, ValidationError) as error:
             raise HTTPException(409, "作品模板结构损坏，无法备份。") from error
-        project_type = {
-            "name": checked_type.name,
-            "description": checked_type.description,
-            "schema": [field.model_dump() for field in checked_type.fields],
-        }
     if not _table_exists(connection, "chapters") or not _table_exists(connection, "snapshots") or not _table_exists(connection, "entities") or not _table_exists(connection, "notes"):
         raise HTTPException(503, "作品数据迁移尚未完成，暂时无法备份。")
     if not _table_exists(connection, "chapter_deletion_archives"):
@@ -719,6 +725,8 @@ def build_backup(connection, novel_id):
         raise HTTPException(503, "剧情图迁移尚未完成，暂时无法完整备份。")
     if any(not _table_exists(connection, table) for table in RESEARCH_VOLUME_TABLES):
         raise HTTPException(503, "分卷或研究资料迁移尚未完成，暂时无法完整备份。")
+    if any(not _table_exists(connection, table) for table in BRANCH_TABLES):
+        raise HTTPException(503, "实验分支迁移尚未完成，暂时无法完整备份。")
     chapters = [dict(row) for row in connection.execute(
         "SELECT id,novel_id,title,content,status,position,revision,created_at,updated_at FROM chapters WHERE novel_id=? ORDER BY position,id",
         (novel_id,),
@@ -805,10 +813,10 @@ def build_backup(connection, novel_id):
             })
     if project_type is not None:
         entity_ids = {entity["id"] for entity in entities}
-        for field in project_type["schema"]:
-            if field["type"] != "relation":
+        for field in project_type.fields:
+            if field.type != "relation":
                 continue
-            relation = package_novel["custom_fields"].get(field["key"])
+            relation = package_novel["custom_fields"].get(field.key)
             if relation is None or relation == "":
                 continue
             if not isinstance(relation, str) or (relation != novel_id and relation not in entity_ids):
@@ -1019,7 +1027,11 @@ def build_backup(connection, novel_id):
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
         "exported_at": datetime.now(timezone.utc).isoformat(),
-        "project_type": project_type,
+        "project_type": {
+            "name": project_type.name,
+            "description": project_type.description,
+            "schema": [field.model_dump() for field in project_type.fields],
+        } if project_type is not None else None,
         "novel": package_novel,
         "chapters": chapters,
         "snapshots": snapshots,
@@ -1051,6 +1063,7 @@ def build_backup(connection, novel_id):
         "foreshadowings": foreshadowings,
         "foreshadowing_links": foreshadowing_links,
         **read_research_volumes(connection, novel_id),
+        **read_branches(connection, novel_id, MAX_BACKUP_BYTES, _unique_json_object),
     }
     try:
         package, _, _, _ = _validated_package(data, export_connection=connection)
@@ -1078,6 +1091,8 @@ def build_backup(connection, novel_id):
         "volumes": len(package.volumes),
         "research_documents": len(package.research_documents),
         "research_citations": len(package.research_citations),
+        "story_branches": len(package.story_branches),
+        "story_branch_versions": len(package.story_branch_versions),
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
     return document
@@ -1254,16 +1269,20 @@ def _validate_plot_history(node_versions, edge_versions, nodes, edges, novel_id)
         if version.novel_id != novel_id or version.id in node_version_ids or revision_key in node_version_revisions:
             raise ValueError("plot node history ownership or revision mismatch")
         try:
-            snapshot = BackupPlotNodeSnapshot.model_validate_json(version.snapshot_json)
+            node_snapshot = BackupPlotNodeSnapshot.model_validate_json(version.snapshot_json)
         except (TypeError, ValueError, ValidationError) as error:
             raise ValueError("plot node history snapshot is invalid") from error
-        if snapshot.id != version.node_id or snapshot.novel_id != novel_id or snapshot.revision != version.revision:
+        if (
+            node_snapshot.id != version.node_id
+            or node_snapshot.novel_id != novel_id
+            or node_snapshot.revision != version.revision
+        ):
             raise ValueError("plot node history snapshot identity mismatch")
         if version.node_id in current_nodes and version.revision >= current_nodes[version.node_id]:
             raise ValueError("plot node history revision exceeds the current record")
-        if len(set(snapshot.plot_line_ids)) != len(snapshot.plot_line_ids):
+        if len(set(node_snapshot.plot_line_ids)) != len(node_snapshot.plot_line_ids):
             raise ValueError("plot node history contains duplicate plot lines")
-        targets = [(item.target_type, item.target_id) for item in snapshot.references]
+        targets = [(item.target_type, item.target_id) for item in node_snapshot.references]
         if len(set(targets)) != len(targets):
             raise ValueError("plot node history contains duplicate references")
         node_ids.add(version.node_id)
@@ -1278,16 +1297,16 @@ def _validate_plot_history(node_versions, edge_versions, nodes, edges, novel_id)
         if version.novel_id != novel_id or version.id in edge_version_ids or revision_key in edge_version_revisions:
             raise ValueError("plot edge history ownership or revision mismatch")
         try:
-            snapshot = BackupPlotEdgeSnapshot.model_validate_json(version.snapshot_json)
+            edge_snapshot = BackupPlotEdgeSnapshot.model_validate_json(version.snapshot_json)
         except (TypeError, ValueError, ValidationError) as error:
             raise ValueError("plot edge history snapshot is invalid") from error
         if (
-            snapshot.id != version.edge_id
-            or snapshot.novel_id != novel_id
-            or snapshot.revision != version.revision
-            or snapshot.source not in node_ids
-            or snapshot.target not in node_ids
-            or snapshot.source == snapshot.target
+            edge_snapshot.id != version.edge_id
+            or edge_snapshot.novel_id != novel_id
+            or edge_snapshot.revision != version.revision
+            or edge_snapshot.source not in node_ids
+            or edge_snapshot.target not in node_ids
+            or edge_snapshot.source == edge_snapshot.target
         ):
             raise ValueError("plot edge history snapshot identity or endpoint mismatch")
         if version.edge_id in current_edges and version.revision >= current_edges[version.edge_id]:
@@ -1328,7 +1347,17 @@ def _history_target_types(package, record_ids):
 
 
 def _export_orphan_targets(connection, package, record_types, volume_groups):
-    missing_volumes = {}
+    archived_runs: dict[str, str] = {}
+    for archive in package.chapter_archives:
+        references = archive.archive["references"]
+        for item in references.get("runs", []):
+            item["id"] = _mapped_backup_reference(archived_runs, item["id"], "archived-run")
+            item["context_json"] = "{}"
+        for group in references.get("summary", []):
+            if group.get("type") == "agent_context":
+                group["ids"] = [_mapped_backup_reference(archived_runs, identifier, "archived-run")
+                                for identifier in group.get("ids", [])]
+    missing_volumes: dict[str, str] = {}
     for group in volume_groups:
         volume_id = group["ids"][0]
         if volume_id not in record_types:
@@ -1338,12 +1367,22 @@ def _export_orphan_targets(connection, package, record_types, volume_groups):
         (json.dumps(list(missing_volumes)),),
     ).fetchone():
         raise ValueError("archived volume belongs to another novel")
-    missing_targets = {}
+    missing_targets: dict[str, str] = {}
     for citation in package.research_citations:
         if citation.target_id is not None and citation.target_id not in record_types:
             citation.target_id = _mapped_backup_reference(
                 missing_targets, citation.target_id, f"archived-research-{citation.target_type}",
             )
+    if package.story_branches:
+        references = branch_references(package)
+        check_branch_owners(connection, package.novel.id, references)
+        for identifier, kind in references.items():
+            if identifier not in record_types:
+                _mapped_backup_reference(missing_targets, identifier, f"archived-branch-{kind}")
+        alias_archived_characters(package, {
+            identifier: alias for identifier, alias in missing_targets.items() if references.get(identifier) == "character"
+        })
+        remap_branch_references(package, missing_targets)
 
 
 def _validate_plot_lines(lines, assignments, nodes, novel_id):
@@ -1491,7 +1530,6 @@ def _remap_chapter_archive(archive, novel_id, id_map, map_layer_ids, map_object_
         item["character_id"] = _mapped_backup_reference(id_map, item["character_id"], "archived-character")
         item["trigger_chapter_id"] = _mapped_backup_reference(id_map, item.get("trigger_chapter_id"), "archived-chapter")
         item["next_appearance_chapter_id"] = _mapped_backup_reference(id_map, item.get("next_appearance_chapter_id"), "archived-chapter")
-        item["variables"] = json.loads(item.pop("variables_json") or "[]")
         for field in ("trigger_chapter_id", "next_appearance_chapter_id"):
             if item.get(field) == id_map[chapter_id]:
                 item[field] = id_map[chapter_id]
@@ -1577,33 +1615,37 @@ def _validated_package(document, *, export_connection=None):
         for note in package.notes:
             if note.novel_id != source_id:
                 raise ValueError("note ownership mismatch")
-        for item in package.story_events:
-            if item.novel_id != source_id:
+        for story_event in package.story_events:
+            if story_event.novel_id != source_id:
                 raise ValueError("story event ownership mismatch")
-        for item in package.story_event_references:
-            if item.novel_id != source_id:
+        for event_reference in package.story_event_references:
+            if event_reference.novel_id != source_id:
                 raise ValueError("story event reference ownership mismatch")
-        for item in package.story_timelines:
-            if item.novel_id != source_id:
+        for timeline in package.story_timelines:
+            if timeline.novel_id != source_id:
                 raise ValueError("story timeline ownership mismatch")
-        for item in package.story_timeline_events:
-            if item.novel_id != source_id:
+        for timeline_event in package.story_timeline_events:
+            if timeline_event.novel_id != source_id:
                 raise ValueError("story timeline event ownership mismatch")
-        for item in package.foreshadowings:
-            if item.novel_id != source_id:
+        for foreshadowing in package.foreshadowings:
+            if foreshadowing.novel_id != source_id:
                 raise ValueError("foreshadowing ownership mismatch")
-        for item in package.foreshadowing_links:
-            if item.novel_id != source_id:
+        for foreshadowing_link in package.foreshadowing_links:
+            if foreshadowing_link.novel_id != source_id:
                 raise ValueError("foreshadowing link ownership mismatch")
         volume_groups = []
-        for item in package.chapter_archives:
-            if item.novel_id != source_id:
+        for chapter_archive in package.chapter_archives:
+            if chapter_archive.novel_id != source_id:
                 raise ValueError("chapter archive ownership mismatch")
-            archived = item.archive
+            archived = chapter_archive.archive
             if archived.get("schema_version") != 1:
                 raise ValueError("unsupported chapter archive schema")
             chapter = BackupChapter.model_validate(archived.get("chapter"))
-            if chapter.id != item.original_chapter_id or chapter.novel_id != source_id or chapter.title != item.chapter_title:
+            if (
+                chapter.id != chapter_archive.original_chapter_id
+                or chapter.novel_id != source_id
+                or chapter.title != chapter_archive.chapter_title
+            ):
                 raise ValueError("chapter archive identity mismatch")
             for version in archived.get("versions", []):
                 checked = BackupChapterVersion.model_validate(version)
@@ -1657,12 +1699,14 @@ def _validated_package(document, *, export_connection=None):
             for reference in references.get("character_appearances", []):
                 BackupCharacterAppearance.model_validate(reference)
             for reference in references.get("character_states", []):
-                state = dict(reference)
                 try:
-                    state["variables"] = json.loads(state.pop("variables_json") or "[]")
-                except (TypeError, ValueError) as error:
+                    if export_connection is not None and "variables_json" not in reference and "variables" in reference:
+                        reference["variables_json"] = json.dumps(reference.pop("variables"), ensure_ascii=False)
+                    archived_state = dict(reference)
+                    archived_state["variables"] = json.loads(archived_state.pop("variables_json") or "[]")
+                except (KeyError, TypeError, ValueError) as error:
                     raise ValueError("chapter archive character state is invalid") from error
-                BackupCharacterState.model_validate(state)
+                BackupCharacterState.model_validate(archived_state)
             for reference in references.get("foreshadowings", []):
                 BackupForeshadowing.model_validate(reference)
             for reference in references.get("entities", []):
@@ -1694,6 +1738,11 @@ def _validated_package(document, *, export_connection=None):
                     raise ValueError("chapter archive Agent context is invalid") from error
                 if not isinstance(context, dict):
                     raise ValueError("chapter archive Agent context is invalid")
+                if package.version >= 23 and (
+                    set(reference) != {"id", "context_json"} or not isinstance(reference["id"], str)
+                    or not reference["id"].strip() or (export_connection is None and reference["context_json"] != "{}")
+                ):
+                    raise ValueError("invalid archived run placeholder")
         chapter_ids = {chapter.id for chapter in package.chapters}
         archived_chapter_ids = {item.original_chapter_id for item in package.chapter_archives}
         historical_chapter_ids = chapter_ids | archived_chapter_ids
@@ -1767,72 +1816,90 @@ def _validated_package(document, *, export_connection=None):
                 raise ValueError("duplicate entity version revision")
             seen_versions.add(version_key)
         rule_evidence_ids = set()
-        for item in package.world_rule_evidence:
-            entity = entity_by_id.get(item.entity_id)
-            chapter = chapter_by_id.get(item.chapter_id)
-            if entity is None or chapter is None or item.id in rule_evidence_ids:
+        for rule_evidence in package.world_rule_evidence:
+            evidence_entity = entity_by_id.get(rule_evidence.entity_id)
+            evidence_chapter = chapter_by_id.get(rule_evidence.chapter_id)
+            if evidence_entity is None or evidence_chapter is None or rule_evidence.id in rule_evidence_ids:
                 raise ValueError("world rule evidence ownership mismatch")
-            if item.rule_revision > (entity.rule_revision or 0):
+            if rule_evidence.rule_revision > (evidence_entity.rule_revision or 0):
                 raise ValueError("world rule evidence revision mismatch")
-            if item.chapter_revision > chapter.revision:
+            if rule_evidence.chapter_revision > evidence_chapter.revision:
                 raise ValueError("world rule evidence chapter revision mismatch")
-            quoted_content = chapter_content_by_revision.get((item.chapter_id, item.chapter_revision))
-            if quoted_content is None or quoted_content[item.quote_start:item.quote_end] != item.excerpt:
+            quoted_content = chapter_content_by_revision.get((rule_evidence.chapter_id, rule_evidence.chapter_revision))
+            if (
+                quoted_content is None
+                or quoted_content[rule_evidence.quote_start:rule_evidence.quote_end] != rule_evidence.excerpt
+            ):
                 raise ValueError("world rule evidence quote mismatch")
-            rule_evidence_ids.add(item.id)
+            rule_evidence_ids.add(rule_evidence.id)
         event_reference_keys = set()
-        for item in package.story_event_references:
-            key = (item.event_id, item.target_type, item.target_id)
-            target_ids = entity_ids if item.target_type == "entity" else chapter_ids
-            if item.event_id not in story_event_ids or item.target_id not in target_ids or key in event_reference_keys:
+        for event_reference in package.story_event_references:
+            event_reference_key = (event_reference.event_id, event_reference.target_type, event_reference.target_id)
+            target_ids = entity_ids if event_reference.target_type == "entity" else chapter_ids
+            if (
+                event_reference.event_id not in story_event_ids
+                or event_reference.target_id not in target_ids
+                or event_reference_key in event_reference_keys
+            ):
                 raise ValueError("story event reference mismatch")
-            event_reference_keys.add(key)
-        for item in package.story_timelines:
-            if item.kind in ("global", "parallel"):
-                if item.scope_id is not None:
+            event_reference_keys.add(event_reference_key)
+        for timeline in package.story_timelines:
+            if timeline.kind in ("global", "parallel"):
+                if timeline.scope_id is not None:
                     raise ValueError("unexpected story timeline scope")
-            elif item.scope_id is None:
+            elif timeline.scope_id is None:
                 raise ValueError("missing story timeline scope")
-            elif item.kind == "event":
-                if item.scope_id not in story_event_ids:
+            elif timeline.kind == "event":
+                if timeline.scope_id not in story_event_ids:
                     raise ValueError("story event timeline scope mismatch")
-            elif item.kind == "plotline":
-                if item.scope_id not in plot_line_ids and item.scope_id not in entity_ids:
+            elif timeline.kind == "plotline":
+                if timeline.scope_id not in plot_line_ids and timeline.scope_id not in entity_ids:
                     raise ValueError("story plotline timeline scope mismatch")
-            elif item.scope_id not in entity_ids:
+            elif timeline.scope_id not in entity_ids:
                 raise ValueError("story timeline scope ownership mismatch")
-            elif item.kind == "character" and entity_by_id[item.scope_id].kind != "角色":
+            elif timeline.kind == "character" and entity_by_id[timeline.scope_id].kind != "角色":
                 raise ValueError("story character timeline scope kind mismatch")
-            elif item.kind == "location" and entity_by_id[item.scope_id].kind not in (
+            elif timeline.kind == "location" and entity_by_id[timeline.scope_id].kind not in (
                 "地理", "地点", "区域", "国家", "城市"
             ):
                 raise ValueError("story location timeline scope kind mismatch")
         timeline_event_keys = set()
         timeline_positions = set()
-        for item in package.story_timeline_events:
-            key = (item.timeline_id, item.event_id)
-            position_key = (item.timeline_id, item.position)
-            if item.timeline_id not in story_timeline_ids or item.event_id not in story_event_ids:
+        for timeline_event in package.story_timeline_events:
+            timeline_event_key = (timeline_event.timeline_id, timeline_event.event_id)
+            position_key = (timeline_event.timeline_id, timeline_event.position)
+            if timeline_event.timeline_id not in story_timeline_ids or timeline_event.event_id not in story_event_ids:
                 raise ValueError("story timeline event ownership mismatch")
-            if key in timeline_event_keys or position_key in timeline_positions:
+            if timeline_event_key in timeline_event_keys or position_key in timeline_positions:
                 raise ValueError("duplicate story timeline event position")
-            timeline_event_keys.add(key)
+            timeline_event_keys.add(timeline_event_key)
             timeline_positions.add(position_key)
         foreshadowing_by_id = {item.id: item for item in package.foreshadowings}
         foreshadowing_ids = set(foreshadowing_by_id)
         if len(foreshadowing_ids) != len(package.foreshadowings):
             raise ValueError("duplicate foreshadowing id")
-        for item in package.foreshadowings:
-            for chapter_id in (item.setup_chapter_id, item.planned_resolution_chapter_id, item.actual_resolution_chapter_id):
+        for foreshadowing in package.foreshadowings:
+            for chapter_id in (
+                foreshadowing.setup_chapter_id, foreshadowing.planned_resolution_chapter_id,
+                foreshadowing.actual_resolution_chapter_id,
+            ):
                 if chapter_id is not None and chapter_id not in chapter_ids:
                     raise ValueError("foreshadowing chapter reference mismatch")
         foreshadowing_link_keys = set()
-        for item in package.foreshadowing_links:
-            key = (item.foreshadowing_id, item.target_type, item.target_id)
-            target_ids = {"entity": entity_ids, "story_event": story_event_ids, "timeline": story_timeline_ids}[item.target_type]
-            if item.foreshadowing_id not in foreshadowing_ids or item.target_id not in target_ids or key in foreshadowing_link_keys:
+        for foreshadowing_link in package.foreshadowing_links:
+            foreshadowing_link_key = (
+                foreshadowing_link.foreshadowing_id, foreshadowing_link.target_type, foreshadowing_link.target_id,
+            )
+            target_ids = {
+                "entity": entity_ids, "story_event": story_event_ids, "timeline": story_timeline_ids,
+            }[foreshadowing_link.target_type]
+            if (
+                foreshadowing_link.foreshadowing_id not in foreshadowing_ids
+                or foreshadowing_link.target_id not in target_ids
+                or foreshadowing_link_key in foreshadowing_link_keys
+            ):
                 raise ValueError("foreshadowing link ownership mismatch")
-            foreshadowing_link_keys.add(key)
+            foreshadowing_link_keys.add(foreshadowing_link_key)
         character_ids = {entity.id for entity in package.entities if entity.kind == "角色"}
         character_state_ids = set()
         for state in package.character_states:
@@ -1849,67 +1916,79 @@ def _validated_package(document, *, export_connection=None):
             if len(variable_keys) != len(set(variable_keys)):
                 raise ValueError("duplicate character state variable")
         knowledge_ids = set()
-        for item in package.character_knowledge:
-            if item.character_id not in character_ids or item.id in knowledge_ids:
+        for knowledge in package.character_knowledge:
+            if knowledge.character_id not in character_ids or knowledge.id in knowledge_ids:
                 raise ValueError("character knowledge ownership mismatch")
-            knowledge_ids.add(item.id)
-            if bool(item.target_type) != bool(item.target_id):
+            knowledge_ids.add(knowledge.id)
+            if bool(knowledge.target_type) != bool(knowledge.target_id):
                 raise ValueError("character knowledge target mismatch")
-            if item.target_type == "entity" and item.target_id not in entity_ids:
+            if knowledge.target_type == "entity" and knowledge.target_id not in entity_ids:
                 raise ValueError("character knowledge entity reference mismatch")
-            if item.target_type == "chapter" and item.target_id not in chapter_ids:
+            if knowledge.target_type == "chapter" and knowledge.target_id not in chapter_ids:
                 raise ValueError("character knowledge chapter reference mismatch")
-            if item.source_chapter_id is not None and item.source_chapter_id not in chapter_ids:
+            if knowledge.source_chapter_id is not None and knowledge.source_chapter_id not in chapter_ids:
                 raise ValueError("character knowledge source chapter mismatch")
         appearance_ids = set()
-        for item in package.character_appearances:
-            if item.character_id not in character_ids or item.id in appearance_ids:
+        for appearance in package.character_appearances:
+            if appearance.character_id not in character_ids or appearance.id in appearance_ids:
                 raise ValueError("character appearance ownership mismatch")
-            appearance_ids.add(item.id)
-            if item.chapter_id is not None and item.chapter_id not in chapter_ids:
+            appearance_ids.add(appearance.id)
+            if appearance.chapter_id is not None and appearance.chapter_id not in chapter_ids:
                 raise ValueError("character appearance chapter reference mismatch")
-            if item.event_entity_id is not None and item.event_entity_id not in entity_ids:
+            if appearance.event_entity_id is not None and appearance.event_entity_id not in entity_ids:
                 raise ValueError("character appearance event reference mismatch")
-            if not item.chapter_id and not item.story_time:
+            if not appearance.chapter_id and not appearance.story_time:
                 raise ValueError("character appearance has no anchor")
         relationship_ids = set()
-        for item in package.character_relationships:
-            if item.novel_id != source_id or item.id in relationship_ids:
+        for character_relationship in package.character_relationships:
+            if character_relationship.novel_id != source_id or character_relationship.id in relationship_ids:
                 raise ValueError("character relationship ownership mismatch")
-            relationship_ids.add(item.id)
-            if item.left_character_id not in character_ids or item.right_character_id not in character_ids:
+            relationship_ids.add(character_relationship.id)
+            if (
+                character_relationship.left_character_id not in character_ids
+                or character_relationship.right_character_id not in character_ids
+            ):
                 raise ValueError("character relationship endpoint mismatch")
-            if item.left_character_id == item.right_character_id:
+            if character_relationship.left_character_id == character_relationship.right_character_id:
                 raise ValueError("character relationship self reference")
-            if item.event_entity_id is not None and item.event_entity_id not in entity_ids:
+            if character_relationship.event_entity_id is not None and character_relationship.event_entity_id not in entity_ids:
                 raise ValueError("character relationship event reference mismatch")
-            if item.status == "historical" and not item.end_story_time.strip():
+            if character_relationship.status == "historical" and not character_relationship.end_story_time.strip():
                 raise ValueError("historical relationship has no end time")
-            if item.status == "active" and item.end_story_time:
+            if character_relationship.status == "active" and character_relationship.end_story_time:
                 raise ValueError("active relationship has an end time")
+        domain_models: dict[str, type[
+            BackupCharacterState | BackupCharacterKnowledge | BackupCharacterAppearance | BackupCharacterRelationship
+        ]] = {
+            "state": BackupCharacterState,
+            "knowledge": BackupCharacterKnowledge,
+            "appearance": BackupCharacterAppearance,
+            "relationship": BackupCharacterRelationship,
+        }
         domain_version_keys = set()
-        for version in package.character_domain_versions:
-            if version.character_id not in character_ids:
+        for domain_version in package.character_domain_versions:
+            if domain_version.character_id not in character_ids:
                 raise ValueError("character domain version ownership mismatch")
-            version_key = (version.character_id, version.record_type, version.record_id, version.revision)
-            if version_key in domain_version_keys:
+            domain_version_key = (
+                domain_version.character_id, domain_version.record_type, domain_version.record_id, domain_version.revision,
+            )
+            if domain_version_key in domain_version_keys:
                 raise ValueError("duplicate character domain version")
-            domain_version_keys.add(version_key)
-            models = {
-                "state": BackupCharacterState,
-                "knowledge": BackupCharacterKnowledge,
-                "appearance": BackupCharacterAppearance,
-                "relationship": BackupCharacterRelationship,
-            }
-            snapshot = models[version.record_type].model_validate(version.snapshot)
-            if snapshot.id != version.record_id or snapshot.revision != version.revision:
+            domain_version_keys.add(domain_version_key)
+            domain_snapshot = domain_models[domain_version.record_type].model_validate(domain_version.snapshot)
+            if domain_snapshot.id != domain_version.record_id or domain_snapshot.revision != domain_version.revision:
                 raise ValueError("character domain version snapshot mismatch")
-            if version.record_type == "relationship":
-                if snapshot.novel_id != source_id or version.character_id not in (snapshot.left_character_id, snapshot.right_character_id):
+            if isinstance(domain_snapshot, BackupCharacterRelationship):
+                if domain_snapshot.novel_id != source_id or domain_version.character_id not in (
+                    domain_snapshot.left_character_id, domain_snapshot.right_character_id,
+                ):
                     raise ValueError("character relationship version ownership mismatch")
-                if snapshot.left_character_id not in character_ids or snapshot.right_character_id not in character_ids:
+                if (
+                    domain_snapshot.left_character_id not in character_ids
+                    or domain_snapshot.right_character_id not in character_ids
+                ):
                     raise ValueError("character relationship version endpoint mismatch")
-            elif snapshot.character_id != version.character_id:
+            elif domain_snapshot.character_id != domain_version.character_id:
                 raise ValueError("character domain snapshot ownership mismatch")
         suggestion_ids = set()
         for suggestion in package.character_state_suggestions:
@@ -1961,6 +2040,7 @@ def _validated_package(document, *, export_connection=None):
         ids.extend(item.id for item in package.volumes)
         ids.extend(item.id for item in package.research_documents)
         ids.extend(item.id for item in package.research_citations)
+        ids.extend(item.id for item in package.story_branches)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
         record_types = _history_target_types(package, ids)
@@ -1968,6 +2048,8 @@ def _validated_package(document, *, export_connection=None):
             if export_connection is not None:
                 _export_orphan_targets(export_connection, package, record_types, volume_groups)
             validate_research_volumes(package, record_types, volume_groups)
+        if package.story_branches or package.story_branch_versions:
+            validate_branches(package, record_types)
         if package.novel.custom_fields and type_data is None:
             raise ValueError("missing project type schema")
         clean_custom_fields = {}
@@ -2053,6 +2135,8 @@ def restore_backup(connection, document):
         raise HTTPException(503, "剧情图历史迁移尚未完成，暂时无法恢复此备份。")
     if package.version >= 22 and any(not _table_exists(connection, table) for table in RESEARCH_VOLUME_TABLES):
         raise HTTPException(503, "分卷或研究资料迁移尚未完成，暂时无法恢复此备份。")
+    if package.version >= 23 and any(not _table_exists(connection, table) for table in BRANCH_TABLES):
+        raise HTTPException(503, "实验分支迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -2086,6 +2170,7 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("volume") for item in package.volumes})
     id_map.update({item.id: _new_id("research") for item in package.research_documents})
     id_map.update({item.id: _new_id("citation") for item in package.research_citations})
+    id_map.update({item.id: _new_id("branch") for item in package.story_branches})
     for version in package.plot_node_versions:
         id_map.setdefault(version.node_id, _new_id("plot-node"))
         id_map[version.id] = _new_id("plot-node-version")
@@ -2113,6 +2198,9 @@ def restore_backup(connection, document):
                 "relationship": "character-relationship",
             }[version.record_type]
             id_map[version.record_id] = _new_id(prefix)
+    branch_targets = branch_references(package)
+    for identifier, kind in branch_targets.items():
+        _mapped_backup_reference(id_map, identifier, f"archived-branch-{kind}")
     for field_name in relation_fields:
         if field_name in custom_fields:
             custom_fields[field_name] = id_map[custom_fields[field_name]]
@@ -2343,9 +2431,12 @@ def restore_backup(connection, document):
                     item.evidence, item.status, item.applied_revision, item.created_at, item.updated_at,
                 ),
             )
-        map_layer_ids = {}
-        map_object_ids = {}
-        archived_map_ids = {}
+        map_layer_ids: dict[str, dict[str, str]] = {}
+        map_object_ids: dict[str, dict[str, str]] = {}
+        archived_map_ids = {
+            ("entity" if kind == "character" else "chapter", identifier): id_map[identifier]
+            for identifier, kind in branch_targets.items() if kind in ("chapter", "character")
+        }
         map_entity_ids = {item.id for item in package.entities}
         map_chapter_ids = {item.id for item in package.chapters} | {
             item.original_chapter_id for item in package.chapter_archives
@@ -2509,6 +2600,8 @@ def restore_backup(connection, document):
             for item in package.research_citations:
                 _mapped_backup_reference(id_map, item.target_id, f"archived-research-{item.target_type}")
             restore_research_volumes(connection, package, novel_id, id_map)
+        if package.story_branches:
+            restore_branches(connection, package, novel_id, id_map)
         _audit(connection, "backup.restored", novel_id, {
             "source_novel_id": package.novel.id,
             "project_type_id": type_id,
@@ -2532,6 +2625,8 @@ def restore_backup(connection, document):
             "volumes": len(package.volumes),
             "research_documents": len(package.research_documents),
             "research_citations": len(package.research_citations),
+            "story_branches": len(package.story_branches),
+            "story_branch_versions": len(package.story_branch_versions),
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),
         })
@@ -2754,6 +2849,7 @@ def _text_import_package(raw_body, format_name):
         "character_relationships": [], "character_domain_versions": [],
         "character_state_suggestions": [],
         "volumes": [], "research_documents": [], "research_citations": [],
+        "story_branches": [], "story_branch_versions": [],
     }
 
 

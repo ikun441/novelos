@@ -267,7 +267,7 @@ class WorldMapApiTests(unittest.TestCase):
         changed = self.update_map(record, "新地图")
         self.assertEqual(self.restore(changed, self.versions(record)[0]).status_code, 200)
         package = self.export_package()
-        self.assertEqual(package["version"], 22)
+        self.assertEqual(package["version"], 23)
         preview = self.client.post("/api/backups/preview", json=package)
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertEqual(preview.json()["world_map_versions"], 2)

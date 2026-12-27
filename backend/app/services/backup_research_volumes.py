@@ -97,13 +97,14 @@ def read_research_volumes(connection, novel_id):
     ):
         item = dict(row)
         owners = {kind: item.pop(kind) for kind in ("chapter", "entity", "plot_node")}
-        document = documents.get(item["document_id"])
+        citation_document = documents.get(item["document_id"])
         kind = item["target_type"]
-        if document is None or any(owner is not None and (owner != novel_id or actual != kind)
-                                   for actual, owner in owners.items()):
+        if citation_document is None or any(
+            owner is not None and (owner != novel_id or actual != kind) for actual, owner in owners.items()
+        ):
             raise HTTPException(409, "研究引文关联损坏或跨作品，无法备份。")
         deleted = kind is not None and owners.get(kind) is None
-        item["stale"] = deleted or document["content"][item["start"]:item["end"]] != item["quote"]
+        item["stale"] = deleted or citation_document["content"][item["start"]:item["end"]] != item["quote"]
         citations.append(item)
     return {
         "volumes": list(volumes.values()), "research_documents": list(documents.values()),
