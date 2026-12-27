@@ -340,7 +340,7 @@ def local_analysis(role, novel, chapters, entities, prompt, character_domains=No
         excerpt = last["content"][-350:] if last else "尚无正文"
         return f"## 创作接续卡\n\n创作要求：{prompt}\n\n### 从这里接续\n\n{excerpt}\n\n### 下笔之前\n\n- 此刻的视角人物是谁？\n- 用一个感官细节建立场景。\n- 写出一个动作，让人物主动推进情节。\n- 用对话或选择留下悬念。\n\n本地模式提供创作辅助卡，不生成或冒充模型正文。前往设置连接 OpenAI 兼容模型后，文字创作者将输出可采用的新章节。"
     long_sentences = [sentence for sentence in sentences if words(sentence) > 60]
-    counts = {}
+    counts: dict[str, int] = {}
     for sentence in sentences:
         if len(sentence) > 8:
             counts[sentence] = counts.get(sentence, 0) + 1

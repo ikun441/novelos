@@ -2,13 +2,19 @@ import json
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
+from sqlalchemy.orm import InstrumentedAttribute
 
 from backend.app.models import Chapter, Entity, ResearchCitation, ResearchDocument, StoryPlotNode
-from backend.app.schemas.research import CitationCreate, ResearchFields
+from backend.app.repositories.mutations import affected_rows
+from backend.app.schemas.research import CitationCreate, ResearchFields, TargetType
 from backend.app.services.research_search import research_matches
 
 
-TARGETS = {
+TARGETS: dict[TargetType, tuple[
+    type[Chapter | Entity | StoryPlotNode],
+    InstrumentedAttribute[str],
+    InstrumentedAttribute[str] | InstrumentedAttribute[int],
+]] = {
     "chapter": (Chapter, Chapter.title, Chapter.position),
     "entity": (Entity, Entity.name, Entity.name),
     "plot_node": (StoryPlotNode, StoryPlotNode.title, StoryPlotNode.title),
@@ -77,8 +83,10 @@ class ResearchRepository:
             if selected is not None and not selected.get(target_type):
                 continue
             columns = [model.id, title]
-            if model is not Chapter:
-                columns.append(model.kind)
+            if model is Entity:
+                columns.append(Entity.kind)
+            elif model is StoryPlotNode:
+                columns.append(StoryPlotNode.kind)
             statement = select(*columns).where(model.novel_id == novel_id)
             if selected is not None:
                 statement = statement.where(model.id.in_(selected[target_type]))
@@ -95,7 +103,7 @@ class ResearchRepository:
             result = self.session.execute(update(ResearchDocument).where(
                 *scope, ResearchDocument.revision == revision,
             ).values(revision=revision + 1, updated_at=self.now()))
-            if not result.rowcount and self.session.scalar(select(ResearchDocument.id).where(*scope)):
+            if not affected_rows(result) and self.session.scalar(select(ResearchDocument.id).where(*scope)):
                 raise HTTPException(409, "资料已被修改，请重新对照最新版本。")
         document = self.session.scalar(select(ResearchDocument).where(*scope).execution_options(populate_existing=True))
         if document is None:
@@ -106,7 +114,7 @@ class ResearchRepository:
         citations = self.session.scalars(select(ResearchCitation).where(
             ResearchCitation.novel_id == document.novel_id, ResearchCitation.document_id == document.id,
         ).order_by(ResearchCitation.start, ResearchCitation.created_at, ResearchCitation.id)).all()
-        selected = {}
+        selected: dict[str, set[str]] = {}
         for item in citations:
             if item.target_type:
                 selected.setdefault(item.target_type, set()).add(item.target_id)

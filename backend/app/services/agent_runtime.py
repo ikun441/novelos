@@ -1,5 +1,6 @@
 import asyncio
 import json
+from typing import TypedDict
 
 import httpx
 
@@ -10,6 +11,12 @@ from backend.app.services.agent_capabilities import (
 MAX_TEAM_CONCURRENCY = 4
 
 
+class CompletedTask(TypedDict):
+    agent: str
+    output: str
+    capabilities: frozenset[str]
+
+
 def _team_dependencies(run):
     team = run.get("agent_team")
     if team is None:
@@ -17,7 +24,7 @@ def _team_dependencies(run):
             raise ValueError("团队运行缺少快照。")
         return {}
     members = {member["profile_id"]: member for member in team["members"]}
-    task_ids = {}
+    task_ids: dict[str, str] = {}
     dependencies = {}
     for task in run["tasks"]:
         profile = task["_agent_profile_config"]
@@ -63,7 +70,7 @@ async def execute_run(
     run_id, unit_of_work_factory, settings_data, roles, local_analysis, generate_text,
     images=None, secret_store=None,
 ):
-    active = set()
+    active: set[asyncio.Task[bool]] = set()
     try:
         with unit_of_work_factory() as work:
             if not work.runs.start(run_id):
@@ -80,7 +87,7 @@ async def execute_run(
             with unit_of_work_factory() as work:
                 work.runs.fail_run(run_id)
             return
-        completed_by_task_id = {}
+        completed_by_task_id: dict[str, CompletedTask | None] = {}
 
         def is_running():
             with unit_of_work_factory() as work:
@@ -89,7 +96,7 @@ async def execute_run(
         async def execute_task(task):
             profile = task.get("_agent_profile_config") or {}
             grants = profile_capabilities(profile) if profile else None
-            task_sources = (filter_agent_context(selected_sources, grants) if profile else [
+            task_sources = (filter_agent_context(selected_sources, grants) if grants is not None else [
                 source for source in selected_sources
                 if source.get("type") != "decision" and source.get("type") not in STORY_CONTEXT_TYPES
             ])
@@ -111,7 +118,6 @@ async def execute_run(
             if task["status"] == "failed" and profile.get("failure_policy") == "continue":
                 completed_by_task_id[task["id"]] = None
                 return True
-            previous = completed_by_task_id.values()
             if task["id"] in dependencies:
                 previous = [completed_by_task_id[required] for required in dependencies[task["id"]]]
                 if any(item is None for item in previous):
@@ -120,6 +126,8 @@ async def execute_run(
                             return False
                     completed_by_task_id[task["id"]] = None
                     return True
+            else:
+                previous = list(completed_by_task_id.values())
             previous_for_task = [
                 {"agent": item["agent"], "output": item["output"]}
                 for item in previous if item is not None and item["capabilities"].issubset(task_capabilities)
@@ -131,10 +139,12 @@ async def execute_run(
             entities = [item["content"] for item in task_sources if item["type"] == "entity"]
             has_decisions = any(item["type"] == "decision" for item in task_sources)
             character_domains = [item["content"] for item in task_sources if item["type"] == "character_domain"]
-            project_context = next((item["content"] for item in task_sources if item["type"] == "project"), {})
+            project_context: dict[str, object] = next(
+                (item["content"] for item in task_sources if item["type"] == "project"), {},
+            )
             failure_policy = profile.get("failure_policy", "stop")
             attempts = 3 if failure_policy == "retry" else 1
-            output = None
+            output = ""
             last_error = None
             for attempt in range(attempts):
                 if attempt and not is_running():
@@ -193,6 +203,8 @@ async def execute_run(
                                 )
                     else:
                         output = local_analysis(task["role"], project_context, chapters, entities, run["prompt"], character_domains)
+                    if not isinstance(output, str) or not output.strip():
+                        raise ValueError("协作任务没有返回可用文本。")
                     last_error = None
                     break
                 except (httpx.HTTPError, OSError, ValueError, KeyError, IndexError, TypeError) as error:

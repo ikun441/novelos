@@ -1,6 +1,7 @@
 """SQLite connection management and safe Alembic migration entry points."""
 import sqlite3
-from contextlib import contextmanager
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -78,18 +79,16 @@ def make_engine(database_path: str | Path) -> Engine:
 
 
 @contextmanager
-def database_connection(database_path: str | Path):
+def database_connection(database_path: str | Path) -> Iterator[sqlite3.Connection]:
     engine = make_engine(database_path)
-    pooled_connection = engine.raw_connection()
-    connection = pooled_connection.driver_connection
     try:
-        yield connection
-        connection.commit()
-    except BaseException:
-        connection.rollback()
-        raise
+        with closing(engine.raw_connection()) as pooled_connection:
+            connection = pooled_connection.driver_connection
+            if not isinstance(connection, sqlite3.Connection):
+                raise RuntimeError("无法取得 SQLite 数据库连接。")
+            with connection:
+                yield connection
     finally:
-        pooled_connection.close()
         engine.dispose()
 
 

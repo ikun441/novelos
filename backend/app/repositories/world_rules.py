@@ -85,11 +85,11 @@ class WorldRuleEvidenceRepository:
             quote_start = chapter.content.find(excerpt)
         if quote_start < 0 or chapter.content[quote_start:quote_start + len(excerpt)] != excerpt:
             raise HTTPException(422, "证据原文必须与所选章节当前版本中的连续文本完全一致。")
-        evidence_count = self.session.scalar(
+        evidence_count = self.session.execute(
             select(func.count()).select_from(WorldRuleEvidence).where(
                 WorldRuleEvidence.entity_id == entity_id
             )
-        )
+        ).scalar_one()
         if evidence_count >= self.MAX_EVIDENCE_PER_RULE:
             raise HTTPException(409, "单条世界规则最多保存 500 条正文证据。")
         try:

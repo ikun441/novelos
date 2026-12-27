@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.models import Chapter, Novel
 from backend.app.models.volumes import ChapterVolume, VolumeChapter
+from backend.app.repositories.mutations import affected_rows
 from backend.app.schemas.volumes import VolumeStructureUpdate
 
 
@@ -48,7 +49,7 @@ class VolumeRepository:
         changed = self.session.execute(update(Novel).where(
             Novel.id == novel_id, Novel.structure_revision == payload.structure_revision,
         ).values(structure_revision=Novel.structure_revision + 1, updated_at=self.now()))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             if self.session.scalar(select(Novel.id).where(Novel.id == novel_id)) is None:
                 raise HTTPException(404, "作品不存在，或已被删除。")
             raise HTTPException(409, "作品目录已在其他窗口变更，请重新加载后再保存卷结构。")
@@ -57,7 +58,7 @@ class VolumeRepository:
         volume_ids = set(self.session.scalars(select(ChapterVolume.id).where(scope)))
         chapter_ids = set(self.session.scalars(select(Chapter.id).where(Chapter.novel_id == novel_id)))
         volumes = []
-        assignments = []
+        assignments: list[dict[str, str]] = []
         for position, volume in enumerate(payload.volumes):
             if volume.id is not None and volume.id not in volume_ids:
                 raise HTTPException(422, "卷不存在或不属于当前作品。")

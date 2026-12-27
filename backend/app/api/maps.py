@@ -6,7 +6,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
 from backend.app.schemas.writing import (
-    WorldMapCreate, WorldMapDocument, WorldMapRecord, WorldMapSummary, WorldMapUpdate,
+    WorldMapCreate, WorldMapDocument, WorldMapObject, WorldMapRecord, WorldMapSummary, WorldMapUpdate,
     WorldMapRestore, WorldMapVersionRecord, WorldMapVersionSummary,
 )
 
@@ -32,7 +32,7 @@ def _world_map_svg(name: str, document: WorldMapDocument) -> str:
             "width": str(background.width), "height": str(background.height),
             "opacity": str(background.opacity), "preserveAspectRatio": "none",
         })
-    objects_by_layer = {layer.id: [] for layer in document.layers}
+    objects_by_layer: dict[str, list[WorldMapObject]] = {layer.id: [] for layer in document.layers}
     for item in document.objects:
         objects_by_layer[item.layer_id].append(item)
     for layer in document.layers:

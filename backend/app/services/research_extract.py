@@ -72,7 +72,7 @@ def _check_archive(archive):
 def _word_parts(source):
     from defusedxml.ElementTree import iterparse
 
-    stack = []
+    stack: list[str] = []
     word = None
     nodes = 0
     seen_body = False
@@ -96,6 +96,8 @@ def _word_parts(source):
                 separator = "\n"
             stack.append(tag)
         else:
+            if word is None or not stack:
+                raise ValueError
             if word + "body" in stack:
                 if tag == word + "tc":
                     separator = "\t"

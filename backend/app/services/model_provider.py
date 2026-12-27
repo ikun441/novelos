@@ -49,13 +49,12 @@ def _request_payload(
     if settings["streaming"] and api_format == "chat_completions":
         common["stream_options"] = {"include_usage": False}
 
+    user_content: str | list[dict[str, str | dict[str, str]]] = user_prompt
     if api_format == "responses":
-        user_content = user_prompt
         if images:
-            user_content = [
-                {"type": "input_text", "text": user_prompt},
-                *[{"type": "input_image", "image_url": image} for image in images],
-            ]
+            user_content = [{"type": "input_text", "text": user_prompt}]
+            for image in images:
+                user_content.append({"type": "input_image", "image_url": image})
         payload = {
             **common,
             "instructions": system_prompt,
@@ -65,12 +64,10 @@ def _request_payload(
         }
         reasoning_key = "reasoning"
     else:
-        user_content = user_prompt
         if images:
-            user_content = [
-                {"type": "text", "text": user_prompt},
-                *[{"type": "image_url", "image_url": {"url": image}} for image in images],
-            ]
+            user_content = [{"type": "text", "text": user_prompt}]
+            for image in images:
+                user_content.append({"type": "image_url", "image_url": {"url": image}})
         payload = {
             **common,
             "messages": [

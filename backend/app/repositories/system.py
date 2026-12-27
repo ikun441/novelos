@@ -2,11 +2,12 @@ import json
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import Insert, Update, func, select, true, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import selectinload
 
 from backend.app.models import AgentProfile, AgentProvider, AgentTeam, AgentTeamMember, Chapter, Entity, Novel, Run, Setting, Task, WritingLog
+from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import record_values
 from backend.app.services.profile import DEFAULT_PROFILE
 from backend.app.services.run_context import resolve_run_context
@@ -43,14 +44,16 @@ class ProfileRepository:
             raise HTTPException(409, "作者资料已在其他窗口更新，请刷新后重试。")
         result = {"nickname": nickname, "avatar_url": avatar, "revision": expected_revision + 1}
         value = json.dumps(result, ensure_ascii=False)
+        statement: Insert | Update
         if setting is None:
-            statement = insert(Setting).values(key="author_profile", value=value)
-            statement = statement.on_conflict_do_nothing(index_elements=[Setting.key])
+            statement = insert(Setting).values(key="author_profile", value=value).on_conflict_do_nothing(
+                index_elements=[Setting.key],
+            )
         else:
             statement = update(Setting).where(
                 Setting.key == "author_profile", Setting.value == setting.value
             ).values(value=value).execution_options(synchronize_session=False)
-        if self.session.execute(statement).rowcount != 1:
+        if affected_rows(self.session.execute(statement)) != 1:
             raise HTTPException(409, "作者资料已在其他窗口更新，请刷新后重试。")
         if setting is not None:
             self.session.expire(setting)
@@ -137,9 +140,9 @@ class RunRepository:
             character = self.session.get(Entity, character_id)
             if character is None or character.kind != "角色" or character.novel_id != payload.novel_id:
                 raise HTTPException(422, "分析人物必须属于当前作品。")
-        locked = self.session.execute(update(Novel).where(Novel.id == payload.novel_id).values(
+        locked = affected_rows(self.session.execute(update(Novel).where(Novel.id == payload.novel_id).values(
             updated_at=Novel.updated_at
-        )).rowcount
+        )))
         if locked != 1:
             raise HTTPException(404, "内容不存在，或已被删除。")
         context = resolve_run_context(
@@ -215,7 +218,7 @@ class RunRepository:
             if any(not profiles_by_id[member.profile_id].enabled for member in team_members):
                 raise HTTPException(422, "已停用的 Agent 档案不能用于新团队任务。")
             remaining_members = sorted(team_members, key=lambda member: (member.position, member.profile_id))
-            resolved_members = set()
+            resolved_members: set[str] = set()
             while remaining_members:
                 ready_index = next((index for index, member in enumerate(remaining_members)
                                     if set(json.loads(member.depends_on_json)).issubset(resolved_members)), None)
@@ -337,9 +340,9 @@ class RunRepository:
         return self.view(run)
 
     def _transition(self, run_id, expected, status, action):
-        changed = self.session.execute(update(Run).where(
+        changed = affected_rows(self.session.execute(update(Run).where(
             Run.id == run_id, Run.status.in_(expected)
-        ).values(status=status, updated_at=self.now()).execution_options(synchronize_session=False)).rowcount
+        ).values(status=status, updated_at=self.now()).execution_options(synchronize_session=False)))
         self.session.expire_all()
         if changed:
             self.audit.record(action, "run", run_id)
@@ -355,24 +358,24 @@ class RunRepository:
         return self.session.scalar(select(self._running(run_id)))
 
     def start_task(self, run_id, task_id):
-        changed = self.session.execute(update(Task).where(
+        changed = affected_rows(self.session.execute(update(Task).where(
             Task.id == task_id, Task.run_id == run_id, Task.status == "queued", self._running(run_id)
-        ).values(status="running", started_at=self.now()).execution_options(synchronize_session=False)).rowcount
+        ).values(status="running", started_at=self.now()).execution_options(synchronize_session=False)))
         self.session.expire_all()
         return bool(changed)
 
     def finish_task(self, run_id, task_id, output):
-        changed = self.session.execute(update(Task).where(
+        changed = affected_rows(self.session.execute(update(Task).where(
             Task.id == task_id, Task.run_id == run_id, Task.status == "running", self._running(run_id)
-        ).values(status="completed", output=output, finished_at=self.now()).execution_options(synchronize_session=False)).rowcount
+        ).values(status="completed", output=output, finished_at=self.now()).execution_options(synchronize_session=False)))
         self.session.expire_all()
         return bool(changed)
 
     def fail_task(self, run_id, task_id, message, continue_run=False):
-        changed = self.session.execute(update(Task).where(
+        changed = affected_rows(self.session.execute(update(Task).where(
             Task.id == task_id, Task.run_id == run_id, Task.status == "running", self._running(run_id)
         ).values(status="failed", error=message, finished_at=self.now())
-          .execution_options(synchronize_session=False)).rowcount
+          .execution_options(synchronize_session=False)))
         self.session.expire_all()
         if changed != 1:
             return False
@@ -395,11 +398,11 @@ class RunRepository:
         return True
 
     def skip_task(self, run_id, task_id):
-        changed = self.session.execute(update(Task).where(
+        changed = affected_rows(self.session.execute(update(Task).where(
             Task.id == task_id, Task.run_id == run_id, Task.status == "queued", self._running(run_id)
         ).values(
             status="skipped", error="依赖任务未成功完成。", finished_at=self.now(),
-        ).execution_options(synchronize_session=False)).rowcount
+        ).execution_options(synchronize_session=False)))
         self.session.expire_all()
         if changed:
             self.audit.record("run.task_skipped", "run", run_id, {
@@ -412,11 +415,11 @@ class RunRepository:
         failed = select(Task.id).where(Task.run_id == run_id, Task.status == "failed").exists()
         completed = select(Task.id).where(Task.run_id == run_id, Task.status == "completed").exists()
         has_tasks = select(Task.id).where(Task.run_id == run_id).exists()
-        failure_condition = True if allow_task_errors else ~failed
-        changed = self.session.execute(update(Run).where(
+        failure_condition = true() if allow_task_errors else ~failed
+        changed = affected_rows(self.session.execute(update(Run).where(
             Run.id == run_id, Run.status == "running", ~pending, has_tasks, completed,
             failure_condition,
-        ).values(status="completed", updated_at=self.now()).execution_options(synchronize_session=False)).rowcount
+        ).values(status="completed", updated_at=self.now()).execution_options(synchronize_session=False)))
         self.session.expire_all()
         if changed:
             self.audit.record("run.completed", "run", run_id)
@@ -435,9 +438,9 @@ class RunRepository:
         return self.view(run_id)
 
     def resume(self, run_id, novel_id):
-        locked = self.session.execute(update(Novel).where(Novel.id == novel_id).values(
+        locked = affected_rows(self.session.execute(update(Novel).where(Novel.id == novel_id).values(
             updated_at=Novel.updated_at
-        )).rowcount
+        )))
         self.session.expire_all()
         original = self.get(run_id)
         if locked != 1 or original.novel_id != novel_id:
@@ -514,9 +517,9 @@ class RunRepository:
     def claim_apply(self, run_id):
         if self.view(run_id)["is_proposal_review"]:
             raise HTTPException(409, "重新分析产物须回到提案收件箱单独审阅。")
-        changed = self.session.execute(update(Run).where(
+        changed = affected_rows(self.session.execute(update(Run).where(
             Run.id == run_id, Run.status == "completed", Run.applied == 0
-        ).values(applied=1).execution_options(synchronize_session=False)).rowcount
+        ).values(applied=1).execution_options(synchronize_session=False)))
         self.session.expire_all()
         if changed != 1:
             raise HTTPException(409, "任务未完成或成果已保存。")

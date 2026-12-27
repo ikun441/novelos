@@ -6,6 +6,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.models import AgentProfile, AgentProvider, Novel
+from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository
 from backend.app.schemas.agents import AgentProfileCreate, AgentProfileUpdate
 
@@ -130,7 +131,7 @@ class AgentProfileRepository:
             revision=AgentProfile.revision + 1,
             updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "Agent 配置已在其他窗口更新，请重新加载后再保存。")
         self.session.flush()
         self.session.refresh(profile)
@@ -146,7 +147,7 @@ class AgentProfileRepository:
             AgentProfile.id == profile.id,
             AgentProfile.revision == revision,
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "Agent 配置已在其他窗口更新，请重新加载后再删除。")
         self.audit.record("agent_profile.deleted", "agent_profile", profile.id, {
             "role": profile.role, "revision": revision,

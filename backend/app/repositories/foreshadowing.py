@@ -4,11 +4,12 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.models import Chapter, Entity, Foreshadowing, ForeshadowingLink, Novel, StoryEvent, StoryTimeline
+from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.foreshadowing import ForeshadowingCreate, ForeshadowingUpdate
 
 
-TARGET_MODELS = {
+TARGET_MODELS: dict[str, type[Entity | StoryEvent | StoryTimeline]] = {
     "entity": Entity,
     "story_event": StoryEvent,
     "timeline": StoryTimeline,
@@ -46,7 +47,7 @@ class ForeshadowingRepository:
                     raise HTTPException(422, "伏笔章节必须属于当前作品。")
         for link in payload.links:
             target = self.session.get(TARGET_MODELS[link.target_type], link.target_id)
-            if target is None or target.novel_id != novel_id:
+            if not isinstance(target, (Entity, StoryEvent, StoryTimeline)) or target.novel_id != novel_id:
                 raise HTTPException(422, "伏笔关联目标不存在，或不属于当前作品。")
 
     def _replace_links(self, item: Foreshadowing, links) -> None:
@@ -69,9 +70,14 @@ class ForeshadowingRepository:
         chapters = {chapter.id: chapter for chapter in self.session.scalars(
             select(Chapter).where(Chapter.id.in_([chapter_id for chapter_id in chapter_ids if chapter_id]))
         )} if any(chapter_ids) else {}
-        result["setup_chapter_title"] = chapters.get(item.setup_chapter_id).title if item.setup_chapter_id in chapters else None
-        result["planned_resolution_chapter_title"] = chapters.get(item.planned_resolution_chapter_id).title if item.planned_resolution_chapter_id in chapters else None
-        result["actual_resolution_chapter_title"] = chapters.get(item.actual_resolution_chapter_id).title if item.actual_resolution_chapter_id in chapters else None
+
+        def chapter_title(chapter_id: str | None) -> str | None:
+            chapter = chapters.get(chapter_id) if chapter_id is not None else None
+            return chapter.title if chapter is not None else None
+
+        result["setup_chapter_title"] = chapter_title(item.setup_chapter_id)
+        result["planned_resolution_chapter_title"] = chapter_title(item.planned_resolution_chapter_id)
+        result["actual_resolution_chapter_title"] = chapter_title(item.actual_resolution_chapter_id)
         links = self.session.scalars(select(ForeshadowingLink).where(
             ForeshadowingLink.foreshadowing_id == item.id,
             ForeshadowingLink.novel_id == item.novel_id,
@@ -79,7 +85,12 @@ class ForeshadowingRepository:
         result["links"] = []
         for link in links:
             target = self.session.get(TARGET_MODELS[link.target_type], link.target_id)
-            target_name = (target.name if isinstance(target, Entity) else target.title if isinstance(target, StoryEvent) else target.name) if target else link.target_id
+            if isinstance(target, StoryEvent):
+                target_name = target.title
+            elif isinstance(target, (Entity, StoryTimeline)):
+                target_name = target.name
+            else:
+                target_name = link.target_id
             result["links"].append({
                 "target_type": link.target_type, "target_id": link.target_id,
                 "target_name": target_name, "relation": link.relation,
@@ -132,7 +143,7 @@ class ForeshadowingRepository:
             Foreshadowing.id == item.id, Foreshadowing.novel_id == item.novel_id,
             Foreshadowing.revision == payload.revision,
         ).values(**values, revision=Foreshadowing.revision + 1, updated_at=self.now()).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "伏笔已在其他窗口更新，请重新加载后再保存。")
         self._replace_links(item, payload.links)
         self.session.flush()
@@ -150,7 +161,7 @@ class ForeshadowingRepository:
             Foreshadowing.id == item.id, Foreshadowing.novel_id == item.novel_id,
             Foreshadowing.revision == revision,
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "伏笔已在其他窗口更新，请重新加载后再删除。")
         self.audit.record("foreshadowing.deleted", "foreshadowing", item.id, {
             "novel_id": item.novel_id, "revision": revision,

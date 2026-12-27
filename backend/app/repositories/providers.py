@@ -4,6 +4,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.models import AgentProfile, AgentProvider
+from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository
 from backend.app.schemas.providers import AgentProviderCreate, AgentProviderUpdate
 
@@ -66,7 +67,7 @@ class AgentProviderRepository:
         ).values(
             **self._values(payload), revision=AgentProvider.revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "Provider 配置已在其他窗口更新，请重新加载后再保存。")
         self.session.flush()
         self.session.refresh(provider)
@@ -80,6 +81,6 @@ class AgentProviderRepository:
         changed = self.session.execute(delete(AgentProvider).where(
             AgentProvider.id == provider.id, AgentProvider.revision == revision,
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "Provider 配置已在其他窗口更新，请重新加载后再删除。")
         self.audit.record("agent_provider.deleted", "agent_provider", provider.id, {"revision": revision})

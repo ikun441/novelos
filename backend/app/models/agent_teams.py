@@ -1,8 +1,13 @@
 """Novel-scoped Agent teams and their authored task dependencies."""
+from typing import TYPE_CHECKING
+
 from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.models import Base
+
+if TYPE_CHECKING:
+    from backend.app.models.agents import AgentProfile
 
 
 class AgentTeam(Base):

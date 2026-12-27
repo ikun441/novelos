@@ -1,14 +1,16 @@
 """Transactional story event and timeline persistence."""
 from collections import defaultdict
 from datetime import datetime, timezone
+from itertools import pairwise
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.models import Chapter, Entity, ForeshadowingLink, Novel, StoryEvent, StoryEventReference, StoryPlotLine, StoryTimeline, StoryTimelineEvent
+from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository, record_values
-from backend.app.schemas.timelines import StoryEventCreate, StoryEventUpdate, StoryTimelineCreate, StoryTimelineUpdate
+from backend.app.schemas.timelines import StoryEventCreate, StoryEventReferenceInput, StoryEventUpdate, StoryTimelineCreate, StoryTimelineUpdate
 
 
 class StoryTimelineRepository:
@@ -36,14 +38,16 @@ class StoryTimelineRepository:
         self._require_novel(timeline.novel_id)
         return timeline
 
-    def _validate_references(self, novel_id: str, references) -> None:
+    def _validate_references(self, novel_id: str, references: list[StoryEventReferenceInput]) -> None:
         for reference in references:
-            model = Entity if reference.target_type == "entity" else Chapter
-            record = self.session.get(model, reference.target_id)
+            record = (
+                self.session.get(Entity, reference.target_id) if reference.target_type == "entity"
+                else self.session.get(Chapter, reference.target_id)
+            )
             if record is None or record.novel_id != novel_id:
                 raise HTTPException(422, "事件关联目标不存在，或不属于当前作品。")
 
-    def _replace_references(self, event: StoryEvent, references) -> None:
+    def _replace_references(self, event: StoryEvent, references: list[StoryEventReferenceInput]) -> None:
         self._validate_references(event.novel_id, references)
         self.session.execute(delete(StoryEventReference).where(
             StoryEventReference.event_id == event.id,
@@ -64,11 +68,16 @@ class StoryTimelineRepository:
         ).order_by(StoryEventReference.target_type, StoryEventReference.target_id))
         references = []
         for reference in rows:
-            model = Entity if reference.target_type == "entity" else Chapter
+            model: type[Entity | Chapter] = Entity if reference.target_type == "entity" else Chapter
             target = self.session.scalar(select(model).where(
                 model.id == reference.target_id, model.novel_id == event.novel_id,
             ))
-            target_name = (target.name if isinstance(target, Entity) else target.title) if target else reference.target_id
+            if isinstance(target, Entity):
+                target_name = target.name
+            elif isinstance(target, Chapter):
+                target_name = target.title
+            else:
+                target_name = reference.target_id
             references.append({
                 "target_type": reference.target_type,
                 "target_id": reference.target_id,
@@ -129,7 +138,7 @@ class StoryTimelineRepository:
             **values,
             revision=StoryEvent.revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "故事事件已在其他窗口更新，请重新加载后再保存。")
         self._replace_references(event, payload.references)
         self.session.flush()
@@ -166,7 +175,7 @@ class StoryTimelineRepository:
             changed_timeline = self.session.execute(update(StoryTimeline).where(
                 StoryTimeline.id == timeline_id, StoryTimeline.novel_id == event.novel_id,
             ).values(revision=StoryTimeline.revision + 1, updated_at=self.now()))
-            if changed_timeline.rowcount == 1:
+            if affected_rows(changed_timeline) == 1:
                 self.session.execute(delete(StoryTimelineEvent).where(
                     StoryTimelineEvent.timeline_id == timeline_id,
                     StoryTimelineEvent.novel_id == event.novel_id,
@@ -179,7 +188,7 @@ class StoryTimelineRepository:
             StoryEvent.id == event.id, StoryEvent.novel_id == event.novel_id,
             StoryEvent.revision == revision,
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "故事事件已在其他窗口更新，请重新加载后再删除。")
         self.audit.record("story_event.deleted", "story_event", event.id, {
             "novel_id": event.novel_id, "revision": revision,
@@ -194,18 +203,19 @@ class StoryTimelineRepository:
         if payload.scope_id is None:
             raise HTTPException(422, "该类时间线必须指定同作品范围目标。")
         if payload.kind == "event":
-            target = self.session.get(StoryEvent, payload.scope_id)
-        elif payload.kind == "plotline":
+            event = self.session.get(StoryEvent, payload.scope_id)
+            if event is None or event.novel_id != novel_id:
+                raise HTTPException(422, "时间线范围事件不存在，或不属于当前作品。")
+            return
+        if payload.kind == "plotline":
             plot_line = self.session.get(StoryPlotLine, payload.scope_id)
             if plot_line is not None:
                 if plot_line.novel_id != novel_id:
                     raise HTTPException(422, "剧情线时间线范围不存在，或不属于当前作品。")
                 return
-            target = self.session.get(Entity, payload.scope_id)
-        else:
-            target = self.session.get(Entity, payload.scope_id)
+        target = self.session.get(Entity, payload.scope_id)
         if target is None or target.novel_id != novel_id:
-            target_name = {"event": "事件", "plotline": "剧情线"}.get(payload.kind, "设定")
+            target_name = "剧情线" if payload.kind == "plotline" else "设定"
             raise HTTPException(422, f"时间线范围{target_name}不存在，或不属于当前作品。")
         if payload.kind == "character" and target.kind != "角色":
             raise HTTPException(422, "人物时间线必须关联人物条目。")
@@ -307,26 +317,29 @@ class StoryTimelineRepository:
             (chapter for chapter_id, chapter in chapters_by_id.items() if chapter_id in chapter_events),
             key=lambda chapter: (chapter.position, chapter.id),
         )
-        highest_chapter_order: tuple[int, StoryEvent, Chapter] | None = None
+        highest_chapter_order: tuple[int, str, Chapter] | None = None
         for chapter in ordered_chapters:
-            chapter_orders = [event for event in chapter_events[chapter.id].values() if event.narrative_order is not None]
+            chapter_orders = [
+                (event.narrative_order, event.id) for event in chapter_events[chapter.id].values()
+                if event.narrative_order is not None
+            ]
             if not chapter_orders:
                 continue
-            current_lowest = min(chapter_orders, key=lambda event: (event.narrative_order, event.id))
-            current_highest = max(chapter_orders, key=lambda event: (event.narrative_order, event.id))
-            if highest_chapter_order is not None and current_lowest.narrative_order < highest_chapter_order[0]:
-                previous_order, previous_event, previous_chapter = highest_chapter_order
-                if previous_event.id != current_lowest.id:
+            lowest_order, lowest_id = min(chapter_orders)
+            highest_order, highest_id = max(chapter_orders)
+            if highest_chapter_order is not None and lowest_order < highest_chapter_order[0]:
+                previous_order, previous_id, previous_chapter = highest_chapter_order
+                if previous_id != lowest_id:
                     add(
                         "warning", "chapter_narrative_order",
                         f"章节“{previous_chapter.title}”早于“{chapter.title}”，但关联事件的读者叙事顺序倒置。",
-                        [previous_event.id, current_lowest.id],
-                        evidence=[f"{previous_order} > {current_lowest.narrative_order}"],
+                        [previous_id, lowest_id],
+                        evidence=[f"{previous_order} > {lowest_order}"],
                         chapter_ids=[previous_chapter.id, chapter.id],
-                        current_values={"earlier_chapter_narrative_order": previous_order, "later_chapter_narrative_order": current_lowest.narrative_order},
+                        current_values={"earlier_chapter_narrative_order": previous_order, "later_chapter_narrative_order": lowest_order},
                     )
-            if highest_chapter_order is None or current_highest.narrative_order > highest_chapter_order[0]:
-                highest_chapter_order = (current_highest.narrative_order, current_highest, chapter)
+            if highest_chapter_order is None or highest_order > highest_chapter_order[0]:
+                highest_chapter_order = (highest_order, highest_id, chapter)
 
         members_by_timeline: dict[str, list[StoryTimelineEvent]] = defaultdict(list)
         for membership in memberships:
@@ -335,48 +348,45 @@ class StoryTimelineRepository:
             members = sorted(members_by_timeline[timeline.id], key=lambda item: (item.position, item.event_id))
             duplicate_orders: dict[int, list[str]] = defaultdict(list)
             duplicate_world_orders: dict[int, list[str]] = defaultdict(list)
+            valid_events: list[StoryEvent] = []
+            narrative_orders: list[tuple[int, str]] = []
+            world_orders: list[tuple[int, str]] = []
             for member in members:
                 event = events_by_id.get(member.event_id)
                 if event is None:
                     add("error", "missing_event", f"时间线“{timeline.name}”包含不存在的事件。", timeline_ids=[timeline.id], evidence=[member.event_id])
                     continue
+                valid_events.append(event)
                 if event.narrative_order is not None:
                     duplicate_orders[event.narrative_order].append(event.id)
+                    narrative_orders.append((event.narrative_order, event.id))
                 if event.world_time_order is not None:
                     duplicate_world_orders[event.world_time_order].append(event.id)
+                    world_orders.append((event.world_time_order, event.id))
             for order, event_ids in duplicate_orders.items():
                 if len(event_ids) > 1:
                     add("warning", "duplicate_narrative_order", f"时间线“{timeline.name}”有 {len(event_ids)} 个事件使用叙事顺序 {order}。", event_ids, [timeline.id], [str(order)], current_values={"narrative_order": order})
             for order, event_ids in duplicate_world_orders.items():
                 if len(event_ids) > 1:
                     add("info", "duplicate_world_time_order", f"时间线“{timeline.name}”有 {len(event_ids)} 个事件使用世界时间排序值 {order}，请确认这些事件是否同时发生。", event_ids, [timeline.id], [str(order)], current_values={"world_time_order": order})
-            valid_members = [
-                (member, events_by_id.get(member.event_id))
-                for member in members
-                if events_by_id.get(member.event_id) is not None
-            ]
-            for previous, current in zip(valid_members, valid_members[1:]):
-                previous_membership, previous_event = previous
-                current_membership, current_event = current
+            for previous_event, current_event in pairwise(valid_events):
                 if previous_event.narrative_mode == "flashback" and current_event.narrative_mode == "linear":
                     add("info", "flashback_boundary", f"时间线“{timeline.name}”从闪回切回线性叙事，请确认切换点。", [previous_event.id, current_event.id], [timeline.id])
-            known_world_members = [(member, event) for member, event in valid_members if event.world_time_order is not None]
-            for (previous, previous_event), (current, current_event) in zip(known_world_members, known_world_members[1:]):
-                if previous_event.world_time_order > current_event.world_time_order:
+            for (previous_order, previous_id), (current_order, current_id) in pairwise(world_orders):
+                if previous_order > current_order:
                     add(
                         "error", "world_time_order", f"时间线“{timeline.name}”的事件顺序与故事世界时间相反。",
-                        [previous_event.id, current_event.id], [timeline.id],
-                        [f"{previous_event.world_time_order} > {current_event.world_time_order}"],
-                        current_values={"earlier_member_world_time_order": previous_event.world_time_order, "later_member_world_time_order": current_event.world_time_order},
+                        [previous_id, current_id], [timeline.id],
+                        [f"{previous_order} > {current_order}"],
+                        current_values={"earlier_member_world_time_order": previous_order, "later_member_world_time_order": current_order},
                     )
-            known_narrative_members = [(member, event) for member, event in valid_members if event.narrative_order is not None]
-            for (previous, previous_event), (current, current_event) in zip(known_narrative_members, known_narrative_members[1:]):
-                if previous_event.narrative_order > current_event.narrative_order:
+            for (previous_order, previous_id), (current_order, current_id) in pairwise(narrative_orders):
+                if previous_order > current_order:
                     add(
                         "warning", "narrative_order", f"时间线“{timeline.name}”的事件顺序与读者叙事顺序不一致。",
-                        [previous_event.id, current_event.id], [timeline.id],
-                        [f"{previous_event.narrative_order} > {current_event.narrative_order}"],
-                        current_values={"earlier_member_narrative_order": previous_event.narrative_order, "later_member_narrative_order": current_event.narrative_order},
+                        [previous_id, current_id], [timeline.id],
+                        [f"{previous_order} > {current_order}"],
+                        current_values={"earlier_member_narrative_order": previous_order, "later_member_narrative_order": current_order},
                     )
         timelines_by_event: dict[str, list[str]] = defaultdict(list)
         for membership in memberships:
@@ -429,7 +439,7 @@ class StoryTimelineRepository:
             description=payload.description, revision=StoryTimeline.revision + 1,
             updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "时间线已在其他窗口更新，请重新加载后再保存。")
         self.session.flush()
         self.session.refresh(timeline)
@@ -452,7 +462,7 @@ class StoryTimelineRepository:
             StoryTimeline.id == timeline.id, StoryTimeline.novel_id == timeline.novel_id,
             StoryTimeline.revision == revision,
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "时间线已在其他窗口更新，请重新加载后再删除。")
         self.audit.record("story_timeline.deleted", "story_timeline", timeline.id, {
             "novel_id": timeline.novel_id, "revision": revision,
@@ -475,7 +485,7 @@ class StoryTimelineRepository:
         ).values(
             revision=StoryTimeline.revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "时间线已在其他窗口更新，请重新加载后再调整事件顺序。")
         self.session.execute(delete(StoryTimelineEvent).where(
             StoryTimelineEvent.timeline_id == timeline.id,

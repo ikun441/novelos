@@ -6,6 +6,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from backend.app.models import AgentProfile, AgentTeam, AgentTeamMember, Novel
+from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository
 from backend.app.schemas.agents import AgentTeamCreate, AgentTeamUpdate
 
@@ -125,7 +126,7 @@ class AgentTeamRepository:
             leader_profile_id=payload.leader_profile_id,
             revision=AgentTeam.revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "Agent 团队已在其他窗口更新，请重新加载后再保存。")
         self.session.execute(delete(AgentTeamMember).where(AgentTeamMember.team_id == team.id))
         for position, member in enumerate(payload.members):
@@ -150,7 +151,7 @@ class AgentTeamRepository:
         changed = self.session.execute(delete(AgentTeam).where(
             AgentTeam.id == team.id, AgentTeam.novel_id == novel_id, AgentTeam.revision == revision,
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "Agent 团队已在其他窗口更新，请重新加载后再删除。")
         self.audit.record("agent_team.deleted", "agent_team", team.id, {
             "novel_id": novel_id, "revision": revision,

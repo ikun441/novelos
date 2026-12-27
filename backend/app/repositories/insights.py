@@ -1,5 +1,5 @@
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import re
 
 from sqlalchemy import and_, func, or_, select
@@ -44,7 +44,7 @@ def narrative_counts(content, words):
 
 
 def chapter_annotations(session, novel_id):
-    viewpoints = defaultdict(dict)
+    viewpoints: defaultdict[str, dict[str, str]] = defaultdict(dict)
     for chapter_id, character_id, name, role in session.execute(
         select(CharacterAppearance.chapter_id, Entity.id, Entity.name, CharacterAppearance.role_in_scene)
         .join(Entity, CharacterAppearance.character_id == Entity.id)
@@ -69,7 +69,7 @@ def writing_history(session, novel_id, as_of, days, words):
     today = as_of.date()
     first = today - timedelta(days=days - 1)
     previous_first = first - timedelta(days=days)
-    totals = Counter()
+    totals: Counter[date] = Counter()
     gaps = 0
     previous = aliased(ChapterVersion)
     timestamp = func.julianday(ChapterVersion.created_at)

@@ -4,7 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 
 from backend.app.models import Chapter, Entity, WorkflowTask
-from backend.app.schemas.workflows import WorkflowDraft, validate_workflow
+from backend.app.schemas.workflows import WorkflowDraft, WorkflowEdge, validate_workflow
 from backend.app.services.agent_capabilities import profile_capabilities
 
 
@@ -17,8 +17,8 @@ READS = {"search": "read_chapters", "knowledge": "read_world"}
 CONNECTION_FIELDS = ("base_url", "model", "api_format", "streaming")
 
 
-def inputs_by_node(draft):
-    inputs = {node.id: [] for node in draft.nodes}
+def inputs_by_node(draft: WorkflowDraft) -> dict[str, list[WorkflowEdge]]:
+    inputs: dict[str, list[WorkflowEdge]] = {node.id: [] for node in draft.nodes}
     for edge in draft.edges:
         inputs[edge.target].append(edge)
     return inputs
@@ -28,7 +28,7 @@ def authorize(work, novel_id, draft, settings_data, secrets, *, expected=None):
     order = validate_workflow(work.session, novel_id, draft)
     inputs = inputs_by_node(draft)
     nodes = {node.id: node for node in draft.nodes}
-    required = {}
+    required: dict[str, set[str]] = {}
     profiles = {}
     snapshots = {}
     for node_id in order:

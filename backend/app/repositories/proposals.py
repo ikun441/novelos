@@ -1,6 +1,7 @@
 """Transactional persistence and review of Agent-authored proposals."""
 from __future__ import annotations
 
+import builtins
 import json
 
 from fastapi import HTTPException
@@ -8,6 +9,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.models import AgentProfile, Chapter, Entity, Note, Novel, Proposal, ProposalReanalysis, Run, Task
+from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import record_values
 from backend.app.schemas.proposals import ProposalAction, ProposalCreate, ProposalDecision
 from backend.app.schemas.writing import ChapterPatch
@@ -92,7 +94,7 @@ class ProposalRepository:
             ProposalReanalysis.proposal_id == proposal_id,
         ).order_by(ProposalReanalysis.created_at.desc(), ProposalReanalysis.run_id.desc()).limit(1))
 
-    def sources(self, novel_id: str) -> list[dict]:
+    def sources(self, novel_id: str) -> builtins.list[dict]:
         if self.session.get(Novel, novel_id) is None:
             raise HTTPException(404, "作品不存在，或已被删除。")
         context = case((func.json_valid(Run.context_json), Run.context_json), else_="null")
@@ -125,7 +127,7 @@ class ProposalRepository:
 
     def create(self, novel_id: str, chapter_id: str, payload: ProposalCreate, *, review=None) -> dict:
         locked = self.session.execute(update(Novel).where(Novel.id == novel_id).values(updated_at=Novel.updated_at))
-        if not locked.rowcount:
+        if not affected_rows(locked):
             raise HTTPException(404, "作品不存在，或已被删除。")
         chapter = self.session.get(Chapter, chapter_id)
         task = self.session.get(Task, payload.task_id)
@@ -149,6 +151,7 @@ class ProposalRepository:
         if (run.mode != "model" or task.role != "writer" or run.status != "completed"
                 or task.status != "completed" or not task.output.strip()):
             raise HTTPException(409, "只有模型模式下已完成且包含产物的 writer 任务可以创建章节提案。")
+        source: Chapter | Entity | Note | Task | None
         for evidence in payload.evidence:
             if evidence.source_type == "chapter":
                 source = self.session.get(Chapter, evidence.source_id)
@@ -171,7 +174,7 @@ class ProposalRepository:
             elif evidence.source_type == "task":
                 source = self.session.get(Task, evidence.source_id)
                 source_run = self.session.get(Run, source.run_id) if source is not None else None
-                if source_run is None or source_run.novel_id != novel_id:
+                if source is None or source_run is None or source_run.novel_id != novel_id:
                     raise HTTPException(422, "提案证据任务必须属于当前作品。")
                 if evidence.excerpt and evidence.excerpt not in source.output:
                     raise HTTPException(422, "提案任务证据摘录必须存在于来源产物中。")
@@ -212,12 +215,12 @@ class ProposalRepository:
             raise HTTPException(422, "请提供要写入的最终正文。")
         if accepted == chapter.content:
             raise HTTPException(422, "最终稿与当前章节相同，无需创建新版本。")
-        chapter_payload = ChapterPatch(
-            title=chapter.title, content=accepted, status=chapter.status,
-            revision=proposal.base_revision, source="agent",
-            summary={"approve": "批准 Agent 正文提案", "revise": "修改后批准 Agent 正文提案",
-                     "partial": "部分接受 Agent 正文提案"}[decision],
-        )
+        chapter_payload = ChapterPatch.model_validate({
+            "title": chapter.title, "content": accepted, "status": chapter.status,
+            "revision": proposal.base_revision, "source": "agent",
+            "summary": {"approve": "批准 Agent 正文提案", "revise": "修改后批准 Agent 正文提案",
+                        "partial": "部分接受 Agent 正文提案"}[decision],
+        })
         self.chapters.update(chapter.id, chapter_payload, action="proposal.applied")
         return self._finish_without_apply(
             proposal, "approved" if decision == "approve" else "revised",
@@ -236,8 +239,8 @@ class ProposalRepository:
                 reanalysis_count=Proposal.reanalysis_count + 1,
                 reanalysis_requested_at=stamp, decision_type=payload.decision,
                 decision_reason=payload.reason, updated_at=stamp,
-            ).execution_options(synchronize_session=False)).rowcount
-            if changed != 1:
+            ).execution_options(synchronize_session=False))
+            if affected_rows(changed) != 1:
                 raise HTTPException(409, "提案已在其他窗口处理，请刷新后查看。")
             self.session.expire(proposal)
             self.audit.record("proposal.reanalysis_requested", "proposal", proposal.id, {
@@ -255,8 +258,8 @@ class ProposalRepository:
         ).values(
             status=status, decision_type=decision, decision_reason=reason,
             accepted_content=accepted_content, updated_at=stamp, decided_at=stamp,
-        ).execution_options(synchronize_session=False)).rowcount
-        if changed != 1:
+        ).execution_options(synchronize_session=False))
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "提案已在其他窗口处理，请刷新后查看。")
         self.session.expire(proposal)
         self.audit.record("proposal." + decision, "proposal", proposal.id, {

@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 
 from backend.app.models import BookBlueprint, BookBlueprintRun, Novel
+from backend.app.repositories.mutations import affected_rows
 from backend.app.schemas.blueprints import STAGES, BlueprintCreate
 
 ACTIVE = ("queued", "running", "paused", "interrupted")
@@ -111,14 +112,14 @@ class BlueprintRepository:
         changed = self.session.execute(update(BookBlueprintRun).where(
             BookBlueprintRun.id == run_id, BookBlueprintRun.status == "queued", BookBlueprintRun.worker_id.is_(None),
         ).values(worker_id=token, status="running", updated_at=self.now()))
-        return token if changed.rowcount == 1 else None
+        return token if affected_rows(changed) == 1 else None
 
     def owned(self, run_id, token):
         changed = self.session.execute(update(BookBlueprintRun).where(
             BookBlueprintRun.id == run_id, BookBlueprintRun.worker_id == token,
             BookBlueprintRun.status.in_(("running", "paused")),
         ).values(updated_at=BookBlueprintRun.updated_at))
-        return self.session.get(BookBlueprintRun, run_id) if changed.rowcount else None
+        return self.session.get(BookBlueprintRun, run_id) if affected_rows(changed) else None
 
     def save_run(self, run, **values):
         previous = run.status

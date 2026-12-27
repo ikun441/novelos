@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 
 from backend.app.models import Novel, Workflow, WorkflowLog, WorkflowRun, WorkflowTask
+from backend.app.repositories.mutations import affected_rows
 from backend.app.schemas.workflows import WorkflowDraft, validate_workflow
 
 
@@ -150,14 +151,14 @@ class WorkflowRepository:
         claimed = self.session.execute(update(WorkflowRun).where(
             WorkflowRun.id == run_id, WorkflowRun.status == "queued", WorkflowRun.worker_id.is_(None),
         ).values(worker_id=token, status="running", updated_at=self.now()))
-        return token if claimed.rowcount == 1 else None
+        return token if affected_rows(claimed) == 1 else None
 
     def owned(self, run_id, token):
         matched = self.session.execute(update(WorkflowRun).where(
             WorkflowRun.id == run_id, WorkflowRun.worker_id == token,
             WorkflowRun.status.in_(("running", "paused")),
         ).values(updated_at=WorkflowRun.updated_at))
-        return self.session.get(WorkflowRun, run_id) if matched.rowcount else None
+        return self.session.get(WorkflowRun, run_id) if affected_rows(matched) else None
 
     def interrupt(self, run):
         run.status = "interrupted"

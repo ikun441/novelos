@@ -1,8 +1,13 @@
 """Writing workspace and compatibility mappings."""
+from typing import TYPE_CHECKING
+
 from sqlalchemy import CheckConstraint, ForeignKey, Integer, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.models import Base
+
+if TYPE_CHECKING:
+    from backend.app.models.system import Run
 
 
 class ProjectType(Base):

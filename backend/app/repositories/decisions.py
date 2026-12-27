@@ -1,14 +1,20 @@
 from collections import defaultdict
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import SQLColumnExpression, func, or_, select, update
+from sqlalchemy.orm import InstrumentedAttribute
 
 from backend.app.models import Chapter, Entity, Novel, Proposal, StoryPlotNode
 from backend.app.models.decisions import DecisionLink, DecisionRecord, proposal_decision_values
+from backend.app.repositories.mutations import affected_rows
 from backend.app.schemas.decisions import DecisionCreate, DecisionSupersede
 
 
-TARGETS = {
+TARGETS: dict[str, tuple[
+    type[Chapter | Entity | StoryPlotNode | Proposal],
+    InstrumentedAttribute[str],
+    SQLColumnExpression[str] | SQLColumnExpression[int],
+]] = {
     "character": (Entity, Entity.name, Entity.name),
     "chapter": (Chapter, Chapter.title, Chapter.position),
     "plot_node": (StoryPlotNode, StoryPlotNode.title, StoryPlotNode.title),
@@ -30,7 +36,7 @@ class DecisionRepository:
         self.audit = audit
 
     def targets(self, novel_id, selected=None):
-        items = []
+        items: list[dict[str, str]] = []
         for kind, (model, title, order) in TARGETS.items():
             if selected is not None and not selected.get(kind):
                 continue
@@ -123,12 +129,12 @@ class DecisionRepository:
                 DecisionRecord.revision == payload.revision,
             ).values(status="superseded", superseded_by_id=decision_id, updated_at=stamp,
                      revision=DecisionRecord.revision + 1))
-            if changed.rowcount != 1:
+            if affected_rows(changed) != 1:
                 self.detail(novel_id, previous_id)
                 raise HTTPException(409, "原决策已变化或已被替代，请刷新后查看后继决策。")
         else:
             locked = self.session.execute(update(Novel).where(Novel.id == novel_id).values(updated_at=Novel.updated_at))
-            if not locked.rowcount:
+            if not affected_rows(locked):
                 raise HTTPException(404, "作品不存在，或已被删除。")
         links = [(link.target_type, link.target_id) for link in payload.links]
         selected = defaultdict(set)
@@ -141,7 +147,7 @@ class DecisionRepository:
             "supersedes_id": previous_id, "revision": 1, "created_at": stamp, "updated_at": stamp,
         }
         self._insert(values, links, "decision.created")
-        if previous_id:
+        if previous_id is not None and isinstance(payload, DecisionSupersede):
             self.audit.record("decision.superseded", "decision", previous_id, {
                 "novel_id": novel_id, "revision": payload.revision + 1, "replacement_id": decision_id,
             })

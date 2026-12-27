@@ -1,4 +1,19 @@
-NOVELS = [
+from typing import TypedDict
+
+
+class SeedNovel(TypedDict):
+    id: str
+    title: str
+    subtitle: str
+    description: str
+    genre: str
+    cover: str
+    target: int
+    chapters: list[tuple[str, str, str]]
+    entities: list[tuple[str, str, str]]
+
+
+NOVELS: list[SeedNovel] = [
     {
         "id": "novel-moon", "title": "月亮的第十三面", "subtitle": "THE THIRTEENTH MOON",
         "description": "当全世界都遗忘了一段记忆，只有修补月亮的人，还记得你的名字。",

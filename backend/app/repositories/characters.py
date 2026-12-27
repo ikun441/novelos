@@ -17,6 +17,7 @@ from backend.app.models.characters import (
     CharacterState,
     CharacterStateSuggestion,
 )
+from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import record_values
 from backend.app.schemas.writing import CharacterStateSuggestionProposal
 
@@ -154,7 +155,7 @@ class CharacterRepository:
             CharacterStateSuggestion.character_id == character_id,
             CharacterStateSuggestion.status == "pending",
         ).values(status="accepting", updated_at=self.now()))
-        if claimed.rowcount != 1:
+        if affected_rows(claimed) != 1:
             raise HTTPException(409, "此人物状态建议已处理，请刷新后查看。")
         current = self.session.scalar(select(CharacterState).where(
             CharacterState.character_id == character_id
@@ -203,7 +204,7 @@ class CharacterRepository:
             CharacterStateSuggestion.id == suggestion_id,
             CharacterStateSuggestion.status == "pending",
         ).values(status="dismissed", updated_at=self.now()))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "此人物状态建议已处理，请刷新后查看。")
         self.audit.record("character.state_suggestion_dismissed", "entity", character_id, {
             "suggestion_id": suggestion_id, "run_id": suggestion.run_id,
@@ -263,7 +264,7 @@ class CharacterRepository:
                 .where(CharacterState.id == current.id, CharacterState.revision == revision)
                 .values(**values, revision=next_revision, updated_at=stamp)
             )
-            if result.rowcount != 1:
+            if affected_rows(result) != 1:
                 raise HTTPException(409, "人物当前状态已在其他窗口更新，请重新加载后再保存。")
             self.session.refresh(current)
         snapshot = self._state_values(current)
@@ -333,26 +334,26 @@ class CharacterRepository:
                 raise HTTPException(409, "认知记录已在其他窗口更新，请重新加载后再恢复。")
             return self.update_knowledge(record.id, self._knowledge_values(snapshot) | {"revision": expected_revision})
         if version.record_type == "appearance":
-            record = self.session.get(CharacterAppearance, version.record_id)
-            if record is None:
+            appearance = self.session.get(CharacterAppearance, version.record_id)
+            if appearance is None:
                 if expected_revision != 0:
                     raise HTTPException(409, "出场记录已被删除，请重新加载后再恢复。")
                 return self._restore_deleted_appearance(character_id, version.record_id, snapshot, reason)
-            if record.character_id != character_id or record.revision != expected_revision:
+            if appearance.character_id != character_id or appearance.revision != expected_revision:
                 raise HTTPException(409, "出场记录已在其他窗口更新，请重新加载后再恢复。")
-            return self.update_appearance(record.id, self._appearance_values(snapshot) | {"revision": expected_revision})
+            return self.update_appearance(appearance.id, self._appearance_values(snapshot) | {"revision": expected_revision})
         if version.record_type == "relationship":
-            record = self.session.get(CharacterRelationship, version.record_id)
-            if record is None:
+            relationship = self.session.get(CharacterRelationship, version.record_id)
+            if relationship is None:
                 if expected_revision != 0:
                     raise HTTPException(409, "人物关系已被删除，请重新加载后再恢复。")
                 return self._restore_deleted_relationship(character_id, version.record_id, snapshot, reason)
-            if character_id not in (record.left_character_id, record.right_character_id):
+            if character_id not in (relationship.left_character_id, relationship.right_character_id):
                 raise HTTPException(404, "人物关系版本不存在，或不属于当前人物。")
-            if record.revision != expected_revision:
+            if relationship.revision != expected_revision:
                 raise HTTPException(409, "人物关系已在其他窗口更新，请重新加载后再恢复。")
             return self.update_relationship(
-                record.id, self._relationship_values(snapshot) | {"revision": expected_revision}
+                relationship.id, self._relationship_values(snapshot) | {"revision": expected_revision}
             )
         raise HTTPException(422, "不支持恢复此人物领域版本。")
 
@@ -391,7 +392,7 @@ class CharacterRepository:
         result = self.session.execute(update(CharacterKnowledge).where(
             CharacterKnowledge.id == item_id, CharacterKnowledge.revision == record.revision
         ).values(**values, revision=next_revision, updated_at=self.now()))
-        if result.rowcount != 1:
+        if affected_rows(result) != 1:
             raise HTTPException(409, "认知记录已在其他窗口更新，请重新加载后再保存。")
         self.session.refresh(record)
         self._version(record.character_id, "knowledge", record.id, record.revision, self._knowledge_snapshot(record), record.reason)
@@ -479,7 +480,7 @@ class CharacterRepository:
         result = self.session.execute(update(CharacterAppearance).where(
             CharacterAppearance.id == item_id, CharacterAppearance.revision == record.revision
         ).values(**self._appearance_values(payload), revision=next_revision, updated_at=self.now()))
-        if result.rowcount != 1:
+        if affected_rows(result) != 1:
             raise HTTPException(409, "出场记录已在其他窗口更新，请重新加载后再保存。")
         self.session.refresh(record)
         self._version(record.character_id, "appearance", record.id, record.revision, record_values(record))
@@ -580,7 +581,7 @@ class CharacterRepository:
         result = self.session.execute(update(CharacterRelationship).where(
             CharacterRelationship.id == relationship_id, CharacterRelationship.revision == record.revision
         ).values(**self._relationship_values(payload), revision=next_revision, updated_at=self.now()))
-        if result.rowcount != 1:
+        if affected_rows(result) != 1:
             raise HTTPException(409, "人物关系已在其他窗口更新，请重新加载后再保存。")
         self.session.refresh(record)
         self._version_relationship(record, record.change_reason)
@@ -594,12 +595,18 @@ class CharacterRepository:
         return record
 
     def _restore_deleted_relationship(self, character_id: str, record_id: str, snapshot: dict, reason: str) -> dict:
-        if character_id not in (snapshot.get("left_character_id"), snapshot.get("right_character_id")):
+        left_id = snapshot.get("left_character_id")
+        right_id = snapshot.get("right_character_id")
+        if character_id not in (left_id, right_id):
             raise HTTPException(404, "人物关系版本不存在，或不属于当前人物。")
         novel_id = snapshot.get("novel_id")
+        if not isinstance(novel_id, str):
+            raise HTTPException(404, "作品不存在，或已被删除。")
         self._check_novel(novel_id)
-        left = self.get_character(snapshot.get("left_character_id"))
-        right = self.get_character(snapshot.get("right_character_id"))
+        if not isinstance(left_id, str) or not isinstance(right_id, str):
+            raise HTTPException(404, "人物不存在，或已被删除。")
+        left = self.get_character(left_id)
+        right = self.get_character(right_id)
         if left.novel_id != novel_id or right.novel_id != novel_id or left.id == right.id:
             raise HTTPException(422, "人物关系版本的双方必须属于同一作品且不能是同一人物。")
         self._check_entity(novel_id, snapshot.get("event_entity_id"))

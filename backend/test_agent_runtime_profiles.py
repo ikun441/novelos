@@ -442,6 +442,27 @@ class AgentRuntimeProfileTests(unittest.TestCase):
         with main.unit_of_work() as work:
             self.assertEqual(work.runs.recent(), [])
 
+    def test_unusable_generation_does_not_complete_or_feed_another_task(self):
+        profile = self.create_profile()
+        for invalid in (None, "  ", {"text": "unexpected"}):
+            with self.subTest(response=invalid):
+                run = self.create_run(profile, ["writer", "editor"])
+                calls = []
+
+                async def generate(*args, **kwargs):
+                    calls.append(True)
+                    return invalid
+
+                asyncio.run(execute_run(
+                    run["id"], main.unit_of_work, main.settings_data, main.ROLES, main.local_analysis, generate,
+                ))
+                with main.unit_of_work() as work:
+                    saved = work.runs.view(run["id"])
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(saved["status"], "failed")
+                self.assertEqual([task["status"] for task in saved["tasks"]], ["failed", "skipped"])
+                self.assertFalse(any(task["output"] for task in saved["tasks"]))
+
     def test_retry_and_continue_policies_are_applied_to_task_failures(self):
         retry_profile = self.create_profile("retry")
         retry_run = self.create_run(retry_profile)

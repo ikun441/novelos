@@ -1,6 +1,7 @@
 """Transactional directed story plot graph persistence."""
 import json
 from heapq import heappop, heappush
+from typing import TypeVar
 
 from fastapi import HTTPException
 from pydantic import TypeAdapter
@@ -11,22 +12,28 @@ from backend.app.models import (
     Chapter, Entity, Foreshadowing, ForeshadowingLink, Novel, StoryEvent, StoryEventReference,
     StoryPlotEdge, StoryPlotEdgeVersion, StoryPlotLine, StoryPlotNode, StoryPlotNodePlotLine, StoryPlotNodeReference, StoryPlotNodeVersion, StoryTimeline, StoryTimelineEvent,
 )
+from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions, PlotHistoryRestore, PlotLineCreate, PlotLineUpdate, PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
 
 
-REFERENCE_MODELS = {
+_ReferenceTarget = Entity | Chapter | StoryEvent | StoryTimeline | Foreshadowing
+_Target = TypeVar("_Target", bound=_ReferenceTarget)
+REFERENCE_MODELS: dict[str, type[_ReferenceTarget]] = {
     "entity": Entity,
     "chapter": Chapter,
     "story_event": StoryEvent,
     "timeline": StoryTimeline,
     "foreshadowing": Foreshadowing,
 }
+_LINK_MODELS: dict[str, type[Entity | StoryEvent | StoryTimeline]] = {
+    "entity": Entity, "story_event": StoryEvent, "timeline": StoryTimeline,
+}
 
 
 def _layered_plot_positions(node_ids: list[str], edges: list[tuple[str, str]]) -> dict[str, PlotNodePosition]:
-    outgoing = {node_id: set() for node_id in sorted(node_ids)}
-    incoming = {node_id: set() for node_id in sorted(node_ids)}
+    outgoing: dict[str, set[str]] = {node_id: set() for node_id in sorted(node_ids)}
+    incoming: dict[str, set[str]] = {node_id: set() for node_id in sorted(node_ids)}
     for source, target in edges:
         if source in outgoing and target in incoming:
             outgoing[source].add(target)
@@ -62,7 +69,7 @@ def _layered_plot_positions(node_ids: list[str], edges: list[tuple[str, str]]) -
                     component_by_node[source] = component_id
                     pending_nodes.append(source)
         components.append(sorted(members))
-    successors = {component_id: set() for component_id in range(len(components))}
+    successors: dict[int, set[int]] = {component_id: set() for component_id in range(len(components))}
     indegrees = {component_id: 0 for component_id in successors}
     for source, targets in outgoing.items():
         source_component = component_by_node[source]
@@ -77,12 +84,12 @@ def _layered_plot_positions(node_ids: list[str], edges: list[tuple[str, str]]) -
         if not indegree:
             heappush(ready, (components[component_id][0], component_id))
     while ready:
-        _, current = heappop(ready)
-        for target in sorted(successors[current]):
-            ranks[target] = max(ranks[target], ranks[current] + 1)
-            indegrees[target] -= 1
-            if not indegrees[target]:
-                heappush(ready, (components[target][0], target))
+        _, source_component = heappop(ready)
+        for target_component in sorted(successors[source_component]):
+            ranks[target_component] = max(ranks[target_component], ranks[source_component] + 1)
+            indegrees[target_component] -= 1
+            if not indegrees[target_component]:
+                heappush(ready, (components[target_component][0], target_component))
     layers: dict[int, list[str]] = {}
     for component_id in sorted(successors, key=lambda component_id: components[component_id][0]):
         layers.setdefault(ranks[component_id], []).extend(components[component_id])
@@ -133,10 +140,11 @@ class StoryPlotRepository:
         }
 
     def _edge_snapshot(self, edge: StoryPlotEdge) -> dict:
+        expression = self._decode_condition(edge)
         return {
             "id": edge.id, "novel_id": edge.novel_id, "source": edge.source,
             "target": edge.target, "kind": edge.kind, "condition": edge.condition,
-            "condition_expression": self._decode_condition(edge).model_dump(mode="json") if edge.condition_json else None,
+            "condition_expression": expression.model_dump(mode="json") if expression is not None else None,
             "revision": edge.revision, "created_at": edge.created_at,
         }
 
@@ -212,8 +220,8 @@ class StoryPlotRepository:
         latest_edges: dict[str, StoryPlotEdgeVersion] = {}
         for version in node_versions:
             latest_nodes.setdefault(version.node_id, version)
-        for version in edge_versions:
-            latest_edges.setdefault(version.edge_id, version)
+        for edge_version in edge_versions:
+            latest_edges.setdefault(edge_version.edge_id, edge_version)
         active_node_ids = set(self.session.scalars(select(StoryPlotNode.id).where(StoryPlotNode.novel_id == novel_id)))
         active_edge_ids = set(self.session.scalars(select(StoryPlotEdge.id).where(StoryPlotEdge.novel_id == novel_id)))
         deleted = [
@@ -299,7 +307,7 @@ class StoryPlotRepository:
                 status=snapshot.get("status", node.status), position_json=self._encode_position(position),
                 revision=StoryPlotNode.revision + 1, updated_at=self.now(),
             ).execution_options(synchronize_session=False))
-            if changed.rowcount != 1:
+            if affected_rows(changed) != 1:
                 raise HTTPException(409, "剧情节点已在其他窗口更新，请重新加载后再恢复历史记录。")
             self.session.flush()
             self.session.refresh(node)
@@ -357,7 +365,7 @@ class StoryPlotRepository:
                 condition_json=self._encode_condition(expression),
                 revision=StoryPlotEdge.revision + 1, updated_at=self.now(),
             ).execution_options(synchronize_session=False))
-            if changed.rowcount != 1:
+            if affected_rows(changed) != 1:
                 raise HTTPException(409, "剧情连线已在其他窗口更新，请重新加载后再恢复历史记录。")
             self.session.flush()
             self.session.refresh(edge)
@@ -447,7 +455,7 @@ class StoryPlotRepository:
             color=payload.color.upper(), position=payload.position,
             revision=StoryPlotLine.revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "剧情线已在其他窗口更新，请重新加载后再保存。")
         self.session.flush()
         self.session.refresh(plot_line)
@@ -484,7 +492,7 @@ class StoryPlotRepository:
             StoryPlotLine.id == plot_line.id, StoryPlotLine.novel_id == plot_line.novel_id,
             StoryPlotLine.revision == revision,
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "剧情线已在其他窗口更新，请重新加载后再删除。")
         if affected_node_ids:
             self.session.execute(update(StoryPlotNode).where(
@@ -521,7 +529,7 @@ class StoryPlotRepository:
         ).values(
             revision=StoryPlotNode.revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "剧情节点已在其他窗口更新，请重新加载后再关联剧情线。")
         self.session.execute(delete(StoryPlotNodePlotLine).where(
             StoryPlotNodePlotLine.node_id == node.id,
@@ -567,6 +575,9 @@ class StoryPlotRepository:
         except (TypeError, ValueError) as error:
             raise HTTPException(422, "已保存的剧情连线条件数据损坏，无法读取。") from error
 
+    def _get_reference_target(self, model: type[_Target], target_id: str) -> _Target | None:
+        return self.session.get(model, target_id)
+
     def _validate_references(self, novel_id: str, references: list[PlotNodeReferenceInput]) -> None:
         seen = set()
         for reference in references:
@@ -575,7 +586,7 @@ class StoryPlotRepository:
                 raise HTTPException(422, "剧情节点不能重复关联同一个目标。")
             seen.add(key)
             model = REFERENCE_MODELS[reference.target_type]
-            target = self.session.get(model, reference.target_id)
+            target = self._get_reference_target(model, reference.target_id)
             if target is None or target.novel_id != novel_id:
                 raise HTTPException(422, "剧情节点关联目标不存在，或不属于当前作品。")
 
@@ -595,7 +606,7 @@ class StoryPlotRepository:
             ))
 
     def _reference_view(self, reference: StoryPlotNodeReference) -> dict:
-        target = self.session.get(REFERENCE_MODELS[reference.target_type], reference.target_id)
+        target = self._get_reference_target(REFERENCE_MODELS[reference.target_type], reference.target_id)
         if target is not None and target.novel_id != reference.novel_id:
             raise HTTPException(409, "剧情节点关联目标不属于当前作品，请检查关联。")
         if isinstance(target, Entity):
@@ -650,10 +661,8 @@ class StoryPlotRepository:
         ))
         result["source_title"] = source.title if source else edge.source
         result["target_title"] = target.title if target else edge.target
-        result["condition_expression"] = (
-            self._decode_condition(edge).model_dump(mode="json")
-            if edge.condition_json else None
-        )
+        expression = self._decode_condition(edge)
+        result["condition_expression"] = expression.model_dump(mode="json") if expression is not None else None
         return result
 
     def graph(self, novel_id: str) -> dict:
@@ -676,7 +685,7 @@ class StoryPlotRepository:
 
     def layout(self, novel_id: str, payload: PlotGraphLayout) -> dict:
         locked = self.session.execute(update(Novel).where(Novel.id == novel_id).values(id=Novel.id))
-        if locked.rowcount != 1:
+        if affected_rows(locked) != 1:
             raise HTTPException(404, "作品不存在，或已被删除。")
         nodes = list(self.session.scalars(select(StoryPlotNode).where(
             StoryPlotNode.novel_id == novel_id,
@@ -684,9 +693,9 @@ class StoryPlotRepository:
         revisions = {node.id: node.revision for node in nodes}
         if payload.node_revisions != revisions:
             raise HTTPException(409, "剧情节点清单或版本已变化，请重新加载后再布局。")
-        edges = list(self.session.execute(select(StoryPlotEdge.source, StoryPlotEdge.target).where(
-            StoryPlotEdge.novel_id == novel_id,
-        )))
+        edges = [(source, target) for source, target in self.session.execute(
+            select(StoryPlotEdge.source, StoryPlotEdge.target).where(StoryPlotEdge.novel_id == novel_id)
+        )]
         positions = _layered_plot_positions(list(revisions), edges)
         stamp = self.now()
         for node in nodes:
@@ -698,7 +707,7 @@ class StoryPlotRepository:
                 position_json=self._encode_position(positions[node.id]),
                 revision=StoryPlotNode.revision + 1, updated_at=stamp,
             ).execution_options(synchronize_session=False))
-            if changed.rowcount != 1:
+            if affected_rows(changed) != 1:
                 raise HTTPException(409, "剧情节点版本已变化，本轮布局未保存，请重新加载。")
         if nodes:
             self.audit.record("story_plot_graph.layout", "novel", novel_id, {
@@ -710,7 +719,7 @@ class StoryPlotRepository:
 
     def update_positions(self, novel_id: str, payload: PlotGraphPositions) -> dict:
         locked = self.session.execute(update(Novel).where(Novel.id == novel_id).values(id=Novel.id))
-        if locked.rowcount != 1:
+        if affected_rows(locked) != 1:
             raise HTTPException(404, "作品不存在，或已被删除。")
         nodes = list(self.session.scalars(select(StoryPlotNode).where(
             StoryPlotNode.novel_id == novel_id,
@@ -732,7 +741,7 @@ class StoryPlotRepository:
                 position_json=self._encode_position(payload.positions[node.id]),
                 revision=StoryPlotNode.revision + 1, updated_at=stamp,
             ).execution_options(synchronize_session=False))
-            if changed.rowcount != 1:
+            if affected_rows(changed) != 1:
                 raise HTTPException(409, "剧情节点版本已变化，本轮位置恢复未保存，请重新加载。")
         if changed_nodes:
             self.audit.record("story_plot_graph.positions_restored", "novel", novel_id, {
@@ -782,7 +791,7 @@ class StoryPlotRepository:
         ).values(
             **fields, revision=StoryPlotNode.revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "剧情节点已在其他窗口更新，请重新加载后再保存。")
         self.session.flush()
         self.session.refresh(node)
@@ -806,7 +815,7 @@ class StoryPlotRepository:
             StoryPlotNode.id == node.id, StoryPlotNode.novel_id == node.novel_id,
             StoryPlotNode.revision == revision,
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "剧情节点已在其他窗口更新，请重新加载后再删除。")
         for edge in incident_edges:
             self.audit.record("story_plot_edge.deleted_with_node", "story_plot_edge", edge.id, {
@@ -834,8 +843,8 @@ class StoryPlotRepository:
         graph = self.graph(novel_id)
         node_ids = [node["id"] for node in graph["nodes"]]
         node_id_set = set(node_ids)
-        outgoing = {node_id: [] for node_id in node_ids}
-        incoming = {node_id: [] for node_id in node_ids}
+        outgoing: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
+        incoming: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
         for edge in graph["edges"]:
             if edge["source"] in node_id_set and edge["target"] in node_id_set:
                 outgoing[edge["source"]].append(edge["target"])
@@ -924,7 +933,7 @@ class StoryPlotRepository:
         for node in graph["nodes"]:
             for reference in node["references"]:
                 model = REFERENCE_MODELS[reference["target_type"]]
-                target = self.session.get(model, reference["target_id"])
+                target = self._get_reference_target(model, reference["target_id"])
                 if target is None:
                     issues.append(self._issue(
                         "missing_reference_target", "error", "node", node["id"],
@@ -997,7 +1006,7 @@ class StoryPlotRepository:
                 StoryEventReference.event_id == event.id, StoryEventReference.novel_id == novel_id,
             )):
                 model = Entity if reference.target_type == "entity" else Chapter
-                target = self.session.get(model, reference.target_id)
+                target = self._get_reference_target(model, reference.target_id)
                 if target is None or target.novel_id != novel_id:
                     issues.append(self._issue(
                         "missing_event_reference_target", "error", "event", event.id,
@@ -1006,6 +1015,7 @@ class StoryPlotRepository:
                     ))
 
         for timeline in self.session.scalars(select(StoryTimeline).where(StoryTimeline.novel_id == novel_id)):
+            scope_target: StoryEvent | Entity | None
             if timeline.kind in ("global", "parallel"):
                 scope_target = None
             elif timeline.kind == "event":
@@ -1021,8 +1031,8 @@ class StoryPlotRepository:
             for membership in self.session.scalars(select(StoryTimelineEvent).where(
                 StoryTimelineEvent.timeline_id == timeline.id, StoryTimelineEvent.novel_id == novel_id,
             )):
-                event = self.session.get(StoryEvent, membership.event_id)
-                if event is None or event.novel_id != novel_id:
+                timeline_event = self.session.get(StoryEvent, membership.event_id)
+                if timeline_event is None or timeline_event.novel_id != novel_id:
                     issues.append(self._issue(
                         "missing_timeline_event", "error", "timeline", timeline.id,
                         f"时间线“{timeline.name}”包含不存在的故事事件。",
@@ -1048,7 +1058,7 @@ class StoryPlotRepository:
             for link in self.session.scalars(select(ForeshadowingLink).where(
                 ForeshadowingLink.foreshadowing_id == foreshadowing.id, ForeshadowingLink.novel_id == novel_id,
             )):
-                target = self.session.get({"entity": Entity, "story_event": StoryEvent, "timeline": StoryTimeline}[link.target_type], link.target_id)
+                target = self._get_reference_target(_LINK_MODELS[link.target_type], link.target_id)
                 if target is None or target.novel_id != novel_id:
                     issues.append(self._issue(
                         "missing_foreshadowing_link_target", "error", "foreshadowing", foreshadowing.id,
@@ -1174,7 +1184,7 @@ class StoryPlotRepository:
             revision=StoryPlotEdge.revision + 1,
             updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "剧情连线已在其他窗口更新，请重新加载后再保存。")
         self.session.flush()
         self.session.refresh(edge)
@@ -1191,7 +1201,7 @@ class StoryPlotRepository:
             StoryPlotEdge.id == edge.id, StoryPlotEdge.novel_id == edge.novel_id,
             StoryPlotEdge.revision == revision,
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "剧情连线已在其他窗口更新，请重新加载后再删除。")
         self.audit.record("story_plot_edge.deleted", "story_plot_edge", edge.id, {
             "novel_id": edge.novel_id, "revision": revision,

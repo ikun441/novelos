@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from backend.app.models import WorkflowRun, WorkflowTask
-from backend.app.schemas.workflows import WorkflowDraft
+from backend.app.schemas.workflows import WorkflowDraft, WorkflowNode
 from backend.app.services.run_context import MAX_CONTEXT_CHARS, MAX_CONTEXT_TOKENS, estimate_tokens
 from backend.app.services.workflow_access import READS, SourceConflict, check_snapshot, inputs_by_node, retrieve
 
@@ -45,7 +45,7 @@ def _ready(work, run, free):
     draft = WorkflowDraft.model_validate_json(run.definition_json)
     inputs = inputs_by_node(draft)
     nodes = {node.id: node for node in draft.nodes}
-    ready = []
+    ready: list[tuple[WorkflowNode, str]] = []
     for task in tasks.values():
         if len(ready) >= free:
             break
@@ -193,7 +193,7 @@ async def execute_workflow(run_id, work_factory, settings_data, secrets, generat
         token = work.workflows.claim(run_id)
     if not token:
         return
-    active = set()
+    active: set[asyncio.Task[None]] = set()
     try:
         while True:
             with work_factory() as work:

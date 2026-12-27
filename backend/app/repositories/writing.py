@@ -1,6 +1,7 @@
 """Transactional repositories for writing workspace records."""
 from __future__ import annotations
 
+import builtins
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
@@ -47,6 +48,7 @@ from backend.app.models import (
     WritingLog,
     ForeshadowingLink,
 )
+from backend.app.repositories.mutations import affected_rows
 
 
 def record_values(record) -> dict:
@@ -198,17 +200,20 @@ class AuditRepository:
 
         if target_type == "world_rule_evidence":
             target_id = details.get("entity_id")
-            model = Entity
-        elif target_type == "entity":
-            model = CharacterRelationship if action.startswith("character.relationship_") else Entity
-        elif target_type == "agent_profile":
-            model = AgentProfile
-        elif target_type == "proposal":
-            model = Proposal
-        else:
+        if not target_id:
             return None
         with self.session.no_autoflush:
-            resource = self.session.get(model, target_id) if target_id else None
+            resource: Entity | CharacterRelationship | AgentProfile | Proposal | None
+            if target_type == "entity" and action.startswith("character.relationship_"):
+                resource = self.session.get(CharacterRelationship, target_id)
+            elif target_type in ("entity", "world_rule_evidence"):
+                resource = self.session.get(Entity, target_id)
+            elif target_type == "agent_profile":
+                resource = self.session.get(AgentProfile, target_id)
+            elif target_type == "proposal":
+                resource = self.session.get(Proposal, target_id)
+            else:
+                return None
             return resource.novel_id if resource is not None else None
 
     def record(self, action: str, target_type: str, target_id: str, details=None) -> None:
@@ -320,7 +325,7 @@ class NovelRepository:
         self.audit.record("novel.deleted", "novel", novel_id)
         self.session.delete(novel)
 
-    def search(self, novel_id: str, query: str, limit: int = 100) -> list[dict]:
+    def search(self, novel_id: str, query: str, limit: int = 100) -> builtins.list[dict]:
         self.get(novel_id)
         needle = query.strip()
         if not needle:
@@ -363,9 +368,14 @@ class ChapterRepository:
             raise HTTPException(404, "内容不存在，或已被删除。")
         return chapter
 
-    def create(self, novel_id: str, payload) -> Chapter:
-        if self.session.get(Novel, novel_id) is None:
+    def _require_novel(self, novel_id: str) -> Novel:
+        novel = self.session.get(Novel, novel_id)
+        if novel is None:
             raise HTTPException(404, "内容不存在，或已被删除。")
+        return novel
+
+    def create(self, novel_id: str, payload) -> Chapter:
+        self._require_novel(novel_id)
         position = self.session.scalar(
             select(func.coalesce(func.max(Chapter.position), -1) + 1).where(
                 Chapter.novel_id == novel_id
@@ -382,7 +392,7 @@ class ChapterRepository:
             updated_at=stamp,
         )
         self.session.add(chapter)
-        novel = self.session.get(Novel, novel_id)
+        novel = self._require_novel(novel_id)
         novel.updated_at = stamp
         novel.structure_revision += 1
         self.session.flush()
@@ -434,7 +444,7 @@ class ChapterRepository:
             )
             .execution_options(synchronize_session=False)
         )
-        if result.rowcount != 1:
+        if affected_rows(result) != 1:
             raise HTTPException(409, "这一章节已在其他窗口更新。请先复制当前内容，再重新加载。")
         self.session.add(ChapterVersion(
             id=self.identifier("chapter-version"), chapter_id=chapter_id,
@@ -443,7 +453,7 @@ class ChapterRepository:
             summary=payload.summary.strip() or self._summary(old_title, old_content, title, payload.content),
             created_at=stamp,
         ))
-        novel = self.session.get(Novel, chapter.novel_id)
+        novel = self._require_novel(chapter.novel_id)
         novel.updated_at = stamp
         delta = max(0, self.words(payload.content) - self.words(old_content))
         day = (datetime.now(timezone.utc) + timedelta(minutes=payload.utc_offset)).date().isoformat()
@@ -623,7 +633,7 @@ class ChapterRepository:
             "novel_id": chapter.novel_id,
             "chapter_title": chapter.title,
             "revision": chapter.revision,
-            "structure_revision": self.session.get(Novel, chapter.novel_id).structure_revision,
+            "structure_revision": self._require_novel(chapter.novel_id).structure_revision,
             "has_references": bool(references),
             "references": references,
             "summary": {"reference_groups": len(references), "reference_count": sum(item["count"] for item in references)},
@@ -748,7 +758,7 @@ class ChapterRepository:
         structure_change = self.session.execute(update(Novel).where(
             Novel.id == chapter.novel_id, Novel.structure_revision == structure_revision,
         ).values(structure_revision=Novel.structure_revision + 1, updated_at=stamp))
-        if structure_change.rowcount != 1:
+        if affected_rows(structure_change) != 1:
             raise HTTPException(409, "章节目录已在其他窗口变更，请重新查看删除影响。")
         impact = self.deletion_impact(chapter_id)
         if impact["impact_token"] != impact_token:
@@ -815,42 +825,44 @@ class ChapterRepository:
                 snapshot_json=json.dumps(record_values(record), ensure_ascii=False),
                 reason="刪除章节并解除关联", created_at=stamp,
             ))
-        for record in self.session.scalars(select(CharacterAppearance).join(
+        for appearance in self.session.scalars(select(CharacterAppearance).join(
             Entity, Entity.id == CharacterAppearance.character_id,
         ).where(Entity.novel_id == chapter.novel_id, CharacterAppearance.chapter_id == chapter.id)):
-            record.chapter_id = None
-            record.revision += 1
-            record.updated_at = stamp
+            appearance.chapter_id = None
+            appearance.revision += 1
+            appearance.updated_at = stamp
             self.session.add(CharacterDomainVersion(
-                id=self.identifier("character-version"), character_id=record.character_id,
-                record_type="appearance", record_id=record.id, revision=record.revision,
-                snapshot_json=json.dumps(record_values(record), ensure_ascii=False),
+                id=self.identifier("character-version"), character_id=appearance.character_id,
+                record_type="appearance", record_id=appearance.id, revision=appearance.revision,
+                snapshot_json=json.dumps(record_values(appearance), ensure_ascii=False),
                 reason="删除章节并解除关联", created_at=stamp,
             ))
-        for record in self.session.scalars(select(CharacterState).join(
+        for state in self.session.scalars(select(CharacterState).join(
             Entity, Entity.id == CharacterState.character_id,
         ).where(Entity.novel_id == chapter.novel_id, (CharacterState.trigger_chapter_id == chapter.id) |
                 (CharacterState.next_appearance_chapter_id == chapter.id))):
-            record.trigger_chapter_id = None if record.trigger_chapter_id == chapter.id else record.trigger_chapter_id
-            record.next_appearance_chapter_id = None if record.next_appearance_chapter_id == chapter.id else record.next_appearance_chapter_id
-            record.revision += 1
-            record.updated_at = stamp
-            state_snapshot = record_values(record)
+            if state.trigger_chapter_id == chapter.id:
+                state.trigger_chapter_id = None
+            if state.next_appearance_chapter_id == chapter.id:
+                state.next_appearance_chapter_id = None
+            state.revision += 1
+            state.updated_at = stamp
+            state_snapshot = record_values(state)
             state_snapshot["variables"] = self._decode_reference_json(state_snapshot.pop("variables_json"), list, "人物状态变量数据损坏。")
             self.session.add(CharacterDomainVersion(
-                id=self.identifier("character-version"), character_id=record.character_id,
-                record_type="state", record_id=record.id, revision=record.revision,
+                id=self.identifier("character-version"), character_id=state.character_id,
+                record_type="state", record_id=state.id, revision=state.revision,
                 snapshot_json=json.dumps(state_snapshot, ensure_ascii=False),
                 reason="删除章节并解除关联", created_at=stamp,
             ))
-        for record in self.session.scalars(select(Foreshadowing).where(
+        for foreshadowing in self.session.scalars(select(Foreshadowing).where(
             Foreshadowing.novel_id == chapter.novel_id, (Foreshadowing.setup_chapter_id == chapter.id) |
             (Foreshadowing.planned_resolution_chapter_id == chapter.id) | (Foreshadowing.actual_resolution_chapter_id == chapter.id))):
             for field in ("setup_chapter_id", "planned_resolution_chapter_id", "actual_resolution_chapter_id"):
-                if getattr(record, field) == chapter.id:
-                    setattr(record, field, None)
-            record.revision += 1
-            record.updated_at = stamp
+                if getattr(foreshadowing, field) == chapter.id:
+                    setattr(foreshadowing, field, None)
+            foreshadowing.revision += 1
+            foreshadowing.updated_at = stamp
 
         for suggestion in self.session.scalars(select(CharacterStateSuggestion).join(
             Entity, Entity.id == CharacterStateSuggestion.character_id,
@@ -927,7 +939,7 @@ class ChapterRepository:
         changed = self.session.execute(delete(Chapter).where(
             Chapter.id == chapter.id, Chapter.novel_id == chapter.novel_id, Chapter.revision == revision,
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "章节已在其他窗口更新，请刷新后再删除。")
         remaining = list(self.session.scalars(
             select(Chapter).where(Chapter.novel_id == chapter.novel_id).order_by(Chapter.position, Chapter.id)
@@ -1007,7 +1019,7 @@ class ChapterRepository:
         ).values(
             structure_revision=Novel.structure_revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if structure_change.rowcount != 1:
+        if affected_rows(structure_change) != 1:
             raise HTTPException(409, "章节目录已在其他窗口变更，请重新检查归档后再恢复。")
         novel.structure_revision = structure_revision + 1
         chapter_data = dict(chapter_data)
@@ -1055,7 +1067,7 @@ class ChapterRepository:
         ):
             for item in references.get(group, []):
                 current = self.session.get(model, item.get("id"))
-                if current is None:
+                if not isinstance(current, model):
                     restoration_warnings.append("部分人物认知、出场或状态记录已移除，未恢复其章节关联。")
                     continue
                 owner = self.session.get(Entity, current.character_id)
@@ -1275,17 +1287,15 @@ class ChapterRepository:
             raise HTTPException(404, "章节版本不存在。")
         from backend.app.schemas.writing import ChapterPatch
 
-        payload = ChapterPatch(
-            title=version.title, content=version.content, status=version.status,
-            revision=expected_revision, source="restore",
-            summary=f"恢复第 {version.revision} 版",
-        )
+        payload = ChapterPatch.model_validate({
+            "title": version.title, "content": version.content, "status": version.status,
+            "revision": expected_revision, "source": "restore",
+            "summary": f"恢复第 {version.revision} 版",
+        })
         return self.update(chapter_id, payload, action="chapter.restored")
 
     def reorder(self, novel_id: str, payload) -> list[Chapter]:
-        novel = self.session.get(Novel, novel_id)
-        if novel is None:
-            raise HTTPException(404, "内容不存在，或已被删除。")
+        novel = self._require_novel(novel_id)
         if novel.structure_revision != payload.structure_revision:
             raise HTTPException(409, "章节目录已在其他窗口变更，请刷新后再排序。")
         chapters = self.list_for_novel(novel_id)
@@ -1298,7 +1308,7 @@ class ChapterRepository:
                 Novel.id == novel_id, Novel.structure_revision == payload.structure_revision
             ).values(structure_revision=Novel.structure_revision + 1, updated_at=stamp)
         )
-        if result.rowcount != 1:
+        if affected_rows(result) != 1:
             raise HTTPException(409, "章节目录已在其他窗口变更，请刷新后再排序。")
         for position, chapter_id in enumerate(payload.chapter_ids):
             self.session.execute(
@@ -1385,6 +1395,7 @@ class EntityRepository:
             if key in seen:
                 raise HTTPException(422, "关联目标重复。")
             seen.add(key)
+            target: Entity | Chapter | None
             if target_type == "entity":
                 if target_id == entity_id:
                     raise HTTPException(422, "设定不能关联自身。")
@@ -1568,7 +1579,7 @@ class EntityRepository:
                     updated_at=self.now(),
                 )
             )
-            if result.rowcount != 1:
+            if affected_rows(result) != 1:
                 raise HTTPException(409, "这条设定已在其他窗口更新，请重新加载后再保存。")
             self.audit.record("worldbuilding.updated", "entity", entity.id, {
                 "revision": current_revision + 1,
@@ -1642,7 +1653,7 @@ class EntityRepository:
                 updated_at=self.now(),
             )
         )
-        if result.rowcount != 1:
+        if affected_rows(result) != 1:
             raise HTTPException(409, "这条设定已在其他窗口更新，请重新加载后再恢复。")
         self.audit.record("worldbuilding.restored", "entity", entity.id, {"source_revision": version.revision})
         self.session.refresh(entity)
@@ -1658,6 +1669,14 @@ class EntityRepository:
         entry_by_id = {item.id: item for item in entries}
         chapter_by_id = {item.id: item for item in chapters}
         links = []
+
+        def entity_name(identifier: str | None) -> str:
+            entry = entry_by_id.get(identifier) if identifier is not None else None
+            return entry.name if entry is not None else ""
+
+        def chapter_title(identifier: str | None) -> str:
+            chapter = chapter_by_id.get(identifier) if identifier is not None else None
+            return chapter.title if chapter is not None else ""
 
         def add_incoming(
             character: Entity,
@@ -1693,8 +1712,8 @@ class EntityRepository:
                     "direction": "outgoing", "relation": relation["relation"],
                     "evidence": relation["evidence"], "target_type": relation["target_type"],
                     "target_id": target.id,
-                    "target_name": target.name if relation["target_type"] == "entity" else target.title,
-                    "kind": target.kind if relation["target_type"] == "entity" else "章节",
+                    "target_name": target.name if isinstance(target, Entity) else target.title,
+                    "kind": target.kind if isinstance(target, Entity) else "章节",
                     "source_type": "entity", "source_id": entity.id,
                     "source_field": f"relationships[{index}]", "source_revision": entity.revision,
                 })
@@ -1864,11 +1883,11 @@ class EntityRepository:
                         "action": state.action,
                         "goal": state.goal,
                         "mental_state": state.mental_state,
-                        "location": entry_by_id.get(state.location_entity_id).name if state.location_entity_id in entry_by_id else "",
-                        "faction": entry_by_id.get(state.faction_entity_id).name if state.faction_entity_id in entry_by_id else "",
-                        "recent_event": entry_by_id.get(state.recent_event_entity_id).name if state.recent_event_entity_id in entry_by_id else "",
-                        "trigger_chapter": chapter_by_id.get(state.trigger_chapter_id).title if state.trigger_chapter_id in chapter_by_id else "",
-                        "next_appearance_chapter": chapter_by_id.get(state.next_appearance_chapter_id).title if state.next_appearance_chapter_id in chapter_by_id else "",
+                        "location": entity_name(state.location_entity_id),
+                        "faction": entity_name(state.faction_entity_id),
+                        "recent_event": entity_name(state.recent_event_entity_id),
+                        "trigger_chapter": chapter_title(state.trigger_chapter_id),
+                        "next_appearance_chapter": chapter_title(state.next_appearance_chapter_id),
                         "variables": "；".join(
                             f"{variable.get('label') or variable.get('key')}: {variable.get('value')}"
                             for variable in variables
@@ -1890,18 +1909,16 @@ class EntityRepository:
             )
         )
         for knowledge, character in knowledge_references:
-            evidence = "；".join(value for value in (knowledge.title, knowledge.description, knowledge.reason) if value)
-            source_chapter = chapter_by_id.get(knowledge.source_chapter_id)
-            target = entry_by_id.get(knowledge.target_id) if knowledge.target_type == "entity" else chapter_by_id.get(knowledge.target_id)
+            context = "；".join(value for value in (knowledge.title, knowledge.description, knowledge.reason) if value)
             add_incoming(
-                character, "人物认知关联", evidence, "character_knowledge",
+                character, "人物认知关联", context, "character_knowledge",
                 knowledge.id, "target_id", knowledge.revision, {
                     "title": knowledge.title,
                     "description": knowledge.description,
                     "awareness": knowledge.awareness,
                     "certainty": knowledge.certainty,
-                    "target": target.name if target else "",
-                    "source_chapter": source_chapter.title if source_chapter else "",
+                    "target": entity_name(knowledge.target_id),
+                    "source_chapter": chapter_title(knowledge.source_chapter_id),
                     "story_time": knowledge.story_time,
                     "reason": knowledge.reason,
                 },
@@ -1916,14 +1933,12 @@ class EntityRepository:
             )
         )
         for appearance, character in appearance_references:
-            evidence = "；".join(value for value in (appearance.story_time, appearance.role_in_scene, appearance.summary) if value)
-            chapter = chapter_by_id.get(appearance.chapter_id)
-            event = entry_by_id.get(appearance.event_entity_id)
+            context = "；".join(value for value in (appearance.story_time, appearance.role_in_scene, appearance.summary) if value)
             add_incoming(
-                character, "人物出场关联事件", evidence, "character_appearance",
+                character, "人物出场关联事件", context, "character_appearance",
                 appearance.id, "event_entity_id", appearance.revision, {
-                    "chapter": chapter.title if chapter else "",
-                    "event": event.name if event else "",
+                    "chapter": chapter_title(appearance.chapter_id),
+                    "event": entity_name(appearance.event_entity_id),
                     "story_time": appearance.story_time,
                     "appearance_type": appearance.appearance_type,
                     "role_in_scene": appearance.role_in_scene,
@@ -1942,7 +1957,7 @@ class EntityRepository:
             characters = self.session.scalars(
                 select(Entity).where(Entity.novel_id == entity.novel_id, Entity.id.in_(character_ids))
             )
-            evidence = "；".join(value for value in (
+            context = "；".join(value for value in (
                 relationship.change_reason,
                 relationship.start_story_time,
                 relationship.left_perception,
@@ -1950,11 +1965,11 @@ class EntityRepository:
             ) if value)
             for character in characters:
                 add_incoming(
-                    character, f"人物关系变化事件（{relationship.relation_type}）", evidence,
+                    character, f"人物关系变化事件（{relationship.relation_type}）", context,
                     "character_relationship", relationship.id, "event_entity_id",
                     relationship.revision, {
-                        "left_character": entry_by_id.get(relationship.left_character_id).name if relationship.left_character_id in entry_by_id else "",
-                        "right_character": entry_by_id.get(relationship.right_character_id).name if relationship.right_character_id in entry_by_id else "",
+                        "left_character": entity_name(relationship.left_character_id),
+                        "right_character": entity_name(relationship.right_character_id),
                         "relation_type": relationship.relation_type,
                         "strength": relationship.strength,
                         "is_public": relationship.is_public,
@@ -1963,7 +1978,7 @@ class EntityRepository:
                         "start_story_time": relationship.start_story_time,
                         "end_story_time": relationship.end_story_time,
                         "change_reason": relationship.change_reason,
-                        "event": entry_by_id.get(relationship.event_entity_id).name if relationship.event_entity_id in entry_by_id else "",
+                        "event": entity_name(relationship.event_entity_id),
                         "status": relationship.status,
                     },
                 )

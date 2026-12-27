@@ -7,6 +7,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.models import Chapter, Entity, Novel, WorldMap, WorldMapVersion
+from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.writing import WorldMapCreate, WorldMapDocument, WorldMapUpdate
 
@@ -30,7 +31,7 @@ class WorldMapRepository:
         return record
 
     @staticmethod
-    def document(record: WorldMap) -> WorldMapDocument:
+    def document(record: WorldMap | WorldMapVersion) -> WorldMapDocument:
         try:
             return WorldMapDocument.model_validate_json(record.document_json)
         except ValidationError as error:
@@ -106,7 +107,7 @@ class WorldMapRepository:
             name=payload.name, document_json=self._encode(payload.document),
             revision=WorldMap.revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "地图已在其他窗口更新，请重新加载后再保存。")
         self._validate_bindings(record.novel_id, payload.document)
         self.session.add(WorldMapVersion(
@@ -171,7 +172,7 @@ class WorldMapRepository:
         changed = self.session.execute(delete(WorldMap).where(
             WorldMap.id == map_id, WorldMap.novel_id == record.novel_id, WorldMap.revision == revision,
         ).execution_options(synchronize_session=False))
-        if changed.rowcount != 1:
+        if affected_rows(changed) != 1:
             raise HTTPException(409, "地图已在其他窗口更新，请重新加载后再删除。")
         self.audit.record("world_map.deleted", "world_map", map_id, {
             "novel_id": record.novel_id, "revision": revision,
