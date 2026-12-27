@@ -26,6 +26,7 @@ const resources = new Map(Object.entries({
   book_blueprint: "整书蓝图", book_blueprint_run: "蓝图生成任务",
   research_document: "研究资料",
   decision: "创作决策",
+  chapter_volumes: "卷结构",
   novel: "作品", chapter: "章节", entity: "设定", proposal: "提案", run: "协作任务", task: "子任务",
   agent_profile: "智能体", agent_team: "智能体团队", world_map: "世界地图", world_rule_evidence: "规则证据",
   story_event: "故事事件", story_timeline: "时间线", story_plot_line: "情节线", story_plot_node: "情节节点",
@@ -33,6 +34,7 @@ const resources = new Map(Object.entries({
 }));
 
 const actions = new Map(Object.entries({
+  "volumes.updated": "保存卷结构与章节归属",
   "research.created": "新建研究资料", "research.updated": "修改研究资料", "research.deleted": "删除研究资料",
   "research.citation_added": "添加研究引文", "research.citation_removed": "移除研究引文",
   "decision.created": "记录创作决策", "decision.superseded": "替代原决策", "decision.proposal_recorded": "记录提案决定",

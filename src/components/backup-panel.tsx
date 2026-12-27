@@ -10,6 +10,10 @@ type BackupPreview = {
   title: string;
   version: number;
   chapters: number;
+  volumes: number;
+  research_documents: number;
+  research_citations: number;
+  chapter_archives: number;
   chapter_versions: number;
   entities: number;
   entity_versions: number;
@@ -141,9 +145,9 @@ export function BackupPanel({ novels, notify, onRestored }: {
 
   return <div className="backup-panel">
     <section className="backup-section">
-      <div className="backup-section-heading"><Download size={18}/><div><strong>导出作品</strong><p>完整备份包含章节、版本历史、人物设定和灵感；模型密钥不会写入文件。</p></div></div>
+      <div className="backup-section-heading"><Download size={18}/><div><strong>导出作品</strong><p>JSON 和 ZIP 含分卷、章节与历史、人物和世界设定、剧情、灵感、研究资料与引文。不含模型密钥、Agent 配置、任务、提案、决策或蓝图。</p></div></div>
       <GlassSelect label="选择作品" value={novelId || null} onValueChange={value => setNovelId(value || "")} disabled={!novels.length} options={novels.map(novel => ({ value: novel.id, label: `${novel.title}${novel.archived ? " · 已归档" : ""}` }))} className="novel-glass-select" />
-      <GlassSelect label="文件格式" value={exportFormat} onValueChange={value => value && setExportFormat(value as ImportFormat)} options={[{ value: "json", label: "JSON 完整备份" }, { value: "zip", label: "ZIP 完整备份" }, { value: "markdown", label: "Markdown 正文" }, { value: "txt", label: "TXT 正文" }]} className="novel-glass-select" />
+      <GlassSelect label="文件格式" value={exportFormat} onValueChange={value => value && setExportFormat(value as ImportFormat)} options={[{ value: "json", label: "JSON 作品包" }, { value: "zip", label: "ZIP 作品包" }, { value: "markdown", label: "Markdown 正文" }, { value: "txt", label: "TXT 正文" }]} className="novel-glass-select" />
       <button type="button" className="outline-button" disabled={busy || !novelId} onClick={() => void download()}>{busy ? <Loader2 size={14} className="spin"/> : exportFormat === "zip" ? <FileArchive size={14}/> : exportFormat === "markdown" || exportFormat === "txt" ? <FileText size={14}/> : <FileJson size={14}/>}下载文件</button>
       {!novels.length && <p>创建作品后即可导出。</p>}
     </section>
@@ -152,7 +156,9 @@ export function BackupPanel({ novels, notify, onRestored }: {
       <input className="sr-only" ref={input} type="file" accept=".json,.zip,.md,.markdown,.txt,application/json,application/zip,text/markdown,text/plain" aria-label="选择要导入的作品文件" onChange={event => void choose(event)} tabIndex={-1}/>
       <button type="button" className="backup-upload" disabled={busy} onClick={() => input.current?.click()}><Upload size={22}/><strong>{busy ? "正在校验文件…" : fileName || "选择本机文件"}</strong><span>JSON · ZIP · Markdown · TXT，最大 10 MB</span></button>
       {preview && <div className="backup-preview">
-        <div><strong>{preview.title}</strong><span>{preview.chapters} 章 · {preview.entities} 条设定 · {preview.notes} 条灵感</span></div>
+        <div><strong>{preview.title}</strong><span>{preview.volumes ?? 0} 卷 · {preview.chapters} 章 · {preview.entities} 条设定 · {preview.notes} 条灵感</span></div>
+        {(preview.research_documents > 0 || preview.research_citations > 0) && <span>{preview.research_documents} 篇研究资料 · {preview.research_citations} 条原文引文</span>}
+        {preview.chapter_archives > 0 && <span>{preview.chapter_archives} 条章节删除归档</span>}
         {(preview.chapter_versions > 0 || preview.entity_versions > 0) && <span>{preview.chapter_versions} 个章节版本 · {preview.entity_versions} 个设定版本</span>}
         {preview.world_maps > 0 && <span>{preview.world_maps} 张世界地图，包含图层、区域与关联资料</span>}
         {preview.world_map_versions > 0 && <span>{preview.world_map_versions} 个地图历史版本，恢复为副本时保留</span>}

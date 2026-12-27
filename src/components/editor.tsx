@@ -888,7 +888,7 @@ export function Editor({
         throw Object.assign(new Error(message), { status: response.status });
       }
 
-      const restored = payload as { chapter_id: string; archive_id: string; title: string };
+      const restored = payload as { chapter_id: string; archive_id: string; title: string; restoration_warnings?: string[] };
       if (!isActiveSession(session, requestedNovelId)) throw new Error("作品已切换，已停止更新当前编辑器。");
       onSavedRef.current();
       let fresh: NovelDetail;
@@ -912,7 +912,9 @@ export function Editor({
         return;
       }
       setSearchResults([]);
-      notifyRef.current("章节正文、版本与快照已恢复到目录末尾；系统已尽可能安全重建原关联，未恢复项请对照归档引用清单核对。");
+      const warnings = restored.restoration_warnings ?? [];
+      notifyRef.current("章节正文、版本与快照已恢复到目录末尾。" + warnings.slice(0, 2).join("") +
+        (warnings.length > 2 ? "其余未恢复的关联请对照归档核对。" : ""));
     } finally {
       if (isActiveSession(session, requestedNovelId)) {
         chapterActionRef.current = null;
@@ -1107,6 +1109,8 @@ export function Editor({
     );
 
   const wordCount = countWords(chapter.content);
+  const volumeTitles = novel.chapter_volumes ?? {};
+  const showVolumes = Object.keys(volumeTitles).length > 0;
   const currentIndex = novel.chapters.findIndex(
     (item) => item.id === chapter.id,
   );
@@ -1226,6 +1230,7 @@ export function Editor({
                     <strong>{item.id === chapter.id ? chapter.title : item.title}</strong>
                     <small>
                       {formatNumber(countWords(item.id === chapter.id ? chapter.content : item.content))} 字 <span className={`chapter-dot ${item.status === "已完成" ? "green" : ""}`} /> {item.id === chapter.id ? chapter.status : item.status}
+                      {showVolumes && <span className="chapter-volume" title={volumeTitles[item.id] ?? "未分卷"}>{volumeTitles[item.id] ?? "未分卷"}</span>}
                     </small>
                   </span>
                 </button>

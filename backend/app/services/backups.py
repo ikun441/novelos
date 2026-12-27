@@ -21,10 +21,14 @@ from backend.app.schemas.writing import (
     BaziProfile, CharacterProfile, CharacterStateSuggestionChanges, JungProfile, OceanProfile, WorldMapDocument,
 )
 from backend.app.schemas.plot import PlotCondition
+from backend.app.services.backup_research_volumes import (
+    RESEARCH_VOLUME_TABLES, BackupResearchCitation, BackupResearchDocument, BackupVolume,
+    read_research_volumes, restore_research_volumes, validate_research_volumes,
+)
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 21
+BACKUP_VERSION = 22
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -550,7 +554,7 @@ class BackupWorldRuleEvidence(StrictModel):
 
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
-    version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+    version: StrictInt = Field(ge=1, le=BACKUP_VERSION)
     exported_at: StrictStr = Field(min_length=1, max_length=64)
     project_type: BackupProjectType | None = None
     novel: BackupNovel
@@ -583,6 +587,19 @@ class BackupPackage(StrictModel):
     plot_edge_versions: list[BackupPlotEdgeVersion] = Field(default_factory=list, max_length=500_000)
     foreshadowings: list[BackupForeshadowing] = Field(default_factory=list, max_length=100_000)
     foreshadowing_links: list[BackupForeshadowingLink] = Field(default_factory=list, max_length=500_000)
+    volumes: list[BackupVolume] = Field(default_factory=list, max_length=500)
+    research_documents: list[BackupResearchDocument] = Field(default_factory=list, max_length=100_000)
+    research_citations: list[BackupResearchCitation] = Field(default_factory=list, max_length=500_000)
+
+    @model_validator(mode="after")
+    def validate_version_fields(self):
+        fields = {"volumes", "research_documents", "research_citations"}
+        if self.version >= 22:
+            if not fields.issubset(self.model_fields_set):
+                raise ValueError("incomplete volume and research backup")
+        elif self.volumes or self.research_documents or self.research_citations:
+            raise ValueError("volume or research data exceeds declared version")
+        return self
 
 
 def _table_exists(connection, table_name):
@@ -700,6 +717,8 @@ def build_backup(connection, novel_id):
     }
     if any(not _table_exists(connection, table) for table in plot_tables):
         raise HTTPException(503, "剧情图迁移尚未完成，暂时无法完整备份。")
+    if any(not _table_exists(connection, table) for table in RESEARCH_VOLUME_TABLES):
+        raise HTTPException(503, "分卷或研究资料迁移尚未完成，暂时无法完整备份。")
     chapters = [dict(row) for row in connection.execute(
         "SELECT id,novel_id,title,content,status,position,revision,created_at,updated_at FROM chapters WHERE novel_id=? ORDER BY position,id",
         (novel_id,),
@@ -996,7 +1015,7 @@ def build_backup(connection, novel_id):
         "FROM foreshadowing_links WHERE novel_id=? ORDER BY foreshadowing_id,target_type,target_id",
         (novel_id,),
     )]
-    package = BackupPackage.model_validate({
+    data = {
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
         "exported_at": datetime.now(timezone.utc).isoformat(),
@@ -1031,17 +1050,13 @@ def build_backup(connection, novel_id):
         "plot_edge_versions": plot_edge_versions,
         "foreshadowings": foreshadowings,
         "foreshadowing_links": foreshadowing_links,
-    })
-    document = package.model_dump(mode="json", by_alias=True)
+        **read_research_volumes(connection, novel_id),
+    }
     try:
-        _validated_package(document)
+        package, _, _, _ = _validated_package(data, export_connection=connection)
     except HTTPException as error:
         raise HTTPException(409, "作品包含损坏或跨作品关联，无法创建完整备份。") from error
-    try:
-        _validate_map_bindings(package.world_maps, novel_id, {item["id"] for item in entities}, {item["id"] for item in chapters})
-        _validate_map_versions(package.world_maps, package.world_map_versions, novel_id)
-    except ValueError as error:
-        raise HTTPException(409, "地图包含不存在或跨作品的关联，无法创建完整备份。") from error
+    document = package.model_dump(mode="json", by_alias=True)
     encoded = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(encoded) > MAX_BACKUP_BYTES:
         raise HTTPException(413, "备份超过 10 MB 限制。")
@@ -1060,6 +1075,9 @@ def build_backup(connection, novel_id):
         "plot_edges": len(plot_edges),
         "plot_node_versions": len(plot_node_versions),
         "plot_edge_versions": len(plot_edge_versions),
+        "volumes": len(package.volumes),
+        "research_documents": len(package.research_documents),
+        "research_citations": len(package.research_citations),
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
     return document
@@ -1278,13 +1296,13 @@ def _validate_plot_history(node_versions, edge_versions, nodes, edges, novel_id)
         edge_version_revisions.add(revision_key)
 
 
-def _validate_plot_history_targets(package, record_ids):
+def _history_target_types(package, record_ids):
     types = {record_id: "other" for record_id in record_ids}
     for kind, records in (
         ("entity", package.entities), ("chapter", package.chapters),
         ("story_event", package.story_events), ("timeline", package.story_timelines),
         ("foreshadowing", package.foreshadowings), ("plot_line", package.plot_lines),
-        ("node", package.plot_nodes), ("edge", package.plot_edges),
+        ("node", package.plot_nodes), ("edge", package.plot_edges), ("volume", package.volumes),
     ):
         types.update({record.id: kind for record in records})
     for archive in package.chapter_archives:
@@ -1306,6 +1324,26 @@ def _validate_plot_history_targets(package, record_ids):
         ):
             if types.setdefault(target_id, kind) != kind:
                 raise ValueError("plot history target type mismatch")
+    return types
+
+
+def _export_orphan_targets(connection, package, record_types, volume_groups):
+    missing_volumes = {}
+    for group in volume_groups:
+        volume_id = group["ids"][0]
+        if volume_id not in record_types:
+            group["ids"] = [_mapped_backup_reference(missing_volumes, volume_id, "archived-volume")]
+    if missing_volumes and connection.execute(
+        "SELECT 1 FROM chapter_volumes WHERE id IN (SELECT value FROM json_each(?)) LIMIT 1",
+        (json.dumps(list(missing_volumes)),),
+    ).fetchone():
+        raise ValueError("archived volume belongs to another novel")
+    missing_targets = {}
+    for citation in package.research_citations:
+        if citation.target_id is not None and citation.target_id not in record_types:
+            citation.target_id = _mapped_backup_reference(
+                missing_targets, citation.target_id, f"archived-research-{citation.target_type}",
+            )
 
 
 def _validate_plot_lines(lines, assignments, nodes, novel_id):
@@ -1391,6 +1429,7 @@ def _remap_chapter_archive(archive, novel_id, id_map, map_layer_ids, map_object_
         **item,
         "ids": [
             _mapped_backup_reference(id_map, record_id, {
+                "chapter_volume": "archived-volume",
                 "story_event": "archived-story-event",
                 "plot_node": "archived-plot-node",
                 "world_rule_evidence": "rule-evidence",
@@ -1518,7 +1557,7 @@ def _remap_chapter_archive(archive, novel_id, id_map, map_layer_ids, map_object_
     return result
 
 
-def _validated_package(document):
+def _validated_package(document, *, export_connection=None):
     try:
         package = BackupPackage.model_validate(document)
         type_data = None
@@ -1556,6 +1595,7 @@ def _validated_package(document):
         for item in package.foreshadowing_links:
             if item.novel_id != source_id:
                 raise ValueError("foreshadowing link ownership mismatch")
+        volume_groups = []
         for item in package.chapter_archives:
             if item.novel_id != source_id:
                 raise ValueError("chapter archive ownership mismatch")
@@ -1589,6 +1629,18 @@ def _validated_package(document):
                     raise ValueError("chapter archive reference list is invalid")
                 if any(not isinstance(value, dict) for value in values):
                     raise ValueError("chapter archive reference entry is invalid")
+            groups = [group for group in references.get("summary", []) if group.get("type") == "chapter_volume"]
+            if groups:
+                if package.version < 22 or len(groups) != 1:
+                    raise ValueError("unexpected or duplicate archived volume")
+                group = groups[0]
+                ids = group.get("ids")
+                if (type(group.get("count")) is not int or group["count"] != 1
+                        or not isinstance(ids, list) or len(ids) != 1 or not isinstance(ids[0], str)
+                        or not ids[0].strip() or len(ids[0]) > 120 or "\x00" in ids[0]
+                        or group.keys() - {"type", "label", "count", "ids"}):
+                    raise ValueError("invalid archived volume assignment")
+                volume_groups.append(group)
             for reference in references.get("story_event_references", []):
                 BackupStoryEventReference.model_validate(reference)
             for reference in references.get("plot_node_references", []):
@@ -1906,9 +1958,16 @@ def _validated_package(document):
         ids.extend(version.id for version in package.plot_edge_versions)
         ids.extend(item.id for item in package.foreshadowings)
         ids.extend(item.id for item in package.chapter_archives)
+        ids.extend(item.id for item in package.volumes)
+        ids.extend(item.id for item in package.research_documents)
+        ids.extend(item.id for item in package.research_citations)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
-        _validate_plot_history_targets(package, ids)
+        record_types = _history_target_types(package, ids)
+        if package.version >= 22:
+            if export_connection is not None:
+                _export_orphan_targets(export_connection, package, record_types, volume_groups)
+            validate_research_volumes(package, record_types, volume_groups)
         if package.novel.custom_fields and type_data is None:
             raise ValueError("missing project type schema")
         clean_custom_fields = {}
@@ -1992,6 +2051,8 @@ def restore_backup(connection, document):
         not _table_exists(connection, table) for table in ("story_plot_node_versions", "story_plot_edge_versions")
     ):
         raise HTTPException(503, "剧情图历史迁移尚未完成，暂时无法恢复此备份。")
+    if package.version >= 22 and any(not _table_exists(connection, table) for table in RESEARCH_VOLUME_TABLES):
+        raise HTTPException(503, "分卷或研究资料迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -2022,6 +2083,9 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("plot-reference") for item in package.plot_node_references})
     id_map.update({item.id: _new_id("plot-edge") for item in package.plot_edges})
     id_map.update({item.id: _new_id("foreshadowing") for item in package.foreshadowings})
+    id_map.update({item.id: _new_id("volume") for item in package.volumes})
+    id_map.update({item.id: _new_id("research") for item in package.research_documents})
+    id_map.update({item.id: _new_id("citation") for item in package.research_citations})
     for version in package.plot_node_versions:
         id_map.setdefault(version.node_id, _new_id("plot-node"))
         id_map[version.id] = _new_id("plot-node-version")
@@ -2441,6 +2505,10 @@ def restore_backup(connection, document):
                     json.dumps(archived_content, ensure_ascii=False, separators=(",", ":")),
                 ),
             )
+        if package.version >= 22:
+            for item in package.research_citations:
+                _mapped_backup_reference(id_map, item.target_id, f"archived-research-{item.target_type}")
+            restore_research_volumes(connection, package, novel_id, id_map)
         _audit(connection, "backup.restored", novel_id, {
             "source_novel_id": package.novel.id,
             "project_type_id": type_id,
@@ -2461,6 +2529,9 @@ def restore_backup(connection, document):
             "plot_node_versions": len(package.plot_node_versions),
             "plot_edge_versions": len(package.plot_edge_versions),
             "foreshadowings": len(package.foreshadowings),
+            "volumes": len(package.volumes),
+            "research_documents": len(package.research_documents),
+            "research_citations": len(package.research_citations),
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),
         })
@@ -2495,6 +2566,18 @@ def _unique_json_object(pairs):
     return value
 
 
+def _write_archive(files, stored=()):
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for path, content in files.items():
+            archive.writestr(path, content, compress_type=zipfile.ZIP_STORED if path in stored else None)
+        oversized = {
+            entry.filename for entry in archive.infolist()
+            if entry.file_size > MAX_ARCHIVE_COMPRESSION_RATIO * entry.compress_size
+        }
+    return output.getvalue(), oversized
+
+
 def build_archive(document):
     project_bytes = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     files = {"project.json": project_bytes}
@@ -2513,15 +2596,10 @@ def build_archive(document):
             for path, content in files.items()
         },
     }
-    output = io.BytesIO()
-    with zipfile.ZipFile(output, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        for path, content in files.items():
-            archive.writestr(path, content)
-        archive.writestr(
-            "manifest.json",
-            json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
-        )
-    content = output.getvalue()
+    files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    content, oversized = _write_archive(files)
+    if oversized:
+        content, _ = _write_archive(files, oversized)
     if len(content) > MAX_BACKUP_BYTES:
         raise HTTPException(413, "ZIP 备份超过 10 MB 限制。")
     return content
@@ -2585,7 +2663,8 @@ def parse_archive_document(raw_body):
                     raise ValueError("archive integrity check failed")
                 contents[path] = content
             document = parse_backup_document(contents["project.json"])
-            if (manifest.get("project_format") != document.get("format")
+            if (not isinstance(document, dict) or type(manifest.get("project_version")) is not int
+                    or manifest.get("project_format") != document.get("format")
                     or manifest.get("project_version") != document.get("version")
                     or manifest.get("exported_at") != document.get("exported_at")):
                 raise ValueError("manifest project metadata mismatch")
@@ -2674,6 +2753,7 @@ def _text_import_package(raw_body, format_name):
         "character_states": [], "character_knowledge": [], "character_appearances": [],
         "character_relationships": [], "character_domain_versions": [],
         "character_state_suggestions": [],
+        "volumes": [], "research_documents": [], "research_citations": [],
     }
 
 

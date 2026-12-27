@@ -17,6 +17,7 @@ from backend.app.models import (
     Chapter,
     ChapterDeletionArchive,
     ChapterVersion,
+    ChapterVolume,
     CharacterAppearance,
     CharacterDomainVersion,
     CharacterKnowledge,
@@ -37,6 +38,7 @@ from backend.app.models import (
     StoryPlotNode,
     StoryPlotNodeReference,
     StoryTimeline,
+    VolumeChapter,
     WorldMap,
     WorldMapVersion,
     WorldRuleEvidence,
@@ -70,6 +72,7 @@ class AuditRepository:
         "world_rule_evidence", "story_events", "story_timelines", "plot_nodes", "plot_lines",
         "plot_node_lines", "plot_node_references", "plot_edges", "plot_node_versions",
         "plot_edge_versions", "character_records", "chapter_versions", "chapter_archives", "foreshadowings",
+        "volumes", "research_documents", "research_citations",
     }
 
     def __init__(self, session: Session, identifier, now):
@@ -104,6 +107,7 @@ class AuditRepository:
         ).scalar_subquery()
         resource_owner = case({
             "novel": target,
+            "chapter_volumes": target,
             "chapter": func.coalesce(owner(Chapter), chapter_archive),
             "entity": case(
                 (AuditEvent.action.startswith("character.relationship_", autoescape=True), owner(CharacterRelationship)),
@@ -473,6 +477,12 @@ class ChapterRepository:
                     "ids": items[:50],
                 })
 
+        add_reference(
+            "chapter_volume", "章节所属卷",
+            self.session.scalars(select(VolumeChapter.volume_id).where(
+                VolumeChapter.novel_id == chapter.novel_id, VolumeChapter.chapter_id == chapter.id,
+            )),
+        )
         add_reference(
             "story_event", "故事事件",
             self.session.scalars(select(StoryEventReference.event_id).where(
@@ -1007,6 +1017,19 @@ class ChapterRepository:
         for item in payload.get("snapshots", []):
             self.session.add(Snapshot(**item))
         references = payload.get("references", {})
+        for group in references.get("summary", []):
+            if group.get("type") != "chapter_volume":
+                continue
+            volume_ids = group.get("ids", [])
+            if not isinstance(volume_ids, list) or len(volume_ids) != 1 or not isinstance(volume_ids[0], str):
+                raise HTTPException(409, "章节归档的卷归属损坏，无法恢复。")
+            volume = self.session.get(ChapterVolume, volume_ids[0])
+            if volume is not None and volume.novel_id == archive.novel_id:
+                self.session.add(VolumeChapter(
+                    chapter_id=archive.original_chapter_id, volume_id=volume.id, novel_id=archive.novel_id,
+                ))
+            else:
+                restoration_warnings.append("原卷已不存在，恢复的章节暂未分卷。")
         for item in references.get("story_event_references", []):
             event = self.session.get(StoryEvent, item.get("event_id"))
             if event is not None and event.novel_id == archive.novel_id:

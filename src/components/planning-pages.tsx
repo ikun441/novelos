@@ -35,6 +35,7 @@ import { CreateButton } from "@/components/create-button";
 import { AgentTeamManager } from "@/components/agent-team-manager";
 import { BlueprintStudio } from "@/components/blueprint-studio";
 import { InsightsWorkspace } from "@/components/insights-workspace";
+import { VolumePlanner } from "@/components/volume-planner";
 import { ResearchWorkspace } from "@/components/research-workspace";
 import { DecisionLog } from "@/components/decision-log";
 import { ProposalPin, ProposalReview } from "@/components/proposal-review";
@@ -458,7 +459,7 @@ export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelec
       page = <BlueprintPage {...common} novelId={novelId} guard={guard} />;
       break;
     case "insights":
-      page = <InsightsPage {...common} novelId={novelId} />;
+      page = <InsightsPage {...common} novelId={novelId} guard={guard} />;
       break;
     case "decisions":
       page = <div className="planning-page">
@@ -1823,11 +1824,29 @@ function BlueprintPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPa
   </div>;
 }
 
-function InsightsPage({ novelId, novelTitle, onNotify }: Pick<PlanningPageProps, "novelId" | "novelTitle" | "onNotify">) {
+type InsightSection = "stats" | "volumes";
+
+function InsightsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPageProps, "novelId" | "novelTitle" | "onNotify"> & {
+  guard: React.RefObject<(() => boolean) | null>;
+}) {
+  const [section, setSection] = useState<InsightSection>("stats");
+  const description = section === "volumes"
+    ? "整理《" + novelTitle + "》的卷名、摘要和章节归属，保留原稿与章节顺序。"
+    : "核对《" + novelTitle + "》的写作趋势、人物出场、剧情进度与章节依据。";
   return <div className="planning-page">
     <PageHeading eyebrow="STORY INTELLIGENCE · 分析与研究" title="创作分析中心"
-      description={novelId ? "核对《" + novelTitle + "》的写作趋势、人物出场、剧情进度与章节依据。" : "选择作品后查看创作数据。"}
+      description={novelId ? description : "选择作品后查看创作数据。"}
       prototype={false} connectedLabel={novelId ? "创作数据 · 已关联作品" : "创作数据 · 未关联作品"} />
-    <InsightsWorkspace novelId={novelId} onNotify={onNotify} />
+    <div className="story-toolbar">
+      <GlassTabs<InsightSection> aria-label="创作分析分区" className="workbench-glass-tabs insights-sections"
+        highlightClassName="workbench-glass-highlight" size="sm" value={section}
+        onValueChange={next => { if (next !== section && guard.current?.() !== false) setSection(next); }}
+        options={[
+          { value: "stats", label: "创作统计", icon: <Activity size={14} /> },
+          { value: "volumes", label: "卷结构", icon: <Layers size={14} /> },
+        ]} />
+    </div>
+    {section === "stats" && <InsightsWorkspace novelId={novelId} onNotify={onNotify} />}
+    {section === "volumes" && <VolumePlanner novelId={novelId} onNotify={onNotify} guard={guard} />}
   </div>;
 }

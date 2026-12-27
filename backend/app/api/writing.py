@@ -54,8 +54,10 @@ def writing_router(unit_of_work_factory, settings_provider=None, text_generator=
     @router.get("/api/novels/{novel_id}")
     def get_novel(novel_id: str):
         with unit_of_work_factory() as unit_of_work:
+            unit_of_work.session.connection().exec_driver_sql("BEGIN")
             novel = unit_of_work.novels.get(novel_id)
             result = unit_of_work.novels.view(novel)
+            result["chapter_volumes"] = unit_of_work.volumes.directory(novel_id)
             result["chapters"] = [
                 record_values(chapter)
                 | {"word_count": unit_of_work.novels.words(chapter.content)}

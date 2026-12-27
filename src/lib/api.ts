@@ -204,7 +204,7 @@ export type MapBackground = { data_url: string; x: number; y: number; width: num
 export type MapDocument = { width: number; height: number; layers: MapLayer[]; objects: MapObject[]; background: MapBackground | null };
 export type MapSummary = { id: string; novel_id: string; name: string; revision: number; created_at: string; updated_at: string; object_count: number; layer_count: number };
 export type MapRecord = { id: string; novel_id: string; name: string; document: MapDocument; revision: number; created_at: string; updated_at: string };
-export type NovelDetail = Novel & { chapters: Chapter[]; entities: Entity[] };
+export type NovelDetail = Novel & { chapters: Chapter[]; entities: Entity[]; chapter_volumes?: Record<string, string> };
 export type StoryTimelineKind = "global" | "character" | "location" | "plotline" | "event" | "parallel";
 export type StoryEventReferenceInput = {
   target_type: "entity" | "chapter";

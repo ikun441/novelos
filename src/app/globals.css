@@ -2268,6 +2268,13 @@ html .agent-image-add[data-glass-host] { height: 27px; min-height: 27px; gap: 5p
   color: #aaa2af;
   font-size: 9px;
 }
+.chapter-item .chapter-volume {
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
 .chapter-dot {
   display: inline-block;
   width: 5px;
@@ -5428,6 +5435,9 @@ html:not(.dark) .proposal-badge.approved { color: #4f8058; background: rgba(104,
 .workbench-glass-toggle:active { scale: 0.97; }
 .workbench-glass-toggle { border: 1px solid transparent; }
 .map-layer-control .workbench-glass-toggle { min-height: 28px; padding: 4px 8px; border-radius: 9px; }
+.insights-sections.workbench-glass-tabs { gap: 2px; padding: 3px; }
+.insights-sections.workbench-glass-tabs [role="radio"] { height: 28px; padding: 0 10px; font-size: 11px; }
+.insights-sections.workbench-glass-tabs [role="radio"] svg { width: 13px; height: 13px; }
 .world-map-tabs.workbench-glass-tabs { display: flex; width: 100%; align-items: center; gap: 4px; padding: 3px; border-radius: 999px; }
 .world-map-tabs.workbench-glass-tabs [role="radio"] { height: 30px; flex: 1; border-radius: 999px; }
 .map-place-list.map-place-selection { display: flex; width: 100%; flex-direction: column; align-items: stretch; gap: 3px; padding: 4px; }

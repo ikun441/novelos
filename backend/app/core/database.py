@@ -36,6 +36,7 @@ APPLICATION_TABLES = {
     "book_blueprints", "book_blueprint_runs",
     "research_documents", "research_citations",
     "decision_records", "decision_links",
+    "chapter_volumes", "volume_chapters",
     "character_states",
     "character_knowledge",
     "character_appearances",
