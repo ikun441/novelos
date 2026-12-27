@@ -1,0 +1,291 @@
+.mobile-inspector-toggle,
+.sidebar-scrim { display: none; }
+
+.app-sidebar {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.sidebar-novels { grid-template-columns: minmax(0, 1fr); }
+.sidebar-novels button > span:nth-child(2),
+.breadcrumb strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-chevron, .header-actions { flex-shrink: 0; }
+.breadcrumb { min-width: 0; }
+.story-toolbar-right { min-width: 0; }
+.story-toolbar-right > .planning-chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.novelos-shell:has(.editor-workspace) :is(.app-header, .app-sidebar) { visibility: hidden; }
+.sidebar-glass-tabs { min-height: min(200px, 46dvh); }
+.sidebar-glass-tabs [role="radio"] { min-height: 23px; }
+.app-sidebar .sidebar-glass-tabs,
+.workbench-glass-tabs[data-glass-orientation="vertical"] { touch-action: pan-y pinch-zoom !important; }
+
+@media (width < 1180px) {
+  body { min-width: 0; }
+  html { scroll-padding-top: 72px; }
+  html:has(.app-sidebar.mobile-open) { overflow: hidden; }
+  .app-sidebar:not(.mobile-open) { display: none; }
+  .sidebar-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 29;
+    display: block;
+    background: rgb(12 11 16 / 32%);
+    backdrop-filter: blur(5px);
+  }
+  .app-sidebar {
+    width: min(300px, calc(100% - 44px));
+    padding: 0 14px max(20px, env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+    scroll-padding-top: 70px;
+    box-shadow: var(--shadow);
+  }
+  .app-sidebar > * { flex-shrink: 0; }
+  .brand-lockup {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 12px 4px 12px 10px;
+    background: var(--surface-panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .glass-sidebar-nav { margin-top: 12px; }
+  .sidebar-glass-tabs { max-height: none; overflow: visible; }
+  .sidebar-glass-tabs [role="radio"] { min-height: 40px; justify-content: flex-start; }
+  .sidebar-glass-tabs [role="radio"] > span:last-child { flex: 1; }
+  .sidebar-nav-label { width: 100%; }
+  .sidebar-rule { margin-block: 16px 10px; }
+  .sidebar-close, .mobile-menu-button {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    color: var(--control-text);
+    background: var(--control-soft);
+  }
+  .sidebar-close { margin-left: auto; }
+  .app-sidebar :is(.profile-identity, .sidebar-novels button),
+  .sidebar-section-label .sidebar-create-icon { min-height: 40px; }
+  .sidebar-section-label .sidebar-create-icon { min-width: 40px; }
+  :is(.app-sidebar, .app-header, .editor-view-tabs) button:focus-visible {
+    outline: 2px solid var(--control-accent);
+    outline-offset: 1px;
+  }
+  .app-main { width: 100%; min-width: 0; margin-left: 0; }
+  .novelos-shell .app-main .app-header { height: 62px; gap: 14px; padding-inline: clamp(14px, 3vw, 32px); }
+  .breadcrumb { flex: 1; }
+  .page-content:not(:has(.editor-workspace)) { padding: 24px clamp(18px, 3vw, 32px) 48px; }
+  .workspace-view { min-width: 0; min-height: calc(100dvh - 62px); overflow-wrap: anywhere; }
+  :is(.dashboard-page, .library-page, .world-page, .agent-hub-page, .agent-page,
+      .planning-workspace, .planning-page, .character-detail-column, .plot-board,
+      .agent-context-manager, .note-form) { grid-template-columns: minmax(0, 1fr); }
+  :is(.workspace-view, .dashboard-page, .library-page, .world-page, .planning-workspace,
+      .planning-page, .character-detail-column, .agent-page, .agent-context-manager,
+      .plot-board, .story-toolbar, .studio-toolbar, .planning-heading, .planning-panel-title) > * { min-width: 0; }
+  :is(.world-toolbar, .section-heading-row, .section-actions, .note-form-actions,
+      .page-title-row, .planning-heading-actions, .planning-panel-title, .story-toolbar,
+      .studio-toolbar, .story-toolbar-right, .plot-board-footer, .agent-console-head,
+      .agent-role-selector, .agent-context-anchor, .agent-context-heading, .run-board-head,
+      .story-data-timeline-bar, .story-data-first-line, .story-data-editor-actions) { flex-wrap: wrap; row-gap: 10px; }
+  .world-toolbar .library-search { min-width: 0; flex: 1 1 150px; max-width: 280px; }
+  .novel-grid, .library-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 198px), 1fr)); }
+  .novel-card-footer { gap: 5px; flex-wrap: wrap; }
+  .notes-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+  .agent-hub-page, .agent-hub-content, .novel-select { min-width: 0; }
+  .novel-glass-select [data-glass-anchor][aria-expanded="false"]:not(:active) > canvas {
+    max-width: calc(100% + 35px) !important;
+  }
+  .novel-glass-select [data-slot="select-value"] {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: start;
+  }
+  html [data-glass-popup] [role="option"] { height: auto; padding-block: 7px; overflow-wrap: anywhere; white-space: normal; }
+  .workspace-view [data-glass-orientation="horizontal"],
+  .dialog-theme [data-glass-orientation="horizontal"] {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    overscroll-behavior-x: contain;
+    touch-action: auto !important;
+  }
+  .workspace-view [data-glass-orientation="horizontal"] [role="radio"] { flex-shrink: 0; }
+  html .character-detail-column > .planning-tabs [role="radio"] { min-width: max-content; }
+  .plot-graph-live .plot-board { grid-template-rows: none; }
+  .plot-board-toolbar > div { min-width: 0; max-width: 100%; }
+  .plot-graph-live .plot-board-toolbar > div:last-child { justify-content: flex-start; }
+  .plot-canvas-live { touch-action: auto; }
+  .plot-canvas-live .plot-node { touch-action: none; }
+  .plot-canvas-live:has(> .plot-canvas-message) { min-width: 0 !important; min-height: 380px !important; }
+  .plot-board-footer { gap: 8px; }
+  .dialog-theme, .history-panel { overflow-wrap: anywhere; }
+  .dialog-theme { max-height: calc(var(--visual-viewport-height, 100dvh) - 32px); }
+  .dialog-title-row { gap: 10px; }
+  .dialog-title-row > .icon-button { flex-shrink: 0; }
+  .dialog-footer.modal-actions, .help-shortcuts, .palette-fields { flex-wrap: wrap; }
+  :is(.dialog-theme, .dialog-scroll, .tools-form, .form-two-col, .backup-section, .palette-fields) > *,
+  .dialog-scroll :is(input, textarea, fieldset, label, select) { min-width: 0; max-width: 100%; }
+  .history-panel { max-height: calc(100dvh - 108px); overflow-y: auto; overscroll-behavior: contain; }
+  html.dark .history-overlay { background: rgb(12 11 16 / 60%); }
+  html.dark .history-panel { background: var(--surface-panel); border-color: var(--line); }
+  html.dark .history-panel > header h3 { color: var(--control-text); }
+  .editor-topbar > .quiet-button { max-width: 27%; min-width: 0; }
+  .editor-topbar > .quiet-button svg { flex-shrink: 0; }
+  .editor-topbar > .quiet-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .editor-workspace { grid-template-columns: minmax(0, 1fr); }
+  .manuscript-panel { grid-template-columns: minmax(0, 1fr); }
+  .editor-layout .writing-toolbar, .editor-layout .markdown-toolbar, .editor-statusbar { padding-inline: 14px; }
+  .editor-workspace .manuscript-panel:has(.markdown-toolbar) { grid-template-rows: 58px auto minmax(0, 1fr) 45px; }
+  .editor-layout .markdown-toolbar { flex-wrap: wrap; padding-block: 5px; }
+  .markdown-toolbar > * { flex-shrink: 0; white-space: nowrap; }
+  .manuscript { width: min(720px, calc(100% - 56px)); }
+  .chapter-item, .chapter-item > span { min-width: 0; }
+  .chapter-order-actions button { width: 28px; height: 28px; }
+}
+
+@media (max-width: 920px) {
+  .lower-grid, .plot-layout, .timeline-layout, .approval-layout, .agent-studio-layout { grid-template-columns: minmax(0, 1fr); }
+  .editor-workspace { grid-template-rows: auto minmax(0, 1fr); }
+  .editor-topbar { flex-wrap: wrap; gap: 4px 8px; padding: 8px 14px; }
+  .editor-topbar > .quiet-button { max-width: none; flex: 1; padding-inline: 4px; }
+  .editor-view-tabs {
+    position: static;
+    display: flex;
+    width: 100%;
+    order: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    transform: none;
+  }
+  .editor-workspace:not(.focus-mode) .mobile-chapter-toggle,
+  .editor-workspace:not(.focus-mode, .editor-split) .mobile-inspector-toggle { display: grid; flex-shrink: 0; }
+  .editor-view-tabs [aria-expanded="true"] { background: var(--control-soft); color: var(--control-text); }
+  .editor-workspace .editor-layout { display: flex; flex-direction: column; overflow-y: auto; }
+  .editor-layout > aside:not(.show) { display: none; }
+  .editor-layout > aside.show { order: -1; flex: none; max-height: min(38dvh, 360px); padding-block: 14px; }
+  .editor-layout .manuscript-panel { flex: 1; min-height: 330px; }
+  .editor-statusbar { overflow-y: clip; }
+  .inspector-intro { margin-top: 12px; }
+  .history-overlay { inset: 0; grid-template-columns: minmax(0, 1fr); }
+  .history-panel { width: min(730px, calc(100% - 28px)); max-height: calc(100dvh - 32px); }
+}
+
+@media (max-width: 720px) {
+  .dashboard-page { gap: 24px; }
+  .stats-grid, .agent-context-mode-grid, .task-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .welcome-row, .agents-brief, .agent-hero { padding: 22px; gap: 12px; flex-wrap: wrap; }
+  .welcome-orbit, .agent-network, .agent-orbs { max-width: 100%; margin-inline: auto; }
+  .agent-orbs { height: auto; padding-block: 15px; justify-content: center; }
+  .agent-orb { width: 29%; height: auto; aspect-ratio: 1; margin-left: -6%; }
+  .agent-orb small { right: 16%; bottom: 18%; }
+  .agent-network .ring-one { max-width: 100%; }
+  .page-title-row, .planning-heading { flex-direction: column; align-items: flex-start; gap: 14px; }
+  .page-title-row { margin-bottom: 0; }
+  .planning-heading h1, .page-title-row h1 { text-wrap: balance; }
+  .planning-heading-actions, .story-toolbar-right { justify-content: flex-start; }
+  .planning-book-context { gap: 6px 10px; }
+  .planning-book-context-note { flex-basis: 100%; }
+  .story-toolbar, .studio-toolbar { align-items: flex-start; }
+  .story-toolbar-right, .world-toolbar > [data-glass-orientation] { max-width: 100%; }
+  .character-layout, .story-data-timeline-form { grid-template-columns: minmax(0, 1fr); }
+  .character-roster-glass[data-glass-orientation="vertical"] { max-height: 235px; }
+  .character-hero-card { flex-wrap: wrap; gap: 12px; }
+  .character-hero-copy { flex-basis: 140px; }
+  .agent-console, .run-board { padding: 18px; }
+  .agent-hero h1, .page-title-row h1, .welcome-row h1 { font-size: clamp(30px, 6vw, 38px); line-height: 1.16; }
+  .world-mainbar { flex-wrap: wrap; }
+  .world-mainbar .world-novel-glass-select { flex-grow: 1; }
+  .world-taxonomy { max-height: clamp(205px, 46dvh, 300px); }
+  .world-entry-list-panel .world-entry-glass-list { max-height: 330px; }
+  .world-entry-actions, .world-rule-actions { flex-wrap: wrap; }
+  .snapshot-layout { grid-template-columns: minmax(0, 1fr); height: auto; gap: 12px; }
+  .snapshot-list { max-height: 155px; }
+  .snapshot-preview :is(.snapshot-markdown, .version-diff) { flex: auto; max-height: 36dvh; overflow-y: auto; }
+  .editor-workspace .markdown-split-columns { grid-template-columns: minmax(0, 1fr); }
+  .editor-workspace .markdown-live-preview { border: 0; border-top: 1px solid var(--line); padding: 16px 0 0; }
+  .editor-workspace.editor-split .manuscript-input { min-height: 160px; }
+}
+
+@media (max-width: 590px) {
+  .novelos-shell .app-main .app-header {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) repeat(4, 38px);
+    grid-template-rows: 1fr 1fr;
+    gap: 0 2px;
+    height: 60px;
+    padding-inline: 10px;
+  }
+  .app-header .mobile-menu-button, .header-actions > button { grid-row: 1 / -1; }
+  .app-header .breadcrumb { grid-area: 1 / 2; align-self: end; padding-left: 8px; }
+  .breadcrumb > span { display: none; }
+  .app-main .app-header .header-actions { display: contents; }
+  .header-actions > button { min-height: 38px; width: 38px; justify-content: center; }
+  .novelos-shell .app-main .app-header .keyboard-hint { display: flex; padding-inline: 2px; }
+  .novelos-shell .app-main .app-header .connection-status { display: flex; grid-area: 2 / 2; align-self: start; margin-left: 10px; white-space: nowrap; }
+  .section-heading-row { gap: 10px; }
+  .section-actions { width: 100%; justify-content: space-between; }
+  .stat-card, .planning-surface, .agent-console, .run-board { padding: 13px; }
+  .stat-card { min-height: 126px; }
+  .stat-top { gap: 5px; }
+  .stat-bottom small { white-space: normal; }
+  .stats-grid { gap: 10px; }
+  .notes-grid, .task-grid { grid-template-columns: minmax(0, 1fr); }
+  .planning-heading-actions { gap: 8px; }
+  :is(.story-toolbar, .world-mainbar) > .planning-tabs [role="radio"] { padding-inline: 9px; }
+  .plot-line-form-fields, .plot-edge-condition-row, .plot-condition-row, .story-data-reference-controls { grid-template-columns: minmax(0, 1fr); }
+  .plot-canvas-message { padding: 16px; }
+  .dialog-theme {
+    width: calc(100% - 24px);
+    max-height: calc(var(--visual-viewport-height, 100dvh) - 24px);
+    padding: 16px;
+    gap: 10px;
+  }
+  .dialog-scroll .form-two-col { grid-template-columns: minmax(0, 1fr); }
+  .dialog-scroll .cover-choice-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .palette-presets { margin-left: 0; }
+  .palette-sample { flex-shrink: 0; }
+  .dialog-theme .palette-card, .dialog-theme .backup-section { padding: 12px; }
+  .editor-topbar { padding-inline: 8px; }
+  .editor-top-actions { gap: 2px; }
+  .save-state { margin-right: 2px; }
+  .editor-view-tabs { gap: 4px; }
+  .editor-view-tabs [role="radio"] { padding-inline: 9px; }
+  .editor-workspace .manuscript-panel { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .editor-workspace .manuscript-panel:has(.markdown-toolbar) { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  .editor-workspace .writing-toolbar, .editor-workspace.focus-mode .writing-toolbar,
+  .editor-layout .markdown-toolbar, .editor-statusbar { padding: 5px 10px; }
+  .writing-toolbar, .editor-statusbar { flex-wrap: wrap; gap: 4px; }
+  .writing-toolbar > div { gap: 2px; }
+  .writing-toolbar :is(.toolbar-label, .toolbar-divider) { margin-right: 0; }
+  .writing-toolbar .editor-compact-glass-select { width: 60px !important; }
+  .editor-statusbar span { margin-inline: 2px; }
+  .editor-workspace .manuscript, .editor-workspace.focus-mode .manuscript,
+  .editor-workspace.focus-mode.editor-split .manuscript { width: calc(100% - 36px); padding-block: 28px 76px; }
+  .chapter-title-input, .chapter-title-preview { font-size: 30px; }
+  .history-panel { padding: 14px; }
+}
+
+@media (width < 1180px) and (max-height: 480px) {
+  .dialog-theme { max-height: calc(var(--visual-viewport-height, 100dvh) - 16px); padding: 10px 16px; gap: 6px; }
+  .dialog-title-row { padding-inline: 6px; }
+}
+
+@media (width < 1180px) and (max-height: 300px) {
+  @layer utilities {
+    .dialog-theme[data-glass-host] { overflow-y: auto !important; overscroll-behavior: contain; }
+  }
+  .dialog-theme .dialog-scroll { flex: none; overflow: visible; }
+}

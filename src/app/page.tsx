@@ -88,6 +88,7 @@ import {
   statusNames,
   utcOffset,
 } from "@/lib/api";
+import "./workspace-responsive.css";
 
 type View =
   | "dashboard"
@@ -147,6 +148,8 @@ export default function Page() {
   const [showSettings, setShowSettings] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showMobileNav, setShowMobileNav] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeMenuButton = useRef<HTMLButtonElement>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [showHelp, setShowHelp] = useState(false);
@@ -185,9 +188,25 @@ export default function Page() {
     return () => bootstrapRequest.current?.abort();
   }, [load]);
   useEffect(() => {
+    if (!showMobileNav) return;
+    const desktop = window.matchMedia("(min-width: 1180px)");
+    const trigger = menuButton.current;
+    const closeOnDesktop = () => {
+      if (desktop.matches) setShowMobileNav(false);
+    };
+    closeOnDesktop();
+    closeMenuButton.current?.focus();
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => {
+      desktop.removeEventListener("change", closeOnDesktop);
+      if (!desktop.matches) trigger?.focus({ preventScroll: true });
+    };
+  }, [showMobileNav]);
+  useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        setShowMobileNav(false);
         setShowSettings(true);
       }
     };
@@ -234,7 +253,19 @@ export default function Page() {
     );
   return (
     <div className="novelos-shell">
-      <aside className={`app-sidebar ${showMobileNav ? "mobile-open" : ""}`}>
+      {showMobileNav && (
+        <button type="button" className="sidebar-scrim" tabIndex={-1} aria-label="收起导航" onClick={() => setShowMobileNav(false)} />
+      )}
+      <aside
+        id="workspace-navigation"
+        className={`app-sidebar ${showMobileNav ? "mobile-open" : ""}`}
+        role={showMobileNav ? "dialog" : undefined}
+        aria-modal={showMobileNav || undefined}
+        aria-label="工作区菜单"
+        onKeyDown={event => {
+          if (showMobileNav && event.key === "Escape") setShowMobileNav(false);
+        }}
+      >
         <div className="brand-lockup">
           <div className="brand-mark">
             <Sparkles size={17} />
@@ -244,6 +275,7 @@ export default function Page() {
             <span>STORY STUDIO</span>
           </div>
           <button
+            ref={closeMenuButton}
             className="sidebar-close"
             onClick={() => setShowMobileNav(false)}
             aria-label="关闭导航"
@@ -251,7 +283,14 @@ export default function Page() {
             <X size={18} />
           </button>
         </div>
-        <nav className="main-nav glass-sidebar-nav" aria-label="主导航">
+        <nav
+          className="main-nav glass-sidebar-nav"
+          aria-label="主导航"
+          onClickCapture={event => {
+            if (showMobileNav && event.target instanceof Element && event.target.closest('[role="radio"][aria-checked="true"]'))
+              setShowMobileNav(false);
+          }}
+        >
           <GlassTabs<View>
             aria-label="工作区导航"
             orientation="vertical"
@@ -346,7 +385,7 @@ export default function Page() {
         <div className="sidebar-rule" />
         <div className="sidebar-section-label">
           <span>最近作品</span>
-          <CreateButton size="sm" className="sidebar-create-icon !h-6 !w-6 !px-0" onClick={() => setShowNewNovel(true)} aria-label="新建作品" />
+          <CreateButton size="sm" className="sidebar-create-icon !h-6 !w-6 !px-0" onClick={() => { setShowMobileNav(false); setShowNewNovel(true); }} aria-label="新建作品" />
         </div>
         <div className="sidebar-novels">
           {data.novels.filter((novel) => !novel.archived).slice(0, 5).map((novel) => (
@@ -366,16 +405,16 @@ export default function Page() {
           ))}
         </div>
         <div className="sidebar-bottom">
-          <button onClick={() => setShowSettings(true)}>
+          <button onClick={() => { setShowMobileNav(false); setShowSettings(true); }}>
             <Settings2 size={17} />
             设置
           </button>
-          <button onClick={() => setShowHelp(true)}>
+          <button onClick={() => { setShowMobileNav(false); setShowHelp(true); }}>
             <CircleHelp size={17} />
             帮助中心
           </button>
           <div className="profile-row">
-            <button className="profile-identity" onClick={() => setShowProfile(true)} aria-label="编辑作者资料">
+            <button className="profile-identity" onClick={() => { setShowMobileNav(false); setShowProfile(true); }} aria-label="编辑作者资料">
               <AuthorAvatar profile={data.profile} />
               <span className="profile-label"><strong>{data.profile.nickname}</strong><small>本地创作工作区</small></span>
               <MoreHorizontal size={18} />
@@ -383,10 +422,14 @@ export default function Page() {
           </div>
         </div>
       </aside>
-      <div className="app-main">
+      <div className="app-main" inert={showMobileNav}>
         <header className="app-header">
           <button
+            ref={menuButton}
             className="mobile-menu-button"
+            aria-controls="workspace-navigation"
+            aria-expanded={showMobileNav}
+            aria-haspopup="dialog"
             onClick={() => setShowMobileNav(true)}
             aria-label="打开导航"
           >
@@ -418,6 +461,8 @@ export default function Page() {
             </button>
             <button
               className="keyboard-hint"
+              aria-label="工作区设置"
+              title="工作区设置 · ⌘ K / Ctrl K"
               onClick={() => setShowSettings(true)}
             >
               <Command size={13} />K

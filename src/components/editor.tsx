@@ -125,11 +125,13 @@ export function Editor({
   const [loadError, setLoadError] = useState("");
   const [saveStatus, setSaveStatus] = useState("saved");
   const [focus, setFocus] = useState(false);
-  const [mobileChapters, setMobileChapters] = useState(false);
+  const [mobilePanel, setMobilePanel] = useState<"chapters" | "inspector" | null>(null);
   const [tab, setTab] = useState("write");
   const previewContent = useDeferredValue(chapter?.content || "");
   const [fontSize, setFontSize] = useState(18);
   const [history, setHistory] = useState<ChapterVersion[] | null>(null);
+  const historyOpen = history !== null;
+  const historyButton = useRef<HTMLButtonElement>(null);
   const [selectedSnapshot, setSelectedSnapshot] = useState<ChapterVersion | null>(
     null,
   );
@@ -347,6 +349,12 @@ export function Editor({
   }, [chapter?.id, pendingSearch, tab]);
 
   useEffect(() => {
+    if (!historyOpen) return;
+    const trigger = historyButton.current;
+    return () => trigger?.focus({ preventScroll: true });
+  }, [historyOpen]);
+
+  useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
       const current = chapterRef.current;
       const saved = savedRef.current;
@@ -364,7 +372,10 @@ export function Editor({
         event.preventDefault();
         void save();
       }
-      if (event.key === "Escape") setFocus(false);
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        setFocus(false);
+        setMobilePanel(null);
+      }
     };
     window.addEventListener("beforeunload", beforeUnload);
     window.addEventListener("keydown", keydown);
@@ -392,7 +403,7 @@ export function Editor({
     setHistoryTick(value => value + 1);
     setRichHistory({ undo: false, redo: false });
     setSaveStatus("saved");
-    setMobileChapters(false);
+    setMobilePanel(null);
     setSelectedSnapshot(null);
     setHistory(null);
     setPendingSearch(null);
@@ -1011,6 +1022,11 @@ export function Editor({
     } catch (error) { notify((error as Error).message, true); }
   }
 
+  function closeHistory() {
+    setHistory(null);
+    setSelectedSnapshot(null);
+  }
+
   async function openHistory() {
     if (!chapter || !(await save())) return;
     try {
@@ -1117,16 +1133,25 @@ export function Editor({
 
   return (
     <div className={`editor-workspace ${focus ? "focus-mode" : ""} ${tab === "split" ? "editor-split" : ""}`}>
-      <div className="editor-topbar">
-        <button className="quiet-button" disabled={chapterBusy} onClick={onExit}>
+      <div className="editor-topbar" inert={historyOpen}>
+        <button className="quiet-button" aria-label={`返回工作台 · ${novel.title}`} disabled={chapterBusy} onClick={onExit}>
           <ArrowLeft size={16} />
           <span>{novel.title}</span>
         </button>
         <div className="editor-view-tabs">
+          <button
+            className="icon-button mobile-chapter-toggle"
+            aria-label="章节目录"
+            aria-expanded={mobilePanel === "chapters"}
+            aria-controls="editor-chapters"
+            onClick={() => setMobilePanel(current => current === "chapters" ? null : "chapters")}
+          >
+            <List size={17} />
+          </button>
           <GlassTabs
             aria-label="编辑器视图"
             value={tab}
-            onValueChange={value => { setTab(value); setEditorSelection(null); }}
+            onValueChange={value => { setMobilePanel(null); setTab(value); setEditorSelection(null); }}
             options={[
               { value: "write", label: "写作" },
               { value: "source", label: "源码" },
@@ -1134,6 +1159,15 @@ export function Editor({
               { value: "preview", label: "阅读" },
             ]}
           />
+          <button
+            className="icon-button mobile-inspector-toggle"
+            aria-label="创作伴侣"
+            aria-expanded={mobilePanel === "inspector"}
+            aria-controls="editor-inspector"
+            onClick={() => setMobilePanel(current => current === "inspector" ? null : "inspector")}
+          >
+            <Sparkles size={17} />
+          </button>
         </div>
         <div className="editor-top-actions">
           <span className={`save-state ${saveStatus}`} aria-live="polite">
@@ -1159,7 +1193,7 @@ export function Editor({
             className="icon-button"
             aria-label={focus ? "退出专注模式" : "专注模式"}
             title="专注模式 · Esc 退出"
-            onClick={() => setFocus(!focus)}
+            onClick={() => { setMobilePanel(null); setFocus(!focus); }}
           >
             {focus ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
           </button>
@@ -1178,8 +1212,8 @@ export function Editor({
           </a>
         </div>
       </div>
-      <div className="editor-layout">
-        <aside className={`chapter-sidebar ${mobileChapters ? "show" : ""}`}>
+      <div className="editor-layout" inert={historyOpen}>
+        <aside id="editor-chapters" className={`chapter-sidebar ${mobilePanel === "chapters" ? "show" : ""}`}>
           <div className="chapter-list-title">
             <span>
               <List size={15} />
@@ -1271,13 +1305,6 @@ export function Editor({
           <section className="manuscript-panel" inert={chapterActionRef.current === "delete" || chapterActionRef.current === "refresh" || chapterActionRef.current === "restore"}>
           <div className="writing-toolbar">
             <div>
-              <button
-                className="icon-button mobile-chapter-toggle"
-                aria-label="展开章节目录"
-                onClick={() => setMobileChapters(!mobileChapters)}
-              >
-                <List size={17} />
-              </button>
               <span className="toolbar-label">
                 <Feather size={15} />
                 正文编辑
@@ -1308,8 +1335,10 @@ export function Editor({
                 <GlassSelect label={<span className="sr-only">编辑器字号</span>} value={String(fontSize)} onValueChange={value => value && setFontSize(Number(value))} options={[16, 18, 20, 22].map(size => ({ value: String(size), label: String(size) }))} className="novel-glass-select editor-compact-glass-select" />
               </div>
               <button
+                ref={historyButton}
                 className="icon-button"
                 aria-label="版本历史"
+                aria-haspopup="dialog"
                 title="版本历史"
                 onClick={() => void openHistory()}
               >
@@ -1409,7 +1438,7 @@ export function Editor({
             <span>⌘ S 保存</span>
           </div>
         </section>
-        <aside className="writing-inspector">
+        <aside id="editor-inspector" className={`writing-inspector ${mobilePanel === "inspector" ? "show" : ""}`}>
           <div className="inspector-title">
             <Sparkles size={16} />
             创作伴侣<span className="tiny-label">AGENT</span>
@@ -1460,19 +1489,22 @@ export function Editor({
       </div>
       {history && (
         <div className="history-overlay">
-          <section className="history-panel" aria-label="版本历史">
+          <section className="history-panel" role="dialog" aria-modal="true" aria-label="版本历史" onKeyDown={event => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              closeHistory();
+            }
+          }}>
             <header>
               <h3>
                 <History size={17} />
                 版本历史
               </h3>
               <button
+                autoFocus
                 className="icon-button"
                 aria-label="关闭版本历史"
-                onClick={() => {
-                  setHistory(null);
-                  setSelectedSnapshot(null);
-                }}
+                onClick={closeHistory}
               >
                 <X size={18} />
               </button>
@@ -1524,7 +1556,7 @@ export function Editor({
                       </GlassButton>
                     </>
                   ) : (
-                    <p className="muted">选择左侧版本查看内容。</p>
+                    <p className="muted">选择版本查看内容。</p>
                   )}
                 </div>
               </div>
