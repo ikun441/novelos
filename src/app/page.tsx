@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import {
   ArrowRight,
   BookOpen,
@@ -68,7 +69,7 @@ import {
   WorldView,
 } from "@/components/workspace-tools";
 import { Cover, OrbitArtwork } from "@/components/artwork";
-import { summarizeRunTaskProgress } from "@/lib/run-progress";
+import { isRunActive, reconcileRun, summarizeRunTaskProgress } from "@/lib/run-progress";
 import { resolveImageRecipientNames } from "@/lib/agent-image-access";
 import {
   AgentRole,
@@ -130,6 +131,11 @@ const defaultNewNovel = {
   target: 80000,
 };
 
+function notify(text: string, error = false) {
+  if (error) toast.error(text);
+  else toast.success(text);
+}
+
 export default function Page() {
   const [data, setData] = useState<Bootstrap | null>(null);
   const [view, setView] = useState<View>("dashboard");
@@ -149,29 +155,35 @@ export default function Page() {
   const navigationGuard = useRef<(() => Promise<boolean>) | null>(null);
   const planningGuard = useRef<(() => boolean) | null>(null);
 
-  const notify = (text: string, error = false) => {
-    if (error) toast.error(text);
-    else toast.success(text);
-  };
-  const load = async () => {
+  const bootstrapRequest = useRef<AbortController | null>(null);
+  const load = useCallback(async () => {
+    bootstrapRequest.current?.abort();
+    const controller = new AbortController();
+    bootstrapRequest.current = controller;
     setRefreshing(true);
     try {
-      const bootstrap = await api<Bootstrap>(`/bootstrap?utc_offset=${utcOffset()}`);
+      const bootstrap = await api<Bootstrap>(`/bootstrap?utc_offset=${utcOffset()}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setData(bootstrap);
       const defaultNovelId = bootstrap.novels[0]?.id ?? "";
       setActiveNovelId((current) => bootstrap.novels.some((novel) => novel.id === current) ? current : defaultNovelId);
       setAgentNovelId((current) => bootstrap.novels.some((novel) => novel.id === current) ? current : defaultNovelId);
       setLoadError("");
     } catch (error) {
+      if (controller.signal.aborted) return;
       setLoadError((error as Error).message);
       notify((error as Error).message, true);
     } finally {
-      setRefreshing(false);
+      if (!controller.signal.aborted) {
+        bootstrapRequest.current = null;
+        setRefreshing(false);
+      }
     }
-  };
+  }, []);
   useEffect(() => {
     void load();
-  }, []);
+    return () => bootstrapRequest.current?.abort();
+  }, [load]);
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -1180,7 +1192,8 @@ function AgentWorkspace({
   const [imageDropActive, setImageDropActive] = useState(false);
   const [resuming, setResuming] = useState(false);
   const imageInput = useRef<HTMLInputElement>(null);
-  const [run, setRun] = useState<Run | null>(null);
+  const [monitoredRun, setMonitoredRun] = useState<Run | null>(null);
+  const [historyRunId, setHistoryRunId] = useState<string | null>(null);
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
   const [contextSelection, setContextSelection] = useState(() => initialRunSelection(initialChapterId || null));
   const { available, preview, loading: contextLoading, issue: previewIssue } = useContextPreview(novelId, contextSelection);
@@ -1189,13 +1202,14 @@ function AgentWorkspace({
     chapters.filter(chapter => chapter.status === "写作中").at(-1)?.id || chapters.at(-1)?.id || null;
   const [contextEntityQuery, setContextEntityQuery] = useState("");
   const refreshPreview = () => setContextSelection(current => ({ ...current }));
-  const timer = useRef<number | null>(null);
   useEffect(() => {
     setImages([]);
   }, [novelId]);
   const novel =
     data.novels.find((item) => item.id === novelId) || data.novels[0];
-  const latest = data.runs.find((item) => item.novel_id === novelId);
+  const history = data.runs.filter(item => item.novel_id === novelId);
+  const latest = history[0];
+  const run = history.find(item => item.id === historyRunId) ?? monitoredRun;
   const selectedTeam = agentTeams.find((team) => team.id === agentTeamId);
   const selectedTeamProfiles = (selectedTeam?.members || []).map((member) => ({
     member,
@@ -1280,37 +1294,39 @@ function AgentWorkspace({
     return () => { active = false; };
   }, [novelId]);
   useEffect(() => {
-    setRun(latest || null);
-  }, [latest?.id, latest?.applied]);
-  useEffect(
-    () => () => {
-      if (timer.current) window.clearInterval(timer.current);
-    },
-    [],
-  );
+    if (latest) setMonitoredRun(current => reconcileRun(current, latest));
+  }, [latest]);
+  const activeRunId = monitoredRun && isRunActive(monitoredRun.status) ? monitoredRun.id : null;
   useEffect(() => {
-    if (!run || !["queued", "running"].includes(run.status)) return;
-    if (timer.current) window.clearInterval(timer.current);
-    timer.current = window.setInterval(async () => {
+    if (!activeRunId) return;
+    const controller = new AbortController();
+    let timer: number;
+    let failures = 0;
+    async function poll() {
       try {
-        const fresh = await api<Run>(`/runs/${run.id}`);
-        setRun(fresh);
-        if (!["queued", "running"].includes(fresh.status) && timer.current) {
-          window.clearInterval(timer.current);
-          if (fresh.status === "completed") {
-            notify("Agent 协作完成，成果已经可以审阅。");
-            await onRefresh();
-          }
+        const fresh = await api<Run>(`/runs/${activeRunId}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (fresh.id !== activeRunId || fresh.novel_id !== novelId) throw new Error("协作记录不匹配。");
+        failures = 0;
+        setMonitoredRun(current => reconcileRun(current, fresh));
+        if (isRunActive(fresh.status)) {
+          timer = window.setTimeout(poll, 1200);
+        } else {
+          if (fresh.status === "completed") notify("Agent 协作完成，成果已经可以审阅。");
+          await onRefresh();
         }
       } catch {
-        if (timer.current) window.clearInterval(timer.current);
-        notify("协作状态连接中断，请刷新页面重新连接。", true);
+        if (controller.signal.aborted) return;
+        if (++failures < 3) timer = window.setTimeout(poll, 1200 * failures);
+        else notify("协作状态连接中断，请刷新数据重新连接。", true);
       }
-    }, 1200);
+    }
+    timer = window.setTimeout(poll, 1200);
     return () => {
-      if (timer.current) window.clearInterval(timer.current);
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [run?.id, run?.status]);
+  }, [activeRunId, novelId, notify, onRefresh, latest]);
   const taskProgress = summarizeRunTaskProgress(run?.tasks.map((task) => task.status) || []);
   const activeTask =
     run?.tasks.find((task) => task.status === "running") ||
@@ -1411,7 +1427,9 @@ function AgentWorkspace({
         body: JSON.stringify(request),
       });
       setImages([]);
-      setRun(created);
+      setMonitoredRun(created);
+      setHistoryRunId(null);
+      setSelectedTask(null);
       notify(
         created.mode === "local"
           ? "已启动本地创作分析。连接模型后可生成正文。"
@@ -1423,10 +1441,12 @@ function AgentWorkspace({
     }
   }
   async function cancel() {
-    if (!run) return;
+    if (!activeRunId) return;
     try {
-      setRun(await api<Run>(`/runs/${run.id}/cancel`, { method: "POST" }));
+      const cancelled = await api<Run>(`/runs/${activeRunId}/cancel`, { method: "POST" });
+      setMonitoredRun(current => reconcileRun(current, cancelled));
       notify("协作已取消。");
+      await onRefresh();
     } catch (error) {
       notify((error as Error).message, true);
     }
@@ -1439,7 +1459,8 @@ function AgentWorkspace({
       const continued = await api<Run>(`/runs/${run.id}/resume`, {
         method: "POST", body: JSON.stringify({ novel_id: run.novel_id, confirm_retry: true }),
       });
-      setRun(continued);
+      setMonitoredRun(continued);
+      setHistoryRunId(null);
       setSelectedTask(null);
       notify("已从未完成的 Agent 步骤继续；已完成成果保留在本次记录中。");
       await onRefresh();
@@ -1599,7 +1620,7 @@ function AgentWorkspace({
           {images.length > 0 && effectiveImageRecipientNames.length === 0 && <small className="agent-image-warning" role="status">当前所选 Agent 档案均未获准读取图片；请在 Agent 工作室授予“本次运行附带图片”权限。</small>}
           {images.map((image) => (
             <div className="agent-image-preview" key={image.id}>
-              <img src={image.dataUrl} alt={image.name} title={image.name} />
+              <Image src={image.dataUrl} alt={image.name} title={image.name} width={36} height={36} unoptimized />
               <button
                 type="button"
                 className="agent-image-remove"
@@ -1727,7 +1748,7 @@ function AgentWorkspace({
               ? `将使用 ${activeModelLabels.join("、")}${images.length ? ` · ${images.length} 张图片` : ""}`
               : "当前使用本地分析模式"}
           </small>
-          {run && ["queued", "running"].includes(run.status) ? (
+          {activeRunId ? (
             <GlassButton
               material="tinted"
               className="bg-rose-500/20 text-rose-200"
@@ -1766,7 +1787,16 @@ function AgentWorkspace({
       <section className="run-board">
         <div className="run-history-select">
           <span className="section-kicker">协作记录</span>
-          <GlassSelect label={<span className="sr-only">切换协作记录</span>} value={run?.id || null} placeholder="暂无协作记录" onValueChange={value => { setRun(value ? data.runs.find(item => item.id === value) || null : null); setSelectedTask(null); }} options={[...(run && !data.runs.some(item => item.id === run.id) ? [{ value: run.id, label: "本次协作" }] : []), ...data.runs.filter(item => item.novel_id === novelId).map(item => ({ value: item.id, label: `${new Date(item.created_at).toLocaleString("zh-CN")} · ${item.prompt.slice(0, 22)}` }))]} className="novel-glass-select run-history-glass-select" />
+          <GlassSelect label={<span className="sr-only">切换协作记录</span>} value={run?.id || null} placeholder="暂无协作记录"
+            onValueChange={value => {
+              setHistoryRunId(value === monitoredRun?.id ? null : value);
+              setSelectedTask(null);
+            }}
+            options={[
+              ...(monitoredRun && !history.some(item => item.id === monitoredRun.id) ? [{ value: monitoredRun.id, label: "本次协作" }] : []),
+              ...history.map(item => ({ value: item.id, label: `${new Date(item.created_at).toLocaleString("zh-CN")} · ${item.prompt.slice(0, 22)}` })),
+            ]}
+            className="novel-glass-select run-history-glass-select" />
         </div>
         <div className="run-board-head">
           <div>
@@ -1863,7 +1893,7 @@ function AgentWorkspace({
               </p>
             )}
             {run.resumed_from_id && <p className="run-recovery-hint">此为中断协作的独立续跑记录，已完成步骤沿用原轮产物。</p>}
-            {run.can_resume && (
+            {run.can_resume && !activeRunId && (
               <div className="run-apply-row">
                 <p><Clock3 size={16} />服务中断前已完成的角色成果会保留，只重试尚未完成的步骤。</p>
                 <GlassButton size="sm" disabled={resuming} onClick={() => void resume()}>
@@ -2094,7 +2124,7 @@ function ProviderManager({ notify }: { notify: (text: string, error?: boolean) =
       .then((items) => { if (active) setProviders(items); })
       .catch((error: Error) => { if (active) notify(error.message, true); });
     return () => { active = false; };
-  }, []);
+  }, [notify]);
 
   function beginEdit(provider: WorkspaceProvider) {
     setEditing(provider);

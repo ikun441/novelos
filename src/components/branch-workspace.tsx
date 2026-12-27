@@ -56,7 +56,11 @@ function toggle(selected: Set<string>, key: string) {
 }
 
 function catalogWith(list: BranchSummary[], detail: BranchDetail) {
-  const { items, edges, history, ...summary } = detail;
+  const summary: BranchSummary = {
+    id: detail.id, novel_id: detail.novel_id, name: detail.name, parent_id: detail.parent_id,
+    parent_revision: detail.parent_revision, revision: detail.revision, item_count: detail.item_count,
+    created_at: detail.created_at, updated_at: detail.updated_at,
+  };
   return list.some(item => item.id === summary.id) ? list.map(item => item.id === summary.id ? summary : item) : [summary, ...list];
 }
 

@@ -41,7 +41,12 @@ function report(id = "first", patch = {}) {
 }
 
 function pageOf(items, total = items.length, novel_id = "book") {
-  return { novel_id, total, items: items.map(({ sources, content, stale, model, ...item }) => item) };
+  const summaries = items.map(item => {
+    const summary = { ...item };
+    for (const field of ["sources", "content", "stale", "model"]) delete summary[field];
+    return summary;
+  });
+  return { novel_id, total, items: summaries };
 }
 
 const draft = { scope: "book", target_id: null, profile_id: "editor", focus: "叙事节奏" };

@@ -1070,7 +1070,10 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
       if (still) {
         open.x = cross.x = calm.x = drop.x = goal
         open.v = cross.v = calm.v = drop.v = bridge.x = bridge.v = recoil.x = recoil.v = 0
-        for (const sp of shapeSprings) (sp.x = goal), (sp.v = 0)
+        for (const spring of shapeSprings) {
+          spring.x = goal
+          spring.v = 0
+        }
         rebounding = false
         stepItems(goal, dt, true)
         rec = []
@@ -1123,8 +1126,10 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
         dt *= goal ? pace.open : pace.close
       }
       // A morphing surface may stay as it is for a moment before it goes back in (MORPH.closeDelay).
-      if (goal) lingered = 0, (rebounding = false)
-      else if (morphs && rewind === null && open.x > 0.004 && lingered < MORPH.closeDelay) {
+      if (goal) {
+        lingered = 0
+        rebounding = false
+      } else if (morphs && rewind === null && open.x > 0.004 && lingered < MORPH.closeDelay) {
         lingered += dt
         return (moving = true)
       }

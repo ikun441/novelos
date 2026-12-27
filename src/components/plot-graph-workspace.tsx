@@ -331,9 +331,9 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const nodes = graph?.nodes ?? [];
+  const nodes = useMemo(() => graph?.nodes ?? [], [graph?.nodes]);
   const edges = graph?.edges ?? [];
-  const plotLines = graph?.plot_lines ?? [];
+  const plotLines = useMemo(() => graph?.plot_lines ?? [], [graph?.plot_lines]);
   const selectedNode = nodes.find((node) => node.id === selectedId) ?? null;
   const assignedPlotLineIds = selectedNode?.plot_lines?.map((line) => line.id) ?? [];
   const assignmentChanged = assignedPlotLineIds.length !== selectedPlotLineIds.length

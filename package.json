@@ -1,11 +1,12 @@
 {
   "name": "novelos",
-  "version": "1.6.6",
+  "version": "1.6.7",
   "private": true,
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 2527",
     "build": "next build",
     "start": "next start --hostname 127.0.0.1 --port 2527",
+    "lint": "eslint --max-warnings 0 --no-inline-config src scripts next.config.ts postcss.config.mjs eslint.config.mjs",
     "typecheck": "tsc --noEmit",
     "test:insights": "node --test scripts/test-insights.mjs",
     "test:analysis-reports": "node --test scripts/test-analysis-reports.mjs",
@@ -41,10 +42,13 @@
     "tailwind-merge": "^3.0.0"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "3.3.7",
     "@tailwindcss/postcss": "^4.0.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "15.5.29",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.8.0"
   }

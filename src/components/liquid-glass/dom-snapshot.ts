@@ -64,11 +64,15 @@ function along(token: string | undefined, free: number) {
 
 /** `background-position`, `object-position` and a gradient's `at …` as an offset into the free room. */
 function placeOf(position: string, freeX: number, freeY: number): [number, number] {
-  let [a, b, c, d] = splitTop(position, ' ')
+  const [first, second, verticalEdge, verticalOffset] = splitTop(position, ' ')
   // "right 10px bottom 20px": offsets measured from the named edges.
-  if (d) return [a === 'right' ? freeX - along(b, freeX) : along(b, freeX), c === 'bottom' ? freeY - along(d, freeY) : along(d, freeY)]
-  if (a === 'top' || a === 'bottom' || b === 'left' || b === 'right') [a, b] = [b, a]
-  return [along(a, freeX), along(b, freeY)]
+  if (verticalOffset) {
+    const offsetX = along(second, freeX)
+    const offsetY = along(verticalOffset, freeY)
+    return [first === 'right' ? freeX - offsetX : offsetX, verticalEdge === 'bottom' ? freeY - offsetY : offsetY]
+  }
+  const swap = first === 'top' || first === 'bottom' || second === 'left' || second === 'right'
+  return [along(swap ? second : first, freeX), along(swap ? first : second, freeY)]
 }
 
 // ── Sources: loading, and keeping the canvas readable ────────────────────────

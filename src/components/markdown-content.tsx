@@ -1,6 +1,7 @@
 "use client";
 
 import { memo } from "react";
+import Image from "next/image";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -10,6 +11,16 @@ const plugins = [remarkGfm];
 export function markdownUrl(value: string) {
   const url = defaultUrlTransform(value);
   return /^(?:https?:|mailto:)/i.test(url) || !url.includes(":") ? url : "";
+}
+
+function isImageSource(src: unknown): src is string {
+  if (typeof src !== "string" || !src || src.trim() !== src) return false;
+  try {
+    new URL(src, "https://example.invalid/");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export const MarkdownContent = memo(function MarkdownContent({
@@ -33,10 +44,9 @@ export const MarkdownContent = memo(function MarkdownContent({
           a: ({ href, children, title }) => interactive && href ? (
             <a href={href} title={title} target={/^https?:/i.test(href) ? "_blank" : undefined} rel="noopener noreferrer">{children}</a>
           ) : <span>{children}</span>,
-          img: ({ src, alt, title }) => interactive && src ? (
-            // Markdown images are source content; loading is deferred until visible.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={src} alt={alt || ""} title={title} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+          img: ({ src, alt, title }) => interactive && isImageSource(src) ? (
+            <Image src={src} alt={alt || ""} title={title} unoptimized width={0} height={0}
+              style={{ width: "auto", height: "auto" }} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
           ) : <span className="markdown-image-label">{alt || "图片"}</span>,
           table: ({ children }) => <div className="markdown-table-scroll"><table>{children}</table></div>,
         }}

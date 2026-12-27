@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,7 +15,6 @@ import {
   Download,
   Feather,
   FileText,
-  Focus,
   History,
   Heading2,
   ImagePlus,
@@ -26,7 +26,6 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
-  Plus,
   Redo2,
   Save,
   Search,
@@ -1602,7 +1601,7 @@ export function Editor({
               <small>图片及原有元数据会发送至当前配置的模型服务。</small>
               {!modelConfigured && <small>配置模型服务后可发送图片。</small>}
               {assistImages.map(image => <div className="editor-assist-image" key={image.id}>
-                <img src={image.dataUrl} alt={image.name} title={image.name} />
+                <Image src={image.dataUrl} alt={image.name} title={image.name} width={42} height={42} unoptimized />
                 <button type="button" aria-label={`移除图片 ${image.name}`} title="移除图片" onClick={() => setAssistImages(current => current.filter(item => item.id !== image.id))}><X size={11} /></button>
               </div>)}
             </div>

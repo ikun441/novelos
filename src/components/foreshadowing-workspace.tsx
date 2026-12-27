@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Check, ChevronDown, Lightbulb, Plus, Search, Trash2, X } from "lucide-react";
+import { AlertCircle, Check, Lightbulb, Plus, Search, Trash2, X } from "lucide-react";
 import { CreateButton } from "@/components/create-button";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { ForeshadowingNetwork, ForeshadowingTimeline } from "@/components/foreshadowing-visualizations";
-import { api, type Chapter, type Entity, type ForeshadowingInput, type ForeshadowingLinkInput, type ForeshadowingRecord, type ForeshadowingStatus, type NovelDetail, type StoryEventRecord, type StoryTimelineRecord } from "@/lib/api";
+import { api, type Chapter, type ForeshadowingInput, type ForeshadowingLinkInput, type ForeshadowingRecord, type ForeshadowingStatus, type NovelDetail, type StoryEventRecord, type StoryTimelineRecord } from "@/lib/api";
 import "./foreshadowing-workspace.css";
 
 type TargetOption = { value: string; label: string };
@@ -108,8 +108,6 @@ export function ForeshadowingWorkspace({ novelId, novelTitle, onNotify }: { nove
     finally { setDeleting(false); }
   }
 
-  const linkTargetOptions = (type: ForeshadowingLinkInput["target_type"]): TargetOption[] => type === "entity" ? entityOptions : type === "story_event" ? eventOptions : timelineOptions;
-  const linkTargetName = (link: ForeshadowingLinkInput) => linkTargetOptions(link.target_type).find((option) => option.value === link.target_id)?.label ?? link.target_id;
   const addLink = () => {
     const candidates: Array<{ type: ForeshadowingLinkInput["target_type"]; option: TargetOption | undefined }> = [
       { type: "entity", option: entityOptions[0] },
@@ -130,12 +128,12 @@ export function ForeshadowingWorkspace({ novelId, novelTitle, onNotify }: { nove
         <GlassTabs<ForeshadowingView> aria-label="伏笔视图" size="sm" value={view} onValueChange={(value) => value && setView(value)} className="foreshadow-view-tabs workbench-glass-tabs" highlightClassName="workbench-glass-highlight" options={[{ value: "list", label: "清单" }, { value: "network", label: "关系网" }, { value: "timeline", label: "时间线" }]} />
         {loading ? <p className="planning-empty">正在加载《{novelTitle}》的伏笔记录…</p> : error ? <div className="foreshadow-error" role="alert"><AlertCircle size={15} />{error}<button className="planning-secondary" onClick={() => void load()}>重新加载</button></div> : view === "network" ? <ForeshadowingNetwork items={filtered} selectedId={selectedId} onSelect={selectItem} /> : view === "timeline" ? <ForeshadowingTimeline items={filtered} chapters={chapters} selectedId={selectedId} onSelect={selectItem} /> : filtered.length ? <GlassTabs<string> aria-label="伏笔清单" orientation="vertical" size="sm" value={selectedId || null} onValueChange={selectItem} className="foreshadow-list-tabs workbench-glass-tabs" highlightClassName="workbench-glass-highlight" options={filtered.map((item) => ({ value: item.id, "aria-label": item.title, label: <span className="foreshadow-list-option"><span className={`foreshadow-status-dot status-${item.status}`}><Lightbulb size={13} /></span><span><strong>{item.title}</strong><small>{item.setup_chapter_title || "尚未标注埋设章节"}{item.setup_paragraph ? ` · 第 ${item.setup_paragraph} 段` : ""}</small></span><em className={item.is_overdue ? "is-overdue" : ""}>{item.is_overdue ? "超期" : statusLabel[item.status]}</em></span> }))} /> : <div className="planning-empty">{items.length ? "没有匹配的伏笔。" : "这本书还没有伏笔记录，点击“记录伏笔”开始。"}</div>}
       </section>
-      <section className="planning-surface foreshadow-detail-panel">{editing ? <Editor draft={draft} chapters={chapters} entityOptions={entityOptions} eventOptions={eventOptions} timelineOptions={timelineOptions} newItem={newItem} saving={saving} formError={formError} onChange={changeDraft} onAddLink={addLink} onRemoveLink={(index) => changeDraft("links", draft.links.filter((_, linkIndex) => linkIndex !== index))} linkTargetName={linkTargetName} onCancel={cancelEdit} onSave={() => void save()} /> : selected ? <Details item={selected} onEdit={() => startEdit(selected)} onDelete={() => void remove()} deleting={deleting} formError={formError} chapters={chapters} /> : <div className="planning-empty foreshadow-empty-detail">选择一条伏笔查看详情。</div>}</section>
+      <section className="planning-surface foreshadow-detail-panel">{editing ? <Editor draft={draft} chapters={chapters} entityOptions={entityOptions} eventOptions={eventOptions} timelineOptions={timelineOptions} newItem={newItem} saving={saving} formError={formError} onChange={changeDraft} onAddLink={addLink} onRemoveLink={(index) => changeDraft("links", draft.links.filter((_, linkIndex) => linkIndex !== index))} onCancel={cancelEdit} onSave={() => void save()} /> : selected ? <Details item={selected} onEdit={() => startEdit(selected)} onDelete={() => void remove()} deleting={deleting} formError={formError} chapters={chapters} /> : <div className="planning-empty foreshadow-empty-detail">选择一条伏笔查看详情。</div>}</section>
     </div>
   </div>;
 }
 
-function Editor({ draft, chapters, entityOptions, eventOptions, timelineOptions, newItem, saving, formError, onChange, onAddLink, onRemoveLink, linkTargetName, onCancel, onSave }: { draft: Draft; chapters: Chapter[]; entityOptions: TargetOption[]; eventOptions: TargetOption[]; timelineOptions: TargetOption[]; newItem: boolean; saving: boolean; formError: string; onChange: <K extends keyof Draft>(key: K, value: Draft[K]) => void; onAddLink: () => void; onRemoveLink: (index: number) => void; linkTargetName: (link: ForeshadowingLinkInput) => string; onCancel: () => void; onSave: () => void }) {
+function Editor({ draft, chapters, entityOptions, eventOptions, timelineOptions, newItem, saving, formError, onChange, onAddLink, onRemoveLink, onCancel, onSave }: { draft: Draft; chapters: Chapter[]; entityOptions: TargetOption[]; eventOptions: TargetOption[]; timelineOptions: TargetOption[]; newItem: boolean; saving: boolean; formError: string; onChange: <K extends keyof Draft>(key: K, value: Draft[K]) => void; onAddLink: () => void; onRemoveLink: (index: number) => void; onCancel: () => void; onSave: () => void }) {
   const chapterOptions = chapters.map((chapter) => ({ value: chapter.id, label: chapterLabel(chapter) }));
   const linkTargetOptions = (type: ForeshadowingLinkInput["target_type"]): TargetOption[] => type === "entity" ? entityOptions : type === "story_event" ? eventOptions : timelineOptions;
   const linkTypeOptions = [

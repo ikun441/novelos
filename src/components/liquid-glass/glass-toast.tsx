@@ -37,7 +37,7 @@
 // COPY VERBATIM. MIT — https://github.com/bilalgursen/liquid-glass
 
 import { Toast, ToastAction, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast as pageToaster, type ToastData, type ToastItem, type ToastRegionProps } from '@ui-sdk/react/toast'
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FocusEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FocusEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 import { getGlassEngine } from './engine'
@@ -245,7 +245,7 @@ function useFollow() {
   const placed = useRef(new WeakMap<HTMLElement, string>())
   const state = useRef({ running: false, still: 0, release: null as (() => void) | null })
   useEffect(() => () => state.current.release?.(), [])
-  return (host: HTMLElement | null) => {
+  return useCallback((host: HTMLElement | null) => {
     if (host) hosts.current.add(host)
     const s = state.current
     s.still = 0
@@ -271,7 +271,7 @@ function useFollow() {
       s.running = s.still < 0.25
       return s.running
     })
-  }
+  }, [])
 }
 
 /**
@@ -364,7 +364,7 @@ export function GlassToaster({ children, gather = true, offset = 16, title, labe
       optics: { ...OPTICS, ...optics, dark: { ...DARK, ...(optics?.borderColor ? { borderColor: optics.borderColor } : null), ...(optics?.borderAlpha !== undefined ? { borderAlpha: optics.borderAlpha } : null), ...optics?.dark } },
     }),
     // (`moved` does the same for as long as the toaster lives.)
-    [tint, blur, side, gather, optics],
+    [tint, blur, side, gather, moved, optics],
   )
   // A press on the pile opens it: on a toast, not on one of its buttons, and not at the end of a swipe.
   const down = useRef({ x: 0, y: 0 })
@@ -579,7 +579,8 @@ export function GlassToast({ children, icon, className = '', ...rest }: GlassToa
   if (!glass) throw new Error('GlassToast must be used inside <GlassToaster>.')
   const inner = useRef<HTMLDivElement>(null)
   const [arriving, setArriving] = useState(true)
-  const { side, gather, moved, seen } = glass
+  const { side, moved, seen } = glass
+  const arrival = useRef({ side, gather: glass.gather })
 
   useEffect(() => {
     const host = inner.current?.parentElement
@@ -622,6 +623,7 @@ export function GlassToast({ children, icon, className = '', ...rest }: GlassToa
     // and ripple for toasts nobody sees. So the lean begins LEAD ms after the toast is shown, if
     // it is still there, and the toast waits that much longer to come up.
     if (region) seen(region)
+    const { gather, side: arrivalSide } = arrival.current
     const met = gather && !!region && host.hasAttribute('data-front') && !host.hasAttribute('data-ending-style') && canGather()
     const begin = window.setTimeout(() => {
       if (!met || !region || !host.isConnected || host.hasAttribute('data-ending-style')) return
@@ -629,8 +631,8 @@ export function GlassToast({ children, icon, className = '', ...rest }: GlassToa
       const height = host.offsetHeight
       // At the bottom the newest stands on the toasts behind it: under the header of a list, 10 px over each in a pile.
       const behind = Math.max(0, (Number(region.style.getPropertyValue('--toast-count')) || 1) - 1)
-      const y = side === 'top' ? box.top + height / 2 : region.hasAttribute('data-listed') ? box.top + HEAD + height / 2 : box.bottom - behind * 10 - height / 2
-      gatherPage({ x: box.left + box.width / 2, y }, { skip: (el) => el === region, haze: ARRIVE.haze })
+      const centerY = arrivalSide === 'top' ? box.top + height / 2 : region.hasAttribute('data-listed') ? box.top + HEAD + height / 2 : box.bottom - behind * 10 - height / 2
+      gatherPage({ x: box.left + box.width / 2, y: centerY }, { skip: (el) => el === region, haze: ARRIVE.haze })
     }, LEAD)
     // With the page leaning in, the toast waits for it; otherwise it comes at once.
     const wait = met ? LEAD + Math.round(GATHER.in * ARRIVE.wait) : 0
@@ -655,7 +657,7 @@ export function GlassToast({ children, icon, className = '', ...rest }: GlassToa
       host.removeEventListener('pointermove', drag)
     }
     // (Once, as the toast arrives.)
-  }, [])
+  }, [moved, seen])
 
   // Rounded unless you bring your own corners (the stylesheet's order, not the class order, would otherwise decide which one wins).
   const corners = /(^|\s)!?rounded-/.test(className) ? '' : 'rounded-[22px]'

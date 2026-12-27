@@ -14,7 +14,6 @@ import {
   Loader2,
   Moon,
   Pencil,
-  Plus,
   Search,
   Shield,
   Sun,
@@ -584,6 +583,8 @@ export function WorldView({
   });
   const [history, setHistory] = useState<EntityVersion[]>([]);
   const [historyEntry, setHistoryEntry] = useState<Entity | null>(null);
+  const notifyRef = useRef(notify);
+  useEffect(() => { notifyRef.current = notify; }, [notify]);
   async function load() {
     if (!novelId) {
       setDetail(null);
@@ -598,22 +599,20 @@ export function WorldView({
     }
   }
   useEffect(() => {
-    let active = true;
     setDetail(null);
     setImpact(null);
-    if (!novelId) return () => { active = false; };
-    api<NovelDetail>(`/novels/${novelId}`)
+    if (!novelId) return;
+    const controller = new AbortController();
+    api<NovelDetail>(`/novels/${novelId}`, { signal: controller.signal })
       .then((result) => {
-        if (active) {
+        if (!controller.signal.aborted) {
           setDetail({ ...result, entities: (result.entities ?? []).map(normalizeEntity) });
         }
       })
       .catch((error) => {
-        if (active) notify((error as Error).message, true);
+        if (!controller.signal.aborted) notifyRef.current((error as Error).message, true);
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [novelId]);
   const legacyKinds = useMemo(
     () => [...new Set((detail?.entities ?? []).map((entity) => entity.kind))]
@@ -713,22 +712,23 @@ export function WorldView({
     return () => { request.abort(); };
   }, [impactPreview, novelId]);
   const chapterRevisionKey = (detail?.chapters ?? []).map((chapter) => `${chapter.id}:${chapter.revision}`).join("|");
+  const selectedRuleId = selectedRule?.id;
   useEffect(() => {
-    let active = true;
-    if (section !== "rules" || !selectedRule) {
+    if (section !== "rules" || !selectedRuleId) {
       setRuleEvidence([]);
       setRuleEvidenceBusy(false);
       setRuleEvidenceEditorOpen(false);
-      return () => { active = false; };
+      return;
     }
+    const controller = new AbortController();
     setRuleEvidence([]);
     setRuleEvidenceBusy(true);
-    api<WorldRuleEvidence[]>(`/entities/${selectedRule.id}/rule-evidence`)
-      .then((result) => { if (active) setRuleEvidence(result); })
-      .catch((error) => { if (active) notify((error as Error).message, true); })
-      .finally(() => { if (active) setRuleEvidenceBusy(false); });
-    return () => { active = false; };
-  }, [section, selectedRule?.id, selectedRule?.revision, chapterRevisionKey]);
+    api<WorldRuleEvidence[]>(`/entities/${selectedRuleId}/rule-evidence`, { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setRuleEvidence(result); })
+      .catch((error) => { if (!controller.signal.aborted) notifyRef.current((error as Error).message, true); })
+      .finally(() => { if (!controller.signal.aborted) setRuleEvidenceBusy(false); });
+    return () => controller.abort();
+  }, [section, selectedRuleId, selectedRule?.revision, chapterRevisionKey]);
   function edit(entity: Entity | "new", newKind = "地理") {
     setEditing(entity);
     const rule = entity === "new" ? null : entity.rule;

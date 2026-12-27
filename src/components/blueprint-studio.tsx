@@ -19,7 +19,7 @@ import {
   briefFields, briefProblem, checkBlueprint, editedContent, moduleBlocks, outdatedRun, prepareChange, publishableStages,
   rebaseEdit, reviewableStages, runActions, runLabels, shouldPoll, stageLabels,
   type Blueprint, type BlueprintChange, type BlueprintInput, type Decision, type ModuleEdit, type Profile,
-  type RunAction, type Stage,
+  type Stage,
 } from "@/lib/blueprint-draft";
 import "./blueprint-studio.css";
 

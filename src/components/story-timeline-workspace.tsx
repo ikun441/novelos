@@ -116,7 +116,7 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
   const activeEvent = events.find((event) => event.id === eventId) ?? null;
   const memberIds = useMemo(() => new Set(activeTimeline?.events.map((event) => event.id) ?? []), [activeTimeline]);
   const unassignedEvents = activeTimeline ? events.filter((event) => !memberIds.has(event.id)) : [];
-  const entities = detail?.entities ?? [];
+  const entities = useMemo(() => detail?.entities ?? [], [detail?.entities]);
   const chapters = detail?.chapters ?? [];
 
   const scopeOptions = useMemo(() => {

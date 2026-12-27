@@ -1,7 +1,7 @@
 'use client'
 
 import { Select, SelectContent, SelectItem, SelectLabel, SelectList, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties, MouseEvent, ReactNode } from 'react'
 
 import type { GlassTempo } from './engine'
 import { GlassPopupAnchor, GlassPopupSurface, useGlassPopup } from './glass-popup'
@@ -20,6 +20,10 @@ export type GlassSelectProps = {
   tempo?: GlassTempo
   density?: 'default' | 'compact'
   className?: string
+}
+
+function preventLabelActivation(event: MouseEvent<HTMLDivElement>) {
+  if (event.currentTarget.closest('label')) event.preventDefault()
 }
 
 export function GlassSelect({ label, options, value, defaultValue, onValueChange, placeholder, disabled, name, tempo = 'quick', density = 'default', className = '' }: GlassSelectProps) {
@@ -53,6 +57,7 @@ export function GlassSelect({ label, options, value, defaultValue, onValueChange
         data-glass-popup=""
         data-glass-skip=""
         data-glass-density={density}
+        onClick={preventLabelActivation}
         sideOffset={density === 'compact' ? 6 : 12}
         className="rounded-3xl p-1.5 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900"
       >

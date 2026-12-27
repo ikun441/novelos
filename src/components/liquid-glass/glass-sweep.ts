@@ -1003,7 +1003,7 @@ const roomOf = (keep: Element | undefined) => {
  */
 function sinking(keep: Element | undefined, point: { x: number; y: number }, sink: number, from: number) {
   const el = sink > 0 && keep instanceof HTMLElement ? keep : null
-  if (!el) return { to: (_gather: number) => {}, end: () => {} }
+  if (!el) return { to: () => {}, end: () => {} }
   const box = el.getBoundingClientRect()
   const was = { origin: el.style.transformOrigin, transform: el.style.transform }
   el.style.transformOrigin = `${point.x - box.left}px ${point.y - box.top}px`

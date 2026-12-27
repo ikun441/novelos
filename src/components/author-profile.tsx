@@ -1,6 +1,7 @@
 "use client";
 
 import { ChangeEvent, FormEvent, useRef, useState } from "react";
+import Image from "next/image";
 import { Camera, Loader2, Check, Trash2 } from "lucide-react";
 import { api, AuthorProfile } from "@/lib/api";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
@@ -8,7 +9,7 @@ import { AppDialog, AppDialogClose } from "@/components/workspace-tools";
 
 export function AuthorAvatar({ profile, className = "" }: { profile: AuthorProfile; className?: string }) {
   return <span className={`avatar author-avatar ${className}`} aria-hidden="true">
-    {profile.avatar_url ? <img src={profile.avatar_url} alt="" width={256} height={256} /> : Array.from(profile.nickname)[0] || "作"}
+    {profile.avatar_url ? <Image src={profile.avatar_url} alt="" width={256} height={256} unoptimized /> : Array.from(profile.nickname)[0] || "作"}
   </span>;
 }
 

@@ -25,7 +25,6 @@ import {
   Trash2,
   Shield,
   Sparkles,
-  Target,
   UserRound,
   Users,
 } from "lucide-react";
@@ -447,7 +446,7 @@ export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelec
   let page: React.ReactNode;
   switch (view) {
     case "characters":
-      page = <CharactersPage key={novelId} {...common} novels={novels} novelId={novelId} />;
+      page = <CharactersPage key={novelId} {...common} novelId={novelId} />;
       break;
     case "map":
       page = <WorldMapPage key={novelId} {...common} novelId={novelId} />;
@@ -550,7 +549,7 @@ function Surface({ children, className = "" }: { children: React.ReactNode; clas
   return <section className={`planning-surface ${className}`}>{children}</section>;
 }
 
-function CharactersPage({ novelTitle, novels, novelId, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify" | "novels" | "novelId">) {
+function CharactersPage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify" | "novelId">) {
   const [characters, setCharacters] = useState<Character[]>([]);
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [worldEntities, setWorldEntities] = useState<Entity[]>([]);
@@ -1595,18 +1594,16 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard }: Pic
   const [proposalContent, setProposalContent] = useState("");
   const [creating, setCreating] = useState(false);
   const sourceRequest = useRef(0);
-  const listRequest = useRef(0);
   const notifyRef = useRef(onNotify);
   notifyRef.current = onNotify;
   useEffect(() => {
-    const requestId = ++listRequest.current;
     const controller = new AbortController();
     setLoading(true);
     setError("");
     const query = new URLSearchParams({ offset: String(offset), limit: String(pageSize) });
     if (statusFilter !== "all") query.set("status", statusFilter);
     void api<ProposalInbox>("/novels/" + novelId + "/proposal-inbox?" + query, { signal: controller.signal }).then((result) => {
-      if (requestId !== listRequest.current) return;
+      if (controller.signal.aborted) return;
       if (!result.items.length && offset > 0) {
         setOffset(Math.max(0, offset - pageSize));
         return;
@@ -1620,9 +1617,9 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard }: Pic
     }).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
     });
-    return () => { controller.abort(); listRequest.current++; };
+    return () => controller.abort();
   }, [novelId, statusFilter, offset, reload]);
-  function canLeaveReview() {
+  const canLeaveReview = useCallback(() => {
     if (busy || creating || (dirty && !window.confirm("切换后将放弃当前提案的未提交修改。继续？"))) return false;
     if (composeOpen) {
       if (composeDirty && !window.confirm("关闭后将放弃未保存的提案。继续？")) return false;
@@ -1632,7 +1629,7 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard }: Pic
     }
     setDirty(false);
     return true;
-  }
+  }, [busy, creating, dirty, composeOpen, composeDirty]);
   useEffect(() => {
     guard.current = canLeaveReview;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
@@ -1641,7 +1638,7 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard }: Pic
       guard.current = null;
       window.removeEventListener("beforeunload", warn);
     };
-  }, [guard, dirty, composeOpen, composeDirty, creating, busy]);
+  }, [guard, canLeaveReview, dirty, composeDirty, creating, busy]);
   function reviewComplete(replacementId?: string) {
     if (!composeOpen) setPinned((ids) => ids.filter((id) => id !== selectedId));
     setComposeDirty(false);

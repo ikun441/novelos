@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Check, Download, Eye, EyeOff, Hand, History as HistoryIcon, ImagePlus, Layers, LockKeyhole, Map as MapIcon, MapPin, MousePointer2, Pentagon, Redo2, Route, Save, Search, Trash2, Type, Undo2, UnlockKeyhole, X, ZoomIn, ZoomOut } from "lucide-react";
 import { CreateButton } from "@/components/create-button";
 import { GlassTabs, type GlassTabOption } from "@/components/liquid-glass/glass-tabs";
@@ -302,6 +302,7 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
   const gridId = `wm-grid-${useId().replace(/:/g, "")}`;
   notifyRef.current = onNotify;
   const draft = history.present;
+  const hasMapDraft = draft !== null;
   const document = draft?.document;
   const stamp = useMemo(() => draft ? fingerprint(draft) : "", [draft]);
   const dirty = Boolean(draft && (!mapId || stamp !== baseline));
@@ -327,18 +328,18 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
     setStorageError("本机暂存不可用或空间已满，请保存到作品或下载草稿后再离开。");
   }
   function clearBackup(id: string) { try { window.localStorage.removeItem(storageKey(novelId, id)); } catch { storageFailure(); } }
-  function flushBackup() {
+  const flushBackup = useCallback(() => {
     const backup = backupRef.current;
     if (!backup) return;
     try { if (backup.value) window.localStorage.setItem(backup.key, JSON.stringify(backup.value)); else window.localStorage.removeItem(backup.key); } catch { storageFailure(); }
-  }
-  function recoveryFor(id: string): Recovery | null {
+  }, []);
+  const recoveryFor = useCallback((id: string): Recovery | null => {
     try { return readRecovery(novelId, id); } catch (error) { report(error, "无法读取本机地图草稿。"); return null; }
-  }
-  function fit(documentToFit = historyRef.current.present?.document) {
+  }, [novelId]);
+  const fit = useCallback((documentToFit = historyRef.current.present?.document) => {
     if (documentToFit) changeView({ x: -documentToFit.width * 0.04, y: -documentToFit.height * 0.04, width: documentToFit.width * 1.08, height: documentToFit.height * 1.08 });
-  }
-  function install(nextRecord: MapRecord | null, recovery: Recovery | null, freshDraft?: Draft) {
+  }, []);
+  const install = useCallback((nextRecord: MapRecord | null, recovery: Recovery | null, freshDraft?: Draft) => {
     const next = recovery?.draft ?? (nextRecord ? { name: nextRecord.name, document: nextRecord.document } : freshDraft ?? null);
     setRecord(nextRecord); setMapId(recovery?.mapId ?? nextRecord?.id ?? ""); setBaseRevision(recovery?.revision ?? nextRecord?.revision ?? null);
     setBaseline(recovery?.baseline ?? (nextRecord ? fingerprint({ name: nextRecord.name, document: nextRecord.document }) : ""));
@@ -349,7 +350,7 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
     if (next) fit(next.document);
     try { window.localStorage.setItem(`novelos:world-map:${encodeURIComponent(novelId)}:last`, nextRecord?.id ?? ""); } catch { storageFailure(); }
     if (recovery) notifyRef.current("已恢复本机未保存地图草稿，完成后请手动保存。");
-  }
+  }, [fit, novelId]);
   function canReplaceDraft(): boolean {
     if (operationRef.current || gestureRef.current) return false;
     return !leaveRef.current || window.confirm("当前地图有未保存修改或未完成绘制。是否放弃这些修改并继续？");
@@ -379,25 +380,26 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
     if (!current.present || !next) return;
     replaceHistory({ past: [...current.past, current.present].slice(-HISTORY_LIMIT), present: next, future: current.future.slice(1) }); groupRef.current = null;
   }
-  async function loadDetail() {
+  const loadDetail = useCallback(async (signal?: AbortSignal) => {
     try {
-      const result = await api<NovelDetail>(`/novels/${encodeURIComponent(novelId)}`);
-      if (!aliveRef.current) return;
+      const result = await api<NovelDetail>(`/novels/${encodeURIComponent(novelId)}`, { signal });
+      if (!aliveRef.current || signal?.aborted) return;
       if (result.id !== novelId || !Array.isArray(result.entities) || !Array.isArray(result.chapters)) throw new Error("作品资料格式无效。");
       setDetail({ ...result, entities: result.entities.filter((entity) => entity.novel_id === novelId), chapters: result.chapters.filter((chapter) => chapter.novel_id === novelId) }); setDetailError("");
-    } catch (error) { if (aliveRef.current) setDetailError(error instanceof Error ? error.message : "作品关联资料加载失败。"); }
-  }
+    } catch (error) { if (aliveRef.current && !signal?.aborted) setDetailError(error instanceof Error ? error.message : "作品关联资料加载失败。"); }
+  }, [novelId]);
   useEffect(() => {
     aliveRef.current = true;
     return () => { aliveRef.current = false; };
   }, []);
   useEffect(() => {
     if (!novelId) return;
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     const operation = markBusy("load"); setLoadError("");
-    void loadDetail();
-    void api<unknown>(`/novels/${encodeURIComponent(novelId)}/maps`).then(async (result) => {
-      if (!active || !currentOperation(operation)) return;
+    void loadDetail(signal);
+    void api<unknown>(`/novels/${encodeURIComponent(novelId)}/maps`, { signal }).then(async (result) => {
+      if (signal.aborted || !currentOperation(operation)) return;
       const summaries = readSummaries(result, novelId); setMaps(summaries);
       const recoveredNew = recoveryFor("");
       if (recoveredNew) { install(null, recoveredNew); return; }
@@ -405,13 +407,22 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
       try { last = window.localStorage.getItem(`novelos:world-map:${encodeURIComponent(novelId)}:last`) ?? ""; } catch { storageFailure(); }
       const first = summaries.find((item) => item.id === last) ?? summaries[0];
       if (first) {
-        const loaded = readRecord(await api<unknown>(`/maps/${encodeURIComponent(first.id)}`), novelId);
-        if (active && currentOperation(operation)) { if (loaded.id !== first.id) throw new Error("地图响应与请求不一致。"); install(loaded, recoveryFor(first.id)); }
+        const loaded = readRecord(await api<unknown>(`/maps/${encodeURIComponent(first.id)}`, { signal }), novelId);
+        if (signal.aborted || !currentOperation(operation)) return;
+        if (loaded.id !== first.id) throw new Error("地图响应与请求不一致。");
+        install(loaded, recoveryFor(first.id));
       }
-    }).catch((error: unknown) => { if (active && currentOperation(operation)) { setLoadError(error instanceof Error ? error.message : "地图加载失败。"); const cached = recoveryFor(""); if (cached) install(null, cached); } }).finally(() => { if (active && currentOperation(operation)) markBusy(null); });
-    return () => { active = false; };
-  }, [novelId, retry]);
-  useEffect(() => { flushBackup(); }, [stamp, drawing, mapId, baseRevision, baseline]);
+    }).catch((error: unknown) => {
+      if (signal.aborted || !currentOperation(operation)) return;
+      setLoadError(error instanceof Error ? error.message : "地图加载失败。");
+      const cached = recoveryFor("");
+      if (cached) install(null, cached);
+    }).finally(() => {
+      if (!signal.aborted && currentOperation(operation)) markBusy(null);
+    });
+    return () => controller.abort();
+  }, [novelId, retry, install, loadDetail, recoveryFor]);
+  useEffect(() => { flushBackup(); }, [stamp, drawing, mapId, baseRevision, baseline, flushBackup]);
   useEffect(() => {
     function beforeUnload(event: BeforeUnloadEvent) { flushBackup(); if (leaveRef.current) { event.preventDefault(); event.returnValue = ""; } }
     function leaveLink(event: MouseEvent) {
@@ -426,13 +437,13 @@ function WorldMapEditor({ novelId, novelTitle, onNotify }: Props) {
     window.addEventListener("beforeunload", beforeUnload); window.addEventListener("pagehide", pageHide); window.addEventListener("keyup", resetSpace); window.addEventListener("blur", resetSpace);
     window.document.addEventListener("click", leaveLink, true);
     return () => { flushBackup(); window.removeEventListener("beforeunload", beforeUnload); window.removeEventListener("pagehide", pageHide); window.removeEventListener("keyup", resetSpace); window.removeEventListener("blur", resetSpace); window.document.removeEventListener("click", leaveLink, true); };
-  }, [novelId]);
+  }, [flushBackup]);
   useEffect(() => {
     const svg = svgRef.current; if (!svg) return;
     const handleWheel = (event: WheelEvent) => wheelRef.current(event);
     svg.addEventListener("wheel", handleWheel, { passive: false });
     return () => svg.removeEventListener("wheel", handleWheel);
-  }, [Boolean(draft)]);
+  }, [hasMapDraft]);
   useEffect(() => {
     if (document && !document.layers.some((layer) => layer.id === selectedLayerId)) setSelectedLayerId(document.layers[0]?.id ?? "");
     if (document && !document.objects.some((object) => object.id === selectedObjectId)) setSelectedObjectId("");

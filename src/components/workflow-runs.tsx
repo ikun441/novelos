@@ -137,7 +137,10 @@ function RunMonitor({ workflow, onNotify }: Props) {
   const active = history.some(item => runActions[item.status].includes("cancel"));
 
   const showRun = useCallback((next: WorkflowRun, created = false) => {
-    const { tasks, logs, ...summary } = next;
+    const summary: WorkflowRunSummary = {
+      id: next.id, novel_id: next.novel_id, workflow_id: next.workflow_id, workflow_revision: next.workflow_revision,
+      status: next.status, created_at: next.created_at, updated_at: next.updated_at,
+    };
     setDetail(next);
     setSelectedId(next.id);
     setHistory(items => created

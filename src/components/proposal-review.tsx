@@ -3,7 +3,7 @@
 import { Check, FileText, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ProposalComparison } from "@/components/proposal-comparison";
-import { api, type Proposal, type ProposalDetail } from "@/lib/api";
+import { api, type ProposalDetail } from "@/lib/api";
 
 type ReviewProps = {
   novelId: string;
@@ -16,6 +16,8 @@ type ReviewProps = {
   full: boolean;
   onPin: () => void;
 };
+
+type ReviewSession = { reading: AbortController | null };
 
 const decisions = {
   approve: "已批准", revise: "已修改后批准", partial: "已部分接受", reject: "已拒绝",
@@ -53,22 +55,32 @@ export function ProposalReview({ novelId, proposalId, onComplete, onNotify, onBu
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const request = useRef(0);
+  const session = useRef<ReviewSession | null>(null);
   const path = "/proposals/" + encodeURIComponent(proposalId);
   const refresh = useCallback(async () => {
-    const sequence = ++request.current;
+    const active = session.current;
+    if (!active || active.reading) return;
+    const controller = new AbortController();
+    active.reading = controller;
     try {
-      const detail = await api<ProposalDetail>("/novels/" + encodeURIComponent(novelId) + path);
-      if (request.current !== sequence) return;
+      const detail = await api<ProposalDetail>("/novels/" + encodeURIComponent(novelId) + path, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setProposal(detail);
       setError("");
     } catch (failure) {
-      if (request.current === sequence) setError((failure as Error).message);
+      if (!controller.signal.aborted) setError((failure as Error).message);
+    } finally {
+      if (active.reading === controller) active.reading = null;
     }
   }, [novelId, path]);
   useEffect(() => {
+    const active: ReviewSession = { reading: null };
+    session.current = active;
     void refresh();
-    return () => { request.current++; };
+    return () => {
+      session.current = null;
+      active.reading?.abort();
+    };
   }, [refresh]);
   const dirty = proposal?.status === "pending" && ((edit !== null && edit !== proposal.suggested_content) || !!reason.trim());
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
@@ -90,20 +102,24 @@ export function ProposalReview({ novelId, proposalId, onComplete, onNotify, onBu
   const target = { novel_id: novelId, target_revision: proposal.current_revision };
 
   async function send(endpoint: string, data: object, message: string, action: "refresh" | "replace" | "finish") {
-    if (busy) return;
-    request.current++;
+    const active = session.current;
+    if (!active || busy) return;
+    active.reading?.abort();
+    active.reading = null;
     setBusy(true);
     onBusy(true);
     try {
       const result = await api<{ id: string; status?: string }>(endpoint, { method: "POST", body: JSON.stringify(data) });
+      if (session.current !== active) return;
       onNotify(endpoint.endsWith("/cancel") && result.status !== "cancelled" ? "复核任务状态已更新。" : message);
       if (action === "refresh") {
         await refresh();
-        setReason("");
+        if (session.current === active) setReason("");
       } else {
         onComplete(action === "replace" ? result.id : undefined);
       }
     } catch (failure) {
+      if (session.current !== active) return;
       onNotify((failure as Error).message);
       await refresh();
     } finally {

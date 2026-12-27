@@ -317,6 +317,7 @@ function GraphEditor({ draft, profiles, novelId, locked, check, verified, onChan
   const [link, setLink] = useState<LinkStart | null>(null);
   const [warning, setWarning] = useState("");
   const [reveal, setReveal] = useState<string | null>(nodes[0]?.id ?? null);
+  const clearReveal = useCallback(() => setReveal(null), []);
   const active = nodes.find(node => node.id === activeId) ?? nodes[0];
   const names = new Map(nodes.map((node, index) => [node.id, (index + 1) + " · " + nodeName(node)]));
   const order = verified ?? check.order;
@@ -390,7 +391,7 @@ function GraphEditor({ draft, profiles, novelId, locked, check, verified, onChan
     </div>}
     <div className="wf-layout">
       {view === "canvas" ? <WorkflowCanvas draft={draft} profiles={profiles} activeId={active?.id} link={link}
-        reveal={reveal} onRevealed={() => setReveal(null)} invalidIds={new Set(issues.map(item => item.nodeId))}
+        reveal={reveal} onRevealed={clearReveal} invalidIds={new Set(issues.map(item => item.nodeId))}
         onChoose={id => link ? connect({ ...link, target: id }) : activate(id, false)} onStart={startLink} onConnect={connect}
         onMove={onChange ? update : undefined} /> :
         <div className="wf-list" aria-label="节点依赖清单">
@@ -472,6 +473,7 @@ type CanvasProps = {
 
 function WorkflowCanvas({ draft, profiles, activeId, invalidIds, link, reveal, onRevealed, onChoose, onStart, onConnect, onMove }: CanvasProps) {
   const [zoom, setZoom] = useState(1);
+  const previousZoom = useRef<number | null>(null);
   const [preview, setPreview] = useState<WorkflowNode | null>(null);
   const [wire, setWire] = useState<(LinkStart & Point) | null>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -484,19 +486,20 @@ function WorkflowCanvas({ draft, profiles, activeId, invalidIds, link, reveal, o
   const visible = nodes.map(node => node.id === preview?.id ? preview : node);
   const byId = new Map(visible.map(node => [node.id, node]));
 
-  function center(id: string) {
+  const centerTarget = byId.get(reveal || activeId);
+  const center = useCallback(() => {
     const board = viewport.current;
-    const node = byId.get(id);
-    if (board && node) board.scrollTo({
-      left: (PAD + node.x + NODE_WIDTH / 2) * zoom - board.clientWidth / 2,
-      top: (PAD + node.y + NODE_HEIGHT / 2) * zoom - board.clientHeight / 2,
+    if (board && centerTarget) board.scrollTo({
+      left: (PAD + centerTarget.x + NODE_WIDTH / 2) * zoom - board.clientWidth / 2,
+      top: (PAD + centerTarget.y + NODE_HEIGHT / 2) * zoom - board.clientHeight / 2,
     });
-  }
+  }, [centerTarget, zoom]);
 
   useLayoutEffect(() => {
-    if (reveal) { center(reveal); onRevealed(); }
-  }, [reveal]);
-  useLayoutEffect(() => { center(activeId); }, [zoom]);
+    if (reveal || previousZoom.current !== zoom) center();
+    previousZoom.current = zoom;
+    if (reveal) onRevealed();
+  }, [center, onRevealed, reveal, zoom]);
 
   function begin(event: PointerEvent<HTMLElement>, target?: WorkflowNode, branch?: Branch) {
     if (!event.isPrimary || event.button !== 0 || gesture.current) return;
@@ -623,7 +626,7 @@ function WorkflowCanvas({ draft, profiles, activeId, invalidIds, link, reveal, o
         <button type="button" className="wf-btn" disabled={zoom <= 0.5} aria-label="缩小画布" onClick={() => setZoom(zoom - 0.25)}><Minus size={13} /></button>
         <button type="button" className="wf-btn" title="重置缩放" onClick={() => setZoom(1)}>{zoom * 100}%</button>
         <button type="button" className="wf-btn" disabled={zoom >= 1.5} aria-label="放大画布" onClick={() => setZoom(zoom + 0.25)}><Plus size={13} /></button>
-        <button type="button" className="wf-btn" disabled={!nodes.length} onClick={() => center(activeId)}>定位</button>
+        <button type="button" className="wf-btn" disabled={!nodes.length} onClick={center}>定位</button>
       </div>
     </div>
   </div>;

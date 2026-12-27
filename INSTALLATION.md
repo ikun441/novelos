@@ -36,10 +36,11 @@ Windows venv 解释器为 .venv/Scripts/python.exe；上述 shell 命令需替�
     .venv/bin/python -m mypy backend/app backend/main.py backend/seed.py
     .venv/bin/python -m pytest -q backend
     node --test scripts/test-*.mjs
+    npm run lint
     npm run typecheck
     npm run build
 
-后端测试包含数据库迁移、API 集成和临时 SQLite 持久化检查。使用本地模拟模型的结果不能替代外部模型验收。
+`npm run lint` 使用 Next.js 规则检查 src、scripts 和前端构建配置，禁用内联豁免，警告也会使检查失败。后端测试包含数据库迁移、API 集成和临时 SQLite 持久化检查。使用本地模拟模型的结果不能替代外部模型验收。
 
 ## 模型与数据
 

@@ -33,7 +33,13 @@ function detail(id = "first", novel_id = "book", revision = 2) {
 }
 
 function resultPage(items, novel_id = "book", total = items.length) {
-  return { novel_id, total, items: items.map(({ original_content, suggested_content, ...summary }) => summary) };
+  const summaries = items.map(item => {
+    const summary = { ...item };
+    delete summary.original_content;
+    delete summary.suggested_content;
+    return summary;
+  });
+  return { novel_id, total, items: summaries };
 }
 
 function validDraft() {
