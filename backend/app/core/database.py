@@ -33,6 +33,7 @@ APPLICATION_TABLES = {
     "proposals",
     "proposal_reanalyses",
     "workflows", "workflow_runs", "workflow_tasks", "workflow_logs",
+    "book_blueprints", "book_blueprint_runs",
     "character_states",
     "character_knowledge",
     "character_appearances",

@@ -2,7 +2,23 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.5.15。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.5.16。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+
+## 整书蓝图
+
+路径前缀为 `/api/novels/{novel_id}/blueprints`。阶段按 concept → world → characters → plot → chapters → review 排序，作者审核是第七步。创建之外的写操作均需当前 revision，过期或运行状态冲突返回 409。
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| GET 集合、GET /{blueprint_id} | 读取当前作品列表或详情，含模块、审阅状态、复核标记、最新运行与正式框架。 |
+| POST 集合 | name、idea、可选 synopsis/world/characters/requirements 和 profiles（各阶段映射到档案 ID，至少两名启用的可用 Agent）。201 创建草稿，不调用模型。 |
+| POST /{blueprint_id}/generate | 需 confirm_run=true；省略 stage 顺序生成六阶段，指定 stage 仅重生成该模块。202 后轮询详情。 |
+| POST /{blueprint_id}/actions | run_id、action（pause/resume/cancel/retry）；中断恢复和失败重试另需 confirm_retry=true。取消后丢弃在途结果。 |
+| PUT /{blueprint_id}/modules/{stage} | 非空 content（最多 32,000 字符）与 decision（pending/accepted/rejected）。上游内容或拒绝状态变化将下游已有非拒绝稿标记为待复核。 |
+| POST /{blueprint_id}/accept-all | 仅接受有内容、未过期的待审模块；无可接受模块返回 409，不逆转拒绝。 |
+| POST /{blueprint_id}/publish | 需 confirm_publish=true 与非空、不重复的 stages，只允许已接受且无需复核的模块。替换正式框架快照，不写入章节、地图或设定库。 |
+
+生成前后及恢复时复核档案与模型配置；拒绝和待复核稿件不进入下游上下文。暂停不撤回已发出的请求。蓝图不在 v21 作品包中。
 
 ## 通用错误与请求限制
 

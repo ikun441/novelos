@@ -31,12 +31,12 @@ import {
   Target,
   UserRound,
   Users,
-  Wand2,
 } from "lucide-react";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { CreateButton } from "@/components/create-button";
 import { AgentTeamManager } from "@/components/agent-team-manager";
+import { BlueprintStudio } from "@/components/blueprint-studio";
 import { ProposalPin, ProposalReview } from "@/components/proposal-review";
 import { MarkdownContent } from "@/components/markdown-content";
 import { NovelAudit } from "@/components/novel-audit";
@@ -449,7 +449,7 @@ export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel,
       page = <ApprovalsPage key={novelId} {...common} novelId={novelId} guard={guard} />;
       break;
     case "blueprint":
-      page = <BlueprintPage {...common} />;
+      page = <BlueprintPage {...common} novelId={novelId} guard={guard} />;
       break;
     case "insights":
       page = <InsightsPage {...common} />;
@@ -1784,16 +1784,15 @@ function ApprovalsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPa
   );
 }
 
-function BlueprintPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify">) {
-  const [step, setStep] = useState(0);
-  const [accepted, setAccepted] = useState<string[]>([]);
-  const steps = ["创意约束", "故事核心", "世界与规则", "人物关系", "主支线与伏笔", "卷章规划", "一致性报告"];
-  const drafts = [
-    { title: "故事核心", text: "一位守夜邮差收到来自未来的信，必须在信件改变所有人的记忆前，找出真正的寄件人。", type: "主题 · 选择与记忆" },
-    { title: "人物弧光建议", text: "林深从替他人保管秘密，走向愿意公开自己的旧事。转折由一次主动拆信触发。", type: "人物 · 林深" },
-    { title: "第一卷主线", text: "调查无名信的来历，同时发现雾港街区正在从所有旧地图上消失。", type: "剧情 · 第一卷" },
-  ];
-  return <div className="planning-page"><PageHeading eyebrow="BOOK BLUEPRINT · 整书蓝图" title="从一个灵感搭起整本书的骨架" description={`为《${novelTitle}》生成可逐块审阅的故事蓝图草稿。`} action={<CreateButton icon={<FileText size={16} />} onClick={() => onNotify(prototypeMessage)}>打开草稿</CreateButton>} /><div className="blueprint-progress-card"><div className="blueprint-progress-copy"><span className="planning-eyebrow">BLUEPRINT DRAFT · 01</span><h2>雾港来信 · 整书规划</h2><p>按阶段生成，每一块都可以单独接受、修改或重新生成。</p></div><div className="blueprint-progress-ring"><strong>{step + 1}<small>/ 7</small></strong></div></div><div className="blueprint-stepper">{steps.map((item, index) => <button key={item} className={`${index === step ? "active" : ""} ${index < step ? "done" : ""}`} onClick={() => setStep(index)}><span>{index < step ? <Check size={13} /> : String(index + 1).padStart(2, "0")}</span><small>{item}</small></button>)}</div><div className="blueprint-content-grid"><Surface className="blueprint-drafts"><div className="planning-panel-title"><div><span className="planning-eyebrow">DRAFT MODULES</span><h3>{steps[step]} · 待作者审阅</h3></div><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}><Wand2 size={14} />重新生成</button></div>{drafts.map((draft) => <article key={draft.title} className={`blueprint-draft ${accepted.includes(draft.title) ? "accepted" : ""}`}><span className="blueprint-draft-type">{draft.type}</span><h4>{draft.title}</h4><p>{draft.text}</p><div><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>修改</button><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>拒绝</button><button className="planning-primary" onClick={() => setAccepted((items) => items.includes(draft.title) ? items.filter((item) => item !== draft.title) : [...items, draft.title])}>{accepted.includes(draft.title) ? <><Check size={13} />已接受</> : "接受此项"}</button></div></article>)}</Surface><Surface className="blueprint-context"><span className="planning-eyebrow">创意约束</span><h3>本次规划依据</h3><div className="context-summary"><span>题材</span><strong>都市奇幻 · 悬疑</strong></div><div className="context-summary"><span>预计规模</span><strong>3 卷 · 48 章</strong></div><div className="context-summary"><span>主题关键词</span><strong>记忆、承诺、归属</strong></div><div className="context-summary"><span>采用上下文</span><strong>作品简介、3 份设定</strong></div><button className="planning-text-button" onClick={() => onNotify(prototypeMessage)}>调整约束 <ArrowRight size={13} /></button></Surface></div><div className="blueprint-footer"><span><Shield size={14} />蓝图始终以草稿形式保存，未经作者确认不会改动正式内容。</span><div><button className="planning-secondary" disabled={step === 0} onClick={() => setStep((value) => Math.max(0, value - 1))}>上一步</button><button className="planning-primary" onClick={() => step < 6 ? setStep((value) => value + 1) : onNotify(prototypeMessage)}>{step < 6 ? <>下一阶段 <ArrowRight size={13} /></> : "检查完整蓝图"}</button></div></div><PrototypeNote /></div>;
+function BlueprintPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPageProps, "novelId" | "novelTitle" | "onNotify"> & {
+  guard: React.RefObject<(() => boolean) | null>;
+}) {
+  return <div className="planning-page">
+    <PageHeading eyebrow="BOOK BLUEPRINT · 整书蓝图" title="从一个灵感搭起整本书的骨架"
+      description={novelId ? "为《" + novelTitle + "》分阶段生成草稿，逐项审阅后发布独立的正式框架。" : "关联书籍后即可创建蓝图。"}
+      prototype={false} connectedLabel={novelId ? "整书蓝图 · 已关联作品" : "整书蓝图 · 未关联作品"} />
+    <BlueprintStudio novelId={novelId} novelTitle={novelTitle} onNotify={onNotify} guard={guard} />
+  </div>;
 }
 
 function InsightsPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify">) {

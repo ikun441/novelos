@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session
 
 from backend.app.models import (
     AuditEvent,
+    BookBlueprint,
+    BookBlueprintRun,
     Chapter,
     ChapterDeletionArchive,
     ChapterVersion,
@@ -118,6 +120,8 @@ class AuditRepository:
             "proposal": owner(Proposal),
             "workflow": owner(Workflow),
             "workflow_run": owner(WorkflowRun),
+            "book_blueprint": owner(BookBlueprint),
+            "book_blueprint_run": owner(BookBlueprintRun),
             "run": owner(Run),
             "task": task_owner,
         }, value=AuditEvent.target_type, else_="")

@@ -11,6 +11,7 @@ from backend.app.models.agents import AgentProfile
 from backend.app.models.agent_teams import AgentTeam, AgentTeamMember
 from backend.app.models.proposals import Proposal, ProposalReanalysis
 from backend.app.models.workflows import Workflow, WorkflowRun, WorkflowTask, WorkflowLog
+from backend.app.models.blueprints import BookBlueprint, BookBlueprintRun
 from backend.app.models.providers import AgentProvider
 from backend.app.models.chapter_archives import ChapterDeletionArchive
 from backend.app.models.characters import CharacterAppearance, CharacterDomainVersion, CharacterKnowledge, CharacterRelationship, CharacterState, CharacterStateSuggestion
@@ -27,6 +28,8 @@ __all__ = [
     "AgentTeam",
     "AgentTeamMember",
     "Base",
+    "BookBlueprint",
+    "BookBlueprintRun",
     "Chapter",
     "ChapterVersion",
     "ChapterDeletionArchive",

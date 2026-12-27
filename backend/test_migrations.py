@@ -94,7 +94,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count FROM writing_log").fetchone()[0], 127)
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0033_workflow_engine",
+                "0035_blueprint_grants",
             )
             versions = connection.execute(
                 "SELECT revision,title,content,source FROM chapter_versions WHERE chapter_id='legacy-chapter' ORDER BY revision"
@@ -187,11 +187,34 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0033_workflow_engine",
+                "0035_blueprint_grants",
             )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
         backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
         self.assertEqual(len(backups), 1)
+
+    def test_pre_release_blueprint_grants_preserve_drafts_and_stop_unverified_runs(self):
+        self.create_legacy_database()
+        configuration = Config(str(BACKEND_DIRECTORY / "alembic.ini"))
+        configuration.set_main_option("sqlalchemy.url", f"sqlite:///{self.database_path}")
+        command.upgrade(configuration, "0034_book_blueprints")
+        with sqlite3.connect(self.database_path) as connection:
+            connection.execute("""
+                INSERT INTO book_blueprints VALUES
+                ('draft','legacy-novel',1,'旧规划','旧创意','','','','','{}','{}',NULL,'created','updated')
+            """)
+            connection.execute("""
+                INSERT INTO book_blueprint_runs VALUES
+                ('run','draft','legacy-novel',1,NULL,'world','paused','','worker','created','updated')
+            """)
+        upgrade_database(self.database_path)
+        upgrade_database(self.database_path)
+        with sqlite3.connect(self.database_path) as connection:
+            self.assertEqual(connection.execute("SELECT idea FROM book_blueprints").fetchone(), ("旧创意",))
+            self.assertEqual(connection.execute(
+                "SELECT grants_json, status, worker_id FROM book_blueprint_runs"
+            ).fetchone(), ("{}", "cancelled", None))
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_new_database_receives_complete_versioned_schema(self):
         upgrade_database(self.database_path)
@@ -210,6 +233,7 @@ class DatabaseMigrations(unittest.TestCase):
                 "agent_teams", "agent_team_members",
                 "proposals", "proposal_reanalyses",
                 "workflows", "workflow_runs", "workflow_tasks", "workflow_logs",
+                "book_blueprints", "book_blueprint_runs",
             }
             self.assertTrue(expected_tables.issubset(tables))
             novel_columns = {row[1]: row for row in connection.execute("PRAGMA table_info(novels)")}
@@ -233,7 +257,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertIn("character_id", run_columns)
             run_foreign_keys = {row[3]: row[2] for row in connection.execute("PRAGMA foreign_key_list(runs)")}
             self.assertEqual(run_foreign_keys.get("character_id"), "entities")
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0033_workflow_engine")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0035_blueprint_grants")
         self.assertFalse((self.database_path.parent / "backups").exists())
 
     def test_character_profile_database_upgrades_without_rewriting_existing_data(self):
@@ -272,7 +296,7 @@ class DatabaseMigrations(unittest.TestCase):
             )
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0033_workflow_engine",
+                "0035_blueprint_grants",
             )
 
     def test_run_recovery_migration_repairs_partial_schema_safely(self):
@@ -303,7 +327,7 @@ class DatabaseMigrations(unittest.TestCase):
                 connection.execute("SELECT id,prompt,images_requested,recovery_supported,resumed_from_id FROM runs").fetchone(),
                 ("partial-run", "保留记录", 0, 0, None),
             )
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0033_workflow_engine")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0035_blueprint_grants")
 
     def test_concurrent_upgrade_calls_are_serialized(self):
         self.create_legacy_database()
@@ -316,7 +340,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0033_workflow_engine",
+                "0035_blueprint_grants",
             )
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
@@ -330,7 +354,7 @@ class DatabaseMigrations(unittest.TestCase):
             command.downgrade(configuration, "0001_initial_schema")
 
         with sqlite3.connect(self.database_path) as connection:
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0033_workflow_engine")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0035_blueprint_grants")
             columns = {row[1] for row in connection.execute("PRAGMA table_info(entities)")}
             self.assertIn("tags_json", columns)
             self.assertTrue(connection.execute("SELECT 1 FROM sqlite_master WHERE name='entity_versions'").fetchone())

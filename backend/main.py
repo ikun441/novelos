@@ -37,6 +37,8 @@ from backend.app.schemas.writing import (
 )
 from backend.app.api.profile import profile_router
 from backend.app.api.workflows import workflows_router
+from backend.app.api.blueprints import blueprints_router
+from backend.app.services.blueprint_runtime import execute_blueprint
 from backend.app.services.workflow_runtime import execute_workflow
 from backend.app.api.characters import characters_router
 from backend.app.api.maps import maps_router
@@ -79,6 +81,7 @@ def initialize():
     upgrade_database(DATABASE)
     with unit_of_work() as work:
         work.workflows.interrupt_stale_runs()
+        work.blueprints.interrupt_stale_runs()
     with database() as connection:
         legacy_key = connection.execute("SELECT value FROM settings WHERE key='api_key'").fetchone()
         if legacy_key and legacy_key[0]:
@@ -106,6 +109,12 @@ def initialize():
                 connection.execute("INSERT INTO notes VALUES (?,?,?,?,?,?,?)", (identifier("note"), novel_id, title, content, tag, color, now()))
             if not connection.execute("SELECT 1 FROM settings WHERE key='daily_goal'").fetchone():
                 connection.execute("INSERT INTO settings VALUES ('daily_goal', '1500')")
+
+
+def schedule_blueprint(run_id):
+    worker = asyncio.create_task(execute_blueprint(run_id, unit_of_work, settings_data, SECRET_STORE, generate_text))
+    WORKERS.add(worker)
+    worker.add_done_callback(WORKERS.discard)
 
 
 def schedule_workflow(run_id):
@@ -487,3 +496,4 @@ def unit_of_work():
 app.include_router(writing_router(unit_of_work, settings_data, generate_text))
 app.include_router(proposals_router(unit_of_work, settings_data, SECRET_STORE, schedule_run))
 app.include_router(workflows_router(unit_of_work, settings_data, SECRET_STORE, schedule_workflow))
+app.include_router(blueprints_router(unit_of_work, settings_data, SECRET_STORE, schedule_blueprint))
