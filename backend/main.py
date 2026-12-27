@@ -39,6 +39,7 @@ from backend.app.api.profile import profile_router
 from backend.app.api.workflows import workflows_router
 from backend.app.api.blueprints import blueprints_router
 from backend.app.api.insights import insights_router
+from backend.app.api.research import research_router
 from backend.app.services.blueprint_runtime import execute_blueprint
 from backend.app.services.workflow_runtime import execute_workflow
 from backend.app.api.characters import characters_router
@@ -499,3 +500,4 @@ app.include_router(proposals_router(unit_of_work, settings_data, SECRET_STORE, s
 app.include_router(workflows_router(unit_of_work, settings_data, SECRET_STORE, schedule_workflow))
 app.include_router(blueprints_router(unit_of_work, settings_data, SECRET_STORE, schedule_blueprint))
 app.include_router(insights_router(unit_of_work))
+app.include_router(research_router(unit_of_work))

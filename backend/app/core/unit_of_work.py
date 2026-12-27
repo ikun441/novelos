@@ -15,6 +15,7 @@ from backend.app.repositories.agent_teams import AgentTeamRepository
 from backend.app.repositories.proposals import ProposalRepository
 from backend.app.repositories.workflows import WorkflowRepository
 from backend.app.repositories.blueprints import BlueprintRepository
+from backend.app.repositories.research import ResearchRepository
 from backend.app.repositories.providers import AgentProviderRepository
 from backend.app.repositories.characters import CharacterRepository
 from backend.app.repositories.maps import WorldMapRepository
@@ -38,6 +39,7 @@ class UnitOfWork:
         self.audit = AuditRepository(self.session, identifier, now)
         self.workflows = WorkflowRepository(self.session, identifier, now, self.audit)
         self.blueprints = BlueprintRepository(self.session, identifier, now, self.audit)
+        self.research = ResearchRepository(self.session, identifier, now, self.audit)
         self.agents = AgentProfileRepository(self.session, identifier, now, self.audit)
         self.agent_teams = AgentTeamRepository(self.session, identifier, now, self.audit)
         self.providers = AgentProviderRepository(self.session, identifier, now, self.audit)

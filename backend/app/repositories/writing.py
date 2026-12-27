@@ -28,6 +28,7 @@ from backend.app.models import (
     Foreshadowing,
     Note,
     Novel,
+    ResearchDocument,
     Run,
     Snapshot,
     StoryEvent,
@@ -122,6 +123,7 @@ class AuditRepository:
             "workflow_run": owner(WorkflowRun),
             "book_blueprint": owner(BookBlueprint),
             "book_blueprint_run": owner(BookBlueprintRun),
+            "research_document": owner(ResearchDocument),
             "run": owner(Run),
             "task": task_owner,
         }, value=AuditEvent.target_type, else_="")

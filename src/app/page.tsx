@@ -18,6 +18,7 @@ import {
   ImagePlus,
   LayoutDashboard,
   Library,
+  LibraryBig,
   Loader2,
   Menu,
   Map,
@@ -107,11 +108,12 @@ const viewLabels: Record<View, string> = {
   studio: "Agent 工作室",
   approvals: "提案与工作流",
   blueprint: "整书蓝图",
-  insights: "分析与研究",
+  insights: "创作分析中心",
+  research: "研究资料库",
 };
 
 function isPlanningView(view: View): view is PlanningView {
-  return ["characters", "map", "plot", "studio", "approvals", "blueprint", "insights"].includes(view);
+  return ["characters", "map", "plot", "studio", "approvals", "blueprint", "insights", "research"].includes(view);
 }
 const defaultNewNovel = {
   title: "",
@@ -138,6 +140,7 @@ export default function Page() {
   const [selectedNote, setSelectedNote] = useState<Note | null>(null);
   const [managingNovel, setManagingNovel] = useState<Novel | null>(null);
   const navigationGuard = useRef<(() => Promise<boolean>) | null>(null);
+  const planningGuard = useRef<(() => boolean) | null>(null);
 
   const notify = (text: string, error = false) => {
     if (error) toast.error(text);
@@ -182,6 +185,7 @@ export default function Page() {
       return;
     if (next === view && (!nextNovelId || nextNovelId === activeNovelId))
       return;
+    if (isPlanningView(view) && planningGuard.current?.() === false) return;
     if (nextNovelId) setActiveNovelId(nextNovelId);
     setView(next);
     setShowMobileNav(false);
@@ -299,8 +303,13 @@ export default function Page() {
               },
               {
                 value: "insights",
-                label: <span className="sidebar-nav-label">分析与研究</span>,
+                label: <span className="sidebar-nav-label">创作分析中心</span>,
                 icon: <BarChart3 />,
+              },
+              {
+                value: "research",
+                label: <span className="sidebar-nav-label">研究资料库</span>,
+                icon: <LibraryBig />,
               },
             ]}
           />
@@ -503,6 +512,7 @@ export default function Page() {
             {isPlanningView(view) && (
               <PlanningPage
                 view={view}
+                navigationGuard={planningGuard}
                 novels={data.novels}
                 novelId={activeNovelId}
                 novelTitle={data.novels.find((novel) => novel.id === activeNovelId)?.title || "当前作品"}
@@ -518,7 +528,6 @@ export default function Page() {
           onClose={() => setShowNewNovel(false)}
           onCreated={async (novel) => {
             setShowNewNovel(false);
-            setActiveNovelId(novel.id);
             await load();
             notify("新作品已建立，开始写下第一章吧。");
             void navigate("editor", novel.id);

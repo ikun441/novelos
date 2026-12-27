@@ -2,7 +2,17 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.5.17。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.5.18。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。剧情节点/连线历史与已删恢复使用 v21 作品备份（兼容 v1–v20）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+
+## 研究资料库
+
+路径前缀为 `/api/novels/{novel_id}/research`。资料仅有外部参考 `external` 与待确认 `pending` 两种状态，不自动进入正式设定或模型上下文。
+
+- `GET` 支持 q（最多 120 字符，区分大小写的字面搜索）、category、tag、status、limit（默认 30，1–100）和 offset。返回 novel_id、engine（all/fts5/substring）、total、本书分类和标签集合及 items。列表仅含元数据、最多 180 字符的 excerpt 与 citation_count。
+- `POST /extract` 提交 filename、data_base64，返回 format、content，不入库。文件上限 2 MiB，正文上限 20 万 Unicode 码点。支持 UTF-8 Markdown/TXT、带文字层的 PDF（最多 200 页）与 DOCX；无 OCR，不解密，不保留二进制文件。
+- `POST` 提交 title、content 及可选 source、category、tags、status、format（note/md/txt/pdf/docx）。标签最多 16 个，各 40 字符。创建返回 201。详情 `GET /{id}` 包含正文及 citations。`PUT /{id}` 全量提交可编辑字段和 revision，不传 format。`DELETE /{id}?revision=n` 同时删除引文。
+- `GET /targets` 返回本书 chapter、entity、plot_node 候选。`POST /{id}/citations` 提交 revision、start、end、quote（1–2000 字符）及可选 note 和成对的 target_type、target_id；位置为包含换行的原始 Unicode 码点半开区间 [start,end)。成功返回 201。原文错位或目标丢失时详情标记 stale，保留摘录。`DELETE /{id}/citations/{citation_id}?revision=n` 移除引文。
+- 修改资料和增删引文均推进资料 revision。不存在或跨书引用返回 404，过期 revision 返回 409，同版本错位引文返回 422。业务或审计失败一并回滚。
 
 ## 创作分析中心
 

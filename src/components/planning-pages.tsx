@@ -35,6 +35,7 @@ import { CreateButton } from "@/components/create-button";
 import { AgentTeamManager } from "@/components/agent-team-manager";
 import { BlueprintStudio } from "@/components/blueprint-studio";
 import { InsightsWorkspace } from "@/components/insights-workspace";
+import { ResearchWorkspace } from "@/components/research-workspace";
 import { ProposalPin, ProposalReview } from "@/components/proposal-review";
 import { MarkdownContent } from "@/components/markdown-content";
 import { NovelAudit } from "@/components/novel-audit";
@@ -54,10 +55,12 @@ export type PlanningView =
   | "studio"
   | "approvals"
   | "blueprint"
+  | "research"
   | "insights";
 
 type PlanningPageProps = {
   view: PlanningView;
+  navigationGuard?: React.RefObject<(() => boolean) | null>;
   novels: Novel[];
   novelId: string;
   novelTitle: string;
@@ -424,9 +427,10 @@ function characterPayload(character: Character) {
   };
 }
 
-export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel, onNotify }: PlanningPageProps) {
+export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel, onNotify, navigationGuard }: PlanningPageProps) {
   const common = { novelTitle, onNotify };
-  const guard = useRef<(() => boolean) | null>(null);
+  const localGuard = useRef<(() => boolean) | null>(null);
+  const guard = navigationGuard ?? localGuard;
   let page: React.ReactNode;
   switch (view) {
     case "characters":
@@ -449,6 +453,14 @@ export function PlanningPage({ view, novels, novelId, novelTitle, onSelectNovel,
       break;
     case "insights":
       page = <InsightsPage {...common} novelId={novelId} />;
+      break;
+    case "research":
+      page = <div className="planning-page">
+        <PageHeading eyebrow="RESEARCH LIBRARY · 外部资料" title="研究资料库"
+          description={novelId ? "整理《" + novelTitle + "》的参考资料，选取原文关联章节、人物、设定和剧情节点。" : "选择作品后整理参考资料。"}
+          prototype={false} connectedLabel={novelId ? "研究资料 · 已关联作品" : "研究资料 · 未关联作品"} />
+        <ResearchWorkspace novelId={novelId} onNotify={onNotify} guard={guard} />
+      </div>;
       break;
   }
 
