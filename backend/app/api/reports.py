@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.schemas.reports import (
-    ReportDetail, ReportDraft, ReportOptions, ReportPage, ReportPreview, ReportRequest, ReportRerun, Scope,
+    TARGET_SCOPES, ReportDetail, ReportDraft, ReportOptions, ReportPage, ReportPreview, ReportRequest, ReportRerun, Scope,
 )
 from backend.app.services.report_access import detail, prepare_plan, report_options
 
@@ -13,7 +13,7 @@ from backend.app.services.report_access import detail, prepare_plan, report_opti
 def reports_router(work_factory, settings_data, secrets, schedule, stop):
     router = APIRouter(prefix="/api/novels/{novel_id}/reports", tags=["Analysis reports"])
 
-    @router.get("/options", response_model=ReportOptions)
+    @router.get("/options", response_model=ReportOptions, response_model_exclude_unset=True)
     def options(novel_id: str):
         with work_factory() as work:
             work.session.connection().exec_driver_sql("BEGIN")
@@ -28,7 +28,7 @@ def reports_router(work_factory, settings_data, secrets, schedule, stop):
     @router.get("", response_model=ReportPage)
     def history(novel_id: str, scope: Scope | Literal[""] = "", target_id: str = Query("", max_length=120),
                 limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0, le=2**53 - 1)):
-        if target_id and (scope not in {"volume", "chapter", "character"} or not target_id.strip()):
+        if target_id and (scope not in TARGET_SCOPES or not target_id.strip() or "\x00" in target_id):
             raise HTTPException(422, "请选择有效的分析范围和目标。")
         with work_factory() as work:
             work.session.connection().exec_driver_sql("BEGIN")

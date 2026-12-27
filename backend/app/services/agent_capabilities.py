@@ -8,6 +8,7 @@ AGENT_CAPABILITY_CODES = (
     "read_relationships",
     "read_world",
     "read_story_graph",
+    "read_branches",
     "read_decisions",
     "read_images",
 )

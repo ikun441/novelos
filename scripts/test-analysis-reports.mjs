@@ -94,7 +94,7 @@ test("选项逐书验证，拒绝重复目标、歧义档案、非法能力及�
   }
 });
 
-test("六种范围仅允许对应读取能力且模型可用，人物附加权限不替代基础读取", () => {
+test("原有六种范围仅允许对应读取能力且模型可用，人物附加权限不替代基础读取", () => {
   const data = options();
   data.profiles.push({ id: "only-extra", name: "无基础权限", available: true, capabilities: ["read_character_psychology", "read_relationships"] });
   for (const [scope, profile_id] of Object.entries({ book: "editor", volume: "editor", chapter: "editor", character: "reader", plot: "graph", world: "graph" })) {
@@ -241,4 +241,183 @@ test("来源变化以类型与编号共同识别，标题和修订变化单独�
   assert.deepEqual(sourceChanges(previous, next), { added: 1, removed: 1, changed: 2 });
   assert.deepEqual(sourceChanges(previous, [...previous].reverse()), { added: 0, removed: 0, changed: 0 });
   assert.deepEqual({ previous, next }, copy);
+});
+
+const branchDraft = { ...draft, scope: "branch", target_id: "fork", profile_id: "all-grants" };
+const branchGrants = ["read_branches", "read_chapters", "read_characters", "read_character_psychology", "read_story_graph"];
+
+function branchOptions() {
+  const choices = options();
+  choices.targets.push(
+    { scope: "branch", target_id: "fork", title: "潮汐 · r7", required_capabilities: [...branchGrants] },
+    { scope: "branch", target_id: "same", title: "渡口 · r2", required_capabilities: ["read_branches", "read_chapters"] },
+  );
+  choices.profiles.push(
+    { id: "chapters", name: "章节档案", available: true, capabilities: ["read_chapters", "read_branches"] },
+    { id: "all-grants", name: "分支主编", available: true, capabilities: [...branchGrants, "read_relationships"] },
+    { id: "offline", name: "不可用", available: false, capabilities: [...branchGrants] },
+  );
+  return choices;
+}
+
+function branchPreview(revision = 7) {
+  return {
+    novel_id: "book", profile_id: branchDraft.profile_id, profile_name: "分支主编", model: "local",
+    capabilities: [...branchGrants, "read_relationships"], snapshot: "af".repeat(32), parts: 1, input_chars: 980, estimated_tokens: 660,
+    sources: [
+      { type: "branch", id: "fork", title: "潮汐 · r" + revision, revision },
+      { type: "branch_chapter", id: "same", title: "渡口", revision },
+      { type: "branch_character", id: "same", title: "林越", revision },
+      { type: "branch_plot_node", id: "left", title: "风起", revision },
+      { type: "branch_plot_node", id: "right", title: "靠岸", revision },
+      { type: "branch_plot_edge", id: "bridge", title: "风起 → 靠岸", revision },
+    ],
+  };
+}
+
+function branchReport(id, revision = 7, patch = {}) {
+  const { sources, profile_name, model } = branchPreview(revision);
+  return report(id, { ...branchDraft, title: sources[0].title, profile_name, model, sources, source_count: sources.length, ...patch });
+}
+
+test("分支目标必须在本书选项中，授权清单不能缺少分支权限、人物私有权限或包含未知项", () => {
+  const choices = branchOptions();
+  assert.equal(needsTarget("branch"), true);
+  assert.equal(checkReportOptions(choices, "book"), choices);
+  for (const required_capabilities of [undefined, null, "read_branches", [], ["read_branches"], ["read_chapters"],
+    ["read_branches", "read_characters"], ["read_branches", "read_character_psychology"],
+    ["read_branches", "read_relationships"], ["read_branches", null]]) {
+    const invalid = branchOptions();
+    invalid.targets.at(-2).required_capabilities = required_capabilities;
+    assert.throws(() => checkReportOptions(invalid, "book"));
+    assert.deepEqual(eligibleProfiles(invalid, "branch", "fork"), []);
+  }
+  for (const target_id of [null, "", "person", "foreign", "x\0y"]) {
+    assert.throws(() => reportRequest("book", choices, { ...branchDraft, target_id }));
+  }
+  assert.throws(() => reportRequest("another", choices, branchDraft));
+});
+
+test("按分支逐一匹配同一可用档案，不拼接权限，不使章节授权越权访问人物命运", () => {
+  const choices = branchOptions();
+  const eligible = target => eligibleProfiles(choices, "branch", target).map(profile => profile.id);
+  assert.deepEqual(eligible(null), []);
+  assert.deepEqual(eligible("missing"), []);
+  assert.deepEqual(eligible("same"), ["chapters", "all-grants"]);
+  assert.deepEqual(eligible("fork"), ["all-grants"]);
+  const label = profileAccess("branch", choices.profiles[5], choices.targets.at(-2));
+  assert.match(label, /人物心理档案/);
+  assert.doesNotMatch(label, /人物关系/);
+  assert.doesNotMatch(profileAccess("branch", choices.profiles[5], choices.targets.at(-1)), /人物|剧情/);
+  for (const missing of branchGrants) {
+    choices.profiles[5].capabilities = branchGrants.filter(permission => permission !== missing);
+    assert.deepEqual(eligible("fork"), []);
+    assert.throws(() => reportRequest("book", choices, branchDraft));
+  }
+});
+
+test("分支预览和提交只传目标、档案、重点与已确认快照，不附加实验稿、基线或正式资料", () => {
+  const choices = branchOptions();
+  const preview = branchPreview();
+  const dirty = { ...branchDraft, draft: "未保存", base: "基线", current: "正式", sources: preview.sources, expected_snapshot: "旧快照" };
+  assert.deepEqual(reportRequest("book", choices, dirty).body, branchDraft);
+  assert.deepEqual(reportRequest("book", choices, dirty, null, preview), {
+    path: "/novels/book/reports", body: { ...branchDraft, expected_snapshot: preview.snapshot },
+  });
+  assert.throws(() => reportRequest("book", choices, dirty, null, branchPreview(6)));
+  assert.throws(() => reportRequest("book", choices, dirty, null, { ...preview, snapshot: "" }));
+});
+
+test("预览按来源反核全部档案权限、类别完整性与当前已保存分支版本", () => {
+  const preview = branchPreview();
+  const target = branchOptions().targets.at(-2);
+  const verify = data => checkReportPreview(data, "book", branchDraft, target);
+  assert.equal(verify(preview), preview);
+  for (const missing of branchGrants) {
+    assert.throws(() => verify({ ...preview, capabilities: preview.capabilities.filter(permission => permission !== missing) }));
+  }
+  assert.throws(() => verify({ ...preview, sources: preview.sources.filter(source => source.type !== "branch_character") }));
+  assert.throws(() => verify(branchPreview(8)));
+  assert.throws(() => checkReportPreview(preview, "book", branchDraft, { ...target, target_id: "other" }));
+  assert.throws(() => checkReportPreview(preview, "book", { ...draft, profile_id: preview.profile_id }));
+});
+
+test("纯章节、人物和剧情分支只要求实际所含类别，不额外索取正式关系读取权限", () => {
+  for (const [types, permissions] of [
+    [["branch_chapter"], ["read_chapters"]],
+    [["branch_character"], ["read_characters", "read_character_psychology"]],
+    [["branch_plot_node", "branch_plot_edge"], ["read_story_graph"]],
+  ]) {
+    const choices = branchOptions();
+    const target = choices.targets.find(item => item.target_id === "fork");
+    const profile = choices.profiles.find(item => item.id === branchDraft.profile_id);
+    const preview = branchPreview();
+    preview.sources = preview.sources.filter(source => source.type === "branch" || types.includes(source.type));
+    preview.capabilities = ["read_branches", ...permissions];
+    target.required_capabilities = [...preview.capabilities].reverse();
+    profile.capabilities = preview.capabilities;
+    assert.equal(reportRequest("book", choices, branchDraft, null, preview).body.expected_snapshot, preview.snapshot);
+  }
+});
+
+test("分支预览与详情拒绝错分支、混入正式资料、来源缺失、重复和混用修订号", () => {
+  const preview = branchPreview();
+  const item = branchReport("saved");
+  const [header, chapter, ...rest] = preview.sources;
+  assert.equal(checkReportDetail(item, "book"), item);
+  for (const sources of [[], [header], [chapter, header], [header, header, chapter], [header, chapter, chapter],
+    [{ ...header, id: "other" }, chapter], [{ ...header, title: "潮汐 · r4" }, chapter], [{ ...header, revision: null }, chapter],
+    [header, { ...chapter, revision: 6 }, ...rest], [header, { ...chapter, revision: null }], [header, rest.at(-1)],
+    ...["chapter", "character", "plot_edge", "relationship", "branch_base", "branch_current"].map(type => [header, { ...chapter, type }])]) {
+    assert.throws(() => checkReportPreview({ ...preview, sources }, "book", branchDraft));
+    assert.throws(() => checkReportDetail({ ...item, sources, source_count: sources.length }, "book"));
+  }
+  assert.throws(() => checkReportDetail({ ...item, scope: "book", target_id: null }, "book"));
+});
+
+test("追踪旧报告需预览新保存版本，创建回执逐项核对同一分支快照和模型", () => {
+  const previous = branchReport("before", 3, { stale: true });
+  const preview = branchPreview();
+  const choices = branchOptions();
+  const created = branchReport("after", 7, { previous_id: "before", status: "queued" });
+  assert.deepEqual(reportRequest("book", choices, branchDraft, previous, preview), {
+    path: "/novels/book/reports/before/rerun", body: { profile_id: branchDraft.profile_id, expected_snapshot: preview.snapshot },
+  });
+  assert.throws(() => reportRequest("book", choices, branchDraft, previous, branchPreview(3)));
+  assert.throws(() => reportRequest("book", choices, { ...branchDraft, target_id: "same" }, previous, preview));
+  assert.throws(() => checkReportCreated(created, "book", branchDraft, previous));
+  const verify = data => checkReportCreated(data, "book", branchDraft, previous, preview);
+  assert.equal(verify(created), created);
+  assert.throws(() => verify({ ...created, model: "other" }));
+  assert.throws(() => verify({ ...created, sources: branchPreview(8).sources }));
+  assert.throws(() => verify({ ...created, sources: created.sources.map(source => source.type === "branch_chapter" ? { ...source, id: "other" } : source) }));
+  assert.throws(() => verify({ ...created, sources: created.sources.slice(0, -1), source_count: created.source_count - 1 }));
+});
+
+test("轮询和取消沿用已知分支修订，允许任务失败或过期但不可替换原快照", () => {
+  const pending = branchReport("running", 7, { status: "running" });
+  const link = reportLink(pending);
+  assert.equal(link.branch_revision, 7);
+  assert.equal("sources" in link, false);
+  const failed = branchReport("running", 7, { status: "failed", stale: true });
+  assert.equal(checkReportDetail(failed, "book", link), failed);
+  assert.throws(() => checkReportDetail(branchReport("running", 8), "book", link));
+  assert.equal("branch_revision" in reportLink(report()), false);
+});
+
+test("分支历史可按目标分页、跨修订对照和追溯，不允许跨分支或同编号正式报告混入", () => {
+  const prior = branchReport("prior", 2, { stale: true });
+  const latest = branchReport("current", 7, { previous_id: prior.id });
+  const other = { ...prior, target_id: "else" };
+  const page = pageOf([latest, prior]);
+  assert.equal(reportQuery({ scope: "branch", target_id: null }), "?scope=branch&target_id=&limit=20&offset=0");
+  assert.equal(reportQuery(latest, 20), "?scope=branch&target_id=fork&limit=20&offset=20");
+  assert.equal(checkReportPage(page, "book", latest), page);
+  assert.throws(() => checkReportPage(page, "book", other));
+  assert.match(reportRelation(prior, latest), /追踪自/);
+  checkReportTrace(prior, [reportLink(latest)]);
+  for (const unrelated of [other, { ...prior, scope: "chapter" }, { ...prior, novel_id: "other" }]) {
+    assert.ok(compareProblem(unrelated, latest));
+    assert.throws(() => checkReportTrace(unrelated, [reportLink(latest)]));
+  }
 });

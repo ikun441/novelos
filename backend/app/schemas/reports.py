@@ -4,7 +4,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
-Scope = Literal["book", "volume", "chapter", "character", "plot", "world"]
+Scope = Literal["book", "volume", "chapter", "character", "plot", "world", "branch"]
+TARGET_SCOPES = frozenset({"volume", "chapter", "character", "branch"})
 ReportStatus = Literal["queued", "running", "completed", "failed", "cancelled", "interrupted"]
 Identifier = Annotated[str, Field(min_length=1, max_length=120)]
 
@@ -29,7 +30,7 @@ class ReportDraft(ReportProfileSelection):
 
     @model_validator(mode="after")
     def valid_subject(self):
-        if (self.scope in {"volume", "chapter", "character"}) != (self.target_id is not None):
+        if (self.scope in TARGET_SCOPES) != (self.target_id is not None):
             raise ValueError("分析范围与目标不匹配。")
         if self.target_id is not None and (not self.target_id.strip() or "\x00" in self.target_id):
             raise ValueError("请选择有效的分析目标。")
@@ -52,6 +53,10 @@ class ReportTarget(BaseModel):
     title: str
 
 
+class ReportOptionTarget(ReportTarget):
+    required_capabilities: list[str] = Field(default_factory=list)
+
+
 class ReportProfile(BaseModel):
     id: str
     name: str
@@ -61,7 +66,7 @@ class ReportProfile(BaseModel):
 
 class ReportOptions(BaseModel):
     novel_id: str
-    targets: list[ReportTarget]
+    targets: list[ReportOptionTarget]
     profiles: list[ReportProfile]
 
 

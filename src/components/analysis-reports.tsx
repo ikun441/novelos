@@ -29,7 +29,7 @@ type Panel = { selection: Selection; item: ReportDetail | null; error: string };
 type Form = { previous: ReportSummary | null; initial: ReportDraft; draft: ReportDraft };
 type Action = { type: "run"; form: Form } | { type: "cancel"; item: ReportSummary };
 const scopes = Object.entries(scopeLabels).map(([value, label]) => ({ value: value as ReportScope, label }));
-const filters = [{ value: "all", label: "全部" }, ...scopes] as const;
+const filters = [{ value: "all", label: "全部" }, ...scopes.map(item => item.value === "branch" ? { ...item, label: "分支" } : item)] as const;
 const errorText = (error: unknown) => error instanceof Error && error.message || "请稍后重试。";
 const selectReport = (item: ReportSummary): Selection => ({ id: item.id, expected: reportLink(item), trail: [] });
 const reportFilter = ({ scope, target_id }: ReportSummary) => ({ scope, target_id });
@@ -205,7 +205,7 @@ function useReportHistory(novelId: string, sending: boolean) {
     void browse(allReports, 0, false);
   }
 
-  return { catalog, options, optionsError, panel, active, pollError, comparing, setComparing, read, browse, refresh, created, observe };
+  return { catalog, options, optionsError, panel, active, pollError, comparing, setComparing, read, browse, refresh, loadOptions, created, observe };
 }
 
 export function AnalysisReports(props: Props) {
@@ -251,7 +251,8 @@ function BookReports({ novelId, guard, onNotify }: Props) {
     if (locked || (dirty && !window.confirm("放弃未提交的分析草稿？"))) return;
     const scope = previous?.scope ?? (catalog.filters.scope || "chapter");
     const target_id = previous ? previous.target_id : catalog.filters.target_id;
-    const profile_id = previous && options && eligibleProfiles(options, scope).some(profile => profile.id === previous.profile_id) ? previous.profile_id : "";
+    const profile_id = previous && options && eligibleProfiles(options, scope, target_id).some(profile => profile.id === previous.profile_id) ? previous.profile_id : "";
+    if (previous?.scope === "branch") void history.loadOptions();
     const draft = { scope, target_id, profile_id, focus: previous?.focus ?? "" };
     setForm({ previous, draft, initial: draft });
     setIssue("");
@@ -264,14 +265,14 @@ function BookReports({ novelId, guard, onNotify }: Props) {
     }
   }
 
-  async function submit(action: Action, snapshot?: string) {
+  async function submit(action: Action, preview?: ReportPreview) {
     if (writing.current) return;
     setPending(null);
     if (action.type === "cancel" && active?.id !== action.item.id) {
       setIssue("报告已不在运行，无需取消。");
       return;
     }
-    if (action.type === "run" && (active || !options || !catalog.page || !snapshot)) {
+    if (action.type === "run" && (active || !options || !catalog.page || !preview)) {
       setIssue("请先核对本书的活动任务与可用选项。");
       return;
     }
@@ -284,15 +285,15 @@ function BookReports({ novelId, guard, onNotify }: Props) {
       if (action.type === "cancel") {
         const response = await api<ReportDetail>(reportCancelPath(novelId, action.item), post);
         if (controller.signal.aborted) return;
-        const item = checkReportDetail(response, novelId, action.item);
+        const item = checkReportDetail(response, novelId, reportLink(action.item));
         history.observe(item, true);
         onNotify(`报告状态：${reportStatuses[item.status]}。`);
-      } else if (options) {
+      } else if (options && preview) {
         const { draft, previous } = action.form;
-        const request = reportRequest(novelId, options, draft, previous);
-        const response = await api<ReportDetail>(request.path, { ...post, body: JSON.stringify({ ...request.body, expected_snapshot: snapshot }) });
+        const request = reportRequest(novelId, options, draft, previous, preview);
+        const response = await api<ReportDetail>(request.path, { ...post, body: JSON.stringify(request.body) });
         if (controller.signal.aborted) return;
-        const item = checkReportCreated(response, novelId, draft, previous);
+        const item = checkReportCreated(response, novelId, draft, previous, preview);
         history.created(item);
         setForm(null);
         onNotify(previous ? "已提交追踪分析，原报告保留。" : "分析已提交，报告将自动存档。");
@@ -300,6 +301,7 @@ function BookReports({ novelId, guard, onNotify }: Props) {
     } catch (error) {
       if (controller.signal.aborted) return;
       setIssue((action.type === "cancel" ? "未确认取消结果。" : "未确认提交结果，草稿已保留，请先核对历史，避免重复计费。") + errorText(error));
+      if (action.type === "run" && action.form.draft.scope === "branch") void history.loadOptions();
       void browse(allReports, 0, !panel);
     } finally {
       if (writing.current === controller) writing.current = null;
@@ -361,7 +363,7 @@ function BookReports({ novelId, guard, onNotify }: Props) {
           : <div className="ar-empty" role="status">{!catalog.page && !catalog.error ? "正在加载报告历史…" : "选择报告查看分析内容、来源和追踪记录。"}</div>}
       </div>
     </div>
-    {pending && <Confirm novelId={novelId} action={pending} options={options} close={() => setPending(null)} submit={snapshot => void submit(pending, snapshot)} />}
+    {pending && <Confirm novelId={novelId} action={pending} options={options} close={() => setPending(null)} submit={preview => void submit(pending, preview)} />}
   </section>;
 }
 
@@ -389,8 +391,9 @@ function TargetSelect({ scope, targets, value, change, history = false }: {
     return list;
   }, [matches, history, value]);
   const selected = value && options.some(item => item.value === "id:" + value) ? "id:" + value : history ? "all" : null;
-  return <GlassSelect className="novel-glass-select" density="compact" label={history ? <span className="sr-only">历史目标</span> : "分析目标"}
-    disabled={!options.length} options={options} value={selected} placeholder={options.length ? "请选择目标" : "暂无可分析目标"}
+  const label = scope === "branch" ? "实验分支" : "目标";
+  return <GlassSelect className="novel-glass-select" density="compact" label={history ? <span className="sr-only">历史{label}</span> : scope === "branch" ? "分支 · 最新已保存版本" : "分析目标"}
+    disabled={!options.length} options={options} value={selected} placeholder={options.length ? "请选择" + label : "暂无可分析" + label}
     onValueChange={next => { if (next) change(next === "all" ? null : next.slice(3)); }} />;
 }
 
@@ -400,32 +403,35 @@ function Composer({ form, options, problem, disabled, change, close, run }: {
 }) {
   const { previous, draft } = form;
   const { scope, focus, profile_id } = draft;
-  const profiles = options ? eligibleProfiles(options, scope) : [];
+  const profiles = options ? eligibleProfiles(options, scope, draft.target_id) : [];
   const profile = profiles.find(item => item.id === profile_id);
   const target = options?.targets.find(item => sameSubject(item, draft));
   const length = focusLength(focus);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, [previous?.id]);
+  function changeSubject(next: ReportScope, target_id: string | null) {
+    const keep = options && eligibleProfiles(options, next, target_id).some(item => item.id === profile_id);
+    change({ ...draft, scope: next, target_id, profile_id: keep ? profile_id : "" });
+  }
   return <section className="ar-card" aria-label="分析设置">
     <div className="ar-bar">
       <h3 ref={heading} tabIndex={-1}>{previous ? "追踪分析" : "新建分析报告"}</h3>
       <button type="button" className="ar-btn" onClick={close}><X size={13} />关闭草稿</button>
     </div>
-    {previous && <small>沿用《{reportName(previous)}》的范围、目标和重点，按本书当前资料另建报告。前序 ID：{previous.id}</small>}
+    {previous && <small>沿用《{reportName(previous)}》的范围、目标和重点，{scope === "branch" ? "重新预览该分支最新已保存版本，不复用旧快照" : "按本书当前资料另建报告"}。前序 ID：{previous.id}</small>}
     <div className="ar-fields">
       <GlassSelect className="novel-glass-select" density="compact" label="分析范围" value={scope} disabled={!!previous} options={scopes}
         onValueChange={next => {
           const choice = scopes.find(item => item.value === next);
           if (!choice || choice.value === scope) return;
-          const keep = options && eligibleProfiles(options, choice.value).some(item => item.id === profile_id);
-          change({ ...draft, scope: choice.value, target_id: null, profile_id: keep ? profile_id : "" });
+          changeSubject(choice.value, null);
         }} />
       {!previous && needsTarget(scope) ? <TargetSelect scope={scope} value={draft.target_id} targets={options?.targets ?? []}
-        change={target_id => change({ ...draft, target_id })} /> : <div className="ar-field">
+        change={target_id => changeSubject(scope, target_id)} /> : <div className="ar-field">
           <small>分析目标</small><span className="ar-readonly">{target?.title || draft.target_id || scopeLabels[scope]}</span>
         </div>}
       <GlassSelect className="novel-glass-select" density="compact" label="分析档案" value={profile?.id ?? null}
-        disabled={!profiles.length} placeholder={profiles.length ? "选择分析档案" : "暂无授权档案"}
+        disabled={!profiles.length} placeholder={scope === "branch" && !target ? "请先选择分支" : profiles.length ? "选择分析档案" : "暂无授权档案"}
         options={profiles.map(item => ({ value: item.id, label: <span className="ar-ellipsis" title={item.name}>{item.name || item.id}</span> }))}
         onValueChange={value => change({ ...draft, profile_id: value ?? "" })} />
     </div>
@@ -436,7 +442,10 @@ function Composer({ form, options, problem, disabled, change, close, run }: {
       </label>}
     <div className="ar-bar">
       <div className="ar-field ar-help">
-        <small>{profile ? "档案可读" : "所需权限"}：{profileAccess(scope, profile)}。仅使用本书授权资料，报告自动存档。</small>
+        {scope === "branch" ? <>
+          <small>仅分析分支已保存的实验稿和内部连线，不读取正式作品、分支基线或未保存的编辑。</small>
+          <small>同一档案须具备全部权限：{profileAccess(scope, profile, target)}。</small>
+        </> : <small>{profile ? "档案可读" : "所需权限"}：{profileAccess(scope, profile)}。仅使用本书授权资料，报告自动存档。</small>}
         {problem && <small role="status" className={length > focusLimit || previous && !target ? "ar-danger" : ""}>{problem}</small>}
       </div>
       <CreateButton size="sm" icon={<Sparkles size={14} />} disabled={disabled || !!problem} onClick={run}>
@@ -447,15 +456,18 @@ function Composer({ form, options, problem, disabled, change, close, run }: {
 }
 
 function Confirm({ novelId, action, options, close, submit }: {
-  novelId: string; action: Action; options: ReportOptions | null; close: () => void; submit: (snapshot?: string) => void;
+  novelId: string; action: Action; options: ReportOptions | null; close: () => void; submit: (preview?: ReportPreview) => void;
 }) {
   const form = action.type === "run" ? action.form : null;
   const [preview, setPreview] = useState<ReportPreview | null>(null);
   const [error, setError] = useState("");
   const profile = options?.profiles.find(item => item.id === form?.draft.profile_id);
-  const target = form && options?.targets.find(item => sameSubject(item, form.draft));
+  const target = form ? options?.targets.find(item => sameSubject(item, form.draft)) : undefined;
+  const branch = form?.draft.scope === "branch";
   useEffect(() => {
     if (!form || !options) return;
+    setPreview(null);
+    setError("");
     const controller = new AbortController();
     const { signal } = controller;
     const { draft } = form;
@@ -463,24 +475,28 @@ function Confirm({ novelId, action, options, close, submit }: {
       try {
         const { body } = reportRequest(novelId, choices, draft);
         const result = await api<ReportPreview>(reportBase(novelId) + "/preview", { method: "POST", body: JSON.stringify(body), signal });
-        if (!signal.aborted) setPreview(checkReportPreview(result, novelId, draft));
+        if (!signal.aborted) setPreview(checkReportPreview(result, novelId, draft, target));
       } catch (reason) {
         if (!signal.aborted) setError(errorText(reason));
       }
     }
     void loadPreview(options);
     return () => controller.abort();
-  }, [form, novelId, options]);
+  }, [form, novelId, options, target]);
   return <GlassDialog open alert onOpenChange={open => { if (!open) close(); }}>
     <GlassDialogContent className="ar-dialog">
       <GlassDialogTitle>{form ? form.previous ? "确认追踪分析？" : "确认开始分析？" : "取消本次分析？"}</GlassDialogTitle>
       <div className="ar-dialog-scroll">
       <GlassDialogDescription>{action.type === "cancel" ? <>《{reportName(action.item)}》将请求停止。已发生的模型费用可能仍会计入。</> :
         <>{scopeLabels[action.form.draft.scope]} · {target?.title || action.form.draft.target_id || "本书"}<br />
-          将由「{preview?.profile_name || profile?.name || action.form.draft.profile_id}」调用模型，可能产生费用。仅使用本书授权范围内的{profileAccess(action.form.draft.scope, preview ?? profile)}及所填重点。
+          将由「{preview?.profile_name || profile?.name || action.form.draft.profile_id}」调用模型，可能产生费用。
+          {branch ? <>只发送指定分支已保存的实验稿、快照内部连线及所填重点。不发送分支基线、正式作品、未保存的编辑或其他关系。分支更新后须重新预览。</>
+            : <>仅使用本书授权范围内的{profileAccess(action.form.draft.scope, preview ?? profile)}及所填重点。</>}
           {form?.previous && "原报告和追踪关系将保留。"}报告仅供参考，不修改作品。</>}</GlassDialogDescription>
       {form && <div className="ar-preview">
         {error ? <div role="alert">预览失败，未调用模型。{error}</div> : !preview ? <div role="status">正在本地核对输入…</div> : <>
+          {branch && <><strong>已保存的分支快照：{preview.sources[0].title}</strong>
+            <div>已核对权限：{profileAccess("branch", preview, target)}。</div></>}
           <strong>{preview.model} · 首轮 {formatNumber(preview.input_chars)} 字符，约 {formatNumber(preview.estimated_tokens)} tokens</strong>
           <div>{preview.parts === 1 ? "单次请求。" : `首轮分 ${preview.parts} 次请求，之后还需另行计费的汇总请求。`}不发送其他作品、研究资料或历史报告。</div>
           <details><summary>核对 {formatNumber(preview.sources.length)} 条来源</summary><SourceList sources={preview.sources} /></details>
@@ -488,7 +504,7 @@ function Confirm({ novelId, action, options, close, submit }: {
       </div>}
       </div>
       <GlassDialogFooter><GlassDialogClose>返回</GlassDialogClose>
-        <GlassDialogClose disabled={!!form && !preview} variant={form ? "solid" : "destructive"} onClick={() => submit(preview?.snapshot)}>{form ? "确认提交" : "确认取消"}</GlassDialogClose>
+        <GlassDialogClose disabled={!!form && !preview} variant={form ? "solid" : "destructive"} onClick={() => submit(preview ?? undefined)}>{form ? "确认提交" : "确认取消"}</GlassDialogClose>
       </GlassDialogFooter>
     </GlassDialogContent>
   </GlassDialog>;
@@ -573,6 +589,8 @@ const sourceTypes: Record<string, string> = {
   novel: "作品", book: "全书", volume: "卷", chapter: "章节", character: "人物", character_psychology: "心理档案",
   character_domain: "人物记录", relationship: "人物关系", plot: "剧情", plot_node: "剧情节点", plot_line: "剧情线",
   plot_edge: "剧情连线", world: "世界观", entity: "设定",
+  branch: "分支快照", branch_chapter: "分支章节稿", branch_character: "分支人物命运",
+  branch_plot_node: "分支剧情节点", branch_plot_edge: "分支内部连线",
 };
 
 function SourceList({ sources }: { sources: ReportSource[] }) {
@@ -580,7 +598,7 @@ function SourceList({ sources }: { sources: ReportSource[] }) {
   return <ol className="ar-sources" tabIndex={0} aria-label="来源条目">
     {sources.map((source, index) => <li key={index}>
       <div className="ar-bar"><strong>{index + 1}. {source.title || "未命名来源"}</strong>
-        <span>{source.revision === null ? "未记录修订号" : `r${source.revision}`}</span></div>
+        <span>{source.type === "branch" ? "已保存" : source.revision === null ? "未记录修订号" : `r${source.revision}`}</span></div>
       <small>{Object.hasOwn(sourceTypes, source.type) ? sourceTypes[source.type] : source.type} · {source.id}</small>
     </li>)}
   </ol>;
@@ -591,7 +609,10 @@ function Metadata({ item }: { item: ReportDetail }) {
     <div className="ar-tools"><strong>{scopeLabels[item.scope]}</strong><span>{item.profile_name || item.profile_id}</span>
       <span>模型：{item.model || "未记录"}</span><time dateTime={item.created_at}>{showTime(item.created_at)}</time></div>
     <p className="ar-focus">重点：{item.focus || "未指定"}</p>
-    {item.stale && <div className="ar-warning" role="status">依据已过期，来源或目标可能已变化。请核对后再使用，不代表本书当前情况。</div>}
+    {item.scope === "branch" && <p>已保存的分支快照：{item.sources[0].title}。正式作品的变化不影响此报告。</p>}
+    {item.stale && <div className="ar-warning" role="status">{item.scope === "branch"
+      ? "分支快照已过期或不可用。重新分析时会核对该分支最新已保存版本。"
+      : "依据已过期，来源或目标可能已变化。请核对后再使用，不代表本书当前情况。"}</div>}
     <details>
       <summary>分析依据（{formatNumber(item.source_count)} 项）· 追踪信息</summary>
       <div className="ar-field">
@@ -668,6 +689,7 @@ function ReportPair({ pair }: { pair: [ReportDetail, ReportDetail] }) {
         highlightClassName="workbench-glass-highlight" value={mode} onValueChange={setMode} />
     </div>
     <small>{reportRelation(left, right)}。模型建议仅供参考，不是客观评分。</small>
+    {left.scope === "branch" && <small>来源统一标注分支版本。版本变化不代表每项实验稿都已修改。</small>}
     <small role="status">{diff.changes.length ? `文本差异 ${formatNumber(diff.changes.length)} 处` : "两份报告文本相同"}
       {` · 依据新增 ${evidence.added}、移除 ${evidence.removed}、标题或修订变化 ${evidence.changed}`}</small>
     {change && <nav className="ar-bar ar-pager" aria-label="报告差异定位">

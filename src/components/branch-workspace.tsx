@@ -381,6 +381,7 @@ function BranchDesk({ session, branches, update, review, save, generation, verif
       <span><strong>{detail.name}</strong> · r{detail.revision} · {detail.parent_id ? "复制自《" + (parent?.name ?? detail.parent_id) + "》r" + detail.parent_revision : "源自正式作品"}</span>
       <time dateTime={detail.updated_at}>{stamp(detail.updated_at)}</time>
     </div>
+    <small>在「创作分析中心 → Agent 报告 → 实验分支」选择此分支，可单独分析已保存的 r{detail.revision} 实验稿。</small>
     <div className="bw-bar">
       <GlassTabs<View> aria-label="实验分支分区" value={view} onValueChange={setView} options={views} size="sm"
         className="workbench-glass-tabs bw-tabs" highlightClassName="workbench-glass-highlight" />

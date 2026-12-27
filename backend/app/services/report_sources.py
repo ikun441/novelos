@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, aliased
 
 from backend.app.models import (
     Chapter, CharacterDomainVersion, CharacterKnowledge, CharacterRelationship, CharacterState,
-    Entity, Novel, StoryPlotEdge, StoryPlotLine, StoryPlotNode, StoryPlotNodePlotLine,
+    Entity, Novel, StoryBranch, StoryPlotEdge, StoryPlotLine, StoryPlotNode, StoryPlotNodePlotLine,
 )
 from backend.app.models.volumes import ChapterVolume, VolumeChapter
 from backend.app.schemas.plot import PlotCondition, PlotNodePosition
@@ -19,6 +19,7 @@ from backend.app.schemas.writing import (
     OceanProfile, WorldRuleDefinition,
 )
 from backend.app.services.agent_capabilities import filter_agent_context
+from backend.app.services.branch_report_sources import branch_report_materials, branch_report_targets
 
 
 _REQUIRED = {
@@ -44,7 +45,11 @@ def _require_novel(session, novel_id):
 
 
 def report_targets(session: Session, novel_id: str) -> list[dict]:
-    _require_novel(session, novel_id)
+    has_branches = session.scalar(select(
+        select(StoryBranch.id).where(StoryBranch.novel_id == Novel.id).exists(),
+    ).select_from(Novel).where(Novel.id == novel_id))
+    if has_branches is None:
+        raise HTTPException(404, "作品不存在，或已被删除。")
     targets = [{"scope": "book", "target_id": None, "title": _GLOBAL_TITLES["book"]}]
     for scope, statement in (
         ("volume", select(ChapterVolume.id, ChapterVolume.title).where(
@@ -58,6 +63,8 @@ def report_targets(session: Session, novel_id: str) -> list[dict]:
                        for target_id, title in session.execute(statement))
     targets.extend({"scope": scope, "target_id": None, "title": _GLOBAL_TITLES[scope]}
                    for scope in ("plot", "world"))
+    if has_branches:
+        targets.extend(branch_report_targets(session, novel_id))
     return targets
 
 
@@ -349,6 +356,8 @@ def _plot(session, novel_id):
 def report_materials(
     session: Session, novel_id: str, scope: str, target_id: str | None, capabilities: set[str],
 ) -> dict:
+    if scope == "branch":
+        return branch_report_materials(session, novel_id, target_id, capabilities)
     if not isinstance(scope, str) or scope not in _REQUIRED:
         raise HTTPException(422, "不支持的分析范围。")
     if not isinstance(capabilities, (set, frozenset)) or _REQUIRED[scope] not in capabilities:

@@ -18,6 +18,7 @@ _SCOPES = {
     "character": "单人：动机、认知边界与人物变化",
     "plot": "剧情：剧情线、节点因果、分支与回收",
     "world": "世界观：设定一致性、规则条件与例外",
+    "branch": "实验分支：只分析已保存实验稿的因果、人物命运和结局，不视为正式设定，不推断正式稿或其他分支",
 }
 _RULES = (
     "只依据所给资料，围绕作者关注点输出可供作者审阅的中文分析建议。"
@@ -139,7 +140,7 @@ def _source_rows(material, capacity, room):
 
 
 def _groups(items, capacity: _Budget, *, materials=False) -> list[list[str]]:
-    groups = [[]]
+    groups: list[list[str]] = [[]]
     room = capacity
     for item in items:
         rows = _source_rows(item, capacity, room) if materials else (item,)

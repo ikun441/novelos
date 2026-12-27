@@ -13,7 +13,8 @@ class AnalysisReport(Base):
                              name="fk_analysis_report_previous", ondelete="CASCADE"),
         CheckConstraint("previous_id IS NULL OR previous_id <> id",
                         name="ck_analysis_report_parent"),
-        CheckConstraint("(scope IN ('book','plot','world') AND target_id IS NULL) OR (scope IN ('volume','chapter','character') AND target_id IS NOT NULL)",
+        CheckConstraint("(scope IN ('book','plot','world') AND target_id IS NULL) OR "
+                        "(scope IN ('volume','chapter','character','branch') AND target_id IS NOT NULL)",
                         name="ck_analysis_report_target"),
         CheckConstraint("status IN ('queued','running','completed','failed','cancelled','interrupted')",
                         name="ck_analysis_report_status"),
