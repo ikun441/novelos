@@ -8,8 +8,8 @@ const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const {
-  categoryLabels, checkKnowledgePage, engineLabel, initialSearch, knowledgeKey, knowledgePath, lastOffset,
-  queryLength, queryProblem, resolveSearch, shortExcerpt, sourceLabels, statusLabel,
+  categoryLabels, checkKnowledgePage, engineLabel, initialSearch, isKnowledgeSource, knowledgeKey, knowledgePath, lastOffset,
+  queryLength, queryProblem, resolveSearch, shortExcerpt, sourceFilterLabels, sourceLabels, statusLabel,
 } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
 
 const entity = {
@@ -17,6 +17,11 @@ const entity = {
 };
 const research = { ...entity, type: "research", title: "航海资料", category: "external", status: "external" };
 const decision = { ...entity, type: "decision", title: "保留航线", category: "pending", status: "rejected" };
+const chapter = { ...entity, type: "chapter", title: "第一章 出港", status: "已完成" };
+const plotNode = { ...entity, type: "plot_node", title: "夜航", category: "pending", status: "进行中" };
+const plotLine = { ...entity, type: "plot_line", title: "归航主线", category: "pending", status: "待确认" };
+const allItems = [entity, research, decision, chapter, plotNode, plotLine];
+const filters = ["all", "entity", "research", "decision", "chapter", "plot_node", "plot_line"];
 function result(patch = {}) {
   return {
     novel_id: "book", query: "", mode: "literal", semantic_available: false, engine: "all", total: 3,
@@ -26,19 +31,21 @@ function result(patch = {}) {
 const request = patch => ({ ...initialSearch, ...patch });
 const check = (patch, params) => checkKnowledgePage(result(patch), "book", request(params));
 
-test("初始请求只检索当前作品，空词、全部类别、字面模式和固定分页", () => {
-  assert.equal(knowledgePath("书/?#", initialSearch), "/novels/%E4%B9%A6%2F%3F%23/knowledge/search?q=&category=all&mode=literal&limit=20&offset=0");
+test("初始请求只检索当前作品，空词、全部类别和来源、字面模式和固定分页", () => {
+  assert.equal(knowledgePath("书/?#", initialSearch), "/novels/%E4%B9%A6%2F%3F%23/knowledge/search?q=&category=all&source=all&mode=literal&limit=20&offset=0");
   for (const id of ["", " ", ".", "..", "x\0"]) assert.throws(() => knowledgePath(id, initialSearch));
 });
 
-test("类别与模式组合按白名单组装，保留检索词中的字面标点，不能追加参数", () => {
-  const q = "航线 +&%_/?#=🌙";
+test("来源、类别与模式组合按白名单组装，保留检索词中的字面标点，不能追加参数", () => {
+  const keyword = "航线 +&%_/?#=🌙&source=chapter";
   for (const category of ["all", "official", "pending", "external"]) {
     for (const mode of ["literal", "hybrid", "semantic"]) {
-      const path = knowledgePath("book", request({ q: " " + q + " ", category, mode, offset: 20, limit: 500, other: "ignored" }));
-      assert.deepEqual([...new URLSearchParams(path.split("?")[1])], [
-        ["q", q], ["category", category], ["mode", mode], ["limit", "20"], ["offset", "20"],
-      ]);
+      for (const sourceType of filters) {
+        const path = knowledgePath("book", request({ q: " " + keyword + " ", category, source: sourceType, mode, offset: 20, limit: 500, other: "ignored" }));
+        assert.deepEqual([...new URLSearchParams(path.split("?")[1])], [
+          ["q", keyword], ["category", category], ["source", sourceType], ["mode", mode], ["limit", "20"], ["offset", "20"],
+        ]);
+      }
     }
   }
 });
@@ -64,6 +71,69 @@ test("同编号不同来源可同页展示，类别不从状态、来源或匹�
   assert.deepEqual(page, original);
 });
 
+test("全部来源仅作筛选，六类同编号结果各自展示且保留后端顺序", () => {
+  assert.deepEqual(Object.keys(sourceFilterLabels), filters);
+  assert.deepEqual(Object.keys(sourceLabels), filters.slice(1));
+  assert.equal(sourceFilterLabels.all, "全部来源");
+  const page = result({ items: allItems, total: allItems.length });
+  const original = structuredClone(page);
+  assert.equal(checkKnowledgePage(page, "book", initialSearch), page);
+  assert.equal(new Set(page.items.map(knowledgeKey)).size, 6);
+  assert.deepEqual(page.items.map(item => sourceLabels[item.type]), ["知识实体", "研究资料", "决策记录", "章节", "剧情节点", "剧情线"]);
+  assert.deepEqual(page, original);
+  assert.throws(() => check({ items: [{ ...chapter, type: "all" }] }));
+});
+
+test("无效来源不得发出，分支、历史版本、废弃对象不能作为条目返回", () => {
+  for (const sourceType of [null, undefined, "", "constructor", "__proto__", "chapter&source=all", "chapter ", "branch", "branch_chapter",
+    "chapter_version", "plot_node_history", "deleted_plot_node", "plot_edge", ["chapter"]]) {
+    assert.equal(isKnowledgeSource(sourceType), false);
+    assert.throws(() => knowledgePath("book", request({ source: sourceType })));
+    assert.throws(() => check({ total: 0, items: [] }, { source: sourceType }));
+    assert.throws(() => check({ items: [{ ...chapter, type: sourceType }] }));
+  }
+});
+
+test("单来源检索拒绝同词同编号的其他来源、混入项和其他作品的旧响应", () => {
+  for (const item of allItems) {
+    const params = { source: item.type, q: "航" };
+    const page = { query: "航", total: 1, items: [item] };
+    assert.equal(check(page, params).items[0], item);
+    assert.throws(() => check({ ...page, novel_id: "other" }, params));
+    for (const other of allItems.filter(candidate => candidate.type !== item.type)) {
+      assert.throws(() => check({ ...page, items: [other] }, params));
+      assert.throws(() => check({ ...page, total: 2, items: [item, other] }, params));
+    }
+  }
+});
+
+test("章节和剧情节点仅已完成可归正式，剧情线必须为待确认，不能混入外部参考", () => {
+  for (const item of [chapter, plotNode]) {
+    for (const status of ["已完成", "草稿", "写作中", "计划中", "进行中", "搁置", "已确认"]) {
+      const expected = status === "已完成" ? "official" : "pending";
+      for (const category of ["official", "pending", "external"]) {
+        const page = { total: 1, items: [{ ...item, status, category }] };
+        if (category === expected) check(page, { source: item.type, category });
+        else assert.throws(() => check(page));
+      }
+    }
+  }
+  check({ total: 1, items: [plotLine] }, { source: "plot_line", category: "pending" });
+  for (const patch of [{ category: "official" }, { category: "external" }, { status: "已完成" }, { status: "pending" }, { status: "" }]) {
+    assert.throws(() => check({ items: [{ ...plotLine, ...patch }] }));
+  }
+});
+
+test("来源与类别无交集时保留两个条件、正常展示空页，不自动扩大范围", () => {
+  for (const [sourceType, category] of [["research", "official"], ["plot_line", "official"], ["plot_line", "external"],
+    ["chapter", "external"], ["plot_node", "external"]]) {
+    const params = request({ source: sourceType, category });
+    const page = check({ total: 0, items: [] }, params);
+    assert.deepEqual(resolveSearch(params, page), { request: params, reload: false, notice: "" });
+    assert.throws(() => check({ total: 1, items: [allItems.find(item => item.type === sourceType)] }, params));
+  }
+});
+
 test("作品、检索词、类别和模式不匹配时不展示，研究资料不能冒充正式设定", () => {
   check({ query: "航线", items: [research] }, { q: " 航线 ", category: "external" });
   assert.throws(() => check({ novel_id: "different" }));
@@ -79,7 +149,7 @@ test("拒绝无效总数、重复、超页、错误能力标记及未知条目�
     { total: 21, items: Array.from({ length: 21 }, (_, index) => ({ ...entity, id: String(index) })) }]) {
     assert.throws(() => check(patch));
   }
-  for (const patch of [{ id: " " }, { type: "chapter" }, { category: "all" }, { category: "unknown" }, { excerpt: {} }, { title: null },
+  for (const patch of [{ id: " " }, { type: "unknown" }, { type: "chapter" }, { category: "all" }, { category: "unknown" }, { excerpt: {} }, { title: null },
     { status: [] }, { revision: -1 }, { revision: 3.5 }, { score: "0.5" }, { score: NaN }, { score: Infinity }]) {
     assert.throws(() => check({ items: [{ ...entity, ...patch }] }));
   }
@@ -125,6 +195,25 @@ test("翻页时总数缩减，修正到最后有效页并保持已提交的筛�
     const page = check({ query: "资料", items: [], total }, params);
     assert.deepEqual(resolveSearch(params, page), { request: { ...params, offset: lastOffset(total) }, reload: true, notice: "" });
   }
+});
+
+test("末页拒绝溢出和越界旧结果；总数缩减或模式降级重取时不丢失来源", () => {
+  const params = request({ source: "plot_node", category: "pending", q: "航", offset: 40 });
+  const page = { query: "航", total: 41, items: [plotNode] };
+  assert.equal(resolveSearch(params, check(page, params)).reload, false);
+  assert.throws(() => check({ ...page, items: [] }, params));
+  assert.throws(() => check(page, { ...params, offset: 1 }));
+  assert.throws(() => check(page, { ...params, offset: -20 }));
+  assert.throws(() => check({ ...page, items: [plotNode, { ...plotNode, id: "extra" }] }, params));
+  assert.throws(() => check({ ...page, total: 40 }, params));
+  const smaller = check({ ...page, total: 25, items: [] }, params);
+  const adjusted = resolveSearch(params, smaller);
+  assert.deepEqual(adjusted, { request: { ...params, offset: 20 }, reload: true, notice: "" });
+  const semantic = { ...params, mode: "semantic" };
+  const fallback = resolveSearch(semantic, check(page, semantic));
+  assert.equal(fallback.reload, true);
+  assert.deepEqual(fallback.request, { ...params, offset: 0 });
+  assert.equal(new URLSearchParams(knowledgePath("book", fallback.request).split("?")[1]).get("source"), "plot_node");
 });
 
 test("保留实际检索引擎与来源状态，未知标记按文本展示", () => {

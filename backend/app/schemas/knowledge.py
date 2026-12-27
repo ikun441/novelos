@@ -7,7 +7,8 @@ from backend.app.services.semantic_retrieval import Category
 
 KnowledgeCategory = Literal["all", Category]
 KnowledgeMode = Literal["literal", "hybrid", "semantic"]
-KnowledgeType = Literal["entity", "research", "decision"]
+KnowledgeType = Literal["entity", "research", "decision", "chapter", "plot_node", "plot_line"]
+KnowledgeSource = Literal["all", KnowledgeType]
 EXCERPT_LENGTH = 180
 SEMANTIC_LIMIT = 100
 

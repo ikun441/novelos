@@ -13,7 +13,7 @@ from backend.app.services.research_search import research_matches
 
 
 Category = Literal["official", "pending", "external"]
-SourceType = Literal["entity", "chapter", "plot_node", "decision", "research_document"]
+SourceType = Literal["entity", "chapter", "plot_node", "plot_line", "decision", "research_document"]
 LiteralEngine = Literal["literal", "fts5", "substring", "all", "skipped"]
 StageStatus = Literal["not_configured", "skipped", "ok", "no_matches", "failed"]
 Vector = tuple[float, ...]

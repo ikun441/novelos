@@ -1,15 +1,18 @@
-"""Read-only, novel-scoped search across entities, author decisions and research."""
+"""Read-only, novel-scoped search across current writing, plot and knowledge sources."""
 from dataclasses import dataclass
 from itertools import islice
 
 from sqlalchemy import ColumnElement, Subquery, case, func, literal, or_, select, union_all
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
-from backend.app.models import DecisionRecord, Entity, ResearchDocument
+from backend.app.models import Chapter, DecisionRecord, Entity, ResearchDocument, StoryPlotLine, StoryPlotNode
 from backend.app.schemas.knowledge import (
-    EXCERPT_LENGTH, SEMANTIC_LIMIT, KnowledgeCategory, KnowledgeItem, KnowledgeMode, KnowledgePage, KnowledgeType,
+    EXCERPT_LENGTH, SEMANTIC_LIMIT, KnowledgeCategory, KnowledgeItem, KnowledgeMode, KnowledgePage,
+    KnowledgeSource, KnowledgeType,
 )
-from backend.app.services.knowledge_index import decision_matches, entity_matches
+from backend.app.services.knowledge_index import (
+    chapter_matches, decision_matches, entity_matches, plot_line_matches, plot_node_matches,
+)
 from backend.app.services.research_search import ResearchRetriever, research_matches
 from backend.app.services.semantic_retrieval import (
     Candidate, Category, HybridRetriever, Match, RetrievalResult, SourceType,
@@ -19,7 +22,8 @@ from backend.app.services.semantic_retrieval import (
 @dataclass(frozen=True)
 class _Source:
     public_type: KnowledgeType
-    model: type[Entity | DecisionRecord | ResearchDocument]
+    model: type[Entity | DecisionRecord | ResearchDocument | Chapter | StoryPlotNode | StoryPlotLine]
+    status: InstrumentedAttribute[str] | ColumnElement[str]
     categories: dict[str, Category]
     matcher: ResearchRetriever
     title: InstrumentedAttribute[str]
@@ -29,31 +33,47 @@ class _Source:
 
 _SOURCES: dict[SourceType, _Source] = {
     "entity": _Source(
-        "entity", Entity, {"已确认": "official", "待确认": "pending", "待整理": "pending", "草稿": "pending"},
+        "entity", Entity, Entity.status,
+        {"已确认": "official", "待确认": "pending", "待整理": "pending", "草稿": "pending"},
         entity_matches, Entity.name, (Entity.content, Entity.kind, Entity.scope, Entity.notes), Entity.tags_json,
     ),
     "decision": _Source(
-        "decision", DecisionRecord, {"accepted": "official", "revised": "official"},
+        "decision", DecisionRecord, DecisionRecord.status, {"accepted": "official", "revised": "official"},
         decision_matches, DecisionRecord.title, (DecisionRecord.author_decision,),
     ),
     "research_document": _Source(
-        "research", ResearchDocument, {"pending": "pending", "external": "external"},
+        "research", ResearchDocument, ResearchDocument.status, {"pending": "pending", "external": "external"},
         research_matches, ResearchDocument.title,
         (ResearchDocument.content, ResearchDocument.source, ResearchDocument.category), ResearchDocument.tags_json,
+    ),
+    "chapter": _Source(
+        "chapter", Chapter, Chapter.status, {"已完成": "official", "写作中": "pending", "草稿": "pending"},
+        chapter_matches, Chapter.title, (Chapter.content,),
+    ),
+    "plot_node": _Source(
+        "plot_node", StoryPlotNode, StoryPlotNode.status,
+        {"已完成": "official", "草稿": "pending", "计划中": "pending", "进行中": "pending", "搁置": "pending"},
+        plot_node_matches, StoryPlotNode.title, (StoryPlotNode.summary, StoryPlotNode.kind),
+    ),
+    "plot_line": _Source(
+        "plot_line", StoryPlotLine, literal("待确认"), {"待确认": "pending"},
+        plot_line_matches, StoryPlotLine.name, (StoryPlotLine.description, StoryPlotLine.kind),
     ),
 }
 _Scope = dict[SourceType, ColumnElement[bool]]
 _Scores = dict[Candidate, float | None]
 
 
-def _visible(novel_id: str, category: KnowledgeCategory) -> _Scope:
+def _visible(novel_id: str, category: KnowledgeCategory, selected: KnowledgeSource) -> _Scope:
     scope: _Scope = {}
     for kind, source in _SOURCES.items():
+        if selected not in ("all", source.public_type):
+            continue
         statuses = [status for status, label in source.categories.items() if category in ("all", label)]
         if not statuses:
             continue
         model = source.model
-        visible = (model.novel_id == novel_id) & model.status.in_(statuses)
+        visible = (model.novel_id == novel_id) & source.status.in_(statuses)
         if kind == "decision":
             visible &= DecisionRecord.superseded_by_id.is_(None) & (func.trim(DecisionRecord.author_decision) != "")
         scope[kind] = visible
@@ -75,7 +95,8 @@ def _references(session: Session, novel_id: str, scope: _Scope, query: str) -> t
                     visible &= or_(func.instr(DecisionRecord.title, query) > 0,
                                    func.instr(DecisionRecord.author_decision, query) > 0)
             statements.append(select(
-                literal(kind).label("source_type"), model.id, model.status, model.revision, model.updated_at,
+                literal(kind).label("source_type"), model.id, source.status.label("status"),
+                model.revision, model.updated_at,
             ).where(visible))
     engine = engines.pop() if len(engines) == 1 else "literal"
     return union_all(*statements).subquery(), engine if query else "all"
@@ -122,7 +143,7 @@ def _items(session: Session, novel_id: str, scope: _Scope, query: str, scores: _
             continue
         source = _SOURCES[kind]
         model = source.model
-        statement = select(model.id, model.revision, model.status, source.title, _excerpt(source, query)).where(
+        statement = select(model.id, model.revision, source.status, source.title, _excerpt(source, query)).where(
             visible, model.id.in_(ids),
         )
         for identifier, revision, status, title, excerpt in session.execute(statement):
@@ -168,12 +189,17 @@ def _ranked(retriever: HybridRetriever, novel_id: str, query: str, mode: Knowled
 
 
 def search_knowledge(session: Session, novel_id: str, query: str, *, category: KnowledgeCategory = "all",
-                     mode: KnowledgeMode = "literal", limit: int = 20, offset: int = 0,
+                     source: KnowledgeSource = "all", mode: KnowledgeMode = "literal", limit: int = 20, offset: int = 0,
                      retriever: HybridRetriever | None = None) -> KnowledgePage:
     query = query.strip()
-    scope = _visible(novel_id, category)
+    scope = _visible(novel_id, category, source)
     if retriever is not None and (retriever.embedding_provider is None or retriever.vector_index is None):
         retriever = None
+    if not scope:
+        effective_mode = mode if query and retriever is not None else "literal"
+        return KnowledgePage(novel_id=novel_id, query=query, mode=effective_mode,
+                             semantic_available=retriever is not None, engine=effective_mode if query else "all",
+                             total=0, items=[])
     if query and mode != "literal" and retriever is not None:
         visible, _ = _references(session, novel_id, scope, "")
         authorized = frozenset(_candidates(session, novel_id, visible))

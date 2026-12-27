@@ -1,21 +1,25 @@
 import json
+import sqlite3
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from backend.app.api.knowledge import knowledge_router
-from backend.app.models import Base, DecisionRecord, Entity, Novel, ResearchDocument
-from backend.app.services.knowledge_index import install_knowledge_index
+from backend.app.models import (
+    Base, Chapter, DecisionRecord, Entity, Novel, ResearchDocument, StoryPlotLine, StoryPlotNode,
+)
+from backend.app.services.knowledge_index import install_knowledge_index, install_story_index
 from backend.app.services.research_search import install_research_index
 from backend.app.services.semantic_retrieval import (
     Candidate, EmbeddingProvider, HybridRetriever, InMemoryVectorIndex, Match, Reranker, RetrievalResult,
@@ -47,6 +51,24 @@ def decision(identifier: str, status: str = "accepted", **fields: Any) -> Decisi
     return DecisionRecord(**(values | fields))
 
 
+def chapter(identifier: str, status: str = "已完成", **fields: Any) -> Chapter:
+    values = dict(id=identifier, novel_id="book", title="舟行夜话", content="潮汐暗号", position=1,
+                  status=status, revision=4, **TIMES)
+    return Chapter(**(values | fields))
+
+
+def node(identifier: str, status: str = "已完成", **fields: Any) -> StoryPlotNode:
+    values = dict(id=identifier, novel_id="book", title="意外转向", summary="潮汐暗号", kind="揭示",
+                  status=status, revision=5, **TIMES)
+    return StoryPlotNode(**(values | fields))
+
+
+def line(identifier: str, **fields: Any) -> StoryPlotLine:
+    values = dict(id=identifier, novel_id="book", name="寻找故乡", description="潮汐暗号", kind="悬疑线",
+                  revision=6, **TIMES)
+    return StoryPlotLine(**(values | fields))
+
+
 class KnowledgeSearchTests(unittest.TestCase):
     def setUp(self) -> None:
         self.engine = create_engine(
@@ -55,7 +77,8 @@ class KnowledgeSearchTests(unittest.TestCase):
         self.addCleanup(self.engine.dispose)
         with self.engine.begin() as connection:
             connection.exec_driver_sql("PRAGMA foreign_keys=ON")
-            for table in ("project_types", "novels", "entities", "decision_records", "research_documents"):
+            for table in ("project_types", "novels", "entities", "decision_records", "research_documents",
+                          "chapters", "story_plot_nodes", "story_plot_lines"):
                 Base.metadata.tables[table].create(connection)
         self.insert(*(Novel(id=identifier, title="本书", genre="历史", cover="moon", target=100, **TIMES)
                       for identifier in ("book", "other")))
@@ -90,8 +113,9 @@ class KnowledgeSearchTests(unittest.TestCase):
 
     def install(self) -> None:
         with self.engine.begin() as connection:
-            if not install_knowledge_index(connection) or not install_research_index(connection):
-                self.skipTest("SQLite FTS5 trigram is unavailable")
+            for install in (install_knowledge_index, install_research_index, install_story_index):
+                if not install(connection):
+                    self.skipTest("SQLite FTS5 trigram is unavailable")
 
     def page(self, **params: Any) -> dict[str, Any]:
         response = self.client.get(URL, params=params)
@@ -130,6 +154,74 @@ class KnowledgeSearchTests(unittest.TestCase):
                 })
                 self.assertEqual(item["category"], category)
                 self.assertIsNone(item["score"])
+
+    def test_source_and_category_intersection_precedes_paging_even_for_shared_ids(self) -> None:
+        self.insert(
+            entity("same", content="潮汐暗号"), research("same", content="潮汐暗号"),
+            decision("same", author_decision="潮汐暗号"), chapter("same"), node("same"), line("same"),
+            chapter("other", novel_id="other"), node("other", novel_id="other"), line("other", novel_id="other"),
+        )
+        expected = {
+            "entity": ("official", "已确认", 3), "research": ("external", "external", 2),
+            "decision": ("official", "accepted", 1), "chapter": ("official", "已完成", 4),
+            "plot_node": ("official", "已完成", 5), "plot_line": ("pending", "待确认", 6),
+        }
+        for query in ("", "潮汐暗号"):
+            page = self.page(q=query)
+            self.assertEqual(page, self.page(q=query, source="all"))
+            self.assertEqual(page["total"], 6)
+            self.assertEqual({item["type"] for item in page["items"]}, set(expected))
+            for source, metadata in expected.items():
+                with self.subTest(query=query, source=source):
+                    filtered = self.page(q=query, source=source, limit=1)
+                    self.assertEqual(filtered["total"], 1)
+                    item, = filtered["items"]
+                    self.assertEqual((item["type"], item["id"]), (source, "same"))
+                    self.assertEqual((item["category"], item["status"], item["revision"]), metadata)
+                    self.assertEqual(self.page(q=query, source=source, offset=1)["items"], [])
+                    for category in ("official", "pending", "external"):
+                        result = self.page(q=query, source=source, category=category)
+                        wanted = [item] if category == metadata[0] else []
+                        self.assertEqual((result["total"], result["items"]), (len(wanted), wanted))
+
+    def test_only_completed_chapters_and_nodes_are_official(self) -> None:
+        self.insert(chapter("complete"), node("complete"), line("line"),
+                    *(chapter(status, status) for status in ("草稿", "写作中")),
+                    *(node(status, status) for status in ("草稿", "计划中", "进行中", "搁置")))
+        official = self.page(q="潮汐", category="official")
+        self.assertEqual([(item["type"], item["status"]) for item in official["items"]],
+                         [("chapter", "已完成"), ("plot_node", "已完成")])
+        pending = self.page(q="潮汐", category="pending")
+        self.assertEqual(pending["total"], 7)
+        self.assertCountEqual([item["status"] for item in pending["items"]],
+                              ["草稿", "写作中", "草稿", "计划中", "进行中", "搁置", "待确认"])
+        self.assertEqual(self.page(q="潮汐", category="external")["total"], 0)
+
+    def test_story_indexes_and_fallback_return_the_same_bounded_literal_excerpts(self) -> None:
+        phrase = '潮汐 "OR" %_\\🌙'
+        body = "前" * 300 + phrase + "后" * 300 + "隐藏尾段"
+        self.insert(chapter("chapter", content=body), node("node", summary=body), line("line", description=body),
+                    chapter("foreign", novel_id="other", content=body), node("foreign", novel_id="other", summary=body),
+                    line("foreign", novel_id="other", description=body))
+        for engine in ("substring", "fts5"):
+            if engine == "fts5":
+                self.install()
+            page = self.page(q=phrase)
+            self.assertEqual((page["engine"], page["total"]), (engine, 3))
+            self.assertNotIn("隐藏尾段", str(page))
+            for item in page["items"]:
+                self.assertEqual(item["excerpt"], "前" * 30 + phrase + "后" * (150 - len(phrase)))
+            for query, source in (("舟行夜", "chapter"), ("意外转", "plot_node"), ("寻找故", "plot_line"),
+                                  ("揭示", "plot_node"), ("悬疑线", "plot_line")):
+                match = self.page(q=query)
+                self.assertEqual(match["engine"], "substring" if len(query) < 3 else engine)
+                hit, = match["items"]
+                self.assertEqual(hit["type"], source)
+                self.assertIn(query, hit["title"] + hit["excerpt"])
+            short = self.page(q="潮汐")
+            self.assertEqual((short["engine"], short["total"]), ("substring", 3))
+            for query in ('潮汐 OR 不存在', "#6B9B83", "已完成", "待确认", "潮汐暗号"):
+                self.assertEqual(self.page(q=query)["total"], 0)
 
     def assert_decisions(self, engine: str) -> None:
         for query in ("旧稿独有", "未采用建议", "提议原因", "已拒绝决定", "已替代决定", "其他作品决定", "原始证据"):
@@ -211,6 +303,7 @@ class KnowledgeSearchTests(unittest.TestCase):
 
     def test_invalid_requests_and_unknown_novel(self) -> None:
         for params in ({"q": "🌙" * 121}, {"q": "越\x00界"}, {"category": "unknown"}, {"mode": "vector"},
+                       {"source": "branch"}, {"source": "research_document"}, {"source": "chapter,plot_line"},
                        {"limit": 0}, {"limit": 101}, {"offset": -1}, {"offset": 2**53}, {"offset": "0.5"}):
             with self.subTest(params=params):
                 self.assertEqual(self.client.get(URL, params=params).status_code, 422)
@@ -277,6 +370,56 @@ class KnowledgeSearchTests(unittest.TestCase):
         ]))
         self.assertEqual(page["total"], 0)
 
+    def test_story_filters_bind_literal_and_vector_candidates_and_failure_fallback(self) -> None:
+        self.insert(chapter("same"), chapter("draft", "写作中"), node("same"), node("draft", "搁置"), line("same"),
+                    chapter("foreign", novel_id="other"), research("same", content="潮汐暗号"))
+        candidates = (
+            Candidate("book", "chapter", "same", 4, "official"),
+            Candidate("book", "chapter", "draft", 4, "pending"),
+            Candidate("book", "plot_node", "same", 5, "official"),
+            Candidate("book", "plot_node", "draft", 5, "pending"),
+            Candidate("book", "plot_line", "same", 6, "pending"),
+        )
+        leaks = (
+            replace(candidates[0], novel_id="other", source_id="foreign"), replace(candidates[1], revision=3),
+            replace(candidates[2], category="pending"), Candidate("book", "research_document", "same", 2, "external"),
+        )
+        index = Mock(spec=VectorIndex)
+        index.search.return_value = [ScoredCandidate(item, 0.8) for item in (*leaks, *candidates)]
+        retriever = Mock(wraps=HybridRetriever(self.provider, index))
+        self.client = self.make_client(retriever)
+        for mode in ("hybrid", "semantic"):
+            for candidate in candidates:
+                source = candidate.source_type
+                with self.subTest(mode=mode, source=source, category=candidate.category):
+                    page = self.page(q="潮汐暗号", mode=mode, source=source, category=candidate.category)
+                    self.assertEqual((page["mode"], page["total"]), (mode, 1))
+                    hit, = page["items"]
+                    self.assertEqual((hit["type"], hit["id"]), (source, candidate.source_id))
+                    self.assertEqual(index.search.call_args.kwargs["authorized"], frozenset([candidate]))
+                    self.assertEqual(retriever.search.call_args.kwargs["literal_candidates"],
+                                     [candidate] if mode == "hybrid" else [])
+        retriever.reset_mock()
+        self.provider.reset_mock()
+        for source, category in (("plot_line", "official"), ("chapter", "external"), ("decision", "pending")):
+            page = self.page(q="潮汐暗号", mode="hybrid", source=source, category=category)
+            self.assertEqual((page["total"], page["items"]), (0, []))
+        retriever.search.assert_not_called()
+        self.provider.embed.assert_not_called()
+        index.search.side_effect = RuntimeError("index unavailable")
+        fallback = self.page(q="潮汐暗号", mode="hybrid", source="plot_node", category="pending")
+        self.assertEqual((fallback["mode"], fallback["total"], fallback["items"][0]["id"]), ("literal", 1, "draft"))
+
+    def test_source_filter_applies_before_hybrid_cutoff_and_literal_has_no_cutoff(self) -> None:
+        self.insert(*(chapter(f"chapter-{number:03}", "草稿") for number in range(104)),
+                    *(node(f"node-{number:03}", "草稿", updated_at="2026-02-02T00:00:00Z") for number in range(120)))
+        self.install()
+        self.client = self.make_client(HybridRetriever(self.provider, InMemoryVectorIndex({})))
+        local = self.page(q="潮汐暗号", source="chapter", category="pending", offset=100)
+        self.assertEqual((local["engine"], local["total"], len(local["items"])), ("fts5", 104, 4))
+        hybrid = self.page(q="潮汐暗号", mode="hybrid", source="chapter", category="pending", offset=99)
+        self.assertEqual((hybrid["total"], hybrid["items"][0]["id"]), (100, "chapter-099"))
+
     def test_read_only_search_rechecks_changed_statuses_even_with_old_index_entries(self) -> None:
         self.install()
         self.insert(entity("site", name="北方海峡"), research("paper", title="北方海峡"),
@@ -298,6 +441,50 @@ class KnowledgeSearchTests(unittest.TestCase):
         self.assertEqual((page["items"][0]["category"], page["items"][0]["revision"]), ("pending", 3))
         self.assertEqual(self.page(q="北方海峡", mode="semantic")["total"], 0)
         self.assertEqual(self.page(q="北方海峡", mode="hybrid")["total"], 1)
+
+    def test_story_metadata_changes_refresh_scope_without_rewriting_postings(self) -> None:
+        self.install()
+        self.insert(chapter("chapter"), node("node"), line("line"))
+        self.assertEqual(self.page(q="潮汐暗号", category="official")["total"], 2)
+        with self.engine.begin() as connection:
+            before = connection.exec_driver_sql("SELECT total_changes()").scalar_one()
+            connection.execute(update(Chapter).values(status="写作中", revision=5, content=Chapter.content))
+            connection.execute(update(StoryPlotNode).values(status="搁置", revision=6, summary=StoryPlotNode.summary))
+            connection.execute(update(StoryPlotLine).values(position=2, color="#abcdef", revision=7))
+            self.assertEqual(connection.exec_driver_sql("SELECT total_changes()").scalar_one() - before, 3)
+        self.assertEqual(self.page(q="潮汐暗号", category="official")["items"], [])
+        page = self.page(q="潮汐暗号", category="pending")
+        self.assertEqual(page["engine"], "fts5")
+        self.assertEqual({item["type"]: item["revision"] for item in page["items"]},
+                         {"chapter": 5, "plot_node": 6, "plot_line": 7})
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("DROP TRIGGER chapters_fts_update")
+            connection.execute(update(Chapter).values(content="潮汐新号"))
+        fallback = self.page(q="潮汐新号", source="chapter")
+        self.assertEqual((fallback["engine"], fallback["total"]), ("substring", 1))
+        self.assertEqual(self.page(q="潮汐暗号", source="plot_line")["engine"], "fts5")
+        self.assertEqual(self.page(q="潮汐暗号")["total"], 2)
+
+    def test_partial_trigram_failure_keeps_0040_indexes_and_disables_stale_story_triggers(self) -> None:
+        self.install()
+        with self.engine.begin() as connection:
+            execute = connection.execute
+
+            def fail_on_node(statement):
+                if "CREATE VIRTUAL TABLE IF NOT EXISTS story_plot_nodes_fts" in str(statement):
+                    raise OperationalError(str(statement), (), sqlite3.OperationalError("no such tokenizer: trigram"))
+                return execute(statement)
+
+            with patch.object(connection, "execute", side_effect=fail_on_node):
+                self.assertFalse(install_story_index(connection))
+        self.insert(chapter("chapter"), node("node"), line("line"), entity("pier", content="潮汐暗号"))
+        for source in ("chapter", "plot_node", "plot_line", "entity"):
+            page = self.page(q="潮汐暗号", source=source)
+            self.assertEqual((page["engine"], page["total"]), ("fts5" if source == "entity" else "substring", 1))
+        with self.engine.begin() as connection:
+            self.assertTrue(install_story_index(connection))
+        rebuilt = self.page(q="潮汐暗号")
+        self.assertEqual((rebuilt["engine"], rebuilt["total"]), ("fts5", 4))
 
     def test_final_authorization_and_scores_do_not_trust_retriever_output(self) -> None:
         self.insert(decision("choice"), decision("hidden", "rejected"))

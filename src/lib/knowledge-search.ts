@@ -1,13 +1,17 @@
 const itemCategories = { official: "正式设定", pending: "待确认", external: "外部参考" } as const;
 export const categoryLabels = { all: "全部", ...itemCategories } as const;
 export const modeLabels = { literal: "字面检索", hybrid: "混合检索", semantic: "语义检索" } as const;
-export const sourceLabels = { entity: "知识实体", research: "研究资料", decision: "决策记录" } as const;
+export const sourceLabels = {
+  entity: "知识实体", research: "研究资料", decision: "决策记录", chapter: "章节", plot_node: "剧情节点", plot_line: "剧情线",
+} as const;
+export const sourceFilterLabels = { all: "全部来源", ...sourceLabels } as const;
 export const knowledgePageSize = 20;
 export const queryLimit = 120;
 export type KnowledgeCategory = keyof typeof categoryLabels;
 export type KnowledgeMode = keyof typeof modeLabels;
-export type KnowledgeRequest = { q: string; category: KnowledgeCategory; mode: KnowledgeMode; offset: number };
-export const initialSearch: KnowledgeRequest = { q: "", category: "all", mode: "literal", offset: 0 };
+export type KnowledgeSource = keyof typeof sourceFilterLabels;
+export type KnowledgeRequest = { q: string; category: KnowledgeCategory; source: KnowledgeSource; mode: KnowledgeMode; offset: number };
+export const initialSearch: KnowledgeRequest = { q: "", category: "all", source: "all", mode: "literal", offset: 0 };
 export type KnowledgeItem = {
   id: string; type: keyof typeof sourceLabels; title: string; category: keyof typeof itemCategories;
   status: string; excerpt: string; revision: number; score: number | null;
@@ -25,7 +29,8 @@ const engines: Record<string, string> = {
   hybrid: "混合匹配", semantic: "语义匹配",
 };
 const validNumber = (value: number) => Number.isSafeInteger(value) && value >= 0;
-const known = (labels: object, value: string) => typeof value === "string" && Object.hasOwn(labels, value);
+const validOffset = (value: number) => validNumber(value) && value % knowledgePageSize === 0;
+const known = (labels: object, value: unknown) => typeof value === "string" && Object.hasOwn(labels, value);
 
 export function statusLabel(status: string) {
   return known(statuses, status) ? statuses[status] : status || "未标注";
@@ -44,13 +49,17 @@ export function queryProblem(text: string) {
   return queryLength(text) > queryLimit ? "检索词最多 120 个字符，请缩短后重试。" : "";
 }
 
-export function knowledgePath(novelId: string, { q, category, mode, offset }: KnowledgeRequest) {
+export function isKnowledgeSource(value: unknown): value is KnowledgeSource {
+  return known(sourceFilterLabels, value);
+}
+
+export function knowledgePath(novelId: string, { q: keyword, category, source, mode, offset }: KnowledgeRequest) {
   if (!novelId.trim() || novelId === "." || novelId === ".." || novelId.includes("\0")) throw new Error("请先选择作品。");
-  const problem = queryProblem(q);
+  const problem = queryProblem(keyword);
   if (problem) throw new Error(problem);
-  if (!known(categoryLabels, category) || !known(modeLabels, mode)) throw new Error("检索类别或模式无效。");
-  if (!validNumber(offset) || offset % knowledgePageSize) throw new Error("检索分页位置无效。");
-  const query = new URLSearchParams({ q: q.trim(), category, mode, limit: String(knowledgePageSize), offset: String(offset) });
+  if (!isKnowledgeSource(source) || !known(categoryLabels, category) || !known(modeLabels, mode)) throw new Error("检索来源、类别或模式无效。");
+  if (!validOffset(offset)) throw new Error("检索分页位置无效。");
+  const query = new URLSearchParams({ q: keyword.trim(), category, source, mode, limit: String(knowledgePageSize), offset: String(offset) });
   return `/novels/${encodeURIComponent(novelId)}/knowledge/search?${query}`;
 }
 
@@ -62,10 +71,19 @@ export function knowledgeKey(item: KnowledgeItem) {
   return item.type + ":" + item.id;
 }
 
-function validItem(item: KnowledgeItem, category: KnowledgeCategory) {
+function validCategory(item: KnowledgeItem) {
+  if (item.type === "research") return item.category !== "official";
+  if (item.type === "plot_line") return item.category === "pending" && item.status === "待确认";
+  if (item.type === "chapter" || item.type === "plot_node") {
+    return item.category === (item.status === "已完成" ? "official" : "pending");
+  }
+  return true;
+}
+
+function validItem(item: KnowledgeItem, { category, source }: KnowledgeRequest) {
   return !!item && typeof item.id === "string" && !!item.id.trim() && known(sourceLabels, item.type) &&
-    known(itemCategories, item.category) &&
-    (category === "all" || category === item.category) && !(item.type === "research" && item.category === "official") &&
+    (source === "all" || source === item.type) && known(itemCategories, item.category) &&
+    (category === "all" || category === item.category) && validCategory(item) &&
     typeof item.title === "string" && typeof item.excerpt === "string" && typeof item.status === "string" &&
     validNumber(item.revision) && (item.score === null || Number.isFinite(item.score));
 }
@@ -74,7 +92,10 @@ export function checkKnowledgePage(page: KnowledgePage, novelId: string, request
   if (page?.novel_id !== novelId || page.query !== request.q.trim() || !known(modeLabels, page.mode) ||
       (page.mode !== request.mode && page.mode !== "literal") || typeof page.semantic_available !== "boolean" ||
       typeof page.engine !== "string" || !validNumber(page.total) || !Array.isArray(page.items) ||
-      page.items.length > Math.min(page.total, knowledgePageSize) || page.items.some(item => !validItem(item, request.category)) ||
+      !isKnowledgeSource(request.source) || !validOffset(request.offset) ||
+      (page.items.length === 0 && request.offset < page.total) ||
+      page.items.length > Math.min(knowledgePageSize, Math.max(0, page.total - request.offset)) ||
+      page.items.some(item => !validItem(item, request)) ||
       new Set(page.items.map(knowledgeKey)).size !== page.items.length) {
     throw new Error("检索结果与当前作品或条件不符，已停止展示。请重新检索。");
   }

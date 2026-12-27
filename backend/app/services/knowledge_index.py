@@ -1,4 +1,6 @@
-"""Local, novel-scoped literal search for entities and decision records."""
+"""Local, novel-scoped literal search over current knowledge and writing records."""
+from collections.abc import Collection
+
 from sqlalchemy import ColumnElement, column, func, literal_column, or_, select, table, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.engine.mock import MockConnection
@@ -6,10 +8,16 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 
-_FIELDS = {
+_KNOWLEDGE_FIELDS = {
     "entities": ("name", "kind", "content", "scope", "notes", "tags_json"),
     "decision_records": ("title", "author_decision", "suggested_content", "reason"),
 }
+_STORY_FIELDS = {
+    "chapters": ("title", "content"),
+    "story_plot_nodes": ("title", "summary", "kind"),
+    "story_plot_lines": ("name", "description", "kind"),
+}
+_FIELDS = _KNOWLEDGE_FIELDS | _STORY_FIELDS
 _OPERATIONS = ("insert", "delete", "update")
 _UNSUPPORTED = ("no such module: fts5", "no such tokenizer: trigram", "error in tokenizer constructor")
 _MAX_PHRASE = 64
@@ -29,8 +37,8 @@ def _values(source: str, prefix: str) -> str:
     )
 
 
-def _drop_triggers(connection: Connection) -> None:
-    for source in _FIELDS:
+def _drop_triggers(connection: Connection, sources: Collection[str]) -> None:
+    for source in sources:
         for operation in _OPERATIONS:
             connection.exec_driver_sql(f"DROP TRIGGER IF EXISTS {source}_fts_{operation}")
 
@@ -46,8 +54,8 @@ def drop_knowledge_index(connection: Connection) -> None:
     if isinstance(connection, MockConnection):
         return
     _begin_ddl(connection)
-    _drop_triggers(connection)
-    for source in _FIELDS:
+    _drop_triggers(connection, _KNOWLEDGE_FIELDS)
+    for source in _KNOWLEDGE_FIELDS:
         connection.exec_driver_sql(f"DROP TABLE IF EXISTS {source}_fts_keys")
         try:
             connection.exec_driver_sql(f"DROP TABLE IF EXISTS {source}_fts")
@@ -107,22 +115,30 @@ def _install(connection: Connection, source: str) -> None:
         """))
 
 
-def install_knowledge_index(connection: Connection) -> bool:
-    """Rebuild both optional indexes atomically without committing the caller's work."""
+def _install_indexes(connection: Connection, sources: Collection[str]) -> bool:
+    """Rebuild one migration's indexes atomically without committing the caller's work."""
     if isinstance(connection, MockConnection):
         return False
     _begin_ddl(connection)
     try:
         with connection.begin_nested():
-            _drop_triggers(connection)
-            for source in _FIELDS:
+            _drop_triggers(connection, sources)
+            for source in sources:
                 _install(connection, source)
     except OperationalError as error:
         if not str(error.orig).lower().startswith(_UNSUPPORTED):
             raise
-        _drop_triggers(connection)
+        _drop_triggers(connection, sources)
         return False
     return True
+
+
+def install_knowledge_index(connection: Connection) -> bool:
+    return _install_indexes(connection, _KNOWLEDGE_FIELDS)
+
+
+def install_story_index(connection: Connection) -> bool:
+    return _install_indexes(connection, _STORY_FIELDS)
 
 
 def _available(session: Session, index: str) -> bool:
@@ -171,3 +187,15 @@ def entity_matches(session: Session, novel_id: str, query: str) -> tuple[ColumnE
 
 def decision_matches(session: Session, novel_id: str, query: str) -> tuple[ColumnElement[bool], str]:
     return _matches(session, "decision_records", novel_id, query)
+
+
+def chapter_matches(session: Session, novel_id: str, query: str) -> tuple[ColumnElement[bool], str]:
+    return _matches(session, "chapters", novel_id, query)
+
+
+def plot_node_matches(session: Session, novel_id: str, query: str) -> tuple[ColumnElement[bool], str]:
+    return _matches(session, "story_plot_nodes", novel_id, query)
+
+
+def plot_line_matches(session: Session, novel_id: str, query: str) -> tuple[ColumnElement[bool], str]:
+    return _matches(session, "story_plot_lines", novel_id, query)
