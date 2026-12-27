@@ -2,7 +2,11 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-文档同步至 v1.5.16：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，`0029_run_recovery` 为 run 增加图片请求、受限恢复标记及唯一续跑来源关系，`0030_agent_teams` 新增作品级团队及成员职责/依赖数据，`0031_proposals` 新增章节提案与逐项审批，`0032_proposal_reanalysis` 关联复核运行，`0033_workflow_engine` 新增工作流定义、运行、节点任务与日志，`0034_book_blueprints`、`0035_blueprint_grants` 增加蓝图与运行授权快照；密钥只存于本机 `.env.local`，不进入数据库。作品备份仍为 v21，尚未包含 Agent 档案、Provider、团队、Proposal、工作流或蓝图。图片只在当前请求中转发，不存入 run/task。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案/Provider/团队和 Proposal 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+文档同步至 v1.5.17：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，`0029_run_recovery` 为 run 增加图片请求、受限恢复标记及唯一续跑来源关系，`0030_agent_teams` 新增作品级团队及成员职责/依赖数据，`0031_proposals` 新增章节提案与逐项审批，`0032_proposal_reanalysis` 关联复核运行，`0033_workflow_engine` 新增工作流定义、运行、节点任务与日志，`0034_book_blueprints`、`0035_blueprint_grants` 增加蓝图与运行授权快照；密钥只存于本机 `.env.local`，不进入数据库。作品备份仍为 v21，尚未包含 Agent 档案、Provider、团队、Proposal、工作流或蓝图。图片只在当前请求中转发，不存入 run/task。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案/Provider/团队和 Proposal 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+
+## 分析数据来源
+
+分析中心在单个 SQLite 只读事务内查询当前作品的章节、版本、人物、出场、剧情线、节点、连线及伏笔。新增字数使用相邻章节版本，避免把未分作品的 `writing_log` 混入作品统计。仅在请求时聚合，不保存分析快照，不新增表或更改作品包。
 
 ## 当前连接和迁移
 
@@ -120,4 +124,4 @@ v1.2.0 的 7 种内置模板、自定义 typed schema 及字段值属于历史�
 
 已有白名单 AND/OR/NOT 只读评估、结构/一致性报告、结构化时间冲突分析、自动布局、会话位置撤销/重做、剧情历史恢复，以及伏笔网络/章节时间线；不再将这些写成未建模。全图操作级撤销、自定义等级、人物/地点完整时间约束、Agent 伏笔建议、规则自动语义一致性和完整跨域影响图仍未完成。
 
-Agent 档案 CRUD、全局/作品范围、Provider 绑定/密钥引用、运行前跨作品校验、固定角色运行快照和部分成功成果采用已有实现；受限只读上下文 capability 已接入 runtime，但尚非通用工具授权。v1.5.6 增加受限、显式 run 续跑；v1.5.7 增加团队/成员职责/依赖配置与 API 环校验，v1.5.14 已支持团队顺序和并行调度；完整身份/所有者边界、逐工具授权、分层记忆、DAG/团队任务恢复仍待完成。Phase 7 章节提案已支持逐项审批与模型复核；持久 DAG 与整书蓝图已接入，Decision、研究/检索、平行分支、未来全域备份和最终验收仍保留。实体删除入口保护已知关联，事件/时间线/伏笔删除会清理节点引用，章节删除提供保护与归档，但多态目标 ID 没有全部数据库外键。按 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) 继续开发和验收，不以局部实现宣称 Phase 完成。应用为 `1.5.16`，与备份 v21 独立。
+Agent 档案 CRUD、全局/作品范围、Provider 绑定/密钥引用、运行前跨作品校验、固定角色运行快照和部分成功成果采用已有实现；受限只读上下文 capability 已接入 runtime，但尚非通用工具授权。v1.5.6 增加受限、显式 run 续跑；v1.5.7 增加团队/成员职责/依赖配置与 API 环校验，v1.5.14 已支持团队顺序和并行调度；完整身份/所有者边界、逐工具授权、分层记忆、DAG/团队任务恢复仍待完成。Phase 7 章节提案已支持逐项审批与模型复核；持久 DAG 与整书蓝图已接入，Decision、研究/检索、平行分支、未来全域备份和最终验收仍保留。实体删除入口保护已知关联，事件/时间线/伏笔删除会清理节点引用，章节删除提供保护与归档，但多态目标 ID 没有全部数据库外键。按 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) 继续开发和验收，不以局部实现宣称 Phase 完成。应用为 `1.5.17`，与备份 v21 独立。

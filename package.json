@@ -1,12 +1,13 @@
 {
   "name": "novelos",
-  "version": "1.5.16",
+  "version": "1.5.17",
   "private": true,
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 2527",
     "build": "next build",
     "start": "next start --hostname 127.0.0.1 --port 2527",
     "typecheck": "tsc --noEmit",
+    "test:insights": "node --test scripts/test-insights.mjs",
     "test:blueprint-draft": "node --test scripts/test-blueprint-draft.mjs",
     "test:workflow-draft": "node --test scripts/test-workflow-draft.mjs",
     "test:proposal-diff": "node --test scripts/test-proposal-diff.mjs",

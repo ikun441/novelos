@@ -596,6 +596,8 @@ class StoryPlotRepository:
 
     def _reference_view(self, reference: StoryPlotNodeReference) -> dict:
         target = self.session.get(REFERENCE_MODELS[reference.target_type], reference.target_id)
+        if target is not None and target.novel_id != reference.novel_id:
+            raise HTTPException(409, "剧情节点关联目标不属于当前作品，请检查关联。")
         if isinstance(target, Entity):
             target_name, target_kind = target.name, target.kind
         elif isinstance(target, (Chapter, StoryEvent, Foreshadowing)):
@@ -609,7 +611,12 @@ class StoryPlotRepository:
             target_name, target_kind = target.name, "时间线"
         else:
             target_name, target_kind = reference.target_id, reference.target_type
-        return record_values(reference) | {"target_name": target_name, "target_kind": target_kind}
+        return {
+            "id": reference.id, "target_type": reference.target_type, "target_id": reference.target_id,
+            "relation": reference.relation, "evidence": reference.evidence,
+            "target_name": target_name, "target_kind": target_kind,
+            "created_at": reference.created_at, "updated_at": reference.updated_at,
+        }
 
     def node_view(self, node: StoryPlotNode) -> dict:
         result = record_values(node)
