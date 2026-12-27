@@ -1,3 +1,5 @@
+import type { StoryOptions, StorySelection } from "./story-context";
+
 export type Novel = {
   id: string;
   title: string;
@@ -533,7 +535,7 @@ export type ProposalCreateRequest = {
   evidence: ProposalEvidence[];
 };
 export type RunContextMode = "current" | "selected" | "adjacent" | "full_book";
-export type RunContextSelection = {
+export type RunContextSelection = StorySelection & {
   mode: RunContextMode;
   anchor_chapter_id: string | null;
   chapter_ids: string[];
@@ -547,12 +549,19 @@ export type RunCreateRequest = {
   roles?: AgentRole[];
   agent_profile_ids: Partial<Record<AgentRole, string>>;
   context: RunContextSelection;
+  expected_story_snapshot?: string;
   images: Array<{ data_url: string }>;
   team_id?: string;
   team_parallel?: boolean;
 };
-export type RunContextItem = { type: "project" | "chapter" | "entity" | "character_domain" | "decision"; id: string; title: string; source: string };
+export type RunContextItem = {
+  type: "project" | "chapter" | "entity" | "character_domain" | "decision" | "plot_line" | "plot_node" | "plot_edge" | "story_event";
+  id: string;
+  title: string;
+  source: string;
+};
 export type RunContextPreview = {
+  story_snapshot?: string;
   selected: RunContextItem[];
   excluded: Array<RunContextItem & { reason: string }>;
   excluded_count: number;
@@ -566,6 +575,7 @@ export type RunContextPreview = {
 export type RunContextOptions = {
   preview: RunContextPreview;
   available: {
+    story: StoryOptions;
     chapters: Array<{ id: string; title: string; position: number; status: string; selected: boolean }>;
     entities: Array<{ id: string; name: string; kind: string; status: string; selected: boolean }>;
   };

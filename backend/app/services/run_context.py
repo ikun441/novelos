@@ -1,4 +1,5 @@
 """Resolve and bound the exact project material available to an Agent run."""
+import hashlib
 import json
 import math
 
@@ -6,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from backend.app.models import Chapter, DecisionRecord, Entity, Novel
+from backend.app.services.story_context import story_candidates, story_options
 from backend.app.models.characters import (
     CharacterAppearance,
     CharacterDomainVersion,
@@ -147,20 +149,36 @@ def _character_domain_data(session, character, novel_id, entity_by_id, chapter_b
     }
 
 
+def _directory(session, novel_id):
+    chapters = session.execute(select(Chapter.id, Chapter.title, Chapter.position, Chapter.status).where(
+        Chapter.novel_id == novel_id,
+    ).order_by(Chapter.position, Chapter.id)).all()
+    entities = session.execute(select(Entity.id, Entity.name, Entity.kind, Entity.status).where(
+        Entity.novel_id == novel_id,
+    ).order_by(Entity.kind, Entity.name, Entity.id)).all()
+    return chapters, entities
+
+
+def run_context_options(session, novel_id, directory=None, chapter_ids=(), entity_ids=()):
+    chapters, entities = directory if directory is not None else _directory(session, novel_id)
+    return {
+        "chapters": [dict(row._mapping, selected=row.id in chapter_ids) for row in chapters],
+        "entities": [dict(row._mapping, selected=row.id in entity_ids) for row in entities],
+        "story": story_options(session, novel_id),
+    }
+
+
 def resolve_run_context(session, novel_id, selection, *, for_run=False, character_id=None, review_suggestion=None):
     novel = session.get(Novel, novel_id)
     if novel is None:
         raise HTTPException(404, "作品不存在，或已被删除。")
-    chapters = list(session.scalars(
-        select(Chapter).where(Chapter.novel_id == novel_id).order_by(Chapter.position, Chapter.id)
-    ))
-    entities = list(session.scalars(
-        select(Entity).where(Entity.novel_id == novel_id).order_by(Entity.kind, Entity.name, Entity.id)
-    ))
+    if review_suggestion is not None and selection.has_story_selection:
+        raise HTTPException(422, "提案复核不能附加剧情线或时间段。")
+    chapters, entities = _directory(session, novel_id)
     chapter_by_id = {chapter.id: chapter for chapter in chapters}
     entity_by_id = {entity.id: entity for entity in entities}
     anchor_id = selection.anchor_chapter_id
-    if anchor_id is None:
+    if anchor_id is None and not (selection.has_story_selection and selection.mode in ("selected", "full_book")):
         anchor = next((chapter for chapter in reversed(chapters) if chapter.status == "写作中"), chapters[-1] if chapters else None)
         anchor_id = anchor.id if anchor else None
     if anchor_id and anchor_id not in chapter_by_id:
@@ -170,8 +188,8 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
     if selection.mode == "current":
         selected_chapters = [chapter_by_id[anchor_id]]
     elif selection.mode == "selected":
-        if not selection.chapter_ids and not selection.entity_ids and not selection.decision_ids:
-            raise HTTPException(422, "请至少选择一个章节、设定或决策作为上下文。")
+        if not (selection.chapter_ids or selection.entity_ids or selection.decision_ids or selection.has_story_selection):
+            raise HTTPException(422, "请至少选择章节、设定、剧情线、时间段或决策中的一项。")
         if any(chapter_id not in chapter_by_id for chapter_id in selection.chapter_ids):
             raise HTTPException(422, "上下文包含不属于当前作品的章节。")
         chapter_ids = set(selection.chapter_ids)
@@ -190,6 +208,13 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
     if any(entity_id not in entity_by_id for entity_id in selected_entity_ids):
         raise HTTPException(422, "上下文包含不属于当前作品的设定或人物。")
     selected_entities = [entity for entity in entities if entity.id in selected_entity_ids]
+    chapter_query = select(Chapter.id, Chapter.content).where(Chapter.novel_id == novel_id)
+    entity_query = select(Entity).where(Entity.novel_id == novel_id)
+    if selection.mode != "full_book":
+        chapter_query = chapter_query.where(Chapter.id.in_(selected_chapter_ids))
+        entity_query = entity_query.where(Entity.id.in_(selected_entity_ids))
+    chapter_contents = dict(session.execute(chapter_query).all()) if selected_chapter_ids else {}
+    entity_contents = {row.id: _entity_data(row) for row in session.scalars(entity_query)} if selected_entity_ids else {}
 
     novel_data = {
         "title": novel.title, "subtitle": novel.subtitle,
@@ -204,13 +229,13 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         "source": f"章节 · 第 {chapter.position + 1} 章",
         "content": {
             "id": chapter.id, "title": chapter.title, "status": chapter.status,
-            "position": chapter.position, "content": chapter.content,
+            "position": chapter.position, "content": chapter_contents.get(chapter.id),
         }, "selected": chapter.id in selected_chapter_ids,
     } for chapter in chapters)
     candidates.extend({
         "type": "entity", "id": entity.id, "title": entity.name,
         "source": f"{entity.kind} · {entity.name}",
-        "content": _entity_data(entity), "selected": entity.id in selected_entity_ids,
+        "content": entity_contents.get(entity.id), "selected": entity.id in selected_entity_ids,
     } for entity in entities)
     if character_id:
         character = entity_by_id.get(character_id)
@@ -223,6 +248,9 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
             "content": _character_domain_data(session, character, novel_id, entity_by_id, chapter_by_id),
             "selected": True,
         })
+
+    if selection.has_story_selection:
+        candidates.extend(story_candidates(session, novel_id, selection))
 
     if selection.decision_ids:
         if review_suggestion is not None:
@@ -288,19 +316,18 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
             "chapter_ids": [chapter.id for chapter in selected_chapters],
             "entity_ids": [entity.id for entity in selected_entities],
             "decision_ids": selection.decision_ids,
+            "plot_line_ids": selection.plot_line_ids,
+            "time_range": selection.time_range.model_dump() if selection.time_range else None,
             "neighbor_count": selection.neighbor_count,
         },
     }
-    available = {
-        "chapters": [{
-            "id": chapter.id, "title": chapter.title, "position": chapter.position,
-            "status": chapter.status, "selected": chapter.id in selected_chapter_ids,
-        } for chapter in chapters],
-        "entities": [{
-            "id": entity.id, "name": entity.name, "kind": entity.kind,
-            "status": entity.status, "selected": entity.id in selected_entity_ids,
-        } for entity in entities],
-    }
     if for_run and not preview["can_run"]:
-        raise HTTPException(413, "所选上下文超过安全容量，请减少所选章节、设定或决策后再启动。")
+        raise HTTPException(413, "所选上下文超过安全容量，请减少章节、设定、剧情资料或决策后再启动。")
+    if selection.has_story_selection and preview["can_run"]:
+        encoded = json.dumps([novel_id, preview["selection"], included], ensure_ascii=False,
+                             sort_keys=True, separators=(",", ":"), allow_nan=False)
+        preview["story_snapshot"] = hashlib.sha256(encoded.encode()).hexdigest()
+    available = {} if for_run else run_context_options(
+        session, novel_id, (chapters, entities), selected_chapter_ids, selected_entity_ids,
+    )
     return {"included": included, "preview": preview, "available": available}

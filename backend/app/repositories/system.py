@@ -268,6 +268,12 @@ class RunRepository:
             "read_decisions" in snapshot["capabilities"] for snapshot in profile_snapshots.values()
         )):
             raise HTTPException(403, "请先选择已授权读取创作决策的 Agent 档案。")
+        if payload.context.has_story_selection and (mode != "model" or not any(
+            "read_story_graph" in snapshot["capabilities"] for snapshot in profile_snapshots.values()
+        )):
+            raise HTTPException(403, "请先选择已授权读取剧情图的 Agent 档案。")
+        if context["preview"].get("story_snapshot") != payload.expected_story_snapshot:
+            raise HTTPException(409, "剧情线、时间段或所选材料已变化，请重新核对上下文预览。")
         if payload.images and not any(
             "read_images" in snapshot["capabilities"]
             for snapshot in profile_snapshots.values()

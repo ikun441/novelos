@@ -2,7 +2,13 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.6.3。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。卷结构、研究资料及引文与剧情历史使用 v22 作品备份（兼容 v1–v21）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.6.4。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。卷结构、研究资料及引文与剧情历史使用 v22 作品备份（兼容 v1–v21）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+
+## 剧情与事件上下文
+
+- GET /api/novels/{id}/context-options 返回 chapters、entities 及 story（plot_lines 和 ranges.world / ranges.narrative）。目录只含标识、名称、状态等元数据，轴范围为 {min,max} 或 null。作品不存在返回 404。
+- POST /api/novels/{id}/context-preview 可选查询参数 character_id，须与创建时的分析人物一致。请求体为上下文选择，plot_line_ids 为最多 30 个本书剧情线 ID，按首次出现去重。time_range 为 null 或 {axis: "world" | "narrative", start: 整数, end: 整数}，两端包含，范围 ±10⁹，起点不大于终点。selected 模式可以只选剧情材料。跨书、空区间或提案复核混入剧情均为 422。
+- 响应 available 为目录，preview 列出来源、排除原因、字符数、估算 token 和可运行状态，不返回正文。手选剧情且未超限时返回 preview.story_snapshot。POST /api/runs 在请求顶层原样提交 expected_story_snapshot，context 仍为选择对象；丢失或已变化返回 409，超量为 413。无剧情的旧请求无需该字段。无获授权的可用角色不得调度。
 
 ## 实验分支
 
@@ -192,6 +198,7 @@ GET /api/audit-events?novel_id=...&limit=50&before=...&before_id=...。limit 为
 | POST /api/novels/{id}/chapters；PATCH /api/chapters/{id} | 章节创建/乐观 revision 保存并追加完整版本 |
 | PUT /api/novels/{id}/chapters/order；GET /api/novels/{id}/search?q=… | revision 保护章节排序；作品内章节全文搜索 |
 | GET /api/chapters/{id}/history；PUT /api/chapters/{id}/versions/{version_id}/mark；POST /api/chapters/{id}/versions/{version_id}/restore | 完整章节版本记录、标记及以新 revision 恢复 |
+| GET /api/novels/{id}/context-options | 仅作品目录与事件排序值范围，不提供正文 |
 | POST /api/novels/{id}/context-preview | 根据选择返回上下文来源、token/字符估算、排除项及容量校验 |
 | POST /api/chapters/{id}/assist | 对选中文字生成 AI 编辑建议；校验章节 revision 和作品内引用。可附带 `images`（默认空列表），最多 3 项 PNG/JPEG/WebP `data_url`，单张不超过 2 MiB、合计不超过 6 MiB、像素上限 2000 万；应用校验真实格式后仅在当前请求中传给已配置模型，不落库、不回显。模型或格式拒绝图片时返回清晰错误。`action=world` 必须选择至少一条本作品世界规则；当前未过期的作者正文依据最多带入 4 条/规则、每条截取 800 字符；过期依据不加入模型上下文。模型仍仅返回作者审阅的 `analysis` 与 `suggestion`，不会直接修改章节 |
 | POST /api/notes；PUT/DELETE /api/notes/{id} | 笔记 CRUD |

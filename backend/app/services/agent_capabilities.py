@@ -16,6 +16,7 @@ AGENT_CAPABILITY_DEPENDENCIES = {
     "read_character_psychology": "read_characters",
 }
 _CAPABILITY_SET = frozenset(AGENT_CAPABILITY_CODES)
+STORY_CONTEXT_TYPES = ("plot_line", "plot_node", "plot_edge", "story_event")
 _CHARACTER_PRIVATE_FIELDS = (
     "content", "notes", "character_profile", "jung", "bazi", "ocean",
 )
@@ -54,6 +55,9 @@ def filter_agent_context(sources: list[dict], capabilities: set[str]) -> list[di
             filtered_content = content
         elif source_type == "decision":
             permitted = "read_decisions" in capabilities
+            filtered_content = content
+        elif source_type in STORY_CONTEXT_TYPES:
+            permitted = "read_story_graph" in capabilities
             filtered_content = content
         elif source_type == "entity":
             if content.get("kind") == "角色":
@@ -102,6 +106,8 @@ def capabilities_for_context(sources: list[dict]) -> set[str]:
             capabilities.add("read_chapters")
         elif source_type == "decision":
             capabilities.add("read_decisions")
+        elif source_type in STORY_CONTEXT_TYPES:
+            capabilities.add("read_story_graph")
         elif source_type == "entity":
             if content.get("kind") == "角色":
                 capabilities.add("read_characters")

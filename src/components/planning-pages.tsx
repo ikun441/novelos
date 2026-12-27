@@ -140,7 +140,7 @@ const agentCapabilityOptions: { id: AgentCapability; label: string; detail: stri
   { id: "read_character_psychology", label: "人物档案与心理", detail: "档案、荣格八维、八字、OCEAN 与动态状态" },
   { id: "read_relationships", label: "人物关系", detail: "关系记录与双方认知" },
   { id: "read_world", label: "世界观与地点", detail: "仅限本次运行选中的设定" },
-  { id: "read_story_graph", label: "人物出场与剧情节点", detail: "仅限剧情节点与出场记录，不附带人物档案" },
+  { id: "read_story_graph", label: "剧情图与故事事件", detail: "协作可读取手选剧情线、所属节点及内部连线、指定时段事件和人物出场记录，不附带人物档案" },
   { id: "read_branches", label: "实验分支", detail: "只分析已保存的实验稿，还需授予所含资料的读取权限" },
   { id: "read_images", label: "本次运行附带图片", detail: "协作消息中临时附加的图片" },
   { id: "read_decisions", label: "创作决策", detail: "仅限本轮手选的历史决策摘要，不含原稿与建议正文" },

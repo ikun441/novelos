@@ -246,10 +246,10 @@ class NovelRepository:
     def list(self) -> list[Novel]:
         return list(self.session.scalars(select(Novel).order_by(Novel.updated_at.desc())))
 
-    def context_preview(self, novel_id: str, selection):
+    def context_preview(self, novel_id: str, selection, *, character_id: str | None = None):
         from backend.app.services.run_context import resolve_run_context
 
-        return resolve_run_context(self.session, novel_id, selection)
+        return resolve_run_context(self.session, novel_id, selection, character_id=character_id)
 
     def view(self, novel: Novel | str) -> dict:
         if isinstance(novel, str):

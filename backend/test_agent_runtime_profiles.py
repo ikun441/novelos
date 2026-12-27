@@ -182,6 +182,169 @@ class AgentRuntimeProfileTests(unittest.TestCase):
         self.assertNotIn("章节权限产物", calls[1]["prompt"])
         self.assertIsNone(calls[1]["images"])
 
+    def story_source(self, resource, **fields):
+        response = self.client.post(f"/api/novels/novel-moon/{resource}", json=fields)
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def story_fixture(self):
+        line = self.story_source("plot-lines", name="渡口案", description="失踪支线证词")
+        nodes = []
+        for title in ("渡船靠岸", "密信浮现"):
+            node = self.story_source("plot-nodes", title=title, summary="只属于剧情线的证据")
+            linked = self.client.put(f"/api/plot-nodes/{node['id']}/plot-lines", json={
+                "revision": node["revision"], "plot_line_ids": [line["id"]],
+            })
+            self.assertEqual(linked.status_code, 200, linked.text)
+            nodes.append(node["id"])
+        self.story_source("plot-edges", source=nodes[0], target=nodes[1], kind="条件", condition="私密条件")
+        self.story_source("story-events", title="风雪", description="冰封渡口的证据", world_time_order=-3,
+                          narrative_order=3, author_time="仅限作者的备忘")
+        self.story_source("story-events", title="春汛", description="另一段时间的证据", world_time_order=6,
+                          narrative_order=1)
+        return {"mode": "selected", "plot_line_ids": [line["id"]],
+                "time_range": {"axis": "world", "start": -3, "end": -3}}
+
+    def story_preview(self, selection, character_id=None):
+        response = self.client.post("/api/novels/novel-moon/context-preview", json=selection,
+                                    params={"character_id": character_id} if character_id else {})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["preview"]
+
+    def test_story_directory_preview_and_submission_are_scoped_and_bounded(self):
+        selection = self.story_fixture()
+        directory = self.client.get("/api/novels/novel-moon/context-options").json()
+        self.assertEqual(directory["story"]["ranges"], {"world": {"min": -3, "max": 6}, "narrative": {"min": 1, "max": 3}})
+        self.assertEqual(set(directory["story"]["plot_lines"][0]), {"id", "name", "kind", "revision"})
+        for group in ("chapters", "entities"):
+            self.assertTrue(all("content" not in item for item in directory[group]))
+        self.assertEqual(self.client.get("/api/novels/missing/context-options").status_code, 404)
+        full = self.story_preview({"mode": "full_book"})
+        self.assertNotIn("story_snapshot", full)
+        self.assertTrue(all(item["type"] in ("project", "chapter", "entity") for item in full["selected"]))
+        preview = self.story_preview(selection)
+        self.assertEqual([item["type"] for item in preview["selected"]], [
+            "project", "plot_line", "plot_node", "plot_node", "plot_edge", "story_event",
+        ])
+        self.assertEqual(preview["selected"][-1]["title"], "风雪")
+        self.assertEqual(len(preview["story_snapshot"]), 64)
+        narrative = self.story_preview({"mode": "selected", "time_range": {"axis": "narrative", "start": 1, "end": 1}})
+        self.assertEqual(narrative["selected"][-1]["title"], "春汛")
+        encoded = json.dumps([directory, preview], ensure_ascii=False)
+        for private in ("失踪支线证词", "只属于剧情线的证据", "私密条件", "冰封渡口的证据", "仅限作者的备忘"):
+            self.assertNotIn(private, encoded)
+        other = self.client.post("/api/novels", json={"title": "外书"}).json()["id"]
+        for target, context in ((other, selection), ("novel-moon", selection | {
+            "time_range": {"axis": "world", "start": 0, "end": 0},
+        })):
+            self.assertEqual(self.client.post(f"/api/novels/{target}/context-preview", json=context).status_code, 422)
+        request = {"novel_id": "novel-moon", "prompt": "复核", "context": selection}
+        with self.assertRaises(HTTPException) as review, main.unit_of_work() as work:
+            work.runs.create(RunCreate.model_validate(request), "model", review_suggestion="仅复核一章")
+        self.assertEqual(review.exception.status_code, 422)
+        for title in ("暴雪", "冰河"):
+            self.story_source("story-events", title=title, description="船" * 10000, world_time_order=-3)
+        large = self.story_preview(selection)
+        self.assertFalse(large["can_run"])
+        self.assertNotIn("story_snapshot", large)
+        self.assertEqual(large["excluded"][0]["type"], "story_event")
+        self.assertGreater(large["excluded_capacity_count"], 0)
+        self.assertEqual(self.client.post("/api/runs", json=request).status_code, 413)
+
+    def test_story_snapshot_conflicts_and_frozen_team_sources(self):
+        selection = self.story_fixture()
+        allowed = self.create_profile(capabilities=["read_story_graph"])
+        denied = self.create_profile(capabilities=["read_project", "read_chapters", "read_decisions"])
+        team = self.client.post("/api/agent-studio/teams", json={
+            "novel_id": "novel-moon", "name": "剧情组", "leader_profile_id": allowed["id"], "members": [
+                {"profile_id": allowed["id"], "responsibility": "分析剧情"},
+                {"profile_id": denied["id"], "responsibility": "复核", "depends_on": [allowed["id"]]},
+            ],
+        })
+        self.assertEqual(team.status_code, 201, team.text)
+        request = {"novel_id": "novel-moon", "prompt": "分析", "context": selection}
+        snapshot = self.story_preview(selection)["story_snapshot"]
+        with patch.object(main.SECRET_STORE, "get", return_value="test-only"), patch.object(main, "schedule_run") as schedule:
+            for bindings in ({}, {"writer": denied["id"]}):
+                response = self.client.post("/api/runs", json=request | {
+                    "agent_profile_ids": bindings, "expected_story_snapshot": snapshot,
+                })
+                self.assertEqual(response.status_code, 403, response.text)
+            request.update(team_id=team.json()["id"], team_parallel=True)
+            self.assertEqual(self.client.post("/api/runs", json=request).status_code, 409)
+            self.story_source("story-events", title="新证人", description="雪地脚印", world_time_order=-3)
+            stale = self.client.post("/api/runs", json=request | {"expected_story_snapshot": snapshot})
+            self.assertEqual(stale.status_code, 409, stale.text)
+            self.assertIn("重新核对", stale.json()["error"]["message"])
+            schedule.assert_not_called()
+            with main.unit_of_work() as work:
+                self.assertEqual(work.runs.recent(), [])
+            snapshot = self.story_preview(selection)["story_snapshot"]
+            self.story_source("story-events", title="范围以外", world_time_order=9)
+            created = self.client.post("/api/runs", json=request | {"expected_story_snapshot": snapshot})
+            self.assertEqual(created.status_code, 201, created.text)
+            schedule.assert_called_once()
+        self.assertNotIn("雪地脚印", created.text)
+        self.story_source("story-events", title="排队后插入", world_time_order=-3)
+        calls = []
+
+        async def generate(_client, _settings, _system, prompt, *_args):
+            calls.append(json.loads(prompt.split("参考材料：", 1)[1]))
+            return "含剧情的产物"
+
+        asyncio.run(execute_run(created.json()["id"], main.unit_of_work, main.settings_data,
+                                main.ROLES, main.local_analysis, generate))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual([item["type"] for item in calls[0]["selected_sources"]], [
+            "plot_line", "plot_node", "plot_node", "plot_edge", "story_event", "story_event",
+        ])
+        for value in ("失踪支线证词", "只属于剧情线的证据", "冰封渡口的证据", "雪地脚印"):
+            self.assertIn(value, json.dumps(calls[0], ensure_ascii=False))
+            self.assertNotIn(value, json.dumps(calls[1], ensure_ascii=False))
+        self.assertEqual(calls[1]["previous_agents"], [])
+        for value in ("私密条件", "仅限作者的备忘", "范围以外", "另一段时间的证据", "排队后插入"):
+            self.assertNotIn(value, json.dumps(calls, ensure_ascii=False))
+
+    def test_story_context_needs_one_eligible_profile_and_is_not_forwarded_by_appearance_access(self):
+        selection = self.story_fixture()
+        directory = self.client.get("/api/novels/novel-moon/context-options").json()
+        character = next(item for item in directory["entities"] if item["kind"] == "角色")
+        allowed = self.create_profile(capabilities=["read_story_graph"])
+        provider = self.client.post("/api/agent-studio/providers", json={
+            "name": "普通模型", "base_url": "https://provider.example/v1", "model": "writer",
+        }).json()
+        denied = self.client.post("/api/agent-studio/agents", json={
+            "novel_id": "novel-moon", "name": "写手", "role": "writer", "provider_id": provider["id"],
+            "system_prompt": "只看章节。", "capabilities": ["read_chapters"],
+        }).json()
+        request = {"novel_id": "novel-moon", "prompt": "分析", "roles": ["planner", "writer"],
+                   "context": selection, "character_id": character["id"],
+                   "agent_profile_ids": {"planner": allowed["id"], "writer": denied["id"]},
+                   "expected_story_snapshot": self.story_preview(selection, character["id"])["story_snapshot"]}
+        with patch.object(main.SECRET_STORE, "has_for_reference", return_value=True), patch.object(main, "schedule_run") as schedule:
+            denied_run = self.client.post("/api/runs", json=request)
+            self.assertEqual(denied_run.status_code, 403, denied_run.text)
+            self.assertIn("同时配置", denied_run.json()["error"]["message"])
+            schedule.assert_not_called()
+            with main.unit_of_work() as work:
+                self.assertEqual(work.runs.recent(), [])
+        with patch.object(main.SECRET_STORE, "get", return_value="test-only"), patch.object(main, "schedule_run"):
+            created = self.client.post("/api/runs", json=request | {"agent_profile_ids": {"planner": allowed["id"]}})
+            self.assertEqual(created.status_code, 201, created.text)
+        calls = []
+
+        async def generate(_client, _settings, _system, prompt, *_args):
+            calls.append(prompt)
+            return "敏感剧情输出"
+
+        asyncio.run(execute_run(created.json()["id"], main.unit_of_work, main.settings_data,
+                                main.ROLES, main.local_analysis, generate))
+        self.assertEqual(len(calls), 2)
+        self.assertIn("只属于剧情线的证据", calls[0])
+        self.assertIn("appearances_and_story_nodes", calls[1])
+        self.assertNotIn("只属于剧情线的证据", calls[1])
+        self.assertNotIn("敏感剧情输出", calls[1])
+
     def create_decision(self, **changes):
         response = self.client.post("/api/novels/novel-moon/decisions", json={
             "title": "关于密道的决定", "reason": "禁用密道的理由", "author_decision": "换成水路。",

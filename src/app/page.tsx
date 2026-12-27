@@ -47,6 +47,9 @@ import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
 import { DecisionContext } from "@/components/decision-context";
+import { StoryContext } from "@/components/story-context";
+import { ContextPreview, useContextPreview } from "@/components/run-context-preview";
+import { emptyStorySelection, storySelectionProblem } from "@/lib/story-context";
 import { PlanningPage, PlanningView } from "@/components/planning-pages";
 import { BackupPanel } from "@/components/backup-panel";
 import { GenrePicker } from "@/components/genre-picker";
@@ -78,7 +81,6 @@ import {
   Novel,
   Run,
   RunCreateRequest,
-  RunContextOptions,
   RunContextSelection,
   Settings,
   shortNumber,
@@ -1133,6 +1135,14 @@ function LibraryView({
   );
 }
 
+function initialRunSelection(anchor: string | null): RunContextSelection {
+  return {
+    mode: "current", anchor_chapter_id: anchor,
+    chapter_ids: [], neighbor_count: 1, entity_ids: [], decision_ids: [],
+    ...emptyStorySelection(),
+  };
+}
+
 function AgentWorkspace({
   data,
   novelId,
@@ -1172,15 +1182,13 @@ function AgentWorkspace({
   const imageInput = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
-  const [contextSelection, setContextSelection] = useState<RunContextSelection>(() => ({
-    mode: "current", anchor_chapter_id: initialChapterId || null,
-    chapter_ids: [], neighbor_count: 1, entity_ids: [], decision_ids: [],
-  }));
-  const [contextOptions, setContextOptions] = useState<RunContextOptions | null>(null);
-  const [contextLoading, setContextLoading] = useState(true);
+  const [contextSelection, setContextSelection] = useState(() => initialRunSelection(initialChapterId || null));
+  const { available, preview, loading: contextLoading, issue: previewIssue } = useContextPreview(novelId, contextSelection);
+  const chapters = available?.chapters || [];
+  const currentAnchor = contextSelection.anchor_chapter_id || preview?.selection.anchor_chapter_id ||
+    chapters.filter(chapter => chapter.status === "写作中").at(-1)?.id || chapters.at(-1)?.id || null;
   const [contextEntityQuery, setContextEntityQuery] = useState("");
-  const contextNotifyRef = useRef(notify);
-  contextNotifyRef.current = notify;
+  const refreshPreview = () => setContextSelection(current => ({ ...current }));
   const timer = useRef<number | null>(null);
   useEffect(() => {
     setImages([]);
@@ -1209,9 +1217,13 @@ function AgentWorkspace({
     return agentProviders.some((provider) => provider.id === profile.provider_id && provider.has_api_key);
   });
   const teamImageRecipients = teamModelRecipients.filter(({ profile }) => profile?.capabilities.includes("read_images"));
-  const decisionRecipients = (agentTeamId ? teamModelRecipients.map(({ profile }) => profile) :
-    roles.filter(roleHasModel).map(role => agentProfiles.find(profile => profile.id === agentProfileIds[role])))
-    .flatMap(profile => profile?.enabled && profile.capabilities.includes("read_decisions") ? [profile.name] : []);
+  const modelProfiles = agentTeamId ? teamModelRecipients.map(({ profile }) => profile) :
+    roles.filter(roleHasModel).map(role => agentProfiles.find(profile => profile.id === agentProfileIds[role]));
+  const recipients = (capability: string) => modelProfiles.flatMap(profile =>
+    profile?.enabled && profile.capabilities.includes(capability) ? [profile.name] : []);
+  const decisionRecipients = recipients("read_decisions");
+  const storyRecipients = recipients("read_story_graph");
+  const storyIssue = storySelectionProblem(contextSelection, available?.story, storyRecipients);
   const effectiveImageRecipientNames = resolveImageRecipientNames(
     Boolean(agentTeamId),
     imageRecipientRoles.map((role) => agents.find((agent) => agent.role === role)?.name ?? role),
@@ -1233,24 +1245,6 @@ function AgentWorkspace({
     }
     return data.settings.has_key ? [profile?.model || data.settings.model] : [];
   }))];
-  useEffect(() => {
-    let active = true;
-    setContextLoading(true);
-    const timerId = window.setTimeout(() => {
-      void api<RunContextOptions>(`/novels/${novelId}/context-preview`, {
-        method: "POST", body: JSON.stringify(contextSelection),
-      }).then((result) => {
-        if (!active) return;
-        setContextOptions(result);
-        if (!contextSelection.anchor_chapter_id && result.preview.selection.anchor_chapter_id) {
-          setContextSelection(current => ({ ...current, anchor_chapter_id: result.preview.selection.anchor_chapter_id }));
-        }
-      }).catch((error) => {
-        if (active) { setContextOptions(null); contextNotifyRef.current((error as Error).message, true); }
-      }).finally(() => { if (active) setContextLoading(false); });
-    }, 120);
-    return () => { active = false; window.clearTimeout(timerId); };
-  }, [novelId, contextSelection]);
   useEffect(() => {
     let active = true;
     setAgentProfiles([]);
@@ -1391,10 +1385,13 @@ function AgentWorkspace({
       throw new Error("当前所选 Agent 档案都未获准读取图片，请在 Agent 工作室开启“本次运行附带图片”权限。");
     if (contextSelection.decision_ids.length && !decisionRecipients.length)
       throw new Error("请为参与角色选择可读取创作决策的模型档案，或清空已选决策。");
-    if (contextLoading || !contextOptions)
+    if (storyIssue || previewIssue) throw new Error(storyIssue || previewIssue);
+    if (contextLoading || !preview || novel.id !== novelId)
       throw new Error("正在核对上下文，请稍候再启动。");
-    if (!contextOptions.preview.can_run)
-      throw new Error("所选上下文超过容量，请减少章节或设定后再启动。");
+    if (!preview.can_run)
+      throw new Error("所选上下文超过容量，请减少所选资料后再启动。");
+    if ((contextSelection.time_range || contextSelection.plot_line_ids.length) && !preview.story_snapshot)
+      throw new Error("剧情资料尚未核对，请刷新预览。");
     try {
       const request: RunCreateRequest = {
         novel_id: novel.id,
@@ -1403,7 +1400,8 @@ function AgentWorkspace({
         agent_profile_ids: agentTeamId ? {} : Object.fromEntries(
           roles.flatMap((role) => agentProfileIds[role] ? [[role, agentProfileIds[role]]] : []),
         ),
-        context: contextSelection,
+        context: { ...contextSelection, anchor_chapter_id: preview.selection.anchor_chapter_id },
+        expected_story_snapshot: preview.story_snapshot,
         images: images.map((image) => ({ data_url: image.dataUrl })),
         team_id: agentTeamId || undefined,
         team_parallel: agentTeamId ? teamParallel : undefined,
@@ -1420,7 +1418,7 @@ function AgentWorkspace({
           : "Agent 团队已开始工作。",
       );
     } catch (error) {
-      notify((error as Error).message, true);
+      if (preview.story_snapshot) refreshPreview();
       throw error;
     }
   }
@@ -1469,8 +1467,7 @@ function AgentWorkspace({
   }
   function chooseContextMode(mode: RunContextSelection["mode"]) {
     setContextSelection(current => {
-      const firstChapter = contextOptions?.available.chapters[0]?.id || null;
-      const anchor = current.anchor_chapter_id || firstChapter;
+      const anchor = current.anchor_chapter_id || currentAnchor;
       const chapterIds = mode === "selected"
         ? current.chapter_ids.length ? current.chapter_ids : anchor ? [anchor] : []
         : current.chapter_ids;
@@ -1493,7 +1490,7 @@ function AgentWorkspace({
         : [...current.entity_ids, entityId],
     }));
   }
-  const matchingEntities = (contextOptions?.available.entities || []).filter(entity =>
+  const matchingEntities = (available?.entities || []).filter(entity =>
     `${entity.kind} ${entity.name}`.toLocaleLowerCase().includes(contextEntityQuery.trim().toLocaleLowerCase()),
   ).slice(0, 100);
   return (
@@ -1685,13 +1682,13 @@ function AgentWorkspace({
         </div>
         <section className="agent-context-manager" aria-label="选择 Agent 创作上下文">
           <div className="agent-context-heading">
-            <div><span className="section-kicker">CONTEXT MANAGER</span><h3>本轮参考资料</h3><p>默认只提供当前章节；你可以明确添加其他内容。</p></div>
-            <span className="agent-context-token-count">{contextLoading ? "正在估算…" : `约 ${formatNumber(contextOptions?.preview.estimated_tokens || 0)} tokens`}</span>
+            <div><span className="section-kicker">CONTEXT MANAGER</span><h3>本轮参考资料</h3><p>默认选择作品资料和当前章节，各档案按权限取用。</p></div>
+            <span className="agent-context-token-count">{contextLoading ? "正在估算…" : preview ? `约 ${formatNumber(preview.estimated_tokens)} tokens` : "请核对选择"}</span>
           </div>
           <div className="agent-context-mode-grid">
             {[
               ["current", "当前章节", "只读取所选章节"],
-              ["selected", "指定章节", "勾选目录中的章节"],
+              ["selected", "手动选择", "章节、设定或剧情资料"],
               ["adjacent", "前后章节", "读取邻近章节范围"],
               ["full_book", "整本作品", "尝试读取全书与设定"],
             ].map(([mode, title, description]) => <label key={mode} className={contextSelection.mode === mode ? "selected" : ""}>
@@ -1701,31 +1698,27 @@ function AgentWorkspace({
           </div>
           {contextSelection.mode !== "selected" && contextSelection.mode !== "full_book" && <label className="agent-context-anchor">
             <span>{contextSelection.mode === "adjacent" ? "中心章节" : "当前章节"}</span>
-            <GlassSelect label={<span className="sr-only">{contextSelection.mode === "adjacent" ? "中心章节" : "当前章节"}</span>} value={contextSelection.anchor_chapter_id || null} placeholder="暂无章节" disabled={!contextOptions?.available.chapters.length} onValueChange={value => setContextSelection(current => ({ ...current, anchor_chapter_id: value }))} options={(contextOptions?.available.chapters || []).map(chapter => ({ value: chapter.id, label: `${String(chapter.position + 1).padStart(2, "0")} · ${chapter.title}` }))} className="novel-glass-select agent-context-glass-select" />
+            <GlassSelect label={<span className="sr-only">{contextSelection.mode === "adjacent" ? "中心章节" : "当前章节"}</span>} value={currentAnchor} placeholder="暂无章节" disabled={!available?.chapters.length} onValueChange={value => setContextSelection(current => ({ ...current, anchor_chapter_id: value }))} options={(available?.chapters || []).map(chapter => ({ value: chapter.id, label: `${String(chapter.position + 1).padStart(2, "0")} · ${chapter.title}` }))} className="novel-glass-select agent-context-glass-select" />
             {contextSelection.mode === "adjacent" && <GlassSelect label={<span className="sr-only">前后章节数量</span>} value={String(contextSelection.neighbor_count)} onValueChange={value => value && setContextSelection(current => ({ ...current, neighbor_count: Number(value) }))} options={[1, 2, 3, 5].map(count => ({ value: String(count), label: `前后各 ${count} 章` }))} className="novel-glass-select agent-context-glass-select" />}
           </label>}
           {contextSelection.mode === "selected" && <div className="agent-context-checklist" aria-label="选择章节">
             <strong>章节目录</strong>
-            {(contextOptions?.available.chapters || []).map(chapter => <label key={chapter.id}><input type="checkbox" checked={contextSelection.chapter_ids.includes(chapter.id)} onChange={() => toggleContextChapter(chapter.id)} /><span>{String(chapter.position + 1).padStart(2, "0")} · {chapter.title}</span><small>{chapter.status}</small></label>)}
+            {(available?.chapters || []).map(chapter => <label key={chapter.id}><input type="checkbox" checked={contextSelection.chapter_ids.includes(chapter.id)} onChange={() => toggleContextChapter(chapter.id)} /><span>{String(chapter.position + 1).padStart(2, "0")} · {chapter.title}</span><small>{chapter.status}</small></label>)}
           </div>}
-          {contextSelection.mode !== "full_book" && <div className="agent-context-checklist agent-context-entities" aria-label="选择人物、剧情线或世界观">
-            <div className="agent-context-list-heading"><strong>人物、剧情线与世界观</strong><span>{contextSelection.entity_ids.length} 项已选</span></div>
+          {contextSelection.mode !== "full_book" && <div className="agent-context-checklist agent-context-entities" aria-label="选择人物或世界观">
+            <div className="agent-context-list-heading"><strong>人物与世界观</strong><span>{contextSelection.entity_ids.length} 项已选</span></div>
             <input className="agent-context-search" value={contextEntityQuery} onChange={event => setContextEntityQuery(event.target.value)} placeholder="按名称或类别筛选设定" aria-label="筛选人物和设定" />
             {matchingEntities.map(entity => <label key={entity.id}><input type="checkbox" checked={contextSelection.entity_ids.includes(entity.id)} onChange={() => toggleContextEntity(entity.id)} /><span>{entity.name}</span><small>{entity.kind}</small></label>)}
-            {(contextOptions?.available.entities.length || 0) > matchingEntities.length && <p className="agent-context-hint">只显示前 100 项；请用上方搜索定位更多内容。</p>}
-            {!contextOptions?.available.entities.length && <p className="agent-context-hint">本书还没有人物或设定条目。</p>}
+            {(available?.entities.length || 0) > matchingEntities.length && <p className="agent-context-hint">只显示前 100 项；请用上方搜索定位更多内容。</p>}
+            {!available?.entities.length && <p className="agent-context-hint">本书还没有人物或设定条目。</p>}
           </div>}
           {contextSelection.mode === "full_book" && <p className="agent-context-hint">此范围会包含所有章节与设定；超过容量时启动会被阻止，并列出超限来源。</p>}
+          <StoryContext options={available?.story} recipients={storyRecipients} value={contextSelection}
+            onChange={selection => setContextSelection(current => ({ ...current, ...selection }))} />
           <DecisionContext novelId={novelId} recipients={decisionRecipients} selected={contextSelection.decision_ids}
             onChange={decision_ids => setContextSelection(current => ({ ...current, decision_ids }))} />
-          <div className="agent-context-preview" aria-live="polite">
-            {contextLoading ? <span>正在核对作品内资料与上下文容量…</span> : contextOptions ? <>
-              <div><strong>已选择 {contextOptions.preview.selected.length} 项</strong><span>{formatNumber(contextOptions.preview.chars)} 字符 · 估算 {formatNumber(contextOptions.preview.estimated_tokens)} tokens</span></div>
-              <p>{contextOptions.preview.selected.slice(0, 8).map(item => item.source).join("、")}{contextOptions.preview.selected.length > 8 ? ` 等 ${contextOptions.preview.selected.length} 项` : ""}</p>
-              {contextOptions.preview.excluded_count > 0 && <div className="agent-context-overflow"><strong>{contextOptions.preview.excluded_capacity_count > 0 ? "未发送资料：" : "未选择资料："}</strong>{contextOptions.preview.excluded.map(item => <span key={`${item.type}-${item.id}`}>{item.source} · {item.reason}</span>)}{contextOptions.preview.exclusion_list_truncated && <span>其余未发送资料已折叠</span>}</div>}
-              {!contextOptions.preview.can_run && <strong className="agent-context-error">减少所选内容后才能启动。</strong>}
-            </> : <span>无法读取上下文预览。</span>}
-          </div>
+          <ContextPreview preview={preview} issue={previewIssue || storyIssue} refresh={refreshPreview}
+            reset={() => { setContextSelection(initialRunSelection(null)); setContextEntityQuery(""); }} />
         </section>
         <div className="agent-console-footer">
           <small>
@@ -1751,7 +1744,7 @@ function AgentWorkspace({
               errorLabel="请检查后重试"
               resetAfter={1800}
               resetKey={`${novelId}:${contextSelection.mode}:${contextSelection.anchor_chapter_id || ""}`}
-              disabled={readingImages}
+              disabled={readingImages || !preview?.can_run || !!storyIssue}
               onActionError={(error) =>
                 notify(
                   error instanceof Error

@@ -4,7 +4,7 @@ import json
 import httpx
 
 from backend.app.services.agent_capabilities import (
-    capabilities_for_context, filter_agent_context, profile_capabilities,
+    STORY_CONTEXT_TYPES, capabilities_for_context, filter_agent_context, profile_capabilities,
 )
 
 MAX_TEAM_CONCURRENCY = 4
@@ -89,9 +89,13 @@ async def execute_run(
         async def execute_task(task):
             profile = task.get("_agent_profile_config") or {}
             grants = profile_capabilities(profile) if profile else None
-            task_sources = (filter_agent_context(selected_sources, grants) if profile else
-                            [source for source in selected_sources if source.get("type") != "decision"])
+            task_sources = (filter_agent_context(selected_sources, grants) if profile else [
+                source for source in selected_sources
+                if source.get("type") != "decision" and source.get("type") not in STORY_CONTEXT_TYPES
+            ])
             task_capabilities = capabilities_for_context(task_sources)
+            if any(source["type"] in STORY_CONTEXT_TYPES for source in task_sources):
+                task_capabilities.add("selected_story_sources")
             image_access = grants is None or "read_images" in grants
             task_images = images if images and image_access else None
             if task_images:

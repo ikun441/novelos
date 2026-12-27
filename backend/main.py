@@ -23,6 +23,7 @@ from backend.app.api.agents import agent_profiles_router
 from backend.app.api.agent_teams import agent_teams_router
 from backend.app.api.providers import agent_providers_router
 from backend.app.services.agent_runtime import execute_run
+from backend.app.services.run_context import run_context_options
 from backend.app.services.proposal_reanalysis import link_resumed_review
 from backend.app.services.model_provider import generate_text
 from backend.app.api.writing import writing_router
@@ -388,12 +389,16 @@ async def create_run(payload: RunCreate):
         if (payload.agent_profile_ids or payload.team_id) and mode != "model":
             raise HTTPException(400, "使用 Agent 档案或团队运行前，请先在设置中配置并测试模型服务。")
         result = work.runs.create(payload, mode, settings)
-        if payload.images or payload.context.decision_ids:
+        if payload.images or payload.context.decision_ids or payload.context.has_story_selection:
             tasks = work.runs.view(result["id"], include_context_payload=True)["tasks"]
             if payload.images and not any(task_is_eligible(task, workspace_has_key, "read_images") for task in tasks):
                 raise HTTPException(403, "图片未发送：没有同时配置可用模型密钥且获准读取图片的参与角色。")
             if payload.context.decision_ids and not any(task_is_eligible(task, workspace_has_key, "read_decisions") for task in tasks):
                 raise HTTPException(403, "未发送决策：没有同时配置可用模型密钥且获准读取创作决策的参与角色。")
+            if payload.context.has_story_selection and not any(
+                task_is_eligible(task, workspace_has_key, "read_story_graph") for task in tasks
+            ):
+                raise HTTPException(403, "未发送剧情资料：没有同时配置可用模型密钥且获准读取剧情图的参与角色。")
     schedule_run(result["id"], [image.data_url for image in payload.images])
     return result
 
@@ -465,10 +470,19 @@ async def create_character_analysis(character_id: str, payload: CharacterAnalysi
     return result
 
 
-@app.post("/api/novels/{novel_id}/context-preview")
-def preview_run_context(novel_id: str, selection: RunContextSelection):
+@app.get("/api/novels/{novel_id}/context-options")
+def get_run_context_options(novel_id: str):
     with unit_of_work() as work:
-        result = work.novels.context_preview(novel_id, selection)
+        work.session.connection().exec_driver_sql("BEGIN")
+        work.novels.get(novel_id)
+        return run_context_options(work.session, novel_id)
+
+
+@app.post("/api/novels/{novel_id}/context-preview")
+def preview_run_context(novel_id: str, selection: RunContextSelection, character_id: str | None = None):
+    with unit_of_work() as work:
+        work.session.connection().exec_driver_sql("BEGIN")
+        result = work.novels.context_preview(novel_id, selection, character_id=character_id)
         result.pop("included", None)
         return result
 

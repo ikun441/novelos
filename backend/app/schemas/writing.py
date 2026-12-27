@@ -10,6 +10,8 @@ import warnings
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
+from backend.app.schemas.story_context import StoryContextSelection
+
 class NovelCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -693,9 +695,7 @@ class SettingsPatch(BaseModel):
         return value
 
 
-class RunContextSelection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class RunContextSelection(StoryContextSelection):
     mode: Literal["current", "selected", "adjacent", "full_book"] = "current"
     anchor_chapter_id: str | None = Field(default=None, max_length=120)
     chapter_ids: list[str] = Field(default_factory=list, max_length=10000)
@@ -722,6 +722,7 @@ class RunCreate(BaseModel):
     roles: list[Literal["planner", "world", "writer", "editor"]] = Field(default=["planner", "world", "writer", "editor"], min_length=1, max_length=4)
     agent_profile_ids: dict[Literal["planner", "world", "writer", "editor"], str] = Field(default_factory=dict, max_length=4)
     context: RunContextSelection = Field(default_factory=RunContextSelection)
+    expected_story_snapshot: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     images: list[RunImage] = Field(default_factory=list, max_length=3)
 
     @field_validator("agent_profile_ids")
