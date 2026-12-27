@@ -22,6 +22,7 @@ const localTime = new Intl.DateTimeFormat("zh-CN", {
 });
 
 const resources = new Map(Object.entries({
+  workflow: "工作流", workflow_run: "工作流运行",
   novel: "作品", chapter: "章节", entity: "设定", proposal: "提案", run: "协作任务", task: "子任务",
   agent_profile: "智能体", agent_team: "智能体团队", world_map: "世界地图", world_rule_evidence: "规则证据",
   story_event: "故事事件", story_timeline: "时间线", story_plot_line: "情节线", story_plot_node: "情节节点",
@@ -32,6 +33,9 @@ const actions = new Map(Object.entries({
   "novel.saved": "保存作品信息", "chapters.reordered": "调整章节顺序", "chapter.saved": "保存章节",
   "chapter.archive_restored": "从回收站恢复章节", "chapter.version_marked": "标记章节版本",
   "backup.exported": "导出作品备份", "backup.restored": "从备份恢复作品",
+  "workflow_run.waiting": "等待工作流审批", "workflow_run.approved": "通过工作流审批", "workflow_run.rejected": "拒绝工作流审批",
+  "workflow_run.paused": "暂停工作流", "workflow_run.resumed": "恢复工作流", "workflow_run.retried": "重试工作流",
+  "workflow_run.failed": "工作流失败", "workflow_run.interrupted": "工作流中断",
   "proposal.created": "提交提案", "proposal.approve": "批准提案", "proposal.reject": "拒绝提案",
   "proposal.revise": "修改后批准提案", "proposal.partial": "部分接受提案", "proposal.applied": "将提案写入章节",
   "proposal.cancel": "取消提案", "proposal.supersede": "以新提案取代原提案",

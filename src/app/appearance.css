@@ -289,7 +289,7 @@ html :is(.planning-page, .world-page) :is(.timeline-marker:not(.marker-sand):not
   background: var(--control-color);
   box-shadow: 0 0 0 3px var(--control-soft);
 }
-html :is(.planning-page, .world-page) :is(.planning-surface, .planning-metric, .world-mainbar, .world-taxonomy, .world-entry-list-panel, .world-entry-detail, .world-rule-list-panel, .world-rule-inspector, .world-impact-config, .world-impact-results, .workflow-node, .plot-node, .relationship-node, .blueprint-progress-card) {
+html :is(.planning-page, .world-page) :is(.planning-surface, .planning-metric, .world-mainbar, .world-taxonomy, .world-entry-list-panel, .world-entry-detail, .world-rule-list-panel, .world-rule-inspector, .world-impact-config, .world-impact-results, .plot-node, .relationship-node, .blueprint-progress-card) {
   color: var(--control-text);
   border-color: var(--line);
   background: linear-gradient(145deg, var(--surface-raised), var(--surface-panel));
@@ -308,7 +308,7 @@ html :is(.planning-page, .world-page) :is(.planning-search, .planning-book-selec
   box-shadow: 0 0 0 3px var(--control-soft);
 }
 html .planning-search input:focus { box-shadow: none; }
-html :is(.planning-page, .world-page) :is(.planning-metric-icon, .world-entry-glyph, .world-rule-mark, .map-place-symbol, .audit-avatar, .tone-violet, .research-file-icon:not(.icon-sand), .analysis-report-list button > span:first-child, .workflow-node:not(.node-trigger):not(.node-approval) > span, .plot-node > span, .jung-function-code:not(.code-ne):not(.code-se):not(.code-ti):not(.code-te):not(.code-fi):not(.code-fe)) {
+html :is(.planning-page, .world-page) :is(.planning-metric-icon, .world-entry-glyph, .world-rule-mark, .map-place-symbol, .audit-avatar, .tone-violet, .research-file-icon:not(.icon-sand), .analysis-report-list button > span:first-child, .plot-node > span, .jung-function-code:not(.code-ne):not(.code-se):not(.code-ti):not(.code-te):not(.code-fi):not(.code-fe)) {
   color: var(--control-accent);
   border-color: var(--control-edge);
   background: var(--control-soft);
@@ -341,7 +341,6 @@ html :is(.planning-page, .world-page) :is(.plot-node.active, .plot-node:hover, .
 html .node-转折 { border-left-color: var(--control-color); }
 html .plot-canvas > svg path { stroke: var(--control-edge); }
 html .plot-canvas marker path { fill: var(--control-color); stroke: none; }
-html .workflow-connector { background: linear-gradient(90deg, var(--control-soft), var(--control-edge), var(--control-soft)); }
 html .blueprint-progress-ring {
   border-color: var(--control-edge);
   background: conic-gradient(from -90deg, var(--control-color) 0 14.2%, var(--control-soft) 14.2% 100%);
@@ -475,8 +474,8 @@ html:is(.dark, :not(.dark)) :is(.voice-sample, .evidence-quote, .policy-preview,
   border-color: var(--line);
   background: var(--surface-panel);
 }
-html:is(.dark, :not(.dark)) :is(.planning-panel-title h2, .planning-panel-title h3, .planning-heading h1, .planning-metric strong, .character-list-copy strong, .character-hero-copy h2, .planning-definition-list dd, .voice-sample p, .knowledge-row p, .evidence-quote p, .agent-studio-card-copy strong, .studio-workspace-select strong, .permission-row strong, .provider-card strong, .proposal-detail-head h2, .proposal-summary, .proposal-evidence strong, .diff-heading, .workflow-node strong, .workflow-setting strong, .audit-row strong, .audit-row small, .blueprint-progress-copy h2, .blueprint-progress-ring strong, .blueprint-draft h4, .blueprint-context h3, .context-summary strong, .chart-summary > strong, .research-item strong, .research-tools h3, .research-index-number, .decision-row strong) { color: var(--control-text); }
-html:is(.dark, :not(.dark)) :is(.planning-heading p, .planning-panel-title > svg, .planning-metric small, .planning-definition-list dt, .character-list-copy small, .character-hero-copy p, .character-field-hint, .agent-studio-card-copy small, .permission-row small, .provider-card small, .workflow-node small, .workflow-node em, .workflow-setting span, .workflow-status-row > span, .audit-row > time, .audit-detail, .audit-row > svg, .blueprint-progress-copy p, .blueprint-progress-ring small, .blueprint-draft p, .context-summary span, .blueprint-footer > span, .chart-summary > strong small, .chart-axis, .research-item small, .research-item em, .research-empty-hint, .research-index-number small, .research-tools > p, .decision-date, .decision-row small, .planning-empty, .planning-footnote, .planning-prototype-note) { color: var(--muted); }
+html:is(.dark, :not(.dark)) :is(.planning-panel-title h2, .planning-panel-title h3, .planning-heading h1, .planning-metric strong, .character-list-copy strong, .character-hero-copy h2, .planning-definition-list dd, .voice-sample p, .knowledge-row p, .evidence-quote p, .agent-studio-card-copy strong, .studio-workspace-select strong, .permission-row strong, .provider-card strong, .proposal-detail-head h2, .proposal-summary, .proposal-evidence strong, .diff-heading, .audit-row strong, .audit-row small, .blueprint-progress-copy h2, .blueprint-progress-ring strong, .blueprint-draft h4, .blueprint-context h3, .context-summary strong, .chart-summary > strong, .research-item strong, .research-tools h3, .research-index-number, .decision-row strong) { color: var(--control-text); }
+html:is(.dark, :not(.dark)) :is(.planning-heading p, .planning-panel-title > svg, .planning-metric small, .planning-definition-list dt, .character-list-copy small, .character-hero-copy p, .character-field-hint, .agent-studio-card-copy small, .permission-row small, .provider-card small, .audit-row > time, .audit-detail, .audit-row > svg, .blueprint-progress-copy p, .blueprint-progress-ring small, .blueprint-draft p, .context-summary span, .blueprint-footer > span, .chart-summary > strong small, .chart-axis, .research-item small, .research-item em, .research-empty-hint, .research-index-number small, .research-tools > p, .decision-date, .decision-row small, .planning-empty, .planning-footnote, .planning-prototype-note) { color: var(--muted); }
 html:is(.dark, :not(.dark)) :is(.planning-search input, .character-form-field input, .character-form-field textarea)::placeholder { color: var(--muted); }
 html:is(.dark, :not(.dark)) .insights-chart {
   border-color: var(--line);

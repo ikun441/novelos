@@ -10,6 +10,7 @@ from backend.app.models.content import Chapter, ChapterVersion, Entity, EntityVe
 from backend.app.models.agents import AgentProfile
 from backend.app.models.agent_teams import AgentTeam, AgentTeamMember
 from backend.app.models.proposals import Proposal, ProposalReanalysis
+from backend.app.models.workflows import Workflow, WorkflowRun, WorkflowTask, WorkflowLog
 from backend.app.models.providers import AgentProvider
 from backend.app.models.chapter_archives import ChapterDeletionArchive
 from backend.app.models.characters import CharacterAppearance, CharacterDomainVersion, CharacterKnowledge, CharacterRelationship, CharacterState, CharacterStateSuggestion
@@ -60,6 +61,10 @@ __all__ = [
     "StoryTimelineEvent",
     "Task",
     "WritingLog",
+    "Workflow",
+    "WorkflowRun",
+    "WorkflowTask",
+    "WorkflowLog",
     "WorldMap",
     "WorldMapVersion",
     "WorldRuleEvidence",

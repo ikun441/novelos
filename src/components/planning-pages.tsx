@@ -32,7 +32,6 @@ import {
   UserRound,
   Users,
   Wand2,
-  Workflow,
 } from "lucide-react";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
@@ -41,6 +40,8 @@ import { AgentTeamManager } from "@/components/agent-team-manager";
 import { ProposalPin, ProposalReview } from "@/components/proposal-review";
 import { MarkdownContent } from "@/components/markdown-content";
 import { NovelAudit } from "@/components/novel-audit";
+import { WorkflowDesigner } from "@/components/workflow-designer";
+import { WorkflowRuns } from "@/components/workflow-runs";
 import { CharacterProfilePanel } from "@/components/character-profile-panel";
 import { WorldMapPage } from "@/components/world-map-page";
 import { PlotGraphWorkspace } from "@/components/plot-graph-workspace";
@@ -1686,12 +1687,12 @@ function ApprovalsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPa
   return (
     <div className="planning-page">
       <PageHeading
-        prototype={tab === "工作流"}
+        prototype={false}
         connectedLabel={tab + " · 已连接作品"}
         eyebrow="REVIEW DESK · 提案与工作流"
         title="让每项重要改动都有清晰来路"
-        description={"审阅《" + novelTitle + "》的 Agent 建议，检查差异后再决定是否写入。"}
-        action={tab === "工作流" ? <CreateButton icon={<Workflow size={16} />} onClick={() => onNotify(prototypeMessage)}>新建工作流</CreateButton> : tab === "提案收件箱" && <CreateButton disabled={busy || composeOpen} icon={<Plus size={16} />} onClick={() => void openProposalComposer()}>从 Agent 任务创建提案</CreateButton>}
+        description={tab === "工作流" ? `为《${novelTitle}》配置节点、依赖和人工审批，查看每一步的执行结果。` : "审阅《" + novelTitle + "》的 Agent 建议，检查差异后再决定是否写入。"}
+        action={tab === "提案收件箱" && <CreateButton disabled={busy || composeOpen} icon={<Plus size={16} />} onClick={() => void openProposalComposer()}>从 Agent 任务创建提案</CreateButton>}
       />
       <div className="story-toolbar">
         <GlassTabs<string>
@@ -1776,17 +1777,12 @@ function ApprovalsPage({ novelId, novelTitle, onNotify, guard }: Pick<PlanningPa
           </div>
         </div>
       )}
-      {tab === "工作流" && <WorkflowPage onNotify={onNotify} />}
+      {tab === "工作流" && <WorkflowDesigner novelId={novelId} onNotify={onNotify}
+        renderRuns={workflow => <WorkflowRuns workflow={workflow} onNotify={onNotify} />} />}
       {tab === "审计记录" && <NovelAudit novelId={novelId} onNotify={onNotify} />}
-      {tab === "工作流" && <PrototypeNote />}</div>
+    </div>
   );
 }
-
-function WorkflowPage({ onNotify }: { onNotify: (message: string) => void }) {
-  return <div className="workflow-layout"><Surface className="workflow-canvas"><div className="planning-panel-title"><div><span className="planning-eyebrow">WORKFLOW DESIGNER</span><h3>章节一致性检查</h3></div><button className="planning-secondary" onClick={() => onNotify(prototypeMessage)}>保存流程 <Check size={13} /></button></div><div className="workflow-track"><div className="workflow-node node-trigger"><span><ZapIcon /></span><small>触发条件</small><strong>章节保存时</strong></div><span className="workflow-connector" /><div className="workflow-node"><span><Sparkles size={17} /></span><small>Agent 任务</small><strong>并行检查设定</strong><em>世界观守护者</em></div><span className="workflow-connector" /><div className="workflow-node node-approval"><span><Shield size={17} /></span><small>人工审批</small><strong>作者查看提案</strong><em>有冲突时暂停</em></div><span className="workflow-connector" /><div className="workflow-node"><span><CheckCircle2 size={17} /></span><small>完成</small><strong>生成审阅报告</strong></div></div><div className="workflow-status-row"><span><span className="planning-dot" />草稿流程 · 4 个节点</span><button className="planning-text-button" onClick={() => onNotify(prototypeMessage)}>查看运行历史 <ArrowRight size={13} /></button></div></Surface><Surface className="workflow-inspector"><span className="planning-eyebrow">流程设置</span><h3>运行与恢复</h3><div className="workflow-setting"><span>失败处理</span><strong>暂停并记录错误</strong></div><div className="workflow-setting"><span>最大重试</span><strong>2 次</strong></div><div className="workflow-setting"><span>超时</span><strong>10 分钟</strong></div><p className="planning-footnote">正式工作流需要由后端持久化并在重启后恢复。</p></Surface></div>;
-}
-
-function ZapIcon() { return <Sparkles size={17} />; }
 
 function BlueprintPage({ novelTitle, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify">) {
   const [step, setStep] = useState(0);

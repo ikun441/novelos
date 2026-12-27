@@ -77,7 +77,7 @@ class AuditRepository:
     def _novel_scope(novel_id: str):
         from sqlalchemy import case
 
-        from backend.app.models import AgentProfile, AgentTeam, Proposal, StoryPlotEdge, StoryPlotLine, Task
+        from backend.app.models import AgentProfile, AgentTeam, Proposal, StoryPlotEdge, StoryPlotLine, Task, Workflow, WorkflowRun
 
         target = AuditEvent.target_id
         details = case((func.json_valid(AuditEvent.details), AuditEvent.details), else_="null")
@@ -116,6 +116,8 @@ class AuditRepository:
             "agent_profile": profile_owner,
             "agent_team": owner(AgentTeam),
             "proposal": owner(Proposal),
+            "workflow": owner(Workflow),
+            "workflow_run": owner(WorkflowRun),
             "run": owner(Run),
             "task": task_owner,
         }, value=AuditEvent.target_type, else_="")

@@ -1,5 +1,11 @@
 # NovelOS 需求追踪与验收矩阵
 
+## v1.5.15 持久化 Agent 工作流
+
+- RQ-14：作品级工作流真实持久化 `workflows`、`workflow_runs`、`workflow_tasks`、`workflow_logs`，支持 DAG 校验、Agent/审批/条件/并行/汇合/检索/报告/结束节点、依赖传播、来源 revision、防越权、超时重试、暂停/恢复/取消、人工审批和审计日志。
+- 运行调度限制为最多 4 项并行；服务重启会将未完成运行标记为 `interrupted`，保留已完成任务，恢复必须由作者显式确认并重新检查权限、Provider revision 和检索来源。运行结果不会写入正文或世界库。
+- 验证：后端 284 项、275 项子测试，前端 37 项、TypeScript 检查、生产构建和 Playwright 临时库流程通过。该切片不代表 Phase 6、Phase 7 或 Phase 10 已全部完成。
+
 ## v1.5.14 团队并行与章节提案复核
 
 - 工作室由 `agent-team-manager.tsx` 和 `agent_runtime.py` 处理配置与并行依赖，仍限制直接前序成果。

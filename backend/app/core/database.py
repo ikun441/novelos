@@ -32,6 +32,7 @@ APPLICATION_TABLES = {
     "agent_team_members",
     "proposals",
     "proposal_reanalyses",
+    "workflows", "workflow_runs", "workflow_tasks", "workflow_logs",
     "character_states",
     "character_knowledge",
     "character_appearances",

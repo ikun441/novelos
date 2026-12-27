@@ -1,0 +1,91 @@
+.workflow-runs {
+  --wr-muted: color-mix(in srgb, var(--muted) 72%, var(--ink));
+  --wr-danger: color-mix(in srgb, #e44646 60%, var(--ink));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-width: 0;
+  gap: 9px;
+  margin: 0;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-panel);
+  color: var(--ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.workflow-runs :is(h3, h4, p, ol, pre) { margin: 0; }
+.workflow-runs :is(h3, h4, .wr-bar, .wr-meta, .wr-actions, div.wr-error) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 5px 7px;
+}
+.workflow-runs .wr-history { width: min(100%, 370px); min-width: 0; }
+.workflow-runs h3 { font-size: 13px; font-weight: 650; }
+.workflow-runs h4 { font-size: 11px; font-weight: 650; }
+.workflow-runs .wr-bar { justify-content: space-between; }
+.workflow-runs .wr-actions { gap: 5px; }
+.workflow-runs :is(.planning-primary, .planning-secondary) {
+  min-height: 28px;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.workflow-runs button:disabled { opacity: .5; }
+.workflow-runs :is(button, summary, ol, pre):focus-visible {
+  outline: 2px solid var(--control-accent);
+  outline-offset: 2px;
+}
+.workflow-runs :is(.wr-note, .wr-meta, .wr-empty) { color: var(--wr-muted); font-size: 10px; }
+.workflow-runs .wr-empty { padding: 12px; border: 1px dashed var(--control-edge); border-radius: 10px; text-align: center; }
+.workflow-runs .wr-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  color: var(--wr-muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+.workflow-runs .wr-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.workflow-runs .wr-state:is([data-state="running"], [data-state="queued"]) { color: var(--control-accent); }
+.workflow-runs .wr-state:is([data-state="waiting"], [data-state="interrupted"]) { color: color-mix(in srgb, #dd8b0b 56%, var(--ink)); }
+.workflow-runs .wr-state[data-state="completed"] { color: color-mix(in srgb, #1c9f71 62%, var(--ink)); }
+.workflow-runs .wr-state:is([data-state="failed"], [data-state="rejected"]) { color: var(--wr-danger); }
+.workflow-runs .wr-error {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wr-danger) 8%, transparent);
+  color: var(--wr-danger);
+}
+.workflow-runs div.wr-error { flex-wrap: nowrap; align-items: flex-start; }
+.workflow-runs .wr-error svg { flex: none; margin-top: 2px; }
+
+.workflow-runs :is(.wr-tasks, .wr-logs) {
+  max-height: min(42vh, 380px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+.workflow-runs .wr-logs { max-height: min(26vh, 220px); }
+.workflow-runs li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 10px; }
+.workflow-runs li + li { border-top: 1px solid var(--line); }
+.workflow-runs li[data-approval="true"] { box-shadow: inset 3px 0 var(--control-accent); background: var(--control-soft); }
+.workflow-runs li strong { flex: 1 1 90px; font-weight: 600; }
+.workflow-runs li .wr-actions { margin-top: 3px; }
+.workflow-runs summary { width: fit-content; padding-block: 3px; cursor: pointer; color: var(--control-accent); font-size: 10px; }
+.workflow-runs :is(pre, .wr-logs p) { overflow-wrap: anywhere; white-space: pre-wrap; font: inherit; line-height: 1.7; }
+.workflow-runs pre { max-height: 220px; overflow-y: auto; }
+.workflow-runs details pre { padding: 8px; border-radius: 7px; background: var(--surface-panel); }
