@@ -5,6 +5,7 @@ import {
   ChevronLeft, ChevronRight, CircleAlert, FileText, FileUp, Link2, MapPin, Pencil, Quote as QuoteIcon, RefreshCw, Save, Search, Trash2, X,
 } from "lucide-react";
 import { CreateButton } from "@/components/create-button";
+import { KnowledgeSearch } from "@/components/knowledge-search";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
 import {
   GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle,
@@ -39,9 +40,26 @@ function showTime(value: string) {
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 }
 
-export function ResearchWorkspace(props: Props) {
-  if (!props.novelId.trim()) return <p className="planning-footnote" role="status">请先关联书籍，再管理研究资料。</p>;
-  return <BookResearch key={props.novelId} {...props} />;
+type ResearchSection = "library" | "search";
+
+export function ResearchWorkspace({ novelId, onNotify, guard }: Props) {
+  const [section, setSection] = useState<ResearchSection>("library");
+  const fallback = useRef<(() => boolean) | null>(null);
+  const leave = guard ?? fallback;
+  if (!novelId.trim()) return <p className="planning-footnote" role="status">请先关联书籍，再管理研究资料。</p>;
+  return <>
+    <div className="story-toolbar">
+      <GlassTabs<ResearchSection> aria-label="研究资料分区" className="workbench-glass-tabs insights-sections"
+        highlightClassName="workbench-glass-highlight" size="sm" value={section}
+        onValueChange={next => { if (next !== section && leave.current?.() !== false) setSection(next); }}
+        options={[
+          { value: "library", label: "研究资料", icon: <FileText size={14} /> },
+          { value: "search", label: "跨库检索", icon: <Search size={14} /> },
+        ]} />
+    </div>
+    {section === "library" ? <BookResearch key={novelId} novelId={novelId} onNotify={onNotify} guard={leave} />
+      : <KnowledgeSearch novelId={novelId} onNotify={onNotify} />}
+  </>;
 }
 
 function BookResearch({ novelId, onNotify, guard }: Props) {

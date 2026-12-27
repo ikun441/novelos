@@ -414,7 +414,7 @@ export default function Page() {
           <div
             className="workspace-view"
             onAnimationStart={(event) => followGlass(event.currentTarget)}
-            key={view === "editor" || (isPlanningView(view) && view !== "insights") ? `${view}:${activeNovelId}` : view}
+            key={view === "editor" || (isPlanningView(view) && view !== "insights" && view !== "research") ? `${view}:${activeNovelId}` : view}
           >
             {view === "dashboard" && (
               <Dashboard

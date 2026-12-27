@@ -1,0 +1,115 @@
+.ks-workspace {
+  --ks-muted: color-mix(in srgb, var(--muted) 62%, var(--control-text));
+  --ks-glass: color-mix(in srgb, var(--surface-raised) 78%, transparent);
+  --ks-warn: light-dark(#854609, #ffc487);
+  --ks-error: light-dark(#a2283e, #ffabb8);
+  container-type: inline-size;
+  color: var(--control-text);
+  font-size: 12px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ks-workspace, .ks-form, .ks-hit, .ks-copy, .ks-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  align-content: start;
+  gap: 10px;
+}
+.ks-workspace :is(h3, p, ol, small) { margin: 0; }
+.ks-workspace :is(h3, strong) { font-weight: 620; color: var(--control-text); }
+.ks-workspace h3 { min-width: 0; font-size: 13px; line-height: 1.5; }
+.ks-workspace :is(small, .ks-source, .ks-summary, .ks-note) { color: var(--ks-muted); font-size: 11px; font-weight: 450; }
+.ks-workspace svg { flex: none; }
+.ks-workspace :is(button, [role="radio"], [tabindex]):focus-visible, .ks-input:focus-within {
+  outline: 2px solid var(--control-accent);
+  outline-offset: 2px;
+}
+.ks-workspace :is(button:disabled, [aria-disabled="true"], [inert]) { opacity: .48; cursor: not-allowed; }
+.ks-line, .ks-bar, .ks-btn, .ks-input, .ks-source strong {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+}
+.ks-line, .ks-bar { flex-wrap: wrap; row-gap: 5px; }
+.ks-bar { justify-content: space-between; }
+.ks-input, .ks-btn { border: 1px solid var(--line); border-radius: 11px; background: var(--ks-glass); }
+.ks-input { flex: 1; padding-inline: 11px; color: var(--ks-muted); }
+.ks-input input[type="search"] {
+  min-width: 0;
+  flex: 1;
+  width: 100%;
+  min-height: 31px;
+  padding: 4px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  color: var(--control-text);
+  caret-color: var(--control-color);
+}
+.ks-input input::placeholder { color: var(--ks-muted); }
+.ks-input small { flex: none; }
+.ks-input:has([aria-invalid="true"]) { border-color: var(--ks-error); }
+.ks-error, .ks-input input[aria-invalid="true"] + small { font-size: 11px; color: var(--ks-error); }
+.ks-btn { min-height: 30px; padding: 4px 10px; gap: 3px; font-size: 11px; color: var(--control-text); font-weight: 530; justify-content: center; }
+.ks-btn:enabled:hover { border-color: var(--control-edge); background: var(--control-soft); }
+.ks-query button[data-glass-host] { min-height: 32px; height: 32px; padding-inline: 16px; font-size: 12px; }
+.ks-tabs.workbench-glass-tabs { min-width: 0; max-width: 100%; padding: 3px; gap: 2px; }
+.ks-tabs.workbench-glass-tabs [role="radio"] { min-width: 0; height: 25px; flex: 1 1 auto; padding-inline: 12px; font-size: 11px; color: var(--ks-muted); }
+.ks-tabs.workbench-glass-tabs [role="radio"][aria-checked="true"] { color: var(--control-text); }
+.ks-note { flex-wrap: nowrap; align-items: baseline; }
+.ks-note svg { align-self: flex-start; margin-top: 2px; }
+.ks-notice { padding: 8px 11px; color: var(--ks-warn); background: color-mix(in srgb, var(--ks-warn) 9%, transparent); border-radius: 10px; font-size: 11px; }
+.ks-panel {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: linear-gradient(135deg, var(--ks-glass), color-mix(in srgb, var(--surface-panel) 82%, transparent));
+  box-shadow: inset 0 1px var(--ks-glass), 0 7px 22px rgb(0 0 0 / 5%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  backdrop-filter: blur(16px) saturate(135%);
+}
+.ks-summary { min-height: 45px; padding: 8px 13px; }
+.ks-summary > .ks-line[role="status"] { flex: 1 1 360px; column-gap: 12px; }
+.ks-summary strong { font-size: 12px; }
+.ks-summary nav { margin-inline-start: auto; }
+.ks-summary .ks-btn { padding-inline: 8px; }
+.ks-empty { display: grid; justify-items: center; text-align: center; gap: 10px; padding: 32px 15px; color: var(--ks-muted); border-top: 1px solid var(--line); }
+.ks-list { padding: 0; list-style: none; max-height: clamp(290px, 60vh, 810px); overflow-y: auto; scrollbar-width: thin; border-top: 1px solid var(--line); }
+.ks-hit { grid-template-columns: minmax(0, 1fr) clamp(215px, 30%, 310px); align-items: center; gap: 20px; padding: 12px 14px; }
+.ks-hit + .ks-hit { border-top: 1px solid var(--line); }
+.ks-hit:hover { background: color-mix(in srgb, var(--control-color) 4%, transparent); }
+.ks-copy, .ks-source { gap: 5px; }
+.ks-badge { flex: none; border-radius: 10px; padding: 1px 8px; color: var(--control-accent); background: var(--control-soft); font-size: 11px; font-weight: 550; }
+.ks-badge[data-category="official"] { color: light-dark(#11644c, #83e2bf); background: color-mix(in srgb, currentColor 10%, transparent); }
+.ks-badge[data-category="pending"] { color: var(--ks-warn); background: color-mix(in srgb, currentColor 10%, transparent); }
+.ks-copy p { line-height: 1.75; }
+.ks-copy mark { padding-block: 1px; border-radius: 3px; background: color-mix(in srgb, var(--control-color) 18%, transparent); color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.ks-source { padding-inline-start: 14px; border-inline-start: 1px solid var(--line); }
+.ks-source strong { gap: 4px; }
+.ks-score-note { display: block; padding: 7px 14px; border-top: 1px solid var(--line); }
+@container (max-width: 670px) {
+  .ks-hit { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .ks-source { display: flex; flex-wrap: wrap; column-gap: 12px; padding: 0; border: 0; }
+  .ks-source small { min-width: 0; }
+  .ks-tabs.workbench-glass-tabs [role="radio"] { padding-inline: 9px; }
+}
+@container (max-width: 495px) {
+  .ks-filters { gap: 8px; }
+  .ks-tabs.workbench-glass-tabs { width: 100%; }
+  .ks-query { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .ks-input { grid-column: 1 / -1; }
+  .ks-summary, .ks-hit { padding: 10px; }
+  .ks-summary > .ks-line[role="status"] { flex-basis: 100%; column-gap: 8px; }
+  .ks-summary nav { margin: 0; width: 100%; justify-content: space-between; }
+}
+@media (pointer: coarse) {
+  .ks-workspace :is(.ks-btn, .ks-query button[data-glass-host], .ks-tabs [role="radio"], .ks-input input[type="search"]) { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .ks-workspace [role="radio"][aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .ks-badge { border: 1px solid currentColor; }
+}

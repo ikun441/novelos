@@ -472,8 +472,8 @@ export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelec
       break;
     case "research":
       page = <div className="planning-page">
-        <PageHeading eyebrow="RESEARCH LIBRARY · 外部资料" title="研究资料库"
-          description={novelId ? "整理《" + novelTitle + "》的参考资料，选取原文关联章节、人物、设定和剧情节点。" : "选择作品后整理参考资料。"}
+        <PageHeading eyebrow="RESEARCH LIBRARY · 资料与检索" title="研究资料库"
+          description={novelId ? "整理《" + novelTitle + "》的资料与引文，按正式设定、待确认内容和外部参考检索本书。" : "选择作品后整理参考资料。"}
           prototype={false} connectedLabel={novelId ? "研究资料 · 已关联作品" : "研究资料 · 未关联作品"} />
         <ResearchWorkspace novelId={novelId} onNotify={onNotify} guard={guard} />
       </div>;

@@ -1,5 +1,10 @@
 # NovelOS 需求追踪与验收矩阵
 
+## v1.6.1 跨库检索与向量接口
+
+- RQ-03/12/18：backend/app/api/knowledge.py、services/knowledge_index.py、knowledge_search.py、semantic_retrieval.py 与 src/components/knowledge-search.tsx 实现来源分区、全文检索、授权候选过滤、向量接口及回退。没有启用外部向量服务。
+- 检索及迁移专项后端 55 项、149 项子测试，前端 12 项。隔离全量：后端 487 项、810 项子测试、1 条警告，前端 130 项，类型检查和生产构建通过。真实路由覆盖 0039 升级、替代决定、状态变更和恢复副本。浏览器验证 24 条命中、三类筛选、第二页、FTS5 与两字回退、切书保留分区但清空条件、取消离开后保留草稿，860/1024/1440 宽度检索区无横向溢出。
+
 ## v1.6.0 Agent 报告与追踪
 
 - RQ-15/18：backend/app/api/reports.py、services/report_{access,sources,prompts,runtime}.py、repositories/reports.py 与 src/components/analysis-reports.tsx 支持六类来源、只读预览、历史存档、差异和追踪。过期预览必须重新核对，取消与中断不能被迟到结果覆盖。
@@ -303,7 +308,7 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | --- | --- | --- | --- |
 | RQ-01 / §1 产品定位 | 作品、人物心理、世界地理、分支剧情、故事时间、伏笔正文、Agent 团队/工作流、审批、版本、研究/知识与分析须有真实跨域连接；桌面/本地优先、作者决策、Schema 扩展、重要变化可追溯，不得用静态页冒充。 | 已有作品/人物/世界/地图/事件/时间线/伏笔及剧情图持久化连接、白名单条件只读评估、结构/一致性报告、历史恢复和 v21 备份；Agent 档案/固定运行已连接。团队权限、提案/工作流、研究、完整跨域约束与 journey 仍缺。 | Phase 0–10；完整 journey 与跨域 FK/导航验证。 |
 | RQ-02 / §2 开发前检查 | 目录、依赖、前后端/API/数据/配置/Git 审计；保留视觉和技术栈，文档/恢复/测试/diff 留证。 | Phase 0 十份文档与需求矩阵已建立；v1.2.0 按实际代码和工具验证更新，不以文档替代产品验收。 | Phase 0 文档完成；所有工程阶段继续遵守审计与验证要求。 |
-| RQ-03 / §3 技术与架构 | 延续 Next/React/TS/Tailwind、FastAPI/Pydantic；SQLAlchemy/Alembic、SQLite 默认、未来 PostgreSQL；本地文件/备份、Provider adapter、FTS5/向量接口、SSE、后端分层。 | 写作、人物/世界、地图/规则证据、事件/时间线/伏笔/剧情图及 Agent 档案已有 ORM/repository/UnitOfWork；迁移 head 为 `0039_analysis_reports`，新增卷、章节归属和报告表，并发 SQLite 升级使用 `BEGIN IMMEDIATE`；备份与部分路径保留 raw SQL。Provider 支持 Responses/Chat Completions、流式/非流式和命名密钥引用；研究资料支持 FTS5；向量、完整持久任务、完整分层和 PostgreSQL 验证仍缺。 | Phase 1 进行中；后续 Phase 6 扩展 provider/workflow，Phase 9 search；继续迁移剩余仓储并补领域模型。 |
+| RQ-03 / §3 技术与架构 | 延续 Next/React/TS/Tailwind、FastAPI/Pydantic；SQLAlchemy/Alembic、SQLite 默认、未来 PostgreSQL；本地文件/备份、Provider adapter、FTS5/向量接口、SSE、后端分层。 | 写作、人物/世界、地图/规则证据、事件/时间线/伏笔/剧情图及 Agent 档案已有 ORM/repository/UnitOfWork；迁移 head 为 `0040_knowledge_search`，新增卷、章节归属、报告表和跨库索引，并发 SQLite 升级使用 `BEGIN IMMEDIATE`；备份与部分路径保留 raw SQL。Provider 支持 Responses/Chat Completions、流式/非流式和命名密钥引用；实体、决策和研究资料支持 FTS5 和向量接口；实际向量服务、完整持久任务、完整分层和 PostgreSQL 验证仍缺。 | Phase 1 进行中；后续 Phase 6 扩展 provider/workflow，Phase 9 search；继续迁移剩余仓储并补领域模型。 |
 | RQ-04 / §4 作品管理 | 保留作品字段/生命周期、归档/复制/导入导出/备份；作品题材 genre。**作品模板、内置/自定义模板、typed fields、图标/默认模块/章节及 Agent/workflow 模板均按 2026-12-13 最新用户指示撤销，覆盖 DOCX 中相应要求。** | v1.2.0 曾有模板 CRUD 与字段验证；v1.3.0 不再提供模板 UI、作品请求处理或活动 `/api/project-types` 端点。旧表/列和值保留供旧备份兼容，不执行删表/删列/清空迁移；兼容恢复待后端实现及验证。genre 仍支持玄幻、言情、都市和自定义。 | 旧模板功能撤销；v1.3.0 验证模板入口/请求/路由/OpenAPI 已退役、旧库/旧包数据完整。Phase 2 只保留作品生命周期、编辑器和完整数据交换，不扩展模板。 |
 | RQ-05 / §5 Agent Studio | 无限量自定义 Agent/Provider/密钥引用/模型参数、行为与分层记忆/能力；每次工具检查 RBAC+capability；Agent 团队职责/依赖/并行/失败策略；结构化上下文任务；七阶段 Book Blueprint、分块审批/重生成/拒绝/保存、任务持久化中断恢复。 | 全局/作品级 Agent 档案 CRUD、作品筛选、运行时跨作品档案拒绝、固定角色运行快照、受限模型参数与 stop/retry/continue 已实现；Provider/命名密钥引用、只读上下文 capability、合格无图 run 的独立续跑、团队顺序依赖调度和 `read_story_graph` 独立于人物读取已实现。团队成员只收到可访问的直接依赖产物，continue 失败策略跳过失效依赖分支并保留独立成员；团队可有限并行；工作流 DAG、六阶段生成与第七步作者确认支持持久化与中断恢复。 | Phase 6–8 部分实现；身份/团队 ACL、逐工具授权、分层记忆、团队恢复、结构化跨域采用与完整验收仍缺。 |
 | RQ-06 / §6 人物 | 可扩展基础档案；14 区域人物详情工作台；荣格八功能含证据且不宣称科学测量；分离 OCEAN 数值/证据/历史与独立八字历法时区模块；自定义动态心理状态/快照/原因；实时位置/时间/阵营/行动/目标/心理/知道与不知道/关系/事件/下次出场；交互且允许双方认知不同的关系图/历史。 | v1.3.13 已实现状态/自定义变量、认知、出场、双方认知关系、领域历史恢复、分析报告、持久化状态建议及作者采纳/忽略，支持 revision、作品隔离和备份。已有档案/荣格/八字/OCEAN 保留；八字不自动排盘。完整剧情事件跨域联动及全工作台最终验收仍保留。 | 基础人物领域已有代码；后续按真实交互、归属、历史和备份往返验收，不将静态文档更新视为验收证据。 |
@@ -312,7 +317,7 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | RQ-09 / §9 故事时间线 | 分开故事世界时间、读者叙事次序、作者创作时间；全局/人物/地点/剧情/事件/平行线、闪回/预叙/跳跃；事件可属多线；能检测冲突且出生/死亡/移动/事件参与一致。 | v1.4.16 修复剧情线时间线使用独立 `StoryPlotLine` ID，并在备份导入时校验及重映射；旧实体 ID 范围保持可读/可编辑，受时间线引用的剧情线受删除保护。时间语义字段和只读 `timeline-conflicts` 已实现；人物出生/死亡/移动/事件参与约束仍未覆盖。 | Phase 5 部分实现；仍需人物/地点约束、完整前端时间线和阶段验收。 |
 | RQ-10 / §10 伏笔 | 独立记录标题/描述/埋设和回收章节段落/表层和真实含义/人物剧情关联/状态/重要度；列表、图、时间线、超期提示和 Agent 建议；正式回收不可由 Agent 自行确认。 | `foreshadowings` 模型/CRUD、章节段落和实体/事件/时间线关联、搜索/筛选/编辑/删除/超期提示、伏笔关系网和章节时间线已有实现，纳入 v21 备份及副本 ID 重映射。Agent 建议未实现，正式回收须作者保存，不能以 Agent 输出代替确认。 | Phase 5 部分实现；验证全字段关联、超期报告有证据、后续 Agent 建议不改变正式状态。 |
 | RQ-11 / §11 编辑器 | 保留现有 editor；Markdown/富文本、自动和手动保存、统计、目录/段落定位/全文 search/hotkey/fullscreen/multiview/reorder/diff/history/restore；选中文字 AI 辅助并接受/部分接受/拒绝/编辑/重生成；正式保存记录来源；乐观锁及恢复新版本；用户选择上下文并看来源/长度/token estimate/排除项。 | v1.3.12 已有章节版本/标记/差异/恢复、排序/搜索、选区 AI 审阅和上下文容量预览；v1.5.2 按用户新增要求支持选区 AI 临时图片输入与作者审核。全量交互和 Phase 2 作品资产往返验收仍需后续核对。 | Phase 2 已推送功能持续扩展；细项验收状态以本轮测试与后续文档清单为准。 |
-| RQ-12 / §12 知识与研究 | 作品内部知识与外部研究分区；支持 Markdown/TXT/PDF/DOCX、标签/分类/引用/关联；SQLite FTS5 与向量 provider/interface 演进；正式/待确认/外部资料区分，引用不自动成为 canon。 | 作品隔离的研究库已支持四种文件导入、分类、标签、摘录定位、关联与失效标记。FTS5 和字面检索可用，预留检索接口。外部与待确认资料不会自动转为正式设定。 | Phase 2 项目知识基础；Phase 9 研究库/检索。上传、隔离和索引已测试；未接入向量服务与完整作品包。 |
+| RQ-12 / §12 知识与研究 | 作品内部知识与外部研究分区；支持 Markdown/TXT/PDF/DOCX、标签/分类/引用/关联；SQLite FTS5 与向量 provider/interface 演进；正式/待确认/外部资料区分，引用不自动成为 canon。 | 作品隔离的研究库已支持四种文件导入、分类、标签、摘录定位、关联与失效标记。跨库 FTS5 和字面检索可用，支持注入向量、混合检索与重排实现。外部与待确认资料不会自动转为正式设定。 | Phase 2 项目知识基础；Phase 9 研究库/检索。上传、隔离、索引及 v22 资料恢复已测试；未配置实际向量服务，剧情图与章节等尚未纳入跨库检索。 |
 | RQ-13 / §13 提案审批 | 提案含 agent/task/目标/修改类型/原因/前后内容/证据/时间/状态；支持 approve/reject/revise/partial/reanalyse；apply 校验 revision；批量逐项审批，不能任务级隐式全批。 | 章节提案已持久化，支持最多 3 份建议对照、逐段取舍、逐项审批、冲突锁定、模型复核、替代再审、原文证据、否决去重、决策留档和有限审计。 | Phase 7 进行中；其他资源与完整阶段验收尚缺。 |
 | RQ-14 / §14 工作流 | 持久化任务分配/依赖/顺序/并行/条件/失败重试/取消/暂停/恢复/超时/日志；Agent Task、User Approval、Condition、Parallel、Merge、Search、Retrieval、Report、End 节点；可视化编辑、校验、拒绝环依赖/越权节点，重启可恢复。 | 作品级 DAG 定义、画布、运行/任务/日志、授权与依赖校验、审批及暂停恢复已实现；蓝图独立保存阶段结果并支持重试。 | Phase 7–8 部分实现，仍需通用授权、跨域审批与系统验收。 |
 | RQ-15 / §15 分析中心 | 写作目标/字数/频率/章节；人物出场/篇幅/关系/弧光/状态；剧情线/节点/转折/分支/伏笔/停滞；节奏/冲突密度/视角/对话比例/场景切换；依据可解释，Agent 报告可存档比较追踪。 | 已按作品提供四类真实指标、统计方法、章节依据、快照导出和卷结构管理；弧光仅展示原文，未自动推断进度。 | Phase 9 部分实现；六范围报告已支持存档、比较和追踪，待外部模型验收。 |
@@ -379,7 +384,7 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | 1 | 完整前端源码 | 工作台、章节、人物、世界观、地图、剧情、提案、蓝图、研究等界面和原型已存在；多个领域交互未接持久化后端，完整键鼠/无障碍验收未完成。 |
 | 2 | 完整后端源码 | 有 FastAPI 基线；全领域 API/service/权限未完成。 |
 | 3 | 数据库模型 | 当前表已有 SQLAlchemy 映射；写作 CRUD 用 ORM 仓储/UnitOfWork，其余 API 部分使用 raw SQL；完整领域模型未实现。 |
-| 4 | 数据库迁移 | Alembic 0001–0039 已落盘，head 为 `0039_analysis_reports`，已接入章节提案、复核运行、持久工作流、蓝图、授权快照、研究资料、创作决策、卷结构和分析报告；含 Agent 档案/Provider/运行快照、剧情历史、档案作品归属、default-deny 上下文 capability 及 run 恢复元数据。迁移前 run 的图片/恢复标志均为 false，因此历史 run 默认不可续跑。Phase 10 升级/数据保留旅程仍需完整验收。 |
+| 4 | 数据库迁移 | Alembic 0001–0040 已落盘，head 为 `0040_knowledge_search`，已接入章节提案、复核运行、持久工作流、蓝图、授权快照、研究资料、创作决策、卷结构、分析报告和跨库索引；含 Agent 档案/Provider/运行快照、剧情历史、档案作品归属、default-deny 上下文 capability 及 run 恢复元数据。迁移前 run 的图片/恢复标志均为 false，因此历史 run 默认不可续跑。Phase 10 升级/数据保留旅程仍需完整验收。 |
 | 5 | Agent 系统 | 全局/作品级档案 CRUD、固定角色绑定/运行快照、受限模型参数/失败策略、上下文 capability 过滤及部分成功成果采用已有实现；命名 Provider/密钥引用已实现；身份/团队边界、通用逐工具授权、分层记忆与恢复仍缺。 |
 | 6 | 权限系统 | Agent run 已实现受限只读上下文 capability 过滤；用户身份认证、团队/资源授权和通用逐工具检查未实现；见 AGENT_PERMISSION_MODEL.md。 |
 | 7 | 工作流系统 | 已支持顺序与并行团队运行、可视化 DAG、人工审批、日志与中断恢复；完整授权和验收仍待完成。 |
@@ -388,13 +393,13 @@ RQ-03/RQ-21/RQ-23：新增系统数据仓储（backend/app/repositories/system.p
 | 10 | 人物管理系统 | 档案/荣格/八字/OCEAN、动态状态/变量、认知、出场、关系、领域历史、分析报告及状态建议已实现并支持备份；完整剧情/事件联动及最终验收仍保留。 |
 | 11 | 小说编辑器 | 已有 Markdown 编辑器；完整需求见 RQ-11。 |
 | 12 | 数据导入导出 | 当前已建模作品 JSON/ZIP/Markdown/TXT 及新副本恢复；v22 纳入卷、研究资料和引文，兼容 v1–v21；其他领域/附件及全量往返尚未完成。 |
-| 13 | 自动化测试 | v1.6.0 隔离验证：后端 444 项、661 项子测试、前端 118 项、类型检查及生产构建通过。完整需求矩阵尚未验收。 |
+| 13 | 自动化测试 | v1.6.1 隔离验证：后端 487 项、810 项子测试、前端 130 项、类型检查及生产构建通过。完整需求矩阵尚未验收。 |
 | 14 | OpenAPI 文档 | FastAPI 可生成 /docs、/openapi.json；内容限现有 endpoints，完整 API 未实现。 |
 | 15 | README.md | 仅保留当前功能与部署说明。 |
 | 16 | INSTALLATION.md | 已记录 2527/8787 本机运行、自动迁移、迁移前数据库快照与作品备份兼容；已同步 v1.3.18。 |
 | 17 | DEPLOYMENT.md | 记录 loopback 限制及本机部署；公网部署不支持。 |
 | 18 | API_SPECIFICATION.md | 已同步 v1.5.4 Provider-aware 图片可用性、v1.5.3 命名 Provider routes/密钥边界、Agent capability、临时图片请求和历史恢复端点。 |
-| 19 | DATABASE_SCHEMA.md | 已同步至 0039，包括 Agent Provider 表/外键、运行快照、默认空 capability、图片请求不落库和 v22 副本映射。 |
+| 19 | DATABASE_SCHEMA.md | 已同步至 0040，包括 Agent Provider 表/外键、运行快照、默认空 capability、图片请求不落库和 v22 副本映射。 |
 | 20 | AGENT_PERMISSION_MODEL.md | 记录已实现的 runtime 上下文过滤，以及仍未实现的身份、团队、工具级与写入审批边界。 |
 | 21 | SYSTEM_ARCHITECTURE.md | 已同步 0028 Provider 数据路径、密钥引用边界、Agent 能力与 Phase 6/7 缺口。 |
 | 22 | CHANGELOG.md | 记录 v1.5.4 Provider-aware 图片修复、v1.5.3 Provider 功能及发布前验证；保留补丁号 20 后提升次版本的规则。 |
