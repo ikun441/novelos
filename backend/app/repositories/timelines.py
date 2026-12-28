@@ -53,6 +53,9 @@ class StoryTimelineRepository:
             StoryEventReference.event_id == event.id,
             StoryEventReference.novel_id == event.novel_id,
         ))
+        self._insert_references(event, references)
+
+    def _insert_references(self, event: StoryEvent, references: list[StoryEventReferenceInput]) -> None:
         for reference in references:
             self.session.add(StoryEventReference(
                 event_id=event.id, novel_id=event.novel_id,
@@ -131,23 +134,46 @@ class StoryTimelineRepository:
         for field in ("author_time", "narrative_mode", "world_time_order", "narrative_order"):
             if field in payload.model_fields_set:
                 values[field] = getattr(payload, field)
+        self._advance_event(event, payload.revision, values)
+        self._replace_references(event, payload.references)
+        self._record_update(event, len(payload.references))
+        return event
+
+    def append_chapter_references(self, novel_id: str, event_id: str, revision: int, chapters: list[str]) -> None:
+        event = self.get_event(event_id)
+        if event.novel_id != novel_id or event.revision != revision:
+            raise HTTPException(409, "故事事件已变化，请重新核对章节分配。")
+        existing = self.session.execute(select(
+            StoryEventReference.target_type, StoryEventReference.target_id,
+        ).where(StoryEventReference.event_id == event.id)).all()
+        if (len(existing) + len(chapters) > 200 or len(set(chapters)) != len(chapters)
+                or any(("chapter", chapter) in existing for chapter in chapters)):
+            raise HTTPException(409, "故事事件已有该章节或关联将超过 200 项，请重新核对。")
+        references = [StoryEventReferenceInput(target_type="chapter", target_id=chapter, relation="计划章节")
+                      for chapter in chapters]
+        self._validate_references(novel_id, references)
+        self._advance_event(event, revision, {})
+        self._insert_references(event, references)
+        self._record_update(event, len(existing) + len(references))
+
+    def _advance_event(self, event: StoryEvent, revision: int, values: dict) -> None:
         changed = self.session.execute(update(StoryEvent).where(
             StoryEvent.id == event.id, StoryEvent.novel_id == event.novel_id,
-            StoryEvent.revision == payload.revision,
+            StoryEvent.revision == revision,
         ).values(
             **values,
             revision=StoryEvent.revision + 1, updated_at=self.now(),
         ).execution_options(synchronize_session=False))
         if affected_rows(changed) != 1:
             raise HTTPException(409, "故事事件已在其他窗口更新，请重新加载后再保存。")
-        self._replace_references(event, payload.references)
+
+    def _record_update(self, event: StoryEvent, reference_count: int) -> None:
         self.session.flush()
         self.session.refresh(event)
         self.audit.record("story_event.updated", "story_event", event.id, {
             "novel_id": event.novel_id, "revision": event.revision,
-            "reference_count": len(payload.references),
+            "reference_count": reference_count,
         })
-        return event
 
     def delete_event(self, event_id: str, revision: int) -> None:
         event = self.get_event(event_id)

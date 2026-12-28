@@ -15,6 +15,7 @@ from backend.app.schemas.plot import PlotEdgeCreate, PlotLineCreate
 from backend.app.schemas.writing import (
     CharacterProfile, CharacterRelationshipCreate, EntityCreate, JungProfile, OceanProfile, WorldMapCreate,
 )
+from backend.app.services.blueprint_assignments import ASSIGNMENT_KEY, ChapterAssignment, create_assignments, plan_assignments
 from backend.app.services.blueprint_chapters import CHAPTER_KEY, ChapterAdoption, create_chapters, plan_chapters
 from backend.app.services.blueprint_clue_fields import FORESHADOWING_KIND
 from backend.app.services.blueprint_edges import EDGE_KEY, plan_edges
@@ -30,7 +31,7 @@ from backend.app.services.blueprint_timelines import TIMELINE_KEY, TimelineAdopt
 
 AdoptionRecord = (
     EntityCreate | PlotLineCreate | CharacterRelationshipCreate | WorldMapCreate
-    | NodeAdoption | PlotEdgeCreate | TimelineAdoption | ForeshadowingCreate | ChapterAdoption
+    | NodeAdoption | PlotEdgeCreate | TimelineAdoption | ForeshadowingCreate | ChapterAdoption | ChapterAssignment
 )
 
 
@@ -120,6 +121,7 @@ def _plan(work: UnitOfWork, blueprint: BookBlueprint, expected_revision: int | N
     records.update(plan_timelines(work, preview))
     records.update(plan_foreshadowing(work, preview))
     records.update(plan_chapters(work, preview))
+    records.update(plan_assignments(work, preview))
     special = {RELATIONSHIP_KIND, MAP_KIND, NODE_KIND, EDGE_KIND, FORESHADOWING_KIND, *TIMELINE_KINDS}
     ordinary = [item for item in preview.items if item.stage != "chapters" and item.kind not in special]
     existing = _existing_names(work, blueprint.novel_id, ordinary)
@@ -163,11 +165,17 @@ def adopt_entries(work: UnitOfWork, blueprint: BookBlueprint, payload: Blueprint
         raise HTTPException(409, "伏笔预览已过期，请刷新后重新勾选。")
     if any(CHAPTER_KEY.fullmatch(key) for key in unknown):
         raise HTTPException(409, "卷章预览已过期，请刷新后核对目录和所属卷并重新勾选。")
+    if any(ASSIGNMENT_KEY.fullmatch(key) for key in unknown):
+        raise HTTPException(409, "章节分配已变化，请重新核对章节、人物、剧情节点及事件。")
     if unknown:
         raise HTTPException(422, "勾选项不属于本次发布的蓝图，请重新预览。")
     if any(key not in records for key in payload.keys):
         raise HTTPException(409, "勾选项存在重名或无法建档的条目，请重新预览。")
 
+    assignments = [record for key, record in records.items() if isinstance(record, ChapterAssignment) and key in payload.keys]
+    if bool(assignments) != payload.confirm_assignments:
+        raise HTTPException(422, "请仅在选中章节分配时，明确确认追加关联和计划出场。")
+    create_assignments(work, blueprint.novel_id, assignments)
     chapter_ids = create_chapters(work, blueprint.novel_id, {
         key: record for key, record in records.items() if isinstance(record, ChapterAdoption) and key in payload.keys
     })
@@ -175,7 +183,9 @@ def adopt_entries(work: UnitOfWork, blueprint: BookBlueprint, payload: Blueprint
     positions = work.plot.new_node_positions(blueprint.novel_id)
     for key in payload.keys:
         record = records[key]
-        if isinstance(record, ChapterAdoption):
+        if isinstance(record, ChapterAssignment):
+            identifier = record.chapter.identifier
+        elif isinstance(record, ChapterAdoption):
             identifier = chapter_ids[key]
         elif isinstance(record, CharacterRelationshipCreate):
             identifier = work.characters.create_relationship(blueprint.novel_id, record.model_dump())["id"]

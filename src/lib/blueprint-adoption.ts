@@ -9,6 +9,8 @@ export const EDGE_POLICY = "请先为起点和终点建档，再勾选连线。�
 const timePolicy = "请先建立相关人物和地点，再创建故事事件。时间线按所列顺序关联已有事件，不改变事件的世界时间。";
 const volumePolicy = "分卷按蓝图顺序追加到目录末尾，不会移动已有章节。请先建立所属卷，再勾选对应章节。";
 const chapterPolicy = "新章节按蓝图顺序追加为空白草稿。摘要仅保存在首个版本，不写入正文。";
+const assignmentPolicy = "请先建立章节和分配目标。确认分配会给已有节点、事件追加「计划章节」关联并更新版本。人物仅新增计划出场，不记为实际出场，不修改章节或正文。";
+const assignmentLimits = new Map([["剧情节点", 160], ["人物出场", 80], ["故事事件", 160]]);
 const cluePolicy = "请先建立关联的人物、事件、时间线和章节。伏笔一律以「未回收」建档，正式回收须由作者另行确认。";
 const clueLinks = new Map([["关联人物", 80], ["关联事件", 160], ["关联时间线", 120]]);
 const clueText = new Map([["描述", 12000], ["表层含义", 4000], ["真实含义", 4000], ["埋设章节", 120], ["计划回收章节", 120]]);
@@ -27,7 +29,7 @@ type AdoptionStage = keyof typeof adoptionLabels;
 const kinds: Record<AdoptionStage, string[]> = {
   world: ["世界规则", "地点", "势力", "历史", "设定", "组织", "地图"],
   characters: ["角色", "人物关系"],
-  chapters: ["分卷", "章节"],
+  chapters: ["分卷", "章节", "章节分配"],
   plot: ["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义", "剧情节点", "剧情连线", "故事事件", "时间线", "伏笔"],
 };
 
@@ -119,8 +121,56 @@ function validClue({ name, fields }: AdoptionItem) {
   return links <= 100;
 }
 
-function validChapterItem({ stage, kind, name, fields, content }: AdoptionItem) {
+function assignmentSections(source: string) {
+  const sections = new Map<string, string[]>();
+  let fence = "";
+  let name = "";
+  let start = 0;
+  let visible: string[] = [];
+  function finish(end: number) {
+    if (!name) return;
+    const content = source.slice(start, end).replace(/^[\r\n]+|[\r\n]+$/g, "");
+    sections.set(name + "\n" + content, visible);
+  }
+  for (const match of source.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/gu)) {
+    const line = match[1];
+    const marker = line.match(/^ {0,3}(\x60{3,}|~{3,})(.*)$/u);
+    if (fence) {
+      if (marker?.[1].startsWith(fence) && !marker[2].trim()) fence = "";
+    } else if (marker && (marker[1].startsWith("~") || !marker[2].includes("\x60"))) {
+      fence = marker[1];
+    } else if (/^ {0,3}#{1,2}(?:[ \t]|$)/u.test(line)) {
+      finish(match.index);
+      const title = line.trimEnd().replace(/[ \t]+#+$/u, "");
+      name = title.match(/^ {0,3}##[ \t]+章节分配\s*[｜|]([^｜|]+)$/u)?.[1].trim() ?? "";
+      start = match.index + match[0].length;
+      visible = [];
+    } else if (name && line.trim()) visible.push(line);
+  }
+  finish(source.length);
+  return sections;
+}
+
+function validAssignment(fields: AdoptionItem["fields"], lines?: string[]) {
+  if (!lines?.length || lines.length !== Object.keys(fields).length) return false;
+  const seen = new Set<string>();
+  let count = 0;
+  for (const line of lines) {
+    const match = line.match(/^ {0,3}(剧情节点|人物出场|故事事件)[ \t]*[:：](.*)$/u);
+    if (!match || seen.has(match[1])) return false;
+    const [, label, raw] = match;
+    seen.add(label);
+    const names = raw.split("、").map(value => value.trim());
+    count += names.length;
+    if (count > 50 || fields[label] !== names.join("、") || !validNames(fields[label], assignmentLimits.get(label) ?? 0, 50) ||
+      /(?:摘要|所属卷|正文|剧情节点|人物出场|人物|角色|事件|状态|顺序)[ \t]*[:：]/u.test(raw)) return false;
+  }
+  return true;
+}
+
+function validChapterItem({ stage, kind, name, fields, content }: AdoptionItem, sections: Map<string, string[]>) {
   if (stage !== "chapters") return true;
+  if (kind === "章节分配") return fits(name, 120) && validAssignment(fields, sections.get(name + "\n" + content));
   const { 摘要, 所属卷 } = fields;
   if (kind === "分卷") {
     if (!fits(name, 100) || Object.keys(fields).some(label => label !== "摘要")) return false;
@@ -168,6 +218,11 @@ function validCharacterItem({ stage, kind, name, content, fields }: AdoptionItem
 }
 
 export function adoptionHeading({ stage, kind, name, fields }: AdoptionItem) {
+  if (kind === "章节分配") {
+    const detail = [["人物出场", " 人计划出场"], ["剧情节点", " 个节点"], ["故事事件", " 个事件"]]
+      .filter(([label]) => fields[label]).map(([label, unit]) => fields[label].split("、").length + unit).join(" · ");
+    return { label: kind, title: name, detail };
+  }
   if (kind === "分卷") return { label: kind, title: name, detail: "新增空卷" };
   if (kind === "章节") return { label: kind, title: name, detail: (fields.所属卷 || "未分卷") + " · 空白草稿" };
   if (kind === "伏笔") {
@@ -208,21 +263,27 @@ export function adoptionGuidance(entries: AdoptionItem[]) {
   if (kinds.has("故事事件") || kinds.has("时间线")) rules.push(timePolicy);
   if (kinds.has("分卷") || entries.some(item => item.kind === "章节" && item.fields.所属卷)) rules.push(volumePolicy);
   if (kinds.has("章节")) rules.push(chapterPolicy);
+  if (kinds.has("章节分配")) rules.push(assignmentPolicy);
   if (kinds.has("伏笔")) rules.push(cluePolicy);
   return rules;
 }
 
 export function adoptionConfirmation({ preview, keys }: AdoptionChange) {
   const entries = preview.items.filter(entry => keys.includes(entry.key));
+  const assignments = entries.filter(entry => entry.kind === "章节分配").length;
   const policy = [ADOPTION_POLICY, ...adoptionGuidance(entries)].join("\n");
   const names = entries.map(entry => {
     const { label, title, detail } = adoptionHeading(entry);
+    if (entry.kind === "章节分配") {
+      const targets = Object.entries(entry.fields).map(([field, value]) => field + "：" + value);
+      return [label + "｜" + title, ...targets].join("\n");
+    }
     return label + "｜" + title + (detail ? " · " + detail : "");
   });
   return {
-    title: "为所选 " + entries.length + " 项建档？",
+    title: assignments ? "确认所选 " + entries.length + " 项（含 " + assignments + " 组章节分配）？" : "为所选 " + entries.length + " 项建档？",
     text: "正式快照 r" + preview.published_revision + "。" + policy + "\n\n" + names.join("\n"),
-    submit: "确认建档",
+    submit: assignments ? (assignments === entries.length ? "确认分配" : "确认建档与分配") : "确认建档",
   };
 }
 
@@ -250,6 +311,7 @@ export function checkAdoptionPreview(preview: AdoptionPreview, source: Source) {
     throw new Error("建档列表或警告格式无效。");
   }
   const keys = new Set<string>();
+  const sections = assignmentSections(source.published?.modules.chapters ?? "");
   for (const item of preview.items) {
     if (!item || !nonblank(item.key) || item.key.length > 80 || item.key.includes("\0") || keys.has(item.key) ||
       typeof item.stage !== "string" || !Object.hasOwn(kinds, item.stage) || !source.published ||
@@ -257,7 +319,7 @@ export function checkAdoptionPreview(preview: AdoptionPreview, source: Source) {
       !source.published.modules[item.stage]?.includes(item.content) || (item.blocked !== null && !nonblank(item.blocked)) ||
       !item.fields || typeof item.fields !== "object" || Array.isArray(item.fields) ||
       Object.entries(item.fields).some(([label, value]) => !nonblank(label) || typeof value !== "string") ||
-      !validWorldItem(item) || !validCharacterItem(item) || !validPlotItem(item) || !validChapterItem(item)) {
+      !validWorldItem(item) || !validCharacterItem(item) || !validPlotItem(item) || !validChapterItem(item, sections)) {
       throw new Error("建档条目重复、格式无效或不属于正式快照。");
     }
     keys.add(item.key);
@@ -292,10 +354,12 @@ function selectedItems(source: Source, { preview, keys }: AdoptionChange) {
 
 export function prepareAdoption(source: Source, change: AdoptionChange, confirmed: boolean) {
   if (confirmed !== true || !source.published) throw new Error("请先核对正式快照并确认建档。");
-  const keys = selectedItems(source, change).map(item => item.key);
+  const items = selectedItems(source, change);
+  const keys = items.map(item => item.key);
+  const consent = items.some(item => item.kind === "章节分配") ? { confirm_assignments: true } : {};
   return {
     path: adoptionPath(source), method: "POST",
-    body: { revision: source.revision, published_revision: source.published.revision, keys, confirm_create: true },
+    body: { revision: source.revision, published_revision: source.published.revision, keys, confirm_create: true, ...consent },
   };
 }
 

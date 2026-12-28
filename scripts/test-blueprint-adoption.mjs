@@ -630,6 +630,84 @@ test("a missing volume or changed directory cancels prior chapter consent", () =
   assert.match(renderChoices(checkAdoptionPreview({ ...preview, items: [standalone] }, source)), /未分卷 · 空白草稿/);
 });
 
+function assignmentSample(fields = { 人物出场: "叶舟、陈星", 剧情节点: "迷航", 故事事件: "灯灭" }, body) {
+  const fixture = outlineSample();
+  const { source, preview } = fixture;
+  const content = body ?? Object.entries(fields).map(([label, names]) => label + "：" + names).join("\n");
+  const assignment = { key: "assignment-" + "f".repeat(64), kind: "章节分配", name: "第二章 夜航", stage: "chapters",
+    content, fields, blocked: null };
+  source.published.modules.chapters += "\n  ## 章节分配 | 第二章 夜航 ##\r\n\r\n" + content + "\r\n\n# 其他说明\n人物出场：无关人员";
+  preview.items.push(assignment);
+  return { ...fixture, assignment };
+}
+
+test("chapter assignment consent names the chosen chapter and each target, never unselected or fenced text", () => {
+  const { source, preview, assignment, change, result } = assignmentSample(undefined,
+    "  剧情节点 : 迷航\r\n~~~md\n## 章节分配｜错误章节\n人物出场：隐藏示例\n~~~~\n人物出场：叶舟、 陈星\n故事事件：灯灭");
+  const html = renderChoices(checkAdoptionPreview(preview, source));
+  assert.match(html, /第二章 夜航<\/strong><small>2 人计划出场 · 1 个节点 · 1 个事件/);
+  for (const [label, value] of Object.entries(assignment.fields)) assert.ok(html.includes("<dt>" + label + "</dt><dd>" + value));
+  assert.doesNotMatch(adoptionConfirmation(change).text, /章节分配|计划出场|陈星/);
+  assert.equal(Object.hasOwn(prepareAdoption(source, change, true).body, "confirm_assignments"), false);
+  change.keys = [assignment.key];
+  const dialog = adoptionConfirmation(change);
+  assert.equal(dialog.submit, "确认分配");
+  assert.match(dialog.text, /章节分配｜第二章 夜航\n人物出场：叶舟、陈星\n剧情节点：迷航\n故事事件：灯灭/);
+  assert.match(dialog.text, /追加「计划章节」关联并更新版本/);
+  assert.match(dialog.text, /不记为实际出场/);
+  assert.doesNotMatch(dialog.text, /隐藏示例|错误章节|无关人员|assignment-/);
+  assert.throws(() => prepareAdoption(source, change, false));
+  assert.deepEqual(prepareAdoption(source, change, true).body, {
+    revision: 9, published_revision: 5, keys: [assignment.key], confirm_create: true, confirm_assignments: true,
+  });
+  const receipt = { key: assignment.key, kind: "章节分配", name: assignment.name, id: "original-chapter" };
+  result.created = [receipt];
+  assert.equal(checkAdoptionResult(result, source, change), result);
+  assert.throws(() => checkAdoptionResult({ ...result, created: [{ ...receipt, kind: "章节" }] }, source, change));
+  change.keys.push("world-2");
+  assert.equal(adoptionConfirmation(change).submit, "确认建档与分配");
+  assert.equal(prepareAdoption(source, change, true).body.confirm_assignments, true);
+});
+
+test("assignment fields must match the exact published section, not another chapter or a code sample", () => {
+  const { source, preview, assignment, change } = assignmentSample({ 人物出场: "叶舟" }, "~~~\n人物出场：陈星\n~~~\n人物出场：叶舟");
+  source.published.modules.chapters += "\n~~~\n## 章节分配｜空白章\n人物出场：陈星\n~~~\n## 章节分配｜前章\n人物出场：沈默";
+  checkAdoptionPreview(preview, source);
+  for (const patch of [{ name: "前章" }, { name: "空白章", content: "人物出场：陈星", fields: { 人物出场: "陈星" } },
+    { fields: { 人物出场: "陈星" } }, { content: "人物出场：沈默", fields: { 人物出场: "沈默" } },
+    { content: "人物出场：叶舟" }, { fields: {} }, { fields: { 剧情节点: "叶舟" } }, { stage: "plot" }]) {
+    const invalid = { ...preview, items: [{ ...assignment, ...patch }] };
+    assert.throws(() => checkAdoptionPreview(invalid, source));
+    assert.throws(() => prepareAdoption(source, { ...change, preview: invalid, keys: [assignment.key] }, true));
+  }
+});
+
+test("assignment limits count all kinds, reject duplicates, inline fields, and non-planning data", () => {
+  const names = Array.from({ length: 48 }, (_, index) => String(index)).join("、");
+  const valid = { 剧情节点: names, 人物出场: "人".repeat(80), 故事事件: "事".repeat(160) };
+  const { preview, source } = assignmentSample(valid);
+  checkAdoptionPreview(preview, source);
+  for (const fields of [{ ...valid, 故事事件: "甲、乙" }, { 人物出场: "甲、甲" }, { 剧情节点: "A、a" },
+    { 人物出场: "甲，乙" }, { 人物出场: "甲、" }, { 人物出场: "甲 正文：乙" }, { 人物出场: "甲", 状态: "已完成" },
+    { 实际出场: "甲" }, { 人物出场: "人".repeat(81) }, { 剧情节点: "点".repeat(161) }, { 故事事件: "事".repeat(161) }]) {
+    const fixture = assignmentSample(fields);
+    assert.throws(() => checkAdoptionPreview(fixture.preview, fixture.source));
+  }
+});
+
+test("blocked or refreshed chapter assignments cannot inherit an older confirmation", () => {
+  const { preview, source, assignment, change } = assignmentSample({ 故事事件: "灯灭" });
+  change.keys = [assignment.key];
+  assignment.blocked = "事件已有此章。";
+  assert.match(renderChoices(checkAdoptionPreview(preview, source)), /不可建档：事件已有此章/);
+  assert.throws(() => prepareAdoption(source, change, true));
+  assignment.key = "assignment-" + "e".repeat(64);
+  assignment.blocked = null;
+  assert.throws(() => prepareAdoption(source, change, true));
+  change.keys = [assignment.key];
+  assert.deepEqual(prepareAdoption(source, change, true).body.keys, change.keys);
+});
+
 test("a fenced relationship example inside a normal character does not become an adoption candidate", () => {
   const { source, preview, change } = sample();
   const role = preview.items[1];

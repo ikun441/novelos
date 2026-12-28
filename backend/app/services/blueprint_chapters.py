@@ -41,7 +41,7 @@ def _preview_key(
 
 
 def plan_chapters(work: UnitOfWork, preview: BlueprintAdoptionPreview) -> dict[str, ChapterAdoption]:
-    items = [item for item in preview.items if item.stage == "chapters"]
+    items = [item for item in preview.items if item.stage == "chapters" and item.kind in (VOLUME_KIND, CHAPTER_KIND)]
     if not items:
         return {}
     directory = work.volumes.get(preview.novel_id)
@@ -55,7 +55,7 @@ def plan_chapters(work: UnitOfWork, preview: BlueprintAdoptionPreview) -> dict[s
     counts = Counter((item.kind, item.name.casefold()) for item in items)
     prior: Counter[str] = Counter()
     if any(item.kind == CHAPTER_KIND for item in items):
-        preview.warnings.append("新章节仅建空白草稿。章节摘要只保存在首个版本的摘要中，不写入正文，不自动关联剧情节点、人物或事件。")
+        preview.warnings.append("新章节仅建空白草稿。章节摘要只保存在首个版本的摘要中，不写入正文，关联剧情节点、计划出场或事件须另选章节分配。")
         rows = work.session.execute(select(ChapterVersion.title, func.count()).join(Chapter).where(
             Chapter.novel_id == preview.novel_id,
         ).group_by(ChapterVersion.title))

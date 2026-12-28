@@ -59,7 +59,9 @@ BLUEPRINT = {
         "planner", "## 分卷｜双门夜信\n摘要：送信人与失踪的守卫。\n"
         "## 章节｜第一章 · 故事的开始\n所属卷：双门夜信\n摘要：接下委托。\n"
         "## 章节｜第二章 交钥匙\n所属卷：双门夜信\n摘要：小岚在北门交还钥匙。\n"
-        "## 章节｜第三章 南门\n所属卷：双门夜信\n摘要：信使赶到南门，听见鼓声。",
+        "## 章节｜第三章 南门\n所属卷：双门夜信\n摘要：信使赶到南门，听见鼓声。\n"
+        "## 章节分配｜第二章 交钥匙\n剧情节点：交还钥匙\n人物出场：小岚、沈默\n故事事件：北门交接\n"
+        "## 章节分配｜第三章 南门\n剧情节点：听见鼓声、叩响南门\n人物出场：小岚\n故事事件：抵达南门",
     ),
     "review": ("editor", "建议复核第三章开门方式。"),
 }
@@ -259,15 +261,34 @@ class AgentJourneyTests(unittest.TestCase):
                            unreachable_node_ids=[], cycle_node_ids=[], conditional_edges_without_text=[])
         return nodes
 
-    def assert_chronology(self, book, hero, gate):
+    def assert_assignments(self, book, hero, guard):
+        _, second, third = self.get(book)["chapters"]
+        for person, chapters in ((hero, [second, third]), (guard, [second])):
+            rows = self.get("/characters/" + person["id"] + "/appearances")
+            self.assertCountEqual([row["chapter_id"] for row in rows], [chapter["id"] for chapter in chapters])
+            for row in rows:
+                self.assert_fields(row, appearance_type="planned", event_entity_id=None, summary="", revision=1)
+        nodes = self.assert_routes(book)
+        self.assertEqual(nodes["接下委托"]["references"], [])
+        for title, chapter in (("交还钥匙", second), ("听见鼓声", third), ("叩响南门", third)):
+            reference, = nodes[title]["references"]
+            self.assert_fields(reference, target_type="chapter", target_id=chapter["id"], target_name=chapter["title"],
+                               relation="计划章节", evidence="")
+        return nodes
+
+    def assert_chronology(self, book, hero, gate, assigned=True):
         events = {event["title"]: event for event in self.get(book + "/story-events")}
         self.assertEqual(set(events), {"北门交接", "抵达南门"})
         handoff, arrival = events["北门交接"], events["抵达南门"]
         self.assert_fields(handoff, world_time="三更", world_time_order=2, narrative_time="第二章", narrative_order=2,
                            author_time="初稿", narrative_mode="linear", description="信使将钥匙交还北门守卫。")
         self.assert_fields(arrival, world_time="四更", world_time_order=3, narrative_time="第三章", narrative_order=3)
-        for event in (handoff, arrival):
+        _, second, third = self.get(book)["chapters"]
+        for event, chapter in ((handoff, second), (arrival, third)):
             targets = [(hero["id"], hero["name"], "参与人物")]
+            self.assertEqual(event["revision"], 2 if assigned else 1)
+            if assigned:
+                targets.append((chapter["id"], chapter["title"], "计划章节"))
             if event is arrival:
                 targets.append((gate["id"], gate["name"], "发生地点"))
             self.assertCountEqual([(ref["target_id"], ref["target_name"], ref["relation"]) for ref in event["references"]], targets)
@@ -315,7 +336,10 @@ class AgentJourneyTests(unittest.TestCase):
         self.assertEqual(len(preview["warnings"]), 1)
         self.assertIn("不写入正文", preview["warnings"][0])
         original, = self.get(self.book)["chapters"]
-        initial = [item for item in preview["items"] if item["kind"] != "剧情连线"]
+        pending = [item for item in preview["items"] if item["kind"] == "章节分配"]
+        self.assertEqual(len(pending), 2)
+        self.assertTrue(all("先建档" in item["blocked"] for item in pending))
+        initial = [item for item in preview["items"] if item["kind"] not in ("剧情连线", "章节分配")]
         self.assertEqual([item["name"] for item in initial if not item["blocked"]],
                          ["南门", "小岚", "沈默", "双门送信", "守卫的信", "南门的鼓", "双门夜信"])
         blocked = {item["name"]: item["key"] for item in initial if item["blocked"]}
@@ -377,22 +401,34 @@ class AgentJourneyTests(unittest.TestCase):
             self.assert_fields(node, id=row["id"], status="草稿", revision=1)
             self.assertCountEqual([line["id"] for line in node["plot_lines"]], [created[line] for line in MEMBERSHIPS[row["name"]]])
             self.assertEqual(self.get("/plot-nodes/" + node["id"] + "/history"), [])
-        routes = [item for item in self.get(path)["items"] if not item["blocked"]]
+        routes = [item for item in self.get(path)["items"] if not item["blocked"] and item["kind"] != "章节分配"]
         self.assertCountEqual([item["kind"] for item in routes], ["剧情连线"] * len(ROUTES) + ["时间线", "时间线"])
         selection = payload | {"keys": [item["key"] for item in routes]}
         result = self.request("POST", path, json=selection)
         self.assertEqual([row["key"] for row in result["created"]], selection["keys"])
         self.request("POST", path, 409, json=selection)
         self.assertEqual(self.assert_routes(self.book), nodes)
-        self.assert_chronology(self.book, hero, gate)
+        self.assert_chronology(self.book, hero, gate, assigned=False)
         self.assertEqual(self.get(self.book + "/foreshadowing"), [])
-        clue, = [item for item in self.get(path)["items"] if not item["blocked"]]
+        clue, = [item for item in self.get(path)["items"] if not item["blocked"] and item["kind"] != "章节分配"]
         self.assert_fields(clue, name="钥匙上的缺口", kind="伏笔")
         self.assertNotEqual(clue["key"], blocked[clue["name"]])
         selection = payload | {"keys": [clue["key"]]}
         receipt, = self.request("POST", path, json=selection)["created"]
         self.request("POST", path, 409, json=selection)
         self.assertEqual(self.assert_clue(self.book, hero), receipt["id"])
+        assignments = [item for item in self.get(path)["items"] if not item["blocked"]]
+        self.assertEqual([(item["kind"], item["name"]) for item in assignments],
+                         [("章节分配", chapter["title"]) for chapter in (second, third)])
+        selection = payload | {"keys": [item["key"] for item in assignments]}
+        self.request("POST", path, 422, json=selection)
+        self.assertEqual(self.get("/characters/" + hero["id"] + "/appearances"), [])
+        selection["confirm_assignments"] = True
+        applied = self.request("POST", path, json=selection)["created"]
+        self.assertEqual([item["id"] for item in applied], [second["id"], third["id"]])
+        self.request("POST", path, 409, json=selection)
+        self.assertEqual(self.get(self.book)["chapters"], [first, second, third])
+        nodes = self.assert_assignments(self.book, hero, entities["沈默"])
         chart = self.get("/maps/" + created_map["id"])
         self.assert_fields(chart, name="双门城", novel_id=self.novel_id, revision=1)
         document = chart["document"]
@@ -425,10 +461,13 @@ class AgentJourneyTests(unittest.TestCase):
         turn = nodes["交还钥匙"]
         node_path = "/plot-nodes/" + turn["id"]
         changes = {key: turn[key] for key in ("title", "kind", "level", "status", "position", "revision")}
+        changes["references"] = [{key: ref[key] for key in ("target_type", "target_id", "relation", "evidence")}
+                                 for ref in turn["references"]]
         revised = self.request("PUT", node_path, json=changes | {"summary": SECOND})
-        self.assert_fields(revised, summary=SECOND, revision=2, plot_lines=turn["plot_lines"])
+        self.assert_fields(revised, summary=SECOND, revision=3, plot_lines=turn["plot_lines"])
         self.request("PUT", node_path, 409, json=changes | {"summary": "旧窗口的修改"})
-        history, = self.get(node_path + "/history")
+        assigned, history = self.get(node_path + "/history")
+        self.assert_fields(assigned, revision=2, summary=turn["summary"], source="update")
         self.assert_fields(history, revision=1, summary=turn["summary"], source="update")
         self.assertEqual(self.get(node_path), revised)
         self.assertEqual(self.assert_clue(self.book, edited), receipt["id"])
@@ -578,10 +617,10 @@ class AgentJourneyTests(unittest.TestCase):
         revisions = range(start_revision + 1, generated_revision + 2)
         self.assertCountEqual(updates, [(blueprint["id"], revision) for revision in revisions])
         adoptions = [event for event in events if event["action"] == "blueprint.adopted"]
-        self.assertEqual(len(adoptions), 4)
+        self.assertEqual(len(adoptions), 5)
         summaries = {entry["id"] for entry in adoptions}
         batches = [event for event in self.get("/audit-events", limit=200) if event["id"] in summaries]
-        self.assertCountEqual([entry["details"]["count"] for entry in batches], [7, 10, 6, 1])
+        self.assertCountEqual([entry["details"]["count"] for entry in batches], [7, 10, 6, 1, 2])
         for entry in adoptions:
             self.assertNotIn("count", entry["details"])
             self.assertEqual(entry["target_id"], blueprint["id"])
@@ -670,9 +709,10 @@ class AgentJourneyTests(unittest.TestCase):
             self.assert_fields(region, name="南城", notes=notes)
             binding, = marker["bindings"]
             self.assert_fields(binding, target_type="entity", target_id=gate["id"])
-        turn = self.assert_routes(book)["交还钥匙"]
-        self.assert_fields(turn, revision=2, summary=SECOND)
-        history, = self.get("/plot-nodes/" + turn["id"] + "/history")
+        turn = self.assert_assignments(book, hero, guard)["交还钥匙"]
+        self.assert_fields(turn, revision=3, summary=SECOND)
+        assigned, history = self.get("/plot-nodes/" + turn["id"] + "/history")
+        self.assert_fields(assigned, revision=2, summary="北门守卫收下钥匙。")
         self.assert_fields(history, revision=1, summary="北门守卫收下钥匙。")
 
     def round_trip(self, blueprint, proposal, run):
@@ -682,7 +722,9 @@ class AgentJourneyTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.content[:250])
             exports[kind] = response.content
         source = json.loads(exports["json"])
-        self.assertEqual(len(source["story_event_references"]), 3)
+        self.assertEqual(len(source["story_event_references"]), 5)
+        self.assertEqual(len(source["plot_node_references"]), 3)
+        self.assertEqual(len(source["character_appearances"]), 3)
         self.assertEqual(len(source["story_timeline_events"]), 4)
         self.assertEqual(len(source["foreshadowing_links"]), 3)
         seen = package_ids(source)
@@ -700,7 +742,7 @@ class AgentJourneyTests(unittest.TestCase):
                 self.assert_fields(preview, blueprints=1, chapters=3, chapter_versions=8, volumes=1, entities=3, world_maps=1,
                                    world_map_versions=1, plot_nodes=4, plot_edges=4, plot_lines=3, plot_node_lines=6,
                                    story_events=2, story_timelines=2, foreshadowings=1,
-                                   plot_node_versions=1, decision_records=1, decision_links=2, same_title_count=0)
+                                   plot_node_versions=4, decision_records=1, decision_links=2, same_title_count=0)
                 with main.database() as connection:
                     self.assertEqual(connection.execute("SELECT count(*) FROM novels").fetchone()[0], 0)
                 copy_id = self.request("POST", "/backups/restore", 201, **options)["id"]

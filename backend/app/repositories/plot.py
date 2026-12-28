@@ -681,6 +681,9 @@ class StoryPlotRepository:
             StoryPlotNodeReference.node_id == node.id,
             StoryPlotNodeReference.novel_id == node.novel_id,
         ))
+        self._insert_references(node, references)
+
+    def _insert_references(self, node: StoryPlotNode, references: list[PlotNodeReferenceInput]) -> None:
         stamp = self.now()
         for reference in references:
             self.session.add(StoryPlotNodeReference(
@@ -689,6 +692,22 @@ class StoryPlotRepository:
                 relation=reference.relation, evidence=reference.evidence,
                 created_at=stamp, updated_at=stamp,
             ))
+
+    def append_chapter_references(self, novel_id: str, node_id: str, revision: int, chapters: list[str]) -> None:
+        node = self.get_node(node_id)
+        if node.novel_id != novel_id or node.revision != revision:
+            raise HTTPException(409, "剧情节点已变化，请重新核对章节分配。")
+        existing = self.session.execute(select(
+            StoryPlotNodeReference.target_type, StoryPlotNodeReference.target_id,
+        ).where(StoryPlotNodeReference.node_id == node.id)).all()
+        if len(existing) + len(chapters) > 50 or any(("chapter", chapter) in existing for chapter in chapters):
+            raise HTTPException(409, "剧情节点已有该章节或关联将超过 50 项，请重新核对。")
+        references = [PlotNodeReferenceInput(target_type="chapter", target_id=chapter, relation="计划章节")
+                      for chapter in chapters]
+        self._validate_references(novel_id, references)
+        self._save_node(node, revision, {})
+        self._insert_references(node, references)
+        self.session.flush()
 
     def _reference_view(self, reference: StoryPlotNodeReference) -> dict:
         target = self._get_reference_target(REFERENCE_MODELS[reference.target_type], reference.target_id)

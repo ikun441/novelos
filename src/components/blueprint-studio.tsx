@@ -335,7 +335,10 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
       if (adopting) {
         if (!current) return;
         const { created } = checkAdoptionResult(result, current, change);
-        onNotify("已从正式快照 r" + change.preview.published_revision + " 新增 " + created.length + " 项，已有档案未改动。");
+        const assignments = created.filter(record => record.kind === "章节分配").length;
+        const summary = assignments ? " 已处理 " + created.length + " 项，含 " + assignments + " 组章节分配。章节正文未改动。"
+          : " 新增 " + created.length + " 项，已有档案未改动。";
+        onNotify("正式快照 r" + change.preview.published_revision + summary);
         return;
       }
       if (change?.kind === "profiles") checkAssignmentResult(result, change, response.status);
@@ -670,6 +673,12 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
       <small>卷摘要可省略，章摘要必填，最多 500 字。每行一个字段，未分卷的章节不写所属卷。先确认分卷，再确认章节。</small>
       <small>新章按蓝图顺序追加为空白草稿，摘要可在章节历史首版查看。不会覆盖初始章或已有正文。</small>
     </details>}
+    {stage === "chapters" && edit && !preview && <details className="bp-fold">
+      <summary>章节分配格式示例</summary>
+      <p className="bp-plain">{"## 章节分配｜第二章 夜航\n剧情节点：偏航\n人物出场：叶舟、陈星\n故事事件：熄灯"}</p>
+      <small>每章单列一组分配，至少填写一类，同类名称用顿号分隔，合计最多 50 项。先建立本书章节和目标，再刷新列表确认分配。</small>
+      <small>节点和事件会追加「计划章节」关联，保留原有关联。人物只记计划出场，不改正文。</small>
+    </details>}
     {stage === "world" && edit && !preview && <details className="bp-fold">
       <summary>地图格式示例</summary>
       <p className="bp-plain">{"## 地点｜雾港\n退潮时通航。\n\n## 地图｜海湾\n区域：北岸｜礁石密布\n地点：渡口｜摆渡人值守｜绑定地点：雾港\n地点：灯塔"}</p>
@@ -697,7 +706,7 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
       {preview ? <Preview text={fullText} label={title + "修订预览"} /> : <textarea autoFocus className="bp-editor" rows={14}
         aria-label={title + (edit.block ? "单段修订" : "全文修订")} value={edit.text} readOnly={disabled} aria-invalid={invalid}
         placeholder={stage === "characters" ? "用 ## 姓名 分隔人物档案" : stage === "plot" ? "用 ## 分类｜名称 分隔剧情条目"
-          : stage === "chapters" ? "用 ## 分卷｜卷名 和 ## 章节｜章名 分隔大纲" : "填写模块内容，支持 Markdown"}
+          : stage === "chapters" ? "用 ## 分卷｜卷名、## 章节｜章名、## 章节分配｜章名 分隔规划" : "填写模块内容，支持 Markdown"}
         onChange={event => update({ ...edit, text: event.target.value })} />}
       <small className={invalid ? "bp-danger" : ""} role="status">
         {invalid ? "模块全文须为 1 至 32000 字。" : (edit.block ? "仅替换选中段落。" : "") + "保存后本模块转为待审阅。"}

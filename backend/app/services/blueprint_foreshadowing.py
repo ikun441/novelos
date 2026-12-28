@@ -3,23 +3,18 @@ import json
 import re
 from collections import Counter, defaultdict
 from secrets import token_bytes
-from typing import NamedTuple
 
 from sqlalchemy import case, func, select
 
 from backend.app.core.unit_of_work import UnitOfWork
-from backend.app.models import AuditEvent, Chapter, Entity, Foreshadowing, StoryEvent, StoryTimeline
+from backend.app.models import AuditEvent, Foreshadowing
 from backend.app.schemas.blueprints import BlueprintAdoptionItem, BlueprintAdoptionPreview
 from backend.app.schemas.foreshadowing import ForeshadowingCreate, ForeshadowingLinkInput
 from backend.app.services.blueprint_clue_fields import FORESHADOWING_KIND, LINK_TYPES, TARGET_LIMITS
+from backend.app.services.blueprint_targets import Endpoint, resolve_targets
 
 FORESHADOWING_KEY = re.compile(r"clue-[0-9a-f]{64}")
 _PREVIEW_SECRET = token_bytes(32)
-
-
-class Endpoint(NamedTuple):
-    identifier: str
-    revision: int
 
 
 Bindings = dict[str, list[Endpoint]]
@@ -31,25 +26,6 @@ def _references(item: BlueprintAdoptionItem) -> list[tuple[str, str, str]]:
         for label in TARGET_LIMITS if label in item.fields
         for name in (item.fields[label].split("、") if label in LINK_TYPES else [item.fields[label]])
     ]
-
-
-def _candidates(
-    work: UnitOfWork, novel_id: str, names: dict[str, set[str]],
-) -> dict[tuple[str, str], Endpoint | None]:
-    queries = {
-        "entity": select(Entity.name, Entity.id, Entity.revision).where(Entity.novel_id == novel_id, Entity.kind == "角色"),
-        "story_event": select(StoryEvent.title, StoryEvent.id, StoryEvent.revision).where(StoryEvent.novel_id == novel_id),
-        "timeline": select(StoryTimeline.name, StoryTimeline.id, StoryTimeline.revision).where(StoryTimeline.novel_id == novel_id),
-        "chapter": select(Chapter.title, Chapter.id, Chapter.revision).where(Chapter.novel_id == novel_id),
-    }
-    matches: dict[tuple[str, str], Endpoint | None] = {}
-    for target_type, requested in names.items():
-        for name, identifier, revision in work.session.execute(queries[target_type]):
-            normalized = name.strip().casefold()
-            if normalized in requested:
-                key = target_type, normalized
-                matches[key] = None if key in matches else Endpoint(identifier, revision)
-    return matches
 
 
 def _change_count(work: UnitOfWork, novel_id: str) -> int:
@@ -100,7 +76,7 @@ def plan_foreshadowing(work: UnitOfWork, preview: BlueprintAdoptionPreview) -> d
     for targets in references.values():
         for _, target_type, name in targets:
             names[target_type].add(name)
-    candidates = _candidates(work, preview.novel_id, names)
+    candidates = resolve_targets(work, preview.novel_id, names)
     records = {}
     for item in items:
         title = item.name.casefold()

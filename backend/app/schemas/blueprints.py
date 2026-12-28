@@ -93,6 +93,7 @@ class BlueprintAdoptionRequest(BlueprintRevision):
     published_revision: int = Field(ge=1, le=2**53 - 1)
     keys: list[str] = Field(min_length=1, max_length=50)
     confirm_create: Literal[True]
+    confirm_assignments: bool = False
 
     @field_validator("confirm_create", mode="before")
     @classmethod

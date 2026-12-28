@@ -6,7 +6,9 @@ from typing import get_args
 
 from backend.app.schemas.blueprints import MODULE_LIMIT
 from backend.app.schemas.plot import PlotEdgeKind, PlotLineKind, PlotNodeKind, PlotNodeLevel
-from backend.app.services.blueprint_chapter_fields import CHAPTER_KIND, CHAPTER_MARKUP, VOLUME_KIND, parse_chapter_fields
+from backend.app.services.blueprint_chapter_fields import (
+    ASSIGNMENT_KIND, CHAPTER_KIND, CHAPTER_MARKUP, VOLUME_KIND, parse_chapter_fields,
+)
 from backend.app.services.blueprint_clue_fields import FORESHADOWING_KIND, foreshadowing_fields
 from backend.app.services.blueprint_time_fields import EVENT_KIND, TIMELINE_KINDS, timeline_fields
 
@@ -17,7 +19,7 @@ MAP_KIND = "地图"
 NODE_KIND = "剧情节点"
 EDGE_KIND = "剧情连线"
 ALLOWED_KINDS = {
-    "chapters": (VOLUME_KIND, CHAPTER_KIND),
+    "chapters": (VOLUME_KIND, CHAPTER_KIND, ASSIGNMENT_KIND),
     "world": ("世界规则", "地点", "势力", "历史", "设定", "组织", MAP_KIND),
     "characters": ("角色", "人物", RELATIONSHIP_KIND),
     "plot": (*get_args(PlotLineKind), NODE_KIND, EDGE_KIND, FORESHADOWING_KIND, *TIMELINE_KINDS),
@@ -133,7 +135,7 @@ def _parse_title(stage: str, title: str) -> tuple[str, str]:
     parts = re.split(r"[｜|]", title)
     if len(parts) == 1:
         if stage == "chapters":
-            raise ValueError("章节规划必须使用「## 分卷｜卷名」或「## 章节｜章节名」标题")
+            raise ValueError("章节规划必须使用「## 分卷｜卷名」「## 章节｜章节名」或「## 章节分配｜章节名」标题")
         if stage == "characters" and title.startswith(RELATIONSHIP_KIND):
             raise ValueError("人物关系必须使用「## 人物关系｜关系类型」标题")
         if stage == "world" and re.match(r"地图(?:$|\W)", title):
