@@ -18,10 +18,11 @@ from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.plot import (
     DEFAULT_PLOT_LEVELS, PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions,
     PlotHistoryRestore, PlotLevelDefinition, PlotLevelsRecord, PlotLevelsUpdate, PlotLineCreate, PlotLineUpdate,
-    PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate,
+    PlotNodeCreate, PlotNodeNotes, PlotNodePlotLinesUpdate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate,
 )
 
 
+_NODE_NOTE_FIELDS = set(PlotNodeNotes.model_fields)
 _ReferenceTarget = Entity | Chapter | StoryEvent | StoryTimeline | Foreshadowing
 _Target = TypeVar("_Target", bound=_ReferenceTarget)
 REFERENCE_MODELS: dict[str, type[_ReferenceTarget]] = {
@@ -178,6 +179,7 @@ class StoryPlotRepository:
         return {
             "id": node.id, "novel_id": node.novel_id, "title": node.title,
             "summary": node.summary, "kind": node.kind, "level": node.level,
+            **{name: getattr(node, name) for name in PlotNodeNotes.model_fields},
             "position": self._decode_position(node).model_dump(mode="json"),
             "status": node.status, "revision": node.revision,
             "created_at": node.created_at, "references": [
@@ -332,6 +334,12 @@ class StoryPlotRepository:
     def restore_node(self, node_id: str, version_id: str, payload: PlotHistoryRestore) -> dict:
         version = self._get_node_version(node_id, version_id)
         snapshot = self._snapshot_json(version.snapshot_json, "剧情节点历史数据损坏，无法恢复。")
+        try:
+            saved_notes = PlotNodeNotes.model_validate(snapshot)
+            saved_notes.validate_stored_notes()
+            notes = saved_notes.model_dump()
+        except ValueError:
+            raise HTTPException(422, "剧情节点历史备注数据损坏，无法恢复。") from None
         references = self._snapshot_references(snapshot)
         plot_line_ids = snapshot.get("plot_line_ids", [])
         if not isinstance(plot_line_ids, list) or any(not isinstance(item, str) for item in plot_line_ids):
@@ -352,6 +360,7 @@ class StoryPlotRepository:
                 StoryPlotNode.revision == payload.expected_revision,
             ).values(
                 title=snapshot.get("title", node.title), summary=snapshot.get("summary", node.summary),
+                **notes,
                 kind=snapshot.get("kind", node.kind), level=snapshot.get("level", node.level),
                 status=snapshot.get("status", node.status), position_json=self._encode_position(position),
                 revision=StoryPlotNode.revision + 1, updated_at=self.now(),
@@ -371,6 +380,7 @@ class StoryPlotRepository:
             node = StoryPlotNode(
                 id=node_id, novel_id=version.novel_id,
                 title=snapshot.get("title", "已恢复剧情节点"), summary=snapshot.get("summary", ""),
+                **notes,
                 kind=snapshot.get("kind", "自定义"), level=snapshot.get("level", "C"),
                 position_json=self._encode_position(position), status=snapshot.get("status", "草稿"),
                 revision=latest_revision + 1, created_at=snapshot.get("created_at", stamp), updated_at=stamp,
@@ -807,6 +817,7 @@ class StoryPlotRepository:
         node = StoryPlotNode(
             id=self.identifier("plot-node"), novel_id=novel_id,
             title=payload.title, summary=payload.summary, kind=payload.kind,
+            **payload.model_dump(include=_NODE_NOTE_FIELDS),
             level=payload.level, position_json=self._encode_position(payload.position),
             status=payload.status, revision=1, created_at=stamp, updated_at=stamp,
         )
@@ -822,6 +833,7 @@ class StoryPlotRepository:
         node = self.get_node(node_id)
         fields = {
             "title": payload.title, "summary": payload.summary, "kind": payload.kind, "level": payload.level,
+            **payload.model_dump(include=_NODE_NOTE_FIELDS, exclude_unset=True),
             "position_json": self._encode_position(payload.position), "status": payload.status,
         }
         self._save_node(node, payload.revision, fields, payload.references)

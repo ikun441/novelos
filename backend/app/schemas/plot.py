@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 PlotNodeKind = Literal["开端", "转折", "冲突", "揭示", "高潮", "伏笔", "回收", "结局", "线索", "自定义"]
 PlotNodeLevel = Literal["S", "A", "B", "C", "D"]
 PlotNodeStatus = Literal["草稿", "计划中", "进行中", "已完成", "搁置"]
+PlotNodeNote = Annotated[str, Field(strict=True, max_length=4000, pattern=r"^[^\x00]*$")]
 PlotEdgeKind = Literal["普通", "条件", "互斥", "平行", "自定义"]
 PlotNodeReferenceTarget = Literal["entity", "chapter", "story_event", "timeline", "foreshadowing"]
 PlotLineKind = Literal["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义"]
@@ -136,7 +137,22 @@ class PlotNodePlotLinesUpdate(BaseModel):
         return values
 
 
-class PlotNodeCreate(BaseModel):
+class PlotNodeNotes(BaseModel):
+    author_notes: PlotNodeNote = ""
+    agent_notes: PlotNodeNote = ""
+    plot_logic: PlotNodeNote = ""
+    creative_intent: PlotNodeNote = ""
+
+    def validate_stored_notes(self, *, required: bool = False, legacy: bool = False) -> None:
+        keys = PlotNodeNotes.model_fields.keys()
+        present = self.model_fields_set & keys
+        if (present or required) and present != keys:
+            raise ValueError("incomplete stored plot node notes")
+        if legacy and any(getattr(self, key) for key in present):
+            raise ValueError("plot node notes exceed declared version")
+
+
+class PlotNodeCreate(PlotNodeNotes):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=160)
@@ -237,7 +253,7 @@ class PlotNodeReferenceInput(BaseModel):
         return value
 
 
-class PlotNodeRecord(BaseModel):
+class PlotNodeRecord(PlotNodeNotes):
     id: str
     novel_id: str
     title: str

@@ -6,9 +6,11 @@ import { AlertTriangle, ArrowRight, Bookmark, Check, Clock3, Download, GitBranch
 import { CreateButton } from "@/components/create-button";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { PlotLevelBadge, PlotLevelSelect, PlotLevelSettings } from "@/components/plot-levels";
+import { PlotNodeNotesPanel } from "@/components/plot-node-notes";
 import type { PlotLevelConfig } from "@/lib/plot-levels";
 import { downloadPlotGraph } from "@/lib/plot-graph-export";
 import { clampPlotPosition, plotGraphCanvasSize } from "@/lib/plot-graph-layout";
+import { describePlotNodeNotes, plotNodeNotesForSave, preserveLayoutNotes, readPlotNodeNotes } from "@/lib/plot-node-notes";
 import {
   api,
   type PlotCondition,
@@ -21,6 +23,7 @@ import {
   type PlotGraphRecord,
   type PlotNodeKind,
   type PlotNodeLevel,
+  type PlotNodeNotes,
   type PlotNodeRecord,
   type PlotNodeReferenceInput,
   type PlotNodeReferenceTarget,
@@ -32,6 +35,8 @@ import {
 } from "@/lib/api";
 
 type NodeDraft = {
+  original: PlotNodeRecord | null;
+  notes: PlotNodeNotes;
   title: string;
   summary: string;
   kind: PlotNodeKind;
@@ -239,6 +244,8 @@ function clampPosition(value: number) {
 
 function draftFromNode(node: PlotNodeRecord): NodeDraft {
   return {
+    original: node,
+    notes: readPlotNodeNotes(node),
     title: node.title,
     summary: node.summary,
     kind: node.kind,
@@ -268,7 +275,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const [foreshadowings, setForeshadowings] = useState<ForeshadowingRecord[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [draft, setDraft] = useState<NodeDraft | null>(null);
-  const [newNode, setNewNode] = useState(false);
+  const newNode = draft?.original === null;
   const [edgeFormOpen, setEdgeFormOpen] = useState(false);
   const [edgeSource, setEdgeSource] = useState("");
   const [edgeTarget, setEdgeTarget] = useState("");
@@ -303,6 +310,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
 
   useEffect(() => {
     historyRequestRef.current += 1;
+    setDraft(null);
     setHistoryPanel(null);
     setHistoryEdgeSelection("");
     return () => { historyRequestRef.current += 1; };
@@ -337,6 +345,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const edges = graph?.edges ?? [];
   const plotLines = useMemo(() => graph?.plot_lines ?? [], [graph?.plot_lines]);
   const selectedNode = nodes.find((node) => node.id === selectedId) ?? null;
+  const noteFields = useMemo(() => describePlotNodeNotes(draft?.notes ?? readPlotNodeNotes(selectedNode ?? undefined)), [draft?.notes, selectedNode]);
+  const invalidNote = noteFields.find((field) => field.error);
   const assignedPlotLineIds = selectedNode?.plot_lines?.map((line) => line.id) ?? [];
   const assignmentChanged = assignedPlotLineIds.length !== selectedPlotLineIds.length
     || assignedPlotLineIds.some((id) => !selectedPlotLineIds.includes(id));
@@ -417,7 +427,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   async function restoreHistory(entry: PlotHistoryEntry) {
-    if (!historyPanel || savingRef.current) return;
+    if (!historyPanel || savingRef.current || draft) return;
     const isDeletedList = historyPanel.deleted;
     const currentNode = entry.kind === "node" ? nodes.find((node) => node.id === entry.entityId) : undefined;
     const currentEdge = entry.kind === "edge" ? edges.find((edge) => edge.id === entry.entityId) : undefined;
@@ -438,12 +448,17 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     } finally { markSaving(false); }
   }
 
+  function applyPositionResponse(before: PlotGraphWithLines, saved: PlotGraphWithLines) {
+    const updated = { ...saved, nodes: preserveLayoutNotes(before.nodes, saved.nodes) };
+    graphRef.current = updated; setGraph(updated); setCanvasSize(plotGraphCanvasSize(updated));
+  }
+
   function acceptPositionChange(before: PlotGraphWithLines, saved: PlotGraphWithLines) {
     const previous = graphPositions(before);
     if (!samePositions(previous, graphPositions(saved))) {
       setLayoutHistory((current) => ({ past: [...current.past, previous].slice(-50), future: [] }));
     }
-    graphRef.current = saved; setGraph(saved); setCanvasSize(plotGraphCanvasSize(saved)); setLoadError("");
+    applyPositionResponse(before, saved); setLoadError("");
   }
 
   async function restoreLayout(direction: "undo" | "redo") {
@@ -461,7 +476,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       setLayoutHistory((history) => direction === "undo"
         ? { past: history.past.slice(0, -1), future: [...history.future, previous].slice(-50) }
         : { past: [...history.past, previous].slice(-50), future: history.future.slice(0, -1) });
-      graphRef.current = saved; setGraph(saved); setCanvasSize(plotGraphCanvasSize(saved));
+      applyPositionResponse(current, saved);
       onNotify(direction === "undo" ? "已撤销布局调整并保存。" : "已重做布局调整并保存。");
     } catch (error) {
       onNotify(error instanceof Error ? error.message : "布局恢复失败，请重新加载。");
@@ -492,7 +507,10 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     catch (error) { onNotify(error instanceof Error ? error.message : "剧情图导出失败。"); }
   }
 
-  function selectNode(node: PlotNodeRecord) { if (!savingRef.current) { setSelectedId(node.id); setDraft(null); setNewNode(false); } }
+  function selectNode(node: PlotNodeRecord) {
+    if (draft) { onNotify("请先保存或取消正在编辑的节点。"); return; }
+    if (!savingRef.current) setSelectedId(node.id);
+  }
 
   function changePlotLineFilter(value: string | null) {
     const nextFilter = value || "all";
@@ -567,7 +585,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
             ...line,
             node_count: line.node_count + Number(afterIds.has(line.id)) - Number(beforeIds.has(line.id)),
           })),
-          nodes: currentGraph.nodes.map((node) => node.id === saved.id ? saved : node),
+          nodes: currentGraph.nodes.map((node) => node.id === saved.id ? { ...readPlotNodeNotes(node), ...saved } : node),
         };
         graphRef.current = updatedGraph; setGraph(updatedGraph);
       }
@@ -580,10 +598,10 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   function openNewNode() {
-    if (savingRef.current || dragRef.current) return;
+    if (savingRef.current || dragRef.current || draft) return;
     const index = nodes.length;
-    setSelectedId(""); setNewNode(true); setReferenceTargetId(""); setReferenceRelation("关联剧情"); setReferenceEvidence("");
-    setDraft({ title: "", summary: "", kind: "自定义", level: "C", status: "草稿", x: 12 + (index % 4) * 24, y: 18 + (Math.floor(index / 4) % 3) * 27, references: [] });
+    setSelectedId(""); setReferenceTargetId(""); setReferenceRelation("关联剧情"); setReferenceEvidence("");
+    setDraft({ original: null, notes: readPlotNodeNotes(), title: "", summary: "", kind: "自定义", level: "C", status: "草稿", x: 12 + (index % 4) * 24, y: 18 + (Math.floor(index / 4) % 3) * 27, references: [] });
   }
 
   function resetEdgeForm() {
@@ -612,18 +630,26 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   function openNodeEditor(node: PlotNodeRecord) {
-    if (savingRef.current || dragRef.current) return;
-    setSelectedId(node.id); setNewNode(false); setReferenceType(node.references?.[0]?.target_type ?? "entity"); setReferenceTargetId(""); setReferenceRelation("关联剧情"); setReferenceEvidence(""); setDraft(draftFromNode(node));
+    if (savingRef.current || dragRef.current || draft) return;
+    setSelectedId(node.id); setReferenceType(node.references?.[0]?.target_type ?? "entity"); setReferenceTargetId(""); setReferenceRelation("关联剧情"); setReferenceEvidence(""); setDraft(draftFromNode(node));
   }
 
-  function closeEditor() { setDraft(null); setNewNode(false); }
+  function closeEditor() { setDraft(null); }
 
   async function saveNode() {
     if (savingRef.current || dragRef.current) return;
     if (!draft || !draft.title.trim()) { onNotify("请先填写剧情节点名称。"); return; }
+    if (invalidNote) { onNotify(invalidNote.label + "：" + invalidNote.error); return; }
+    if (draft.original && (draft.original.novel_id !== novelId || draft.original.id !== selectedNode?.id || draft.original.revision !== selectedNode.revision)) {
+      onNotify("节点版本已变化，请保留修改内容并重新打开节点。"); return;
+    }
     markSaving(true);
     try {
-      const payload = { title: draft.title.trim(), summary: draft.summary, kind: draft.kind, level: draft.level, status: draft.status, position: { x: clampPosition(draft.x), y: clampPosition(draft.y) }, references: draft.references };
+      const payload = {
+        title: draft.title.trim(), summary: draft.summary, kind: draft.kind, level: draft.level, status: draft.status,
+        position: { x: clampPosition(draft.x), y: clampPosition(draft.y) }, references: draft.references,
+        ...plotNodeNotesForSave(draft.notes, draft.original),
+      };
       const saved = newNode
         ? await api<PlotNodeRecord>(`/novels/${novelId}/plot-nodes`, { method: "POST", body: JSON.stringify(payload) })
         : selectedNode
@@ -770,30 +796,40 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
           <GlassSelect label={<span className="sr-only">选择要查看历史的连线</span>} value={historyEdgeSelection || null} placeholder="连线历史" onValueChange={(value) => { setHistoryEdgeSelection(value ?? ""); const edge = edges.find((item) => item.id === value); if (edge) void openHistory("edge", edge.id, edge.source_title + " → " + edge.target_title); }} options={edges.map((edge) => ({ value: edge.id, label: edge.source_title + " → " + edge.target_title }))} density="compact" disabled={busy || !edges.length} className="novel-glass-select plot-history-edge-select" />
           <button type="button" className="planning-secondary" disabled={busy} onClick={() => void openDeletedHistory()}><History size={12} />已删除</button>
           <button className="planning-secondary" disabled={busy || nodes.length < 2} onClick={() => edgeFormOpen ? resetEdgeForm() : openNewEdge()}>{edgeFormOpen ? "取消编辑" : "添加连线"}</button>
-          <CreateButton size="sm" disabled={busy || !novelId} onClick={openNewNode}><Plus size={13} />添加节点</CreateButton>
+          <CreateButton size="sm" disabled={busy || !novelId || !!draft} onClick={openNewNode}><Plus size={13} />添加节点</CreateButton>
         </div>
       </header>
       {plotLineDraft && <div className="plot-line-form" aria-busy={saving}><div className="plot-line-form-heading"><strong>{plotLineEditorId ? "编辑剧情线" : "新建剧情线"}</strong><small>剧情线可独立筛选，并支持为节点设置多个归属。</small></div><div className="plot-line-form-fields"><label className="plot-line-form-name"><span>名称</span><input className="story-data-input" autoFocus maxLength={120} value={plotLineDraft.name} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, name: event.target.value })} placeholder="例如：北境继承主线" /></label><GlassSelect label="剧情线类型" value={plotLineDraft.kind} onValueChange={(value) => value && setPlotLineDraft({ ...plotLineDraft, kind: value as PlotLineKind })} options={plotLineKinds} density="compact" className="novel-glass-select" /><label className="plot-line-form-description"><span>说明</span><input className="story-data-input" maxLength={4000} value={plotLineDraft.description} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, description: event.target.value })} placeholder="这条剧情线的叙事重点（可选）" /></label><label className="plot-line-form-color"><span>颜色</span><input type="color" value={plotLineDraft.color} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, color: event.target.value.toUpperCase() })} aria-label="剧情线颜色" /></label></div><div className="plot-line-form-actions"><button className="planning-secondary" disabled={saving} onClick={() => { setPlotLineDraft(null); setPlotLineEditorId(null); }}>取消</button><CreateButton size="sm" disabled={saving || !plotLineDraft.name.trim()} onClick={() => void savePlotLine()}><Check size={12} />{saving ? "保存中…" : plotLineEditorId ? "保存剧情线" : "创建剧情线"}</CreateButton></div></div>}
       {edgeFormOpen && <div className="plot-edge-form"><div className="plot-edge-form-row"><GlassSelect label={<span className="sr-only">起点节点</span>} value={edgeSource || null} placeholder="起点" onValueChange={(value) => value && setEdgeSource(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><ArrowRight size={14} /><GlassSelect label={<span className="sr-only">终点节点</span>} value={edgeTarget || null} placeholder="终点" onValueChange={(value) => value && setEdgeTarget(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">连线类型</span>} value={edgeKind} onValueChange={(value) => setEdgeKind((value ?? "普通") as PlotEdgeKind)} options={edgeKinds} density="compact" className="novel-glass-select" /></div><div className="plot-edge-condition-row"><GlassSelect label={<span className="sr-only">条件模式</span>} value={edgeConditionMode} onValueChange={(value) => setEdgeConditionMode((value ?? "text") as "text" | "declarative")} options={conditionModes} density="compact" className="novel-glass-select" /><input className="plot-edge-condition" maxLength={4000} value={edgeCondition} onChange={(event) => setEdgeCondition(event.target.value)} placeholder="条件说明（可选）" /><button className="planning-icon-button" disabled={saving} aria-label="保存连线" onClick={() => void saveEdge()}><Check size={14} /></button></div>{edgeConditionMode === "declarative" && <div className="plot-condition-editor"><div className="plot-condition-editor-heading"><span>组合条件</span><small>可嵌套全部满足、任一满足与否定条件</small><div><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createGroupDraft())}>添加组合</button><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createNotDraft())}>添加否定</button></div></div><ConditionEditor draft={edgeConditionDraft} onChange={setEdgeConditionDraft} /></div>}</div>}
       <div style={{ overflow: "auto", maxHeight: "68vh", minHeight: 380 }} aria-busy={saving}>
       <div ref={boardRef} className="plot-canvas plot-canvas-live" style={{ minWidth: canvasSize.width, minHeight: canvasSize.height }} onPointerDown={handleBoardPointerDown} onPointerMove={handleBoardPointerMove} onPointerUp={(event) => void handleBoardPointerUp(event)} onPointerCancel={cancelDrag} onLostPointerCapture={cancelDrag}>
-        {loading ? <p className="planning-empty plot-canvas-message">正在载入剧情图…</p> : loadError ? <div className="plot-canvas-message"><p className="planning-empty">{loadError}</p><button className="planning-secondary" onClick={() => void refresh()}>重新载入</button></div> : nodes.length === 0 ? <div className="plot-canvas-message"><p className="planning-empty">还没有剧情节点。先添加一个节点，开始建立主线与分支。</p><CreateButton size="sm" onClick={openNewNode}><Plus size={13} />添加首个节点</CreateButton></div> : visibleNodes.length === 0 ? <div className="plot-canvas-message"><p className="planning-empty">当前剧情线还没有关联节点。</p><button className="planning-secondary" onClick={() => changePlotLineFilter("all")}>显示全部节点</button></div> : <><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="plot-arrow-live" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" /></marker></defs>{visibleEdges.map((edge) => { const source = nodeById.get(edge.source); const target = nodeById.get(edge.target); if (!source || !target) return null; const result = evaluationByEdgeId.get(edge.id); return <line key={edge.id} x1={source.position.x} y1={source.position.y} x2={target.position.x} y2={target.position.y} className={`plot-edge-line edge-${edge.kind} edge-condition-${result?.satisfied === true ? "satisfied" : result?.satisfied === false ? "blocked" : "unknown"}`} markerEnd="url(#plot-arrow-live)" />; })}</svg>{visibleNodes.map((node) => <button key={node.id} type="button" data-plot-node={node.id} className={`plot-node plot-node-live${selectedId === node.id ? " active" : ""}`} style={nodePosition(node)} onClick={() => selectNode(node)} onDoubleClick={() => openNodeEditor(node)}><div className="plot-level-node"><span>{node.kind}</span><PlotLevelBadge code={node.level} levels={levels} /></div><strong>{node.title}</strong>{node.plot_lines?.length ? <div className="plot-node-lines">{node.plot_lines.slice(0, 2).map((line) => <span key={line.id} title={line.name}><i style={{ backgroundColor: line.color }} />{line.name}</span>)}{node.plot_lines.length > 2 && <small>+{node.plot_lines.length - 2}</small>}</div> : null}<small>{node.summary || "尚无节点说明"}</small><i>{node.status}</i></button>)}</>}
+        {loading ? <p className="planning-empty plot-canvas-message">正在载入剧情图…</p> : loadError ? <div className="plot-canvas-message"><p className="planning-empty">{loadError}</p><button className="planning-secondary" onClick={() => void refresh()}>重新载入</button></div> : nodes.length === 0 ? <div className="plot-canvas-message"><p className="planning-empty">还没有剧情节点。先添加一个节点，开始建立主线与分支。</p><CreateButton size="sm" disabled={!!draft || busy} onClick={openNewNode}><Plus size={13} />添加首个节点</CreateButton></div> : visibleNodes.length === 0 ? <div className="plot-canvas-message"><p className="planning-empty">当前剧情线还没有关联节点。</p><button className="planning-secondary" onClick={() => changePlotLineFilter("all")}>显示全部节点</button></div> : <><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="plot-arrow-live" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" /></marker></defs>{visibleEdges.map((edge) => { const source = nodeById.get(edge.source); const target = nodeById.get(edge.target); if (!source || !target) return null; const result = evaluationByEdgeId.get(edge.id); return <line key={edge.id} x1={source.position.x} y1={source.position.y} x2={target.position.x} y2={target.position.y} className={`plot-edge-line edge-${edge.kind} edge-condition-${result?.satisfied === true ? "satisfied" : result?.satisfied === false ? "blocked" : "unknown"}`} markerEnd="url(#plot-arrow-live)" />; })}</svg>{visibleNodes.map((node) => <button key={node.id} type="button" data-plot-node={node.id} className={`plot-node plot-node-live${selectedId === node.id ? " active" : ""}`} style={nodePosition(node)} onClick={() => selectNode(node)} onDoubleClick={() => openNodeEditor(node)}><div className="plot-level-node"><span>{node.kind}</span><PlotLevelBadge code={node.level} levels={levels} /></div><strong>{node.title}</strong>{node.plot_lines?.length ? <div className="plot-node-lines">{node.plot_lines.slice(0, 2).map((line) => <span key={line.id} title={line.name}><i style={{ backgroundColor: line.color }} />{line.name}</span>)}{node.plot_lines.length > 2 && <small>+{node.plot_lines.length - 2}</small>}</div> : null}<small>{node.summary || "尚无节点说明"}</small><i>{node.status}</i></button>)}</>}
       </div>
       </div>
       <footer className="plot-board-footer"><span><span className="planning-dot" />拖动节点后自动保存</span><span>布局整批保存 · 滚动查看画布</span>{analysis && <span className={issueCount ? "plot-analysis-warning" : "plot-analysis-ok"}>{issueCount ? "发现 " + issueCount + " 项需要检查" : "结构检查通过"}</span>}</footer>
     </section>
     <aside className="planning-surface plot-inspector plot-live-inspector">
-      {draft ? <><div className="plot-inspector-heading"><div><span className="planning-eyebrow">{newNode ? "NEW PLOT NODE" : "EDIT PLOT NODE"}</span><h3>{newNode ? "新建剧情节点" : "编辑剧情节点"}</h3></div><button className="planning-icon-button" aria-label="关闭节点编辑" onClick={closeEditor}><X size={15} /></button></div><label className="plot-live-field"><span>节点名称</span><input autoFocus className="story-data-input" maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：潮汐集市" /></label><label className="plot-live-field"><span>节点说明</span><textarea className="story-data-input story-data-textarea" rows={4} maxLength={12000} value={draft.summary} onChange={(event) => setDraft({ ...draft, summary: event.target.value })} placeholder="记录节点发生的变化" /></label><div className="plot-live-field-grid plot-level-fields"><GlassSelect label="节点类型" value={draft.kind} onValueChange={(value) => setDraft({ ...draft, kind: (value ?? "自定义") as PlotNodeKind })} options={nodeKinds} density="compact" className="novel-glass-select" /><GlassSelect label="状态" value={draft.status} onValueChange={(value) => setDraft({ ...draft, status: (value ?? "草稿") as PlotNodeStatus })} options={statuses} density="compact" className="novel-glass-select" /><PlotLevelSelect code={draft.level} levels={levels} onChange={level => setDraft({ ...draft, level })} /></div><div className="plot-position-grid"><label className="plot-live-field"><span>横向位置</span><input className="story-data-input" type="number" min={0} max={100} value={draft.x} onChange={(event) => setDraft({ ...draft, x: Number(event.target.value) })} /></label><label className="plot-live-field"><span>纵向位置</span><input className="story-data-input" type="number" min={0} max={100} value={draft.y} onChange={(event) => setDraft({ ...draft, y: Number(event.target.value) })} /></label></div><div className="story-data-reference-editor plot-node-reference-editor"><div><strong>关联作品数据</strong><small>把节点连接到人物、设定、章节或故事事件</small></div><div className="story-data-reference-controls"><GlassSelect label={<span className="sr-only">关联目标类型</span>} value={referenceType} onValueChange={(value) => { setReferenceType((value ?? "entity") as PlotNodeReferenceTarget); setReferenceTargetId(""); }} options={referenceTypes} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">关联目标</span>} value={referenceTargetId || null} placeholder="选择目标" onValueChange={(value) => value && setReferenceTargetId(value)} options={referenceOptions[referenceType]} density="compact" className="novel-glass-select" /><input className="story-data-input" maxLength={80} value={referenceRelation} onChange={(event) => setReferenceRelation(event.target.value)} aria-label="关联关系" placeholder="关系" /><input className="story-data-input" maxLength={2000} value={referenceEvidence} onChange={(event) => setReferenceEvidence(event.target.value)} aria-label="关联证据" placeholder="证据（可选）" /><button className="planning-icon-button" disabled={!referenceTargetId} aria-label="添加节点关联" onClick={addReference}><Plus size={15} /></button></div>{draft.references.length > 0 && <div className="story-data-reference-list">{draft.references.map((reference) => <span key={reference.target_type + ":" + reference.target_id} title={reference.evidence || undefined}>{referenceLabel(reference)} · {reference.relation}{reference.evidence ? " · 有证据" : ""}<button aria-label={"移除" + referenceLabel(reference) + "关联"} onClick={() => setDraft({ ...draft, references: draft.references.filter((item) => item.target_type !== reference.target_type || item.target_id !== reference.target_id) })}><X size={11} /></button></span>)}</div>}</div><div className="plot-inspector-actions"><button className="planning-secondary" disabled={saving} onClick={closeEditor}>取消</button><CreateButton size="sm" disabled={saving || !draft.title.trim()} onClick={() => void saveNode()}>{saving ? "保存中…" : "保存节点"}</CreateButton></div></> : <><div className="planning-panel-title"><div><span className="planning-eyebrow">NODE INSPECTOR</span><h3>{selectedNode?.title ?? "剧情图"}</h3></div>{selectedNode && <button className="planning-icon-button" disabled={saving} aria-label="删除节点" title="删除节点" onClick={() => void deleteNode(selectedNode)}><Trash2 size={14} /></button>}</div>{selectedNode ? <><div className="plot-level-inspector"><span>{selectedNode.kind} · {selectedNode.status}</span><PlotLevelBadge code={selectedNode.level} levels={levels} /></div><p>{selectedNode.summary || "尚无节点说明。"}</p><div className="plot-inspector-field"><span>前置节点</span><strong>{edges.filter((edge) => edge.target === selectedNode.id).map((edge) => edge.source_title).join("、") || "无 · 故事起点"}</strong></div><div className="plot-inspector-field"><span>后续节点</span><strong>{edges.filter((edge) => edge.source === selectedNode.id).map((edge) => edge.target_title).join("、") || "尚未连接"}</strong></div><div className="plot-inspector-actions"><button className="planning-secondary" onClick={() => openNodeEditor(selectedNode)}>编辑节点</button><button className="planning-secondary" onClick={openNewEdge}>连接节点 <ArrowRight size={13} /></button></div></> : <p className="planning-empty">选择一个节点查看详情，或添加新的剧情节点。</p>}{selectedNode && <div className="plot-node-reference-list"><div className="plot-edge-list-heading"><span>关联作品数据</span><small>{selectedNode.references?.length ?? 0} 项</small></div>{selectedNode.references?.length ? selectedNode.references.map((reference) => <div className="plot-node-reference-row" key={reference.id}><span><strong>{reference.target_name}</strong><small>{reference.target_kind} · {reference.relation}</small></span></div>) : <small className="plot-live-muted">还没有关联人物、设定、章节或故事事件。</small>}</div>}<div className="plot-edge-list"><div className="plot-edge-list-heading"><span>当前连线</span><small>{edges.length} 条</small></div>{edges.length ? edges.map((edge) => <div className="plot-edge-row" key={edge.id}><span>{edge.source_title} <ArrowRight size={11} /> {edge.target_title}</span><div className="plot-edge-row-actions"><button className="planning-icon-button" disabled={saving} aria-label="编辑剧情连线" onClick={() => openEdgeEditor(edge)}><Pencil size={12} /></button><button className="planning-icon-button" disabled={saving} aria-label="删除剧情连线" onClick={() => void deleteEdge(edge)}><Trash2 size={12} /></button></div></div>) : <small className="plot-live-muted">还没有剧情连线。</small>}</div></>}
+      {draft ? <><div className="plot-inspector-heading"><div><span className="planning-eyebrow">{newNode ? "NEW PLOT NODE" : "EDIT PLOT NODE"}</span><h3>{newNode ? "新建剧情节点" : "编辑剧情节点"}</h3></div><button className="planning-icon-button" aria-label="关闭节点编辑" disabled={saving} onClick={closeEditor}><X size={15} /></button></div><label className="plot-live-field"><span>节点名称</span><input autoFocus className="story-data-input" maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：潮汐集市" /></label><label className="plot-live-field"><span>节点说明</span><textarea className="story-data-input story-data-textarea" rows={4} maxLength={12000} value={draft.summary} onChange={(event) => setDraft({ ...draft, summary: event.target.value })} placeholder="记录节点发生的变化" /></label><div className="plot-live-field-grid plot-level-fields"><GlassSelect label="节点类型" value={draft.kind} onValueChange={(value) => setDraft({ ...draft, kind: (value ?? "自定义") as PlotNodeKind })} options={nodeKinds} density="compact" className="novel-glass-select" /><GlassSelect label="状态" value={draft.status} onValueChange={(value) => setDraft({ ...draft, status: (value ?? "草稿") as PlotNodeStatus })} options={statuses} density="compact" className="novel-glass-select" /><PlotLevelSelect code={draft.level} levels={levels} onChange={level => setDraft({ ...draft, level })} /></div><div className="plot-position-grid"><label className="plot-live-field"><span>横向位置</span><input className="story-data-input" type="number" min={0} max={100} value={draft.x} onChange={(event) => setDraft({ ...draft, x: Number(event.target.value) })} /></label><label className="plot-live-field"><span>纵向位置</span><input className="story-data-input" type="number" min={0} max={100} value={draft.y} onChange={(event) => setDraft({ ...draft, y: Number(event.target.value) })} /></label></div>
+        <PlotNodeNotesPanel
+          key={draft.original?.id ?? "new"}
+          fields={noteFields}
+          disabled={saving}
+          onChange={(key, value) => setDraft({ ...draft, notes: { ...draft.notes, [key]: value } })}
+        />
+        <div className="story-data-reference-editor plot-node-reference-editor"><div><strong>关联作品数据</strong><small>把节点连接到人物、设定、章节或故事事件</small></div><div className="story-data-reference-controls"><GlassSelect label={<span className="sr-only">关联目标类型</span>} value={referenceType} onValueChange={(value) => { setReferenceType((value ?? "entity") as PlotNodeReferenceTarget); setReferenceTargetId(""); }} options={referenceTypes} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">关联目标</span>} value={referenceTargetId || null} placeholder="选择目标" onValueChange={(value) => value && setReferenceTargetId(value)} options={referenceOptions[referenceType]} density="compact" className="novel-glass-select" /><input className="story-data-input" maxLength={80} value={referenceRelation} onChange={(event) => setReferenceRelation(event.target.value)} aria-label="关联关系" placeholder="关系" /><input className="story-data-input" maxLength={2000} value={referenceEvidence} onChange={(event) => setReferenceEvidence(event.target.value)} aria-label="关联证据" placeholder="证据（可选）" /><button className="planning-icon-button" disabled={!referenceTargetId} aria-label="添加节点关联" onClick={addReference}><Plus size={15} /></button></div>{draft.references.length > 0 && <div className="story-data-reference-list">{draft.references.map((reference) => <span key={reference.target_type + ":" + reference.target_id} title={reference.evidence || undefined}>{referenceLabel(reference)} · {reference.relation}{reference.evidence ? " · 有证据" : ""}<button aria-label={"移除" + referenceLabel(reference) + "关联"} onClick={() => setDraft({ ...draft, references: draft.references.filter((item) => item.target_type !== reference.target_type || item.target_id !== reference.target_id) })}><X size={11} /></button></span>)}</div>}</div><div className="plot-inspector-actions"><button className="planning-secondary" disabled={saving} onClick={closeEditor}>取消</button><CreateButton size="sm" disabled={saving || !draft.title.trim() || !!invalidNote} onClick={() => void saveNode()}>{saving ? "保存中…" : "保存节点"}</CreateButton></div></> : <><div className="planning-panel-title"><div><span className="planning-eyebrow">NODE INSPECTOR</span><h3>{selectedNode?.title ?? "剧情图"}</h3></div>{selectedNode && <button className="planning-icon-button" disabled={saving} aria-label="删除节点" title="删除节点" onClick={() => void deleteNode(selectedNode)}><Trash2 size={14} /></button>}</div>{selectedNode ? <><div className="plot-level-inspector"><span>{selectedNode.kind} · {selectedNode.status}</span><PlotLevelBadge code={selectedNode.level} levels={levels} /></div><p>{selectedNode.summary || "尚无节点说明。"}</p>
+        <PlotNodeNotesPanel key={selectedNode.id} fields={noteFields} />
+        <div className="plot-inspector-field"><span>前置节点</span><strong>{edges.filter((edge) => edge.target === selectedNode.id).map((edge) => edge.source_title).join("、") || "无 · 故事起点"}</strong></div><div className="plot-inspector-field"><span>后续节点</span><strong>{edges.filter((edge) => edge.source === selectedNode.id).map((edge) => edge.target_title).join("、") || "尚未连接"}</strong></div><div className="plot-inspector-actions"><button className="planning-secondary" onClick={() => openNodeEditor(selectedNode)}>编辑节点</button><button className="planning-secondary" onClick={openNewEdge}>连接节点 <ArrowRight size={13} /></button></div></> : <p className="planning-empty">选择一个节点查看详情，或添加新的剧情节点。</p>}{selectedNode && <div className="plot-node-reference-list"><div className="plot-edge-list-heading"><span>关联作品数据</span><small>{selectedNode.references?.length ?? 0} 项</small></div>{selectedNode.references?.length ? selectedNode.references.map((reference) => <div className="plot-node-reference-row" key={reference.id}><span><strong>{reference.target_name}</strong><small>{reference.target_kind} · {reference.relation}</small></span></div>) : <small className="plot-live-muted">还没有关联人物、设定、章节或故事事件。</small>}</div>}<div className="plot-edge-list"><div className="plot-edge-list-heading"><span>当前连线</span><small>{edges.length} 条</small></div>{edges.length ? edges.map((edge) => <div className="plot-edge-row" key={edge.id}><span>{edge.source_title} <ArrowRight size={11} /> {edge.target_title}</span><div className="plot-edge-row-actions"><button className="planning-icon-button" disabled={saving} aria-label="编辑剧情连线" onClick={() => openEdgeEditor(edge)}><Pencil size={12} /></button><button className="planning-icon-button" disabled={saving} aria-label="删除剧情连线" onClick={() => void deleteEdge(edge)}><Trash2 size={12} /></button></div></div>) : <small className="plot-live-muted">还没有剧情连线。</small>}</div></>}
       {selectedNode && <section className="plot-line-assignment"><div className="plot-edge-list-heading"><span>所属剧情线</span><small>{selectedPlotLineIds.length} 项</small></div>{plotLines.length ? <div className="plot-line-assignment-list">{plotLines.map((line) => <label className="plot-line-assignment-option" key={line.id}><input type="checkbox" checked={selectedPlotLineIds.includes(line.id)} disabled={busy || !!draft} onChange={() => toggleNodePlotLine(line.id)} /><span className="plot-line-color-dot" style={{ backgroundColor: line.color }} /><span className="plot-line-assignment-copy"><strong>{line.name}</strong><small>{line.kind}{line.description ? ` · ${line.description}` : ""}</small></span><i>{line.node_count} 节点</i></label>)}</div> : <small className="plot-live-muted">还没有剧情线。可从画布上方新增剧情线，再为节点设置归属。</small>}<button type="button" className="planning-secondary plot-line-assignment-save" disabled={busy || !!draft || !assignmentChanged || !selectedNode} onClick={() => void saveNodePlotLines()}><Check size={12} />{saving ? "保存中…" : "保存剧情线归属"}</button></section>}
       <PlotConsistencyPanel report={consistency} />
       <PlotCrossDomainPanel nodes={nodes} timelines={timelines} foreshadowings={foreshadowings} selectedId={selectedId} onSelectNode={selectNode} />
       {historyPanel && <section className="plot-history-panel" aria-live="polite">
         <div className="plot-edge-list-heading"><span><History size={13} />{historyPanel.deleted ? historyPanel.title : historyPanel.title + " · 历史"}</span><button type="button" className="planning-icon-button" aria-label="关闭历史记录" onClick={() => { historyRequestRef.current += 1; setHistoryPanel(null); }}><X size={12} /></button></div>
+        {historyPanel.entries.some(entry => entry.kind === "node") && <small className="plot-live-muted">恢复节点会同时恢复备注。旧版本没有备注时，恢复后四项为空。</small>}
         {historyPanel.loading ? <small className="plot-live-muted">正在载入历史记录…</small> : historyPanel.error ? <small className="plot-history-error">{historyPanel.error}</small> : historyPanel.entries.length ? <div className="plot-history-list">{historyPanel.entries.map((entry) => {
           const edgeTitle = [nodeById.get(entry.sourceNode ?? "")?.title ?? entry.sourceNode, nodeById.get(entry.targetNode ?? "")?.title ?? entry.targetNode].filter(Boolean).join(" → ");
           const label = entry.kind === "node" ? entry.title || "剧情节点" : edgeTitle || "剧情连线";
           const action = entry.source === "delete" ? "删除前" : entry.source === "restore" ? "恢复前" : "修改前";
-          return <div className="plot-history-row" key={entry.versionId}><span><strong>{label}</strong><small>第 {entry.revision} 版 · {action} · {new Date(entry.createdAt).toLocaleString()}</small></span><button type="button" className="planning-secondary" disabled={busy} onClick={() => void restoreHistory(entry)}><RotateCcw size={11} />恢复</button></div>;
+          return <div className="plot-history-row" key={entry.versionId}><span><strong>{label}</strong><small>第 {entry.revision} 版 · {action} · {new Date(entry.createdAt).toLocaleString()}</small></span><button type="button" className="planning-secondary" disabled={busy || !!draft} onClick={() => void restoreHistory(entry)}><RotateCcw size={11} />恢复</button></div>;
         })}</div> : <small className="plot-live-muted">还没有可恢复的历史记录。</small>}
       </section>}
     </aside>

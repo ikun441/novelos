@@ -39,6 +39,10 @@ RELATIONSHIP = {
     "left_perception": "把对方当作向导", "right_perception": "怀疑她隐瞒航线",
 }
 LINE_NAMES = ("寻找码头", "北岸查验", "南岸寻船")
+NODE_NOTES = {
+    "author_notes": "  第二章留一处回声。\n", "agent_notes": "核实潮位",
+    "plot_logic": "钟声先于暗号", "creative_intent": "保留误读的可能性",
+}
 EDGES = (("辨认暗号", "走暗渠"), ("辨认暗号", "追渡船"), ("走暗渠", "露出石阶"), ("追渡船", "露出石阶"))
 
 
@@ -228,7 +232,7 @@ class ProjectJourneyTests(unittest.TestCase):
         references = [reference("entity", hero, "发现者"), reference("chapter", first, "开篇"),
                       reference("story_event", bell, "触发"), reference("timeline", timeline, "时序"),
                       reference("foreshadowing", clue, "埋设")]
-        opening = {"title": "听见暗号", "summary": "只有钟响", "kind": "开端", "references": references}
+        opening = {"title": "听见暗号", "summary": "只有钟响", "kind": "开端", "references": references, **NODE_NOTES}
         nodes = []
         for payload, memberships in (
             (opening, lines[:1]),
@@ -285,6 +289,7 @@ class ProjectJourneyTests(unittest.TestCase):
         marker["bindings"].append(reference("chapter", chapters[2], "复测"))
         self.put(map_path, revision=chart["revision"], name="校订海图", document=document)
         update = opening | {"title": "辨认暗号", "summary": "钟响后林岚发现蓝印", "status": "已完成",
+                            "plot_logic": "蓝印证实暗号",
                             "revision": root["revision"], "position": {"x": 110, "y": 230}}
         changed = self.put(path, **update)
         self.assert_fields(changed, id=root["id"], revision=root["revision"] + 1)
@@ -422,6 +427,7 @@ class ProjectJourneyTests(unittest.TestCase):
         nodes = {node["title"]: node for node in graph["nodes"]}
         self.assertCountEqual([node["title"] for node in graph["nodes"]], ["辨认暗号", "走暗渠", "追渡船", "露出石阶"])
         root = nodes["辨认暗号"]
+        self.assert_fields(root, **(NODE_NOTES | {"plot_logic": "蓝印证实暗号"}))
         self.assert_fields(root, summary="钟响后林岚发现蓝印", position={"x": 110, "y": 230}, status="已完成", kind="开端")
         for node, memberships, targets in (
             (root, lines[:1], [("entity", hero, "发现者"), ("chapter", chapters[0], "开篇"),
@@ -491,7 +497,7 @@ class ProjectJourneyTests(unittest.TestCase):
         restored = self.request("POST", f"{node_path}/{versions[0]['id']}/restore",
                                 json={"expected_revision": root["revision"]})
         self.assert_fields(restored, id=root["id"], title="听见暗号", summary="只有钟响", revision=4,
-                           status="草稿", plot_lines=root["plot_lines"])
+                           status="草稿", plot_lines=root["plot_lines"], **NODE_NOTES)
         keys = ("target_id", "target_type", "target_name", "relation")
         self.assertCountEqual([fields(item, *keys) for item in restored["references"]],
                               [fields(item, *keys) for item in root["references"]])
@@ -568,7 +574,7 @@ class ProjectJourneyTests(unittest.TestCase):
             root, edge, hero = self.assert_project(novel_id, PROJECT["title"])
             exports = {kind: self.download(novel_id, kind) for kind in ("json", "zip")}
             project = json.loads(exports["json"])
-            self.assert_fields(project, format="novelos-project-backup", version=25)
+            self.assert_fields(project, format="novelos-project-backup", version=26)
             self.assert_fields(project["novel"], id=novel_id, title=PROJECT["title"])
             self.check_archive(exports["zip"], project)
             for excluded in (other_id, OTHER_TITLE, "另一位测绘员", "仅用于离线分工", "作者分章："):
@@ -588,7 +594,7 @@ class ProjectJourneyTests(unittest.TestCase):
                 self.assert_database()
                 options = {"content": raw, "headers": {"Content-Type": "application/" + kind}}
                 preview = self.request("POST", "/backups/preview", **options)
-                self.assert_fields(preview, **counts, title=PROJECT["title"], version=25, same_title_count=0,
+                self.assert_fields(preview, **counts, title=PROJECT["title"], version=26, same_title_count=0,
                                    same_title_projects=[], restore_mode="new_copy")
                 self.assert_database()
                 restored = self.request("POST", "/backups/restore", 201, **options)

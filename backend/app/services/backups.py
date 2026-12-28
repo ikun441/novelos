@@ -20,7 +20,7 @@ from backend.app.schemas.legacy_project_types import LegacyProjectType
 from backend.app.schemas.writing import (
     BaziProfile, CharacterProfile, CharacterStateSuggestionChanges, JungProfile, OceanProfile, WorldMapDocument,
 )
-from backend.app.schemas.plot import PlotCondition, PlotLevelsRecord
+from backend.app.schemas.plot import PlotCondition, PlotLevelsRecord, PlotNodeNotes
 from backend.app.services.backup_branches import (
     BRANCH_TABLES, BackupBranch, BackupBranchVersion, alias_archived_characters, branch_references, check_branch_owners,
     read_branches, remap_branch_references, restore_branches, validate_branches,
@@ -35,7 +35,7 @@ from backend.app.services.backup_research_volumes import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 25
+BACKUP_VERSION = 26
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -372,7 +372,7 @@ class BackupStoryTimelineEvent(StrictModel):
     position: StrictInt = Field(ge=0, le=9_999)
 
 
-class BackupPlotNode(StrictModel):
+class BackupPlotNode(PlotNodeNotes, StrictModel):
     id: StrictStr = Field(min_length=1, max_length=120)
     novel_id: StrictStr = Field(min_length=1, max_length=120)
     title: StrictStr = Field(min_length=1, max_length=160)
@@ -432,7 +432,7 @@ class BackupPlotNodeHistoryReference(StrictModel):
     evidence: StrictStr = Field(max_length=2000)
 
 
-class BackupPlotNodeSnapshot(StrictModel):
+class BackupPlotNodeSnapshot(PlotNodeNotes, StrictModel):
     id: StrictStr = Field(min_length=1, max_length=120)
     novel_id: StrictStr = Field(min_length=1, max_length=120)
     title: StrictStr = Field(min_length=1, max_length=160)
@@ -637,6 +637,8 @@ class BackupPackage(StrictModel):
             raise ValueError("missing plot level configuration")
         if self.plot_levels and (self.version < 25 or self.plot_levels.novel_id != self.novel.id):
             raise ValueError("invalid plot level version or ownership")
+        for node in self.plot_nodes:
+            node.validate_stored_notes(required=self.version >= 26, legacy=self.version < 26)
         return self
 
 
@@ -750,6 +752,8 @@ def build_backup(connection, novel_id):
     }
     if any(not _table_exists(connection, table) for table in plot_tables):
         raise HTTPException(503, "剧情图迁移尚未完成，暂时无法完整备份。")
+    if not PlotNodeNotes.model_fields.keys() <= _columns(connection, "story_plot_nodes"):
+        raise HTTPException(503, "剧情节点备注迁移尚未完成，暂时无法完整备份。")
     if any(not _table_exists(connection, table) for table in RESEARCH_VOLUME_TABLES):
         raise HTTPException(503, "分卷或研究资料迁移尚未完成，暂时无法完整备份。")
     if any(not _table_exists(connection, table) for table in BRANCH_TABLES):
@@ -1019,7 +1023,8 @@ def build_backup(connection, novel_id):
         (novel_id,),
     )]
     plot_nodes = [dict(row) for row in connection.execute(
-        "SELECT id,novel_id,title,summary,kind,level,position_json,status,revision,created_at,updated_at "
+        "SELECT id,novel_id,title,summary,kind,level,position_json,status,revision,created_at,updated_at,"
+        "author_notes,agent_notes,plot_logic,creative_intent "
         "FROM story_plot_nodes WHERE novel_id=? ORDER BY updated_at,id",
         (novel_id,),
     )]
@@ -1305,7 +1310,7 @@ def _validate_plot_graph(nodes, edges, novel_id):
         edge_ids.add(edge.id)
 
 
-def _validate_plot_history(node_versions, edge_versions, nodes, edges, novel_id):
+def _validate_plot_history(node_versions, edge_versions, nodes, edges, novel_id, package_version):
     node_ids = {node.id for node in nodes}
     current_nodes = {node.id: node.revision for node in nodes}
     node_version_ids = set()
@@ -1315,8 +1320,11 @@ def _validate_plot_history(node_versions, edge_versions, nodes, edges, novel_id)
         if version.novel_id != novel_id or version.id in node_version_ids or revision_key in node_version_revisions:
             raise ValueError("plot node history ownership or revision mismatch")
         try:
-            node_snapshot = BackupPlotNodeSnapshot.model_validate_json(version.snapshot_json)
-        except (TypeError, ValueError, ValidationError) as error:
+            node_snapshot = BackupPlotNodeSnapshot.model_validate(
+                json.loads(version.snapshot_json, object_pairs_hook=_unique_json_object),
+            )
+            node_snapshot.validate_stored_notes(legacy=package_version < 26)
+        except (TypeError, ValueError, RecursionError, ValidationError) as error:
             raise ValueError("plot node history snapshot is invalid") from error
         if (
             node_snapshot.id != version.node_id
@@ -2050,7 +2058,10 @@ def _validated_package(document, *, export_connection=None):
         _validate_map_bindings(package.world_maps, source_id, entity_ids, chapter_ids)
         _validate_map_versions(package.world_maps, package.world_map_versions, source_id)
         _validate_plot_graph(package.plot_nodes, package.plot_edges, source_id)
-        _validate_plot_history(package.plot_node_versions, package.plot_edge_versions, package.plot_nodes, package.plot_edges, source_id)
+        _validate_plot_history(
+            package.plot_node_versions, package.plot_edge_versions, package.plot_nodes, package.plot_edges,
+            source_id, package.version,
+        )
         _validate_plot_lines(package.plot_lines, package.plot_node_lines, package.plot_nodes, source_id)
         _validate_plot_node_references(
             package.plot_node_references, package.plot_nodes, package.entities,
@@ -2190,6 +2201,10 @@ def restore_backup(connection, document):
         raise HTTPException(503, "创作决策迁移尚未完成，暂时无法恢复此备份。")
     if package.version >= 25 and not _table_exists(connection, "story_plot_levels"):
         raise HTTPException(503, "剧情等级迁移尚未完成，暂时无法恢复此备份。")
+    if (package.version >= 26 or package.plot_nodes or package.plot_node_versions) and not (
+        PlotNodeNotes.model_fields.keys() <= _columns(connection, "story_plot_nodes")
+    ):
+        raise HTTPException(503, "剧情节点备注迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -2558,11 +2573,12 @@ def restore_backup(connection, document):
             )
         for item in package.plot_nodes:
             connection.execute(
-                "INSERT INTO story_plot_nodes (id,novel_id,title,summary,kind,level,position_json,status,revision,created_at,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO story_plot_nodes (id,novel_id,title,summary,kind,level,position_json,status,revision,created_at,updated_at,"
+                "author_notes,agent_notes,plot_logic,creative_intent) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     id_map[item.id], novel_id, item.title, item.summary, item.kind, item.level,
                     item.position_json, item.status, item.revision, item.created_at, item.updated_at,
+                    item.author_notes, item.agent_notes, item.plot_logic, item.creative_intent,
                 ),
             )
         for item in package.plot_lines:

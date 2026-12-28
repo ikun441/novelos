@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.6.14。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。决策、实验分支、卷结构、研究资料及引文、剧情历史与等级配置使用 v25 作品备份（兼容 v1–v24）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.6.15。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。决策、实验分支、卷结构、研究资料及引文、剧情历史与等级配置使用 v25 作品备份（兼容 v1–v24）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 研究资料协作上下文
 
@@ -103,7 +103,7 @@ GET /api/novels/{novel_id}/knowledge/search 支持 q（最多 120 字符）、ca
 
 建档仅解析正式 world、characters、plot 模块中的 Markdown 二级标题（如 `## 地点｜南门`，兼容半角竖线）。省略分类时分别按设定、角色、支线处理。预览会标记跳过的内容及同名冲突。角色正文中的身份、职业、核心目标、恐惧和人物弧光写入基础档案，荣格八维及大五人格建议仅写入各自 notes。世界观和人物初始为待确认，剧情线无状态。已建档记录作为作品数据独立保存，不随蓝图再发布同步。
 
-生成前后及恢复时复核档案与模型配置；拒绝和待复核稿件不进入下游上下文。暂停不撤回已发出的请求。蓝图不在 v25 作品包中。
+生成前后及恢复时复核档案与模型配置；拒绝和待复核稿件不进入下游上下文。暂停不撤回已发出的请求。蓝图不在 v26 作品包中。
 
 ## 通用错误与请求限制
 
@@ -121,17 +121,23 @@ v1.3.0 撤下整个 `/api/project-types` 活动接口族：集合 GET/POST、资
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| GET `/api/novels/{novel_id}/backup?format=json` 或 `format=zip` | 当前 v25 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
+| GET `/api/novels/{novel_id}/backup?format=json` 或 `format=zip` | 当前 v26 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
 | POST /api/backups/preview | 校验 JSON/ZIP/Markdown/TXT 并返回作品/章节/章节归档/版本/设定/地图（含地图历史与规则正文证据）/故事事件/时间线/剧情节点/连线/笔记数量与同名冲突预览；含决策、决策关联、实验分支、分支修订、分卷、研究资料、引文及剧情节点/连线历史数量，不写入数据 |
 | POST /api/backups/restore | JSON/ZIP/Markdown/TXT raw body，最大 10 MiB；成功 201 恢复为新副本，不覆盖已有作品；验证失败 422，超限 413 |
 
-JSON 格式当前为 `novelos-project-backup` v25，包含 `plot_node_versions`、`plot_edge_versions`，保留已删除节点/连线的身份与快照；兼容 v1–v24，旧包缺少历史字段时按空列表处理，不补造历史。历史项含 `id`、`node_id` 或 `edge_id`、`novel_id`、`revision`、`snapshot_json`、`source`、`created_at`。导入验证快照身份/归属/revision 与外层一致、修订号唯一、位置有效、连线端点可由活动或历史节点解释、已知关联类型匹配；活动记录的历史 revision 必须小于当前 revision。验证失败返回 422；历史迁移未就绪时恢复返回 503。导出同样校验完整性，损坏或错误跨作品关联返回 409。
+JSON 格式当前为 `novelos-project-backup` v26，包含 `plot_node_versions`、`plot_edge_versions`，保留已删除节点/连线的身份与快照；兼容 v1–v25，旧包缺少历史字段时按空列表处理，不补造历史。历史项含 `id`、`node_id` 或 `edge_id`、`novel_id`、`revision`、`snapshot_json`、`source`、`created_at`。导入验证快照身份/归属/revision 与外层一致、修订号唯一、位置有效、连线端点可由活动或历史节点解释、已知关联类型匹配；活动记录的历史 revision 必须小于当前 revision。验证失败返回 422；历史迁移未就绪时恢复返回 503。导出同样校验完整性，损坏或错误跨作品关联返回 409。
 
 恢复始终创建新作品，重映射剧情线、活动及已删除节点/连线、历史项和快照内 ID、节点跨域目标、多线归属，以及活动/历史条件树中 `reference.target_id` 的 `equals` 字符串值；不对自由文本进行 ID 替换。历史目标已删除时生成副本独立的归档引用，不创建目标对象、不复用源作品 ID，后续历史恢复仍需目标存在且归属正确。章节归档仍包含正文、快照、版本和引用；章节恢复尽可能重建有效关联，缺失或冲突以 `restoration_warnings` 返回。作品包排除 API key/settings、author profile、Agent 档案、团队、提案原件、工作流、蓝图、分析报告、全局笔记、runs/tasks 及尚未实现的未来领域/媒体附件。
 
+### 剧情节点备注（v26 起）
+
+节点及剧情图读取返回 `author_notes`、`agent_notes`、`plot_logic`、`creative_intent`。每项为最多 4,000 个 Unicode 码点的字符串，保留空白，拒绝 NUL。创建省略时为空串，更新省略时保留原值，显式传空串清空。历史摘要不含备注，恢复会恢复四项。
+
+v26 作品包的活动节点要求四项齐全；历史快照允许四项均缺的旧记录，不允许部分缺失。旧包不能携带非空备注。模型取材和单独下载的剧情图 JSON/SVG 不含备注。
+
 ### 剧情等级（v25 起）
 
-v25 必须提供 `plot_levels`，未配置时为 null，否则为 `{novel_id,revision,levels,updated_at}`，要求本书归属、正修订号与五项有效配置。预览计数为 0 或 5。恢复时替换作品 ID，独立保留顺序、名称、样式与修订号。v1–v24 不得携带非空配置。
+v25 起必须提供 `plot_levels`，未配置时为 null，否则为 `{novel_id,revision,levels,updated_at}`，要求本书归属、正修订号与五项有效配置。预览计数为 0 或 5。恢复时替换作品 ID，独立保留顺序、名称、样式与修订号。v1–v24 不得携带非空配置。
 
 ### 创作决策（v24 起）
 
@@ -183,7 +189,7 @@ v25 必须提供 `plot_levels`，未配置时为 null，否则为 `{novel_id,rev
 | GET `/api/novels/{novel_id}/plot-graph/analysis` | 分析起点、终点、从起点不可达节点、循环节点，以及缺少条件文本的条件连线；返回 `invalid_condition_edge_ids` 保留未来坏数据诊断字段。 |
 | GET `/api/novels/{novel_id}/plot-graph/consistency` | 只读检查节点关联目标、连线端点与条件、故事事件引用、时间线范围/成员和伏笔章节/关联目标；返回按 error、warning、info 分类的问题摘要与明细。 |
 | GET `/api/novels/{novel_id}/plot-graph/evaluation` | 只读执行已保存的声明式条件；`node.*` 读取连线起点，`reference.*` 读取起点节点关联，`story_event.*` 读取起点节点关联事件的时间字段，返回每条连线的 `satisfied` 与原因。文本条件返回未自动执行状态。 |
-| GET/POST `/api/novels/{novel_id}/plot-nodes` | 列出/创建节点；字段为 `title`、`summary`、`kind`、`level`、`position: {x, y}`、`status` 和 `references`，创建返回 201。 |
+| GET/POST `/api/novels/{novel_id}/plot-nodes` | 列出/创建节点；字段为 `title`、`summary`、`kind`、`level`、`position: {x, y}`、`status`、`references` 和四项可选备注，创建返回 201。 |
 | GET/PUT/DELETE `/api/plot-nodes/{node_id}` | 读取/更新/删除节点；PUT 需提交当前 `revision` 和完整 `references`，DELETE 通过 `?revision=` 提交。删除节点会级联移除相连边和节点关联。 |
 | GET `/api/plot-nodes/{node_id}/history` | 按 revision 倒序返回节点历史摘要，包含历史 ID、作品/节点 ID、revision、归档操作 source、标题/摘要/类型/等级/状态及归档时间；已删除节点的历史仍可查询。 |
 | POST `/api/plot-nodes/{node_id}/history/{version_id}/restore` | 恢复现有节点请求体须含当前 `expected_revision`；恢复已删除节点提交 `{}`。重新校验跨域关联和剧情线，成功返回新的节点记录，不自动恢复相连连线。 |

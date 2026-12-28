@@ -158,7 +158,7 @@ class BackupApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         package = response.json()
         self.assertEqual(package["format"], "novelos-project-backup")
-        self.assertEqual(package["version"], 25)
+        self.assertEqual(package["version"], 26)
         self.assertEqual(package["story_branches"], [])
         self.assertEqual(package["story_branch_versions"], [])
         self.assertEqual(package["novel"]["title"], "雾港")
@@ -193,7 +193,7 @@ class BackupApiTests(unittest.TestCase):
             )
 
         package = self.export_package()
-        self.assertEqual(package["version"], 25)
+        self.assertEqual(package["version"], 26)
         self.assertEqual(package["plot_lines"][0]["name"], "秘密支线")
         self.assertEqual(package["plot_node_lines"][0]["plot_line_id"], "plot-line-source")
         invalid_package = json.loads(json.dumps(package))

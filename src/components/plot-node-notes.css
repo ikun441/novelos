@@ -1,0 +1,94 @@
+.plot-node-notes {
+  box-sizing: border-box;
+  flex: none;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.plot-node-notes > summary,
+.plot-node-notes-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.plot-node-notes > summary {
+  padding: 8px 10px;
+  border-radius: inherit;
+  cursor: pointer;
+  list-style: none;
+}
+
+.plot-node-notes > summary::-webkit-details-marker {
+  display: none;
+}
+
+.plot-node-notes[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.plot-node-notes > summary small,
+.plot-node-notes-label small {
+  margin-inline-start: auto;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.plot-node-notes-list,
+.plot-node-notes-editor,
+.plot-node-notes-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.plot-node-notes-list,
+.plot-node-notes-editor {
+  margin: 0;
+  padding: 0 10px 10px;
+  overflow: auto;
+}
+
+.plot-node-notes-editor {
+  max-height: 48vh;
+}
+
+.plot-node-notes-editor > small {
+  white-space: normal;
+}
+
+.plot-node-notes-field {
+  gap: 4px;
+}
+
+.plot-node-notes-field textarea.story-data-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 4.5em;
+  max-height: 14em;
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+
+.plot-node-notes-list {
+  max-height: min(36vh, 22rem);
+}
+
+.plot-node-notes-list dt {
+  font-weight: 600;
+}
+
+.plot-node-notes-list dd {
+  margin: 3px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

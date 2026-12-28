@@ -1,5 +1,6 @@
 import type { PlotGraphRecord } from "./api";
 import { clampPlotPosition, plotGraphCanvasSize } from "./plot-graph-layout";
+import { withoutPlotNodeNotes } from "./plot-node-notes";
 
 function xmlText(value: string): string {
   return Array.from(value).filter((character) => {
@@ -9,7 +10,8 @@ function xmlText(value: string): string {
 }
 
 export function exportPlotGraphJson(graph: PlotGraphRecord): string {
-  return JSON.stringify({ format: "novelos-plot-graph", version: 1, exported_at: new Date().toISOString(), graph }, null, 2);
+  const publicGraph = { ...graph, nodes: graph.nodes.map(withoutPlotNodeNotes) };
+  return JSON.stringify({ format: "novelos-plot-graph", version: 1, exported_at: new Date().toISOString(), graph: publicGraph }, null, 2);
 }
 
 export function exportPlotGraphSvg(graph: PlotGraphRecord): string {

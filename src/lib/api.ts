@@ -279,7 +279,13 @@ export type PlotNodeReferenceRecord = PlotNodeReferenceInput & {
   created_at: string;
   updated_at: string;
 };
-export type PlotNodeRecord = {
+export type PlotNodeNotes = {
+  author_notes: string;
+  agent_notes: string;
+  plot_logic: string;
+  creative_intent: string;
+};
+export type PlotNodeRecord = Partial<PlotNodeNotes> & {
   id: string;
   novel_id: string;
   title: string;
