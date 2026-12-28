@@ -46,3 +46,7 @@ npm run build
 在应用设置中填写 OpenAI 兼容服务的 Base URL、模型名称和 API Key，并选择请求格式与流式选项；环境变量 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL` 和 `OPENAI_API_FORMAT` 可覆盖对应设置。API Key 保存在仓库根目录 `.env.local`，不会写入作品备份。
 
 SQLite 数据库默认位于 `backend/data/novelos.sqlite3`，可通过 `NOVELOS_DATABASE` 指定路径。首次启动会创建示例作品；数据库迁移前会在数据库旁的 `backups/` 目录保存快照。
+
+## 许可证
+
+本项目的原创内容采用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE) 许可。第 2 条明确排除 Anthropic, PBC、其关联方及该条列明的其他主体。第三方组件的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

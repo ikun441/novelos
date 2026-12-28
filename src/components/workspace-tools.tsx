@@ -217,7 +217,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
   return (
     <AppDialog
       title="你的 NovelOS 使用手册"
-      description="本地优先的小说创作工作站 · v1.3.1 · MIT License"
+      description="本地优先的小说创作工作站 · v1.3.1 · MITNC-1.0"
       onClose={onClose}
     >
       <div className="help-content">
