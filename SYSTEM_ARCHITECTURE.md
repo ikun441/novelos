@@ -1,5 +1,13 @@
 # NovelOS 系统架构
 
+## Agent 行为配置与共享指令
+
+迁移 0048_agent_behavior 为 agent_profiles 新增 work_goal、behavior_constraints、output_format 三列，空文本为默认并由数据库及请求契约限长；原档案的指令、描述、修订和时间不改写。更新省略行为字段时保留旧值，显式空文本才清除。
+
+agent_configuration.agent_instructions 按系统指令、工作目标、行为约束、输出格式顺序组装；固定角色/团队、蓝图、工作流、分析预览及执行共用，随后再加入口自身的隔离约束。行为字段纳入档案配置摘要和协作任务快照，在已有收稿事务中一并核对，不在网络 await 期间持锁。
+
+前端沿用既有网格与文本控件，不改变液态玻璃尺寸；启停请求由 agent-profile-draft 的白名单构造，排除只读时间戳、标识及未知字段，保留配置和 revision。作品包 v29 不含 Agent 档案。
+
 ## 生成配置摘要与收稿身份
 
 agent_configuration.configuration_digest 以排序、有限数值的规范 JSON 生成配置摘要。蓝图和报告将完整非敏感档案及命名 Provider 绑定至运行请求，避免单独依赖 revision 而漏掉未推进版本的配置变化；不存储或散列 API key。旧不完整活动快照严格拒绝，不回退到当前权限。

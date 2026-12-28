@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 
 from backend.app.schemas.reports import ReportSummary
-from backend.app.services.agent_configuration import configuration_digest
+from backend.app.services.agent_configuration import agent_instructions, configuration_digest
 from backend.app.services.agent_capabilities import profile_capabilities
 from backend.app.services.report_prompts import prepare_report
 from backend.app.services.report_sources import report_materials, report_targets
@@ -102,7 +102,7 @@ def prepare_plan(work, novel_id, payload, settings_data, secrets):
     material = report_materials(work.session, novel_id, payload.scope, payload.target_id, set(grants["capabilities"]))
     source_digest = digest(material)
     snapshot = digest([novel_id, payload.scope, payload.target_id, payload.focus.strip(), grants, source_digest])
-    system = profile["system_prompt"] + INSTRUCTIONS
+    system = agent_instructions(profile) + INSTRUCTIONS
     prompts = prepare_report(material["materials"], payload.scope, payload.focus.strip(), system)
     return ReportPlan(profile, settings, grants, material["title"], material["sources"], source_digest,
                       system, prompts, snapshot)

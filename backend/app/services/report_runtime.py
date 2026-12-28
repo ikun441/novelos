@@ -6,6 +6,7 @@ import logging
 import httpx
 from fastapi import HTTPException
 
+from backend.app.services.agent_configuration import agent_instructions
 from backend.app.services.report_access import INSTRUCTIONS, digest, resolve_profile
 from backend.app.services.report_prompts import ReportInputsChanged, generate_report, prepare_report
 from backend.app.services.report_sources import report_materials
@@ -48,7 +49,7 @@ async def execute_report(report_id, work_factory, settings_data, secrets, genera
             if not report:
                 return None
             profile, settings, materials = _inputs(work, report, settings_data, secrets)
-            system = profile["system_prompt"] + INSTRUCTIONS
+            system = agent_instructions(profile) + INSTRUCTIONS
             prompts = prepare_report(materials, report.scope, report.focus, system)
             return report.scope, report.focus, system, profile["model_params"], settings, prompts, _identity(report)
 

@@ -12,6 +12,9 @@ class AgentProfile(Base):
         CheckConstraint("length(role) BETWEEN 1 AND 80 AND length(trim(role)) >= 1", name="ck_agent_profiles_role"),
         CheckConstraint("length(description) <= 1000", name="ck_agent_profiles_description"),
         CheckConstraint("length(system_prompt) BETWEEN 1 AND 20000 AND length(trim(system_prompt)) >= 1", name="ck_agent_profiles_prompt"),
+        CheckConstraint("length(work_goal) <= 2000", name="ck_agent_profiles_work_goal"),
+        CheckConstraint("length(behavior_constraints) <= 4000", name="ck_agent_profiles_behavior_constraints"),
+        CheckConstraint("length(output_format) <= 2000", name="ck_agent_profiles_output_format"),
         CheckConstraint("model IS NULL OR (length(model) BETWEEN 1 AND 120 AND length(trim(model)) >= 1)", name="ck_agent_profiles_model"),
         CheckConstraint("json_valid(model_params_json) AND json_type(model_params_json) = 'object'", name="ck_agent_profiles_model_params"),
         CheckConstraint("failure_policy IN ('stop', 'continue', 'retry')", name="ck_agent_profiles_failure_policy"),
@@ -38,6 +41,9 @@ class AgentProfile(Base):
     role: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    work_goal: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    behavior_constraints: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    output_format: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     model: Mapped[str | None] = mapped_column(Text)
     model_params_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
     capabilities_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")

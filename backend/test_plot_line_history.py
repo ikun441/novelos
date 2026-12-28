@@ -389,7 +389,7 @@ class PlotLineHistoryMigrationTests(unittest.TestCase):
             for _ in range(2):
                 upgrade_database(database)
                 with sqlite3.connect(database) as connection:
-                    self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0047_plot_line_history")
+                    self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0048_agent_behavior")
                     self.assertEqual(connection.execute("SELECT * FROM story_plot_lines").fetchall(), before)
                     self.assertEqual(connection.execute("SELECT * FROM story_plot_line_versions").fetchall(), [])
                     self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])

@@ -201,6 +201,9 @@ class RunRepository:
                 "role": profile.role,
                 "revision": profile.revision,
                 "system_prompt": profile.system_prompt,
+                "work_goal": profile.work_goal,
+                "behavior_constraints": profile.behavior_constraints,
+                "output_format": profile.output_format,
                 "model": profile.model,
                 "provider": ({
                     "id": provider.id,
@@ -241,6 +244,9 @@ class RunRepository:
                 profile_snapshots[task_ids[member.profile_id]] = {
                     "id": profile.id, "name": profile.name, "role": profile.role,
                     "revision": profile.revision, "system_prompt": profile.system_prompt,
+                    "work_goal": profile.work_goal,
+                    "behavior_constraints": profile.behavior_constraints,
+                    "output_format": profile.output_format,
                     "model": profile.model,
                     "provider": ({
                         "id": provider.id, "name": provider.name, "base_url": provider.base_url,
@@ -583,6 +589,7 @@ class RunRepository:
             if (profile is None or not profile.enabled or profile.novel_id not in (None, run["novel_id"])
                     or any(frozen[key] != getattr(profile, key) for key in (
                         "name", "role", "revision", "system_prompt", "model", "failure_policy",
+                        "work_goal", "behavior_constraints", "output_format",
                     )) or frozen["capabilities"] != json.loads(profile.capabilities_json)
                     or frozen["model_params"] != json.loads(profile.model_params_json)):
                 raise ValueError("Agent 档案与冻结配置不一致。")

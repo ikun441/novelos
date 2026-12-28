@@ -23,6 +23,9 @@ class AgentProfileCreate(BaseModel):
     role: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=1000)
     system_prompt: str = Field(min_length=1, max_length=20000)
+    work_goal: str = Field(default="", max_length=2000)
+    behavior_constraints: str = Field(default="", max_length=4000)
+    output_format: str = Field(default="", max_length=2000)
     model: str | None = Field(default=None, max_length=120)
     provider_id: str | None = Field(default=None, max_length=120)
     model_params: AgentModelParameters = Field(default_factory=AgentModelParameters)
@@ -37,6 +40,11 @@ class AgentProfileCreate(BaseModel):
         if not value:
             raise ValueError("该字段不能为空。")
         return value
+
+    @field_validator("work_goal", "behavior_constraints", "output_format")
+    @classmethod
+    def trim_behavior_text(cls, value: str) -> str:
+        return value.strip()
 
     @field_validator("model")
     @classmethod
@@ -79,6 +87,9 @@ class AgentProfileRecord(BaseModel):
     role: str
     description: str
     system_prompt: str
+    work_goal: str
+    behavior_constraints: str
+    output_format: str
     model: str | None
     provider_id: str | None
     model_params: AgentModelParameters
