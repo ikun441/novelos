@@ -1,5 +1,9 @@
 # NovelOS 数据库结构与迁移
 
+## 伏笔草稿并发
+
+客户端固定编辑时的 foreshadowings.id/revision，刷新和回执不绕过既有服务器乐观锁；不新增草稿表或改变删除语义。迁移 head 仍为 0045_plot_node_notes，JSON/ZIP 作品包仍为 v27。
+
 ## 伏笔审查取材
 
 复用 foreshadowings、story_plot_node_references、chapters 与 analysis_reports，不新增字段或回填权限。新能力 read_foreshadowing 仅作为已有档案权限数组中的显式选项，旧数组保持原样。报告仅保存来源清单、摘要及非敏感授权快照，不写入伏笔状态和实际回收章。迁移 head 保持 0045_plot_node_notes，作品包仍为 v27。

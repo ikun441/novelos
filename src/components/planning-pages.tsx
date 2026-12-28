@@ -456,7 +456,7 @@ export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelec
       page = <WorldMapPage key={novelId} {...common} novelId={novelId} />;
       break;
     case "plot":
-      page = <StoryStructurePage {...common} novelId={novelId} />;
+      page = <StoryStructurePage {...common} novelId={novelId} guard={guard} />;
       break;
     case "studio":
       page = <AgentStudioPage {...common} novels={novels} novelId={novelId} />;
@@ -1333,16 +1333,16 @@ function RelationshipPanel({ novelId, characterId, selectedName, characters, ent
 
 type StoryTab = "剧情图" | "时间线" | "伏笔";
 
-function StoryStructurePage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify"> & { novelId: string }) {
+function StoryStructurePage({ novelTitle, novelId, onNotify, guard }: Pick<PlanningPageProps, "novelTitle" | "onNotify"> & { novelId: string; guard: React.RefObject<(() => boolean) | null> }) {
   const [tab, setTab] = useState<StoryTab>("剧情图");
 
   return (
     <div className="planning-page">
       <PageHeading eyebrow="STORY STRUCTURE · 剧情与时间" title="追踪故事如何一步步改变" description={`《${novelTitle}》的剧情节点、多重时间线与伏笔状态。`} prototype={false} connectedLabel="剧情数据 · 已连接作品" />
-      <div className="story-toolbar"><GlassTabs<StoryTab> aria-label="剧情工作台分区" value={tab} onValueChange={setTab} options={[{ value: "剧情图", label: "剧情图", icon: <GitBranch size={14} /> }, { value: "时间线", label: "时间线", icon: <Clock3 size={14} /> }, { value: "伏笔", label: "伏笔追踪", icon: <Lightbulb size={14} /> }]} className="planning-tabs" size="sm" /><div className="story-toolbar-right"><span className="planning-chip">《{novelTitle}》· 已关联</span></div></div>
+      <div className="story-toolbar"><GlassTabs<StoryTab> aria-label="剧情工作台分区" value={tab} onValueChange={value => { if (value !== tab && guard.current?.() !== false) setTab(value); }} options={[{ value: "剧情图", label: "剧情图", icon: <GitBranch size={14} /> }, { value: "时间线", label: "时间线", icon: <Clock3 size={14} /> }, { value: "伏笔", label: "伏笔追踪", icon: <Lightbulb size={14} /> }]} className="planning-tabs" size="sm" /><div className="story-toolbar-right"><span className="planning-chip">《{novelTitle}》· 已关联</span></div></div>
       {tab === "剧情图" && <PlotGraphWorkspace key={novelId} novelId={novelId} onNotify={onNotify} />}
       {tab === "时间线" && <StoryTimelineWorkspace key={novelId} novelId={novelId} onNotify={onNotify} />}
-      {tab === "伏笔" && <ForeshadowingWorkspace key={novelId} novelId={novelId} novelTitle={novelTitle} onNotify={onNotify} />}
+      {tab === "伏笔" && <ForeshadowingWorkspace key={novelId} novelId={novelId} novelTitle={novelTitle} onNotify={onNotify} guard={guard} />}
     </div>
   );
 }

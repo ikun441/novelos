@@ -1,5 +1,9 @@
 # NovelOS 系统架构
 
+## 伏笔草稿与请求隔离
+
+foreshadowing-draft 白名单复制可写字段和链接，隔离只读标签及服务器 revision；工作台独立保存 editId/editRevision/baseline，不因刷新而改变编辑目标。共享导航 guard 保护切书、主菜单与剧情分区，局部操作复用丢稿确认；mutationRef 即时互斥，AbortController 隔离读写及卸载回调。写入回执先校验作品、记录及下一版本，再更新界面；异常保留草稿并提示核对。
+
 ## 伏笔只读审查
 
 foreshadow_report_sources 仅在剧情报告具有独立 read_foreshadowing 时运行，按本书查询伏笔与反向节点关联；额外 read_chapters 才读取直接关联章和完成进度。进度来源与正文来源共同参与 digest，但不展开无关完成章正文。通用上下文过滤同步移除无权接收的章节和剧情关联，反推 capability 包含各证据域，防止后续产物传递隐式扩权。沿用报告预览、提交及 worker 前后复核，不注册写入工具，Agent 建议不等于作者正式回收。
