@@ -1,5 +1,11 @@
 # NovelOS 数据库结构与迁移
 
+## 剧情线会话结构凭据（v1.8.1）
+
+复用 0047 的 story_plot_line_versions.snapshot_json，在原子删除快照中保存私有 _deleted_node_versions 成员索引（node_id、对应删除前节点版本 ID、原关联创建时间）。元数据解析严格校验索引并仅返回标准元数据；普通删除不伪造结构凭据。恢复在同一事务核对最新线墓碑及成员历史、当前其他归属，保留节点当前正文/备注，只归档并推进节点修订、重新加入该线关系。线恢复审计 metadata_only=false，成员恢复另记不含正文的数量审计。
+
+v29 导出在完整校验后剔除成员凭据，导入和 ID 重映射只保存标准线元数据；跨备份不保留会话结构恢复能力。迁移与包格式不变，原有元数据空线恢复继续可用。
+
 ## 剧情线持久元数据历史（v1.8.0）
 
 0047_plot_line_history 在 0046 后新增 story_plot_line_versions：id 主键、line_id、novel_id、revision、snapshot_json、source、created_at。novel_id 外键随作品级联；line_id 不连接活动线外键，删除线后历史仍可读取。line_id/revision 唯一索引，另有作品索引；约束 revision 为正整数、snapshot 为 JSON 对象，source 限 update/delete/restore。旧记录不回填伪造历史，自动 downgrade 禁用。

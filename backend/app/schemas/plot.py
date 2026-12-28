@@ -124,6 +124,27 @@ class PlotLineRecord(BaseModel):
     node_count: int = 0
 
 
+class PlotLineDeletionMember(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    node_id: str = Field(min_length=1, max_length=120)
+    version_id: str = Field(min_length=1, max_length=120)
+    created_at: str = Field(min_length=1, max_length=64)
+
+
+class PlotLineDeletionIndex(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    members: list[PlotLineDeletionMember] = Field(max_length=10000)
+
+    @field_validator("members")
+    @classmethod
+    def unique_members(cls, members: list[PlotLineDeletionMember]) -> list[PlotLineDeletionMember]:
+        if len({member.node_id for member in members}) != len(members):
+            raise ValueError("剧情线删除成员不能重复。")
+        return members
+
+
 class PlotLineSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -155,7 +176,10 @@ class PlotLineSnapshot(BaseModel):
             return fields
 
         try:
-            return cls.model_validate(json.loads(value, object_pairs_hook=unique_fields))
+            snapshot = json.loads(value, object_pairs_hook=unique_fields)
+            if isinstance(snapshot, dict) and "_deleted_node_versions" in snapshot:
+                PlotLineDeletionIndex.model_validate({"members": snapshot.pop("_deleted_node_versions")})
+            return cls.model_validate(snapshot)
         except RecursionError as error:
             raise ValueError("剧情线历史嵌套过深。") from error
 

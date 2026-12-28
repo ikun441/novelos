@@ -1,5 +1,13 @@
 # NovelOS API 规范与现状
 
+## 剧情线原子结构命令（v1.8.1）
+
+POST /api/novels/{novel_id}/plot-graph/line-operations 接收 expected（完整 node_revisions、edge_revisions、plot_line_revisions）及 operation。action=create 时发送 value（五项 PlotLineCreate 元数据）；delete 时发送 line_id；restore 时回传服务端 inverse 的 line_id、version_id、deleted_revision、value 和 members。成员项包含 node_id、version_id、created_at，不应手工拼接。
+
+成功返回 graph 与 inverse，可重复删除/恢复同 ID 并单调推进 revision。删除保护时间线/伏笔引用；恢复须匹配本书最新删除版本、完整成员凭据和当前其他归属。只恢复该剧情线与成员关系，保留节点当前内容、备注和其他线关系，以及原关联创建时间。整图过期、占名、归属变化、陈旧或缺失结构凭据 409；跨书或缺目标 404；字段、重复成员及损坏历史 422，末步失败整批回滚。写事务不跨模型请求。
+
+普通 DELETE 和元数据 history/restore 保持原行为，不自动重连；v29 备份剔除会话成员索引，导入副本不能重放此凭据。前端结构撤销通道尚待接入。
+
 ## 剧情线元数据历史（v1.8.0）
 
 - GET /api/plot-lines/{id}/history：返回该剧情线持久历史，按 revision 倒序；存在但尚无历史返回空数组，不存在且无历史 404。记录含版本 id、line_id、novel_id、revision、source（update/delete/restore）、五项元数据和归档 created_at。

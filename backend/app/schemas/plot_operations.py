@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from backend.app.schemas.plot import PlotEdgeCreate, PlotGraphRecord, PlotNodeCreate
+from backend.app.schemas.plot import PlotEdgeCreate, PlotGraphRecord, PlotLineCreate, PlotLineDeletionIndex, PlotNodeCreate
 
 
 PlotIdentifier = Annotated[str, Field(min_length=1, max_length=120)]
@@ -54,6 +54,43 @@ class PlotEdgeOperationRequest(BaseModel):
 class PlotEdgeOperationResult(BaseModel):
     graph: PlotGraphRecord
     inverse: PlotEdgeRemove | PlotEdgeRecover
+
+
+class PlotLineInsert(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    action: Literal["create"]
+    value: PlotLineCreate
+
+
+class PlotLineRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    action: Literal["delete"]
+    line_id: PlotIdentifier
+
+
+class PlotLineRecover(PlotLineDeletionIndex):
+    action: Literal["restore"]
+    line_id: PlotIdentifier
+    version_id: PlotIdentifier
+    deleted_revision: Annotated[int, Field(ge=1, le=2**53 - 2, strict=True)]
+    value: PlotLineCreate
+
+
+PlotLineOperation = Annotated[PlotLineInsert | PlotLineRemove | PlotLineRecover, Field(discriminator="action")]
+
+
+class PlotLineOperationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    expected: PlotGraphRevisions
+    operation: PlotLineOperation
+
+
+class PlotLineOperationResult(BaseModel):
+    graph: PlotGraphRecord
+    inverse: PlotLineRemove | PlotLineRecover
 
 
 class PlotNodeValue(BaseModel):

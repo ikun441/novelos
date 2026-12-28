@@ -9,7 +9,7 @@ from backend.app.schemas.plot import (
     PlotNodeVersionRecord, PlotEdgeVersionRecord,
 )
 
-from backend.app.schemas.plot_operations import PlotEdgeOperationRequest, PlotEdgeOperationResult, PlotNodeOperationRequest, PlotNodeOperationResult
+from backend.app.schemas.plot_operations import PlotEdgeOperationRequest, PlotEdgeOperationResult, PlotLineOperationRequest, PlotLineOperationResult, PlotNodeOperationRequest, PlotNodeOperationResult
 
 
 def plot_router(unit_of_work_factory):
@@ -41,6 +41,12 @@ def plot_router(unit_of_work_factory):
         with unit_of_work_factory() as work:
             work.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             return work.plot.apply_node_operation(novel_id, payload)
+
+    @router.post("/api/novels/{novel_id}/plot-graph/line-operations", response_model=PlotLineOperationResult)
+    def apply_plot_line_operation(novel_id: str, payload: PlotLineOperationRequest):
+        with unit_of_work_factory() as work:
+            work.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            return work.plot.apply_line_operation(novel_id, payload)
 
     @router.get("/api/novels/{novel_id}/plot-graph/deleted-history", response_model=list[PlotDeletedRecord])
     def list_deleted_plot_history(novel_id: str):

@@ -19,11 +19,11 @@ from backend.app.repositories.foreshadowing import TARGET_MODELS as _LINK_MODELS
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.plot import (
     DEFAULT_PLOT_LEVELS, PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions,
-    PlotHistoryRestore, PlotLevelDefinition, PlotLevelsRecord, PlotLevelsUpdate, PlotLineCreate, PlotLineSnapshot, PlotLineUpdate,
+    PlotHistoryRestore, PlotLevelDefinition, PlotLevelsRecord, PlotLevelsUpdate, PlotLineCreate, PlotLineDeletionIndex, PlotLineSnapshot, PlotLineUpdate,
     PlotNodeCreate, PlotNodeNotes, PlotNodePlotLinesUpdate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate,
 )
 
-from backend.app.schemas.plot_operations import PlotEdgeOperationRequest, PlotEdgeRecover, PlotGraphRevisions, PlotNodeOperationRequest
+from backend.app.schemas.plot_operations import PlotEdgeOperationRequest, PlotEdgeRecover, PlotGraphRevisions, PlotLineOperationRequest, PlotNodeOperationRequest
 
 
 _NODE_NOTE_FIELDS = set(PlotNodeNotes.model_fields)
@@ -565,7 +565,7 @@ class StoryPlotRepository:
         if linked is not None:
             raise HTTPException(409, "该剧情目标仍被伏笔引用，请先解除伏笔关联后再删除。")
 
-    def delete_plot_line(self, plot_line_id: str, revision: int) -> None:
+    def delete_plot_line(self, plot_line_id: str, revision: int) -> StoryPlotLineVersion:
         plot_line = self.get_plot_line(plot_line_id)
         self._protect_foreshadowing_links(plot_line.novel_id, "plot_line", plot_line.id)
         scoped_timeline = self.session.scalar(select(StoryTimeline.id).where(
@@ -581,7 +581,7 @@ class StoryPlotRepository:
         )))
         if plot_line.revision != revision:
             raise HTTPException(409, "剧情线已在其他窗口更新，请重新加载后再删除。")
-        self._record_line_version(plot_line, "delete")
+        version = self._record_line_version(plot_line, "delete")
         affected_node_ids = {assignment.node_id for assignment in assignments}
         for node in self.session.scalars(select(StoryPlotNode).where(
             StoryPlotNode.id.in_(affected_node_ids),
@@ -605,6 +605,7 @@ class StoryPlotRepository:
             "novel_id": plot_line.novel_id, "revision": revision,
             "unlinked_node_count": len(assignments),
         })
+        return version
 
     def _record_line_version(self, plot_line: StoryPlotLine, source: str) -> StoryPlotLineVersion:
         snapshot = PlotLineSnapshot.model_validate(record_values(plot_line))
@@ -663,7 +664,7 @@ class StoryPlotRepository:
             self._line_version_view(version) for version in latest.values() if version.source == "delete"
         ], key=lambda item: (item["created_at"], item["id"]), reverse=True)
 
-    def restore_line(self, plot_line_id: str, version_id: str, payload: PlotHistoryRestore) -> dict:
+    def restore_line(self, plot_line_id: str, version_id: str, payload: PlotHistoryRestore, *, metadata_only: bool = True) -> dict:
         version = self.session.scalar(select(StoryPlotLineVersion).where(
             StoryPlotLineVersion.id == version_id, StoryPlotLineVersion.line_id == plot_line_id,
         ))
@@ -709,7 +710,7 @@ class StoryPlotRepository:
         self.session.refresh(plot_line)
         self.audit.record("story_plot_line.restored", "story_plot_line", plot_line.id, {
             "novel_id": plot_line.novel_id, "revision": plot_line.revision,
-            "version_id": version.id, "metadata_only": True,
+            "version_id": version.id, "metadata_only": metadata_only,
         })
         count = self.session.scalar(select(func.count(StoryPlotNodePlotLine.node_id)).where(
             StoryPlotNodePlotLine.plot_line_id == plot_line_id, StoryPlotNodePlotLine.novel_id == version.novel_id,
@@ -1515,6 +1516,100 @@ class StoryPlotRepository:
         if actual != expected.model_dump():
             raise HTTPException(409, "剧情图已在其他窗口变化，请重新载入后再操作。")
         return before
+
+    def apply_line_operation(self, novel_id: str, payload: PlotLineOperationRequest) -> dict:
+        before = self._require_graph_revisions(novel_id, payload.expected)
+        operation = payload.operation
+        version: StoryPlotLineVersion | None
+        if operation.action == "create":
+            saved = self.create_plot_line(novel_id, operation.value)
+            inverse = {"action": "delete", "line_id": saved["id"]}
+        elif operation.action == "delete":
+            current = next((line for line in before["plot_lines"] if line["id"] == operation.line_id), None)
+            if current is None:
+                raise HTTPException(404, "本书剧情线不存在，或已被删除。")
+            nodes = {node["id"]: node for node in before["nodes"]
+                     if any(line["id"] == operation.line_id for line in node["plot_lines"])}
+            if any(record["revision"] >= 2**53 - 1 for record in [current, *nodes.values()]):
+                raise HTTPException(409, "剧情线或成员节点修订号达到上限，无法创建可撤销删除。")
+            assignments = {assignment.node_id: assignment.created_at for assignment in self.session.scalars(
+                select(StoryPlotNodePlotLine).where(StoryPlotNodePlotLine.plot_line_id == operation.line_id,
+                                                   StoryPlotNodePlotLine.novel_id == novel_id))}
+            if assignments.keys() != nodes.keys():
+                raise HTTPException(409, "剧情线成员记录损坏，无法安全删除。")
+            version = self.delete_plot_line(operation.line_id, current["revision"])
+            members = []
+            for node_id in sorted(nodes):
+                node_version = self.session.scalar(select(StoryPlotNodeVersion).where(
+                    StoryPlotNodeVersion.node_id == node_id, StoryPlotNodeVersion.novel_id == novel_id,
+                    StoryPlotNodeVersion.revision == nodes[node_id]["revision"],
+                    StoryPlotNodeVersion.source == "update",
+                ))
+                if node_version is None:
+                    raise HTTPException(409, "剧情线成员缺少删除前版本，本轮删除已回滚。")
+                members.append({"node_id": node_id, "version_id": node_version.id, "created_at": assignments[node_id]})
+            snapshot = self._line_snapshot(version)
+            version.snapshot_json = json.dumps(snapshot.model_dump() | {"_deleted_node_versions": members},
+                                               ensure_ascii=False, separators=(",", ":"))
+            inverse = {
+                "action": "restore", "line_id": operation.line_id, "version_id": version.id,
+                "deleted_revision": current["revision"], "members": members,
+                "value": {field: current[field] for field in PlotLineCreate.model_fields},
+            }
+        else:
+            version = self.session.scalar(select(StoryPlotLineVersion).where(
+                StoryPlotLineVersion.id == operation.version_id, StoryPlotLineVersion.line_id == operation.line_id,
+                StoryPlotLineVersion.novel_id == novel_id,
+            ))
+            if version is None:
+                raise HTTPException(404, "本书剧情线删除记录不存在。")
+            latest = self.session.scalar(select(StoryPlotLineVersion).where(
+                StoryPlotLineVersion.line_id == operation.line_id, StoryPlotLineVersion.novel_id == novel_id,
+            ).order_by(StoryPlotLineVersion.revision.desc()).limit(1))
+            if (version.source != "delete" or version.revision != operation.deleted_revision
+                    or latest is None or latest.id != version.id or self.session.get(StoryPlotLine, operation.line_id) is not None):
+                raise HTTPException(409, "剧情线删除基线已变化，不会覆盖当前剧情线。")
+            snapshot = self._line_snapshot(version)
+            stored = json.loads(version.snapshot_json)
+            if "_deleted_node_versions" not in stored:
+                raise HTTPException(409, "该记录没有可用的会话结构凭据，请改用空线恢复。")
+            index = PlotLineDeletionIndex.model_validate({"members": stored["_deleted_node_versions"]})
+            value = PlotLineCreate.model_validate({field: getattr(snapshot, field) for field in PlotLineCreate.model_fields})
+            if (value != operation.value or sorted(index.members, key=lambda member: member.node_id)
+                    != sorted(operation.members, key=lambda member: member.node_id)):
+                raise HTTPException(409, "剧情线内容或成员与本次删除不一致，无法恢复。")
+            current_nodes = {node["id"]: node for node in before["nodes"]}
+            recovered_nodes = []
+            for member in index.members:
+                node = self.session.get(StoryPlotNode, member.node_id)
+                node_version = self.session.get(StoryPlotNodeVersion, member.version_id)
+                if (node is None or node.novel_id != novel_id or node.revision >= 2**53 - 1
+                        or node_version is None or node_version.node_id != member.node_id
+                        or node_version.novel_id != novel_id or node_version.source != "update"):
+                    raise HTTPException(409, "剧情线成员或其删除前版本已变化，无法恢复。")
+                archive = self._snapshot_json(node_version.snapshot_json, "剧情线成员历史损坏。")
+                line_ids = archive.get("plot_line_ids")
+                if (archive.get("id") != member.node_id or archive.get("novel_id") != novel_id
+                        or archive.get("revision") != node_version.revision or not isinstance(line_ids, list)
+                        or any(not isinstance(line_id, str) for line_id in line_ids)
+                        or len(line_ids) != len(set(line_ids)) or operation.line_id not in line_ids):
+                    raise HTTPException(422, "剧情线成员历史身份或归属损坏。")
+                if sorted(line["id"] for line in current_nodes[member.node_id]["plot_lines"]) != sorted(
+                        line_id for line_id in line_ids if line_id != operation.line_id):
+                    raise HTTPException(409, "剧情线成员归属已变化，无法覆盖当前归属。")
+                recovered_nodes.append((node, member.created_at))
+            self.restore_line(operation.line_id, operation.version_id, PlotHistoryRestore(), metadata_only=False)
+            for node, created_at in recovered_nodes:
+                self._save_node(node, node.revision, {})
+                self.session.add(StoryPlotNodePlotLine(node_id=node.id, plot_line_id=operation.line_id,
+                                                      novel_id=novel_id, created_at=created_at))
+            self.audit.record("story_plot_line.members_restored", "story_plot_line", operation.line_id, {
+                "novel_id": novel_id, "version_id": version.id, "node_count": len(recovered_nodes),
+            })
+            inverse = {"action": "delete", "line_id": operation.line_id}
+        self.session.flush()
+        self.session.expire_all()
+        return {"graph": self.graph(novel_id), "inverse": inverse}
 
     def apply_edge_operation(self, novel_id: str, payload: PlotEdgeOperationRequest) -> dict:
         before = self._require_graph_revisions(novel_id, payload.expected)

@@ -1063,6 +1063,12 @@ def build_backup(connection, novel_id):
         "FROM story_plot_line_versions WHERE novel_id=? ORDER BY line_id,revision,id",
         (novel_id,),
     )]
+    for version in plot_line_versions:
+        try:
+            snapshot = PlotLineSnapshot.parse_snapshot(version["snapshot_json"])
+        except (TypeError, ValueError) as error:
+            raise HTTPException(409, "剧情线历史数据损坏，无法导出作品备份。") from error
+        version["snapshot_json"] = snapshot.model_dump_json()
     plot_node_lines = [dict(row) for row in connection.execute(
         "SELECT node_id,plot_line_id,novel_id,created_at "
         "FROM story_plot_node_lines WHERE novel_id=? ORDER BY node_id,plot_line_id",
