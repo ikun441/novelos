@@ -28,6 +28,7 @@ function compile(fileName) {
 
 const library = compile("lib/plot-node-copy.ts");
 const workspace = compile("components/plot-graph-workspace.tsx");
+const viewport = compile("lib/plot-graph-viewport.ts")();
 const layout = compile("lib/plot-graph-layout.ts")();
 const notes = compile("lib/plot-node-notes.ts")();
 const operations = compile("lib/plot-graph-history.ts")({ "./plot-node-notes": notes });
@@ -140,7 +141,7 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
   const view = mount(react => {
     const { PlotGraphWorkspace } = workspace({
       react, "react/jsx-runtime": jsxRuntime, "lucide-react": icons, "@/lib/api": { api },
-      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-graph-history": operations, "@/lib/plot-node-copy": client, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
+      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-graph-history": operations, "@/lib/plot-node-copy": client, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-viewport": viewport, "./plot-graph-viewport.css": {}, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
       "@/components/create-button": { CreateButton: "button" }, "@/components/liquid-glass/glass-select": { GlassSelect: "select" },
       "@/components/plot-levels": { PlotLevelSettings: "settings", PlotLevelBadge: "badge", PlotLevelSelect: "level" },
       "@/components/plot-node-notes": { PlotNodeNotesPanel: "notes" },
@@ -767,4 +768,82 @@ test("修改节点剧情线归属清空不包含归属的旧操作历史", async
   assert.equal(view.find("撤销操作").disabled, true);
   assert.equal(view.find("重做操作").disabled, true);
   assert.deepEqual(view.checks().map(check => check.checked), [false, true]);
+});
+
+function attachViewport(view) {
+  const outer = view.render().find(item => item.props.className === "plot-viewport").props;
+  const element = { clientWidth: 600, clientHeight: 400, scrollLeft: 200, scrollTop: 100 };
+  outer.ref.current = element;
+  return element;
+}
+
+test("紧凑缩放保留可见中心与操作历史，不提交位置，不劫持输入撤销", async () => {
+  const arranged = layoutReceipt(graph);
+  const view = await board([], [], [], [arranged]);
+  const outer = attachViewport(view);
+  view.find("自动布局").onClick();
+  await flush();
+  assert.equal(view.find("撤销操作").disabled, false);
+  assert.equal(view.find("恢复剧情图原始缩放").disabled, true);
+  view.find("放大剧情图").onClick();
+  assert.equal(view.canvas().style.transform, "scale(1.1)");
+  assert.equal(outer.scrollLeft, 250);
+  assert.equal(outer.scrollTop, 130);
+  assert.equal(view.find("撤销操作").disabled, false);
+  assert.equal(view.layouts.length, 1);
+  assert.equal(view.edits.length, 0);
+  const zoom = view.find("放大剧情图");
+  zoom.onClick(); zoom.onClick();
+  assert.equal(view.canvas().style.transform, "scale(1.3)");
+  view.find("恢复剧情图原始缩放").onClick();
+  assert.equal(view.canvas().style.transform, "scale(1)");
+  view.find("适应剧情图画布").onClick();
+  assert.equal(view.canvas().style.transform, "scale(0.56)");
+  assert.deepEqual({ left: outer.scrollLeft, top: outer.scrollTop }, { left: 0, top: 0 });
+});
+
+test("缩放边界、生效中的保存和切书隔离，空图禁用视口控件", async () => {
+  const pending = deferred();
+  const empty = { novel_id: "empty", nodes: [], edges: [], plot_lines: [] };
+  const view = await board([], [empty], [], [pending.promise]);
+  const outer = attachViewport(view);
+  for (let count = 0; count < 25; count++) view.find("放大剧情图").onClick();
+  assert.equal(view.canvas().style.transform, "scale(2)");
+  assert.equal(view.find("放大剧情图").disabled, true);
+  for (let count = 0; count < 25; count++) view.find("缩小剧情图").onClick();
+  assert.equal(view.canvas().style.transform, "scale(0.01)");
+  assert.equal(view.find("缩小剧情图").disabled, true);
+  view.find("自动布局").onClick();
+  const before = view.canvas().style.transform;
+  view.find("恢复剧情图原始缩放").onClick();
+  assert.equal(view.canvas().style.transform, before);
+  assert.equal(view.find("适应剧情图画布").disabled, true);
+  view.changeBook("empty");
+  await flush();
+  assert.equal(view.layouts[0].signal.aborted, true);
+  assert.equal(outer.scrollLeft, 0);
+  assert.equal(outer.scrollTop, 0);
+  assert.equal(view.canvas().style.transform, undefined);
+  assert.equal(view.find("放大剧情图").disabled, true);
+  pending.release(empty);
+  await flush();
+  assert.equal(view.find("放大剧情图").disabled, true);
+});
+
+test("缩放后的拖动使用画布实际屏幕边界还原模型位置", async () => {
+  const positions = positionsOf(graph);
+  positions[source.id] = { x: 60, y: 70 };
+  const view = await board([], [], [], [layoutReceipt(graph, positions)]);
+  attachViewport(view);
+  view.find("放大剧情图").onClick();
+  view.canvas().ref.current = { getBoundingClientRect: () => ({ left: -100, top: -50, width: 1100, height: 660 }) };
+  const target = { dataset: { plotNode: source.id }, closest: () => target, setPointerCapture() {},
+    hasPointerCapture: () => true, releasePointerCapture() {} };
+  const event = { button: 0, pointerId: 1, target, clientX: 560, clientY: 412 };
+  view.canvas().onPointerDown(event);
+  view.canvas().onPointerMove(event);
+  view.canvas().onPointerUp(event);
+  await flush();
+  assert.deepEqual(JSON.parse(view.layouts[0].body).positions, positions);
+  assert.equal(view.find("撤销操作").disabled, false);
 });

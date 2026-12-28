@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { AlertTriangle, ArrowRight, Bookmark, Check, Clock3, Copy, Download, GitBranch, History, Info, LayoutGrid, Link2, Pencil, Plus, Redo2, RotateCcw, Trash2, Undo2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bookmark, Check, Clock3, Copy, Download, GitBranch, History, Info, LayoutGrid, Link2, Maximize2, Minus, Pencil, Plus, Redo2, RotateCcw, Trash2, Undo2, X } from "lucide-react";
 import { CreateButton } from "@/components/create-button";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { PlotLevelBadge, PlotLevelSelect, PlotLevelSettings } from "@/components/plot-levels";
@@ -10,6 +10,8 @@ import { PlotNodeNotesPanel } from "@/components/plot-node-notes";
 import type { PlotLevelConfig } from "@/lib/plot-levels";
 import { downloadPlotGraph } from "@/lib/plot-graph-export";
 import { checkedPlotLayout, clampPlotPosition, plotGraphCanvasSize } from "@/lib/plot-graph-layout";
+import "./plot-graph-viewport.css";
+import { clampPlotZoom, fitPlotZoom, plotZoomMaximum, plotZoomMinimum, plotZoomScroll } from "@/lib/plot-graph-viewport";
 import { requestPlotNodeCopy } from "@/lib/plot-node-copy";
 import { advancePlotHistory, canRetainPlotHistory, checkedPlotNodeEdit, plotNodeEditSnapshot, type PlotNodeEdit, type PlotOperationHistory } from "@/lib/plot-graph-history";
 import { foreshadowingPlotLinks } from "@/lib/foreshadowing-links";
@@ -301,6 +303,11 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const [copying, setCopying] = useState(false);
   const copyHintId = useId();
   const [dragging, setDragging] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const viewportId = useId() + "-plot-viewport";
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef(1);
+  const zoomScrollRef = useRef<{ left: number; top: number } | null>(null);
   const [canvasSize, setCanvasSize] = useState(() => plotGraphCanvasSize(null));
   const [loadError, setLoadError] = useState("");
   const [operationHistory, setOperationHistory] = useState<PlotOperationHistory>({ past: [], future: [] });
@@ -363,6 +370,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   useEffect(() => {
     dragRef.current = null;
     setDragging(false);
+    zoomRef.current = 1; zoomScrollRef.current = null; setZoom(1);
+    if (viewportRef.current) { viewportRef.current.scrollLeft = 0; viewportRef.current.scrollTop = 0; }
     if (layoutRequestRef.current?.signal.aborted) {
       layoutRequestRef.current = null;
       markSaving(false);
@@ -411,6 +420,31 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const issueCount = (analysis ? analysis.unreachable_node_ids.length + analysis.cycle_node_ids.length + analysis.conditional_edges_without_text.length + analysis.invalid_condition_edge_ids.length : 0) + (consistency?.error_count ?? 0) + (consistency?.warning_count ?? 0);
 
   const busy = saving || dragging || loading;
+  const canvasActive = !loading && !loadError && visibleNodes.length > 0;
+
+  useEffect(() => {
+    const pending = zoomScrollRef.current, viewport = viewportRef.current;
+    if (pending && viewport) { viewport.scrollLeft = pending.left; viewport.scrollTop = pending.top; }
+    zoomScrollRef.current = null;
+  }, [zoom]);
+
+  function updateZoom(value: number, fit = false) {
+    const viewport = viewportRef.current;
+    if (!canvasActive || savingRef.current || dragRef.current || !viewport) return;
+    const next = clampPlotZoom(value);
+    if (next === zoomRef.current) return;
+    zoomScrollRef.current = fit ? { left: 0, top: 0 } : plotZoomScroll({
+      width: viewport.clientWidth, height: viewport.clientHeight, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop,
+    }, zoomRef.current, next);
+    zoomRef.current = next; setZoom(next);
+  }
+
+  function fitCanvas() {
+    const viewport = viewportRef.current;
+    if (!viewport || !canvasActive || savingRef.current || dragRef.current) return;
+    viewport.scrollLeft = 0; viewport.scrollTop = 0;
+    updateZoom(fitPlotZoom(canvasSize, { width: viewport.clientWidth, height: viewport.clientHeight }), true);
+  }
   const copyBlocked = assignmentChanged ? "请先保存或还原剧情线勾选，再复制节点。"
     : plotLineDraft || edgeFormOpen ? "请先保存或取消正在编辑的剧情线或连线。"
     : selectedNode && !visibleNodeIds.has(selectedNode.id) ? "请选择当前剧情线上的节点，或切换到全部剧情线。"
@@ -941,12 +975,14 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       </header>
       {plotLineDraft && <div className="plot-line-form" aria-busy={saving}><div className="plot-line-form-heading"><strong>{plotLineEditorId ? "编辑剧情线" : "新建剧情线"}</strong><small>剧情线可独立筛选，并支持为节点设置多个归属。</small></div><div className="plot-line-form-fields"><label className="plot-line-form-name"><span>名称</span><input className="story-data-input" autoFocus maxLength={120} value={plotLineDraft.name} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, name: event.target.value })} placeholder="例如：北境继承主线" /></label><GlassSelect label="剧情线类型" value={plotLineDraft.kind} onValueChange={(value) => value && setPlotLineDraft({ ...plotLineDraft, kind: value as PlotLineKind })} options={plotLineKinds} density="compact" className="novel-glass-select" /><label className="plot-line-form-description"><span>说明</span><input className="story-data-input" maxLength={4000} value={plotLineDraft.description} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, description: event.target.value })} placeholder="这条剧情线的叙事重点（可选）" /></label><label className="plot-line-form-color"><span>颜色</span><input type="color" value={plotLineDraft.color} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, color: event.target.value.toUpperCase() })} aria-label="剧情线颜色" /></label></div><div className="plot-line-form-actions"><button className="planning-secondary" disabled={saving} onClick={() => { setPlotLineDraft(null); setPlotLineEditorId(null); }}>取消</button><CreateButton size="sm" disabled={saving || !plotLineDraft.name.trim()} onClick={() => void savePlotLine()}><Check size={12} />{saving ? "保存中…" : plotLineEditorId ? "保存剧情线" : "创建剧情线"}</CreateButton></div></div>}
       {edgeFormOpen && <div className="plot-edge-form"><div className="plot-edge-form-row"><GlassSelect label={<span className="sr-only">起点节点</span>} value={edgeSource || null} placeholder="起点" onValueChange={(value) => value && setEdgeSource(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><ArrowRight size={14} /><GlassSelect label={<span className="sr-only">终点节点</span>} value={edgeTarget || null} placeholder="终点" onValueChange={(value) => value && setEdgeTarget(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">连线类型</span>} value={edgeKind} onValueChange={(value) => setEdgeKind((value ?? "普通") as PlotEdgeKind)} options={edgeKinds} density="compact" className="novel-glass-select" /></div><div className="plot-edge-condition-row"><GlassSelect label={<span className="sr-only">条件模式</span>} value={edgeConditionMode} onValueChange={(value) => setEdgeConditionMode((value ?? "text") as "text" | "declarative")} options={conditionModes} density="compact" className="novel-glass-select" /><input className="plot-edge-condition" maxLength={4000} value={edgeCondition} onChange={(event) => setEdgeCondition(event.target.value)} placeholder="条件说明（可选）" /><button className="planning-icon-button" disabled={saving} aria-label="保存连线" onClick={() => void saveEdge()}><Check size={14} /></button></div>{edgeConditionMode === "declarative" && <div className="plot-condition-editor"><div className="plot-condition-editor-heading"><span>组合条件</span><small>可嵌套全部满足、任一满足与否定条件</small><div><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createGroupDraft())}>添加组合</button><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createNotDraft())}>添加否定</button></div></div><ConditionEditor draft={edgeConditionDraft} onChange={setEdgeConditionDraft} /></div>}</div>}
-      <div style={{ overflow: "auto", maxHeight: "68vh", minHeight: 380 }} aria-busy={saving}>
-      <div ref={boardRef} className="plot-canvas plot-canvas-live" style={{ minWidth: canvasSize.width, minHeight: canvasSize.height }} onPointerDown={handleBoardPointerDown} onPointerMove={handleBoardPointerMove} onPointerUp={(event) => void handleBoardPointerUp(event)} onPointerCancel={cancelDrag} onLostPointerCapture={cancelDrag}>
+      <div ref={viewportRef} id={viewportId} className="plot-viewport" aria-label="剧情图可滚动画布" aria-busy={saving}>
+      <div className="plot-zoom-stage" style={{ width: canvasActive ? canvasSize.width * zoom : "100%", height: canvasActive ? canvasSize.height * zoom : 380 }}>
+      <div ref={boardRef} className="plot-canvas plot-canvas-live" style={{ width: canvasActive ? canvasSize.width : "100%", height: canvasActive ? canvasSize.height : 380, minWidth: canvasActive ? canvasSize.width : 0, minHeight: canvasActive ? canvasSize.height : 380, transform: canvasActive ? "scale(" + zoom + ")" : undefined }} onPointerDown={handleBoardPointerDown} onPointerMove={handleBoardPointerMove} onPointerUp={(event) => void handleBoardPointerUp(event)} onPointerCancel={cancelDrag} onLostPointerCapture={cancelDrag}>
         {loading ? <p className="planning-empty plot-canvas-message">正在载入剧情图…</p> : loadError ? <div className="plot-canvas-message"><p className="planning-empty">{loadError}</p><button className="planning-secondary" onClick={() => void refresh()}>重新载入</button></div> : nodes.length === 0 ? <div className="plot-canvas-message"><p className="planning-empty">还没有剧情节点。先添加一个节点，开始建立主线与分支。</p><CreateButton size="sm" disabled={!!draft || busy} onClick={openNewNode}><Plus size={13} />添加首个节点</CreateButton></div> : visibleNodes.length === 0 ? <div className="plot-canvas-message"><p className="planning-empty">当前剧情线还没有关联节点。</p><button className="planning-secondary" onClick={() => changePlotLineFilter("all")}>显示全部节点</button></div> : <><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="plot-arrow-live" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" /></marker></defs>{visibleEdges.map((edge) => { const source = nodeById.get(edge.source); const target = nodeById.get(edge.target); if (!source || !target) return null; const result = evaluationByEdgeId.get(edge.id); return <line key={edge.id} x1={source.position.x} y1={source.position.y} x2={target.position.x} y2={target.position.y} className={`plot-edge-line edge-${edge.kind} edge-condition-${result?.satisfied === true ? "satisfied" : result?.satisfied === false ? "blocked" : "unknown"}`} markerEnd="url(#plot-arrow-live)" />; })}</svg>{visibleNodes.map((node) => <button key={node.id} type="button" data-plot-node={node.id} className={`plot-node plot-node-live${selectedId === node.id ? " active" : ""}`} style={nodePosition(node)} onClick={() => selectNode(node)} onDoubleClick={() => openNodeEditor(node)}><div className="plot-level-node"><span>{node.kind}</span><PlotLevelBadge code={node.level} levels={levels} /></div><strong>{node.title}</strong>{node.plot_lines?.length ? <div className="plot-node-lines">{node.plot_lines.slice(0, 2).map((line) => <span key={line.id} title={line.name}><i style={{ backgroundColor: line.color }} />{line.name}</span>)}{node.plot_lines.length > 2 && <small>+{node.plot_lines.length - 2}</small>}</div> : null}<small>{node.summary || "尚无节点说明"}</small><i>{node.status}</i></button>)}</>}
       </div>
       </div>
-      <footer className="plot-board-footer"><span><span className="planning-dot" />拖动节点后自动保存</span><span>布局整批保存 · 滚动查看画布</span>{analysis && <span className={issueCount ? "plot-analysis-warning" : "plot-analysis-ok"}>{issueCount ? "发现 " + issueCount + " 项需要检查" : "结构检查通过"}</span>}</footer>
+      </div>
+      <footer className="plot-board-footer"><span><span className="planning-dot" />拖动节点后自动保存</span><span>布局整批保存 · 滚动查看画布</span>{analysis && <span className={issueCount ? "plot-analysis-warning" : "plot-analysis-ok"}>{issueCount ? "发现 " + issueCount + " 项需要检查" : "结构检查通过"}</span>}<div role="group" aria-label="剧情图视图" className="plot-viewport-controls"><button type="button" className="planning-secondary" aria-label="缩小剧情图" aria-controls={viewportId} disabled={busy || !canvasActive || zoom <= plotZoomMinimum} onClick={() => updateZoom(zoomRef.current - 0.1)}><Minus size={12} /></button><button type="button" className="planning-secondary" aria-label="恢复剧情图原始缩放" aria-controls={viewportId} title="恢复 100% 缩放" disabled={busy || !canvasActive || zoom === 1} onClick={() => updateZoom(1)}><output aria-label="剧情图缩放比例" aria-live="polite">{Math.round(zoom * 100)}%</output></button><button type="button" className="planning-secondary" aria-label="放大剧情图" aria-controls={viewportId} disabled={busy || !canvasActive || zoom >= plotZoomMaximum} onClick={() => updateZoom(zoomRef.current + 0.1)}><Plus size={12} /></button><button type="button" className="planning-secondary" aria-label="适应剧情图画布" aria-controls={viewportId} disabled={busy || !canvasActive} onClick={fitCanvas}><Maximize2 size={12} />适应</button></div></footer>
     </section>
     <aside className="planning-surface plot-inspector plot-live-inspector" inert={saving} aria-busy={saving}>
       {draft ? <><div className="plot-inspector-heading"><div><span className="planning-eyebrow">{newNode ? "NEW PLOT NODE" : "EDIT PLOT NODE"}</span><h3>{newNode ? "新建剧情节点" : "编辑剧情节点"}</h3></div><button className="planning-icon-button" aria-label="关闭节点编辑" disabled={saving} onClick={closeEditor}><X size={15} /></button></div><label className="plot-live-field"><span>节点名称</span><input autoFocus className="story-data-input" maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：潮汐集市" /></label><label className="plot-live-field"><span>节点说明</span><textarea className="story-data-input story-data-textarea" rows={4} maxLength={12000} value={draft.summary} onChange={(event) => setDraft({ ...draft, summary: event.target.value })} placeholder="记录节点发生的变化" /></label><div className="plot-live-field-grid plot-level-fields"><GlassSelect label="节点类型" value={draft.kind} onValueChange={(value) => setDraft({ ...draft, kind: (value ?? "自定义") as PlotNodeKind })} options={nodeKinds} density="compact" className="novel-glass-select" /><GlassSelect label="状态" value={draft.status} onValueChange={(value) => setDraft({ ...draft, status: (value ?? "草稿") as PlotNodeStatus })} options={statuses} density="compact" className="novel-glass-select" /><PlotLevelSelect code={draft.level} levels={levels} onChange={level => setDraft({ ...draft, level })} /></div><div className="plot-position-grid"><label className="plot-live-field"><span>横向位置</span><input className="story-data-input" type="number" min={0} max={100} value={draft.x} onChange={(event) => setDraft({ ...draft, x: Number(event.target.value) })} /></label><label className="plot-live-field"><span>纵向位置</span><input className="story-data-input" type="number" min={0} max={100} value={draft.y} onChange={(event) => setDraft({ ...draft, y: Number(event.target.value) })} /></label></div>

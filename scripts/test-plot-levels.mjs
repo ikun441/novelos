@@ -31,6 +31,7 @@ async function compile(fileName) {
 const library = await compile("lib/plot-levels.ts");
 const components = await compile("components/plot-levels.tsx");
 const workspace = await compile("components/plot-graph-workspace.tsx");
+const viewport = (await compile("lib/plot-graph-viewport.ts"))();
 const layout = (await compile("lib/plot-graph-layout.ts"))();
 const copy = (await compile("lib/plot-node-copy.ts"))();
 const notes = (await compile("lib/plot-node-notes.ts"))();
@@ -330,7 +331,7 @@ test("剧情图和检查器仅显示同书配置，换等级不重置节点草�
   }
   const board = mount(react => {
     const { PlotGraphWorkspace } = workspace({
-      ...dependencies, react, "@/lib/api": { api }, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-export": {},
+      ...dependencies, react, "@/lib/api": { api }, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-viewport": viewport, "./plot-graph-viewport.css": {}, "@/lib/plot-graph-export": {},
       "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-node-copy": copy, "@/lib/plot-graph-history": operations,
       "@/lib/plot-node-notes": notes, "@/components/plot-node-notes": { PlotNodeNotesPanel: "details" },
       "@/components/plot-levels": views, "@/components/create-button": { CreateButton: "button" },
