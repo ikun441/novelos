@@ -1,0 +1,142 @@
+from collections import Counter
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import select
+
+from backend.app.core.unit_of_work import UnitOfWork
+from backend.app.models import BookBlueprint, Entity, StoryPlotLine
+from backend.app.schemas.blueprints import (
+    BlueprintAdoptionItem, BlueprintAdoptionPreview, BlueprintAdoptionRequest,
+    BlueprintAdoptionResult, BlueprintCreatedItem, Stage,
+)
+from backend.app.schemas.plot import PlotLineCreate
+from backend.app.schemas.writing import CharacterProfile, EntityCreate, JungProfile, OceanProfile
+from backend.app.services.blueprint_entries import ALLOWED_KINDS, parse_entries
+
+
+class _Publication(BaseModel):
+    model_config = ConfigDict(strict=True)
+    revision: int = Field(ge=1, le=2**53 - 1)
+    modules: dict[Stage, str] = Field(min_length=1)
+
+
+_PROFILE_FIELDS = {
+    "身份": "role", "职业": "occupation", "核心目标": "external_goal", "恐惧": "fear", "人物弧光": "arc",
+}
+
+
+def _identity(item: BlueprintAdoptionItem) -> tuple[str | None, str]:
+    return (None if item.stage == "plot" else item.kind, item.name.strip().casefold())
+
+
+def _existing_names(work: UnitOfWork, novel_id: str, items: list[BlueprintAdoptionItem]) -> set[tuple[str | None, str]]:
+    names: set[tuple[str | None, str]] = set()
+    kinds = {item.kind for item in items if item.stage != "plot"}
+    if kinds:
+        records = work.session.execute(select(Entity.kind, Entity.name).where(
+            Entity.novel_id == novel_id, Entity.kind.in_(kinds),
+        ))
+        names.update((kind, name.strip().casefold()) for kind, name in records)
+    if any(item.stage == "plot" for item in items):
+        lines = work.session.scalars(select(StoryPlotLine.name).where(StoryPlotLine.novel_id == novel_id))
+        names.update((None, name.strip().casefold()) for name in lines)
+    return names
+
+
+def _record(item: BlueprintAdoptionItem) -> EntityCreate | PlotLineCreate:
+    if not item.content.strip() or any("\x00" in value for value in (item.name, item.content, *item.fields.values())):
+        raise ValueError("条目文字无效。")
+    if item.stage == "plot":
+        return PlotLineCreate.model_validate({"name": item.name, "kind": item.kind, "description": item.content})
+    if item.stage == "world":
+        if item.kind not in ALLOWED_KINDS["world"]:
+            raise ValueError("不支持的世界观分类。")
+        return EntityCreate(name=item.name, kind=item.kind, content=item.content, status="待确认")
+    if item.kind != "角色":
+        raise ValueError("不支持的人物分类。")
+    fields = item.fields
+    profile = {field: fields[label] for label, field in _PROFILE_FIELDS.items() if label in fields}
+    return EntityCreate(
+        name=item.name, kind=item.kind, content=item.content, status="待确认",
+        character_profile=CharacterProfile.model_validate(profile),
+        jung=JungProfile(notes=fields["荣格八维"]) if "荣格八维" in fields else None,
+        ocean=OceanProfile(notes=fields["大五人格"]) if "大五人格" in fields else None,
+    )
+
+
+def _plan(work: UnitOfWork, blueprint: BookBlueprint, expected_revision: int | None = None) -> tuple[
+    BlueprintAdoptionPreview, dict[str, EntityCreate | PlotLineCreate],
+]:
+    try:
+        published = _Publication.model_validate_json(blueprint.published_json) if blueprint.published_json else None
+    except ValidationError:
+        raise HTTPException(422, "正式蓝图快照无效，请重新发布。") from None
+    revision = published.revision if published else None
+    if revision is not None and revision > blueprint.revision:
+        raise HTTPException(422, "正式蓝图修订号无效，请重新发布。")
+    if expected_revision is not None and expected_revision != revision:
+        raise HTTPException(409, "正式蓝图已变化或尚未发布，请重新预览。")
+    preview = BlueprintAdoptionPreview(
+        novel_id=blueprint.novel_id, blueprint_id=blueprint.id, revision=blueprint.revision,
+        published_revision=revision, items=[], warnings=[],
+    )
+    records: dict[str, EntityCreate | PlotLineCreate] = {}
+    if published is None:
+        return preview, records
+
+    entries, preview.warnings = parse_entries({stage: body for stage, body in published.modules.items()})
+    try:
+        preview.items = [BlueprintAdoptionItem.model_validate(entry) for entry in entries]
+    except ValidationError:
+        raise HTTPException(422, "无法识别正式蓝图条目，请重新发布。") from None
+    if len({item.key for item in preview.items}) != len(preview.items) or any(
+        item.stage not in published.modules for item in preview.items
+    ):
+        raise HTTPException(422, "正式蓝图条目标识或来源无效，请重新发布。")
+    existing = _existing_names(work, blueprint.novel_id, preview.items)
+    counts = Counter(_identity(item) for item in preview.items)
+    for item in preview.items:
+        if item.blocked is not None:
+            continue
+        identity = _identity(item)
+        if identity in existing:
+            item.blocked = "作品中已有同名剧情线。" if item.stage == "plot" else "作品中已有同类同名档案。"
+        elif counts[identity] > 1:
+            item.blocked = "正式蓝图中有同类同名条目，请区分名称后重新发布。"
+        else:
+            try:
+                records[item.key] = _record(item)
+            except ValueError:
+                item.blocked = "条目不符合建档要求，请检查分类、正文和字段长度。"
+    return preview, records
+
+
+def preview_adoption(work: UnitOfWork, blueprint: BookBlueprint) -> BlueprintAdoptionPreview:
+    preview, _ = _plan(work, blueprint)
+    return preview
+
+
+def adopt_entries(work: UnitOfWork, blueprint: BookBlueprint, payload: BlueprintAdoptionRequest) -> BlueprintAdoptionResult:
+    preview, records = _plan(work, blueprint, payload.published_revision)
+    if set(payload.keys).difference(item.key for item in preview.items):
+        raise HTTPException(422, "勾选项不属于本次发布的蓝图，请重新预览。")
+    if any(key not in records for key in payload.keys):
+        raise HTTPException(409, "勾选项存在重名或无法建档的条目，请重新预览。")
+
+    created = []
+    for key in payload.keys:
+        record = records[key]
+        if isinstance(record, PlotLineCreate):
+            identifier = work.plot.create_plot_line(blueprint.novel_id, record)["id"]
+        else:
+            identifier = work.entities.create(blueprint.novel_id, record).id
+        created.append(BlueprintCreatedItem(key=key, id=identifier, kind=record.kind, name=record.name))
+    work.audit.record("blueprint.adopted", "book_blueprint", blueprint.id, {
+        "novel_id": blueprint.novel_id, "revision": blueprint.revision,
+        "published_revision": payload.published_revision, "count": len(created),
+    })
+    return BlueprintAdoptionResult(
+        novel_id=blueprint.novel_id, blueprint_id=blueprint.id, revision=blueprint.revision,
+        published_revision=payload.published_revision, created=created,
+    )

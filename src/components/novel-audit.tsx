@@ -54,6 +54,7 @@ const actions = new Map(Object.entries({
   "workflow_run.paused": "暂停工作流", "workflow_run.resumed": "恢复工作流", "workflow_run.retried": "重试工作流",
   "workflow_run.failed": "工作流失败", "workflow_run.interrupted": "工作流中断",
   "blueprint.module_updated": "保存蓝图模块", "blueprint.accepted_all": "批量接受蓝图模块",
+  "blueprint.adopted": "按正式蓝图建档",
   "blueprint.published": "发布正式框架", "blueprint_run.paused": "暂停蓝图生成",
   "blueprint_run.queued": "重新调度蓝图生成", "blueprint_run.running": "恢复蓝图生成",
   "blueprint_run.failed": "蓝图生成失败", "blueprint_run.interrupted": "蓝图生成中断",
@@ -88,6 +89,7 @@ function versionLabel(details: AuditEvent["details"]) {
   const result = number("result_revision") ?? number("revision");
   const target = number("target_revision");
   const count = number("reanalysis_count");
+  const published = number("published_revision");
   const from = base ?? source;
   const parts = [];
   if (from !== null && result !== null) parts.push(`版本 ${from} → ${result}`);
@@ -95,6 +97,7 @@ function versionLabel(details: AuditEvent["details"]) {
   else if (from !== null) parts.push(`${base !== null ? "基于" : "恢复自"}版本 ${from}`);
   if (target !== null) parts.push(`目标版本 ${target}`);
   if (count !== null) parts.push(`第 ${count} 次请求`);
+  if (published !== null) parts.push(`正式快照 r${published}`);
   for (const [key, label] of [["chapter_revision", "章节"], ["rule_revision", "规则"], ["structure_revision", "结构"]]) {
     const revision = number(key);
     if (revision) parts.push(`${label}版本 ${revision}`);

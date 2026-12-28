@@ -18,9 +18,9 @@ IDEA = "林岚必须在天亮前穿过只有一把钥匙的双门城。"
 REQUIREMENTS = "分三章推进，交代钥匙的唯一性和去向。"
 BLUEPRINT = {
     "concept": ("editor", "双门城的唯一钥匙不能同时出现在两座城门。"),
-    "world": ("world", "南门可由守卫从内侧开启，外侧需要青铜钥匙。"),
-    "characters": ("character", "## 林岚\n夜行信使，害怕辜负守卫的信任。荣格八维建议关注 Si，大五尽责性偏高，待作者核实。"),
-    "plot": ("planner", "信使在北门交还钥匙，随后赶到南门。"),
+    "world": ("world", "## 地点｜南门\n南门可由守卫从内侧开启，外侧需要青铜钥匙。"),
+    "characters": ("character", "## 林岚\n职业：信使\n恐惧：辜负守卫的信任\n荣格八维：建议关注 Si\n大五人格：尽责性偏高，待作者核实"),
+    "plot": ("planner", "## 主线｜双门送信\n信使在北门交还钥匙，随后赶到南门。\n## 支线｜守卫的信\n信里藏着另一个秘密。"),
     "chapters": ("planner", "第一章 接信\n第二章 交钥匙\n第三章 南门"),
     "review": ("editor", "建议复核第三章开门方式。"),
 }
@@ -205,7 +205,39 @@ class AgentJourneyTests(unittest.TestCase):
         self.assertEqual(len(self.calls), len(BLUEPRINT))
         return published
 
-    def write_manuscript(self, modules):
+    def adopt_blueprint(self, blueprint):
+        path = self.book + "/blueprints/" + blueprint["id"] + "/adoption"
+        preview = self.get(path)
+        self.assertEqual(preview["warnings"], [])
+        self.assertEqual([item["name"] for item in preview["items"]], ["南门", "林岚", "双门送信", "守卫的信"])
+        self.assertEqual(self.get(self.book)["entities"], [])
+        self.assertEqual(self.get(self.book + "/plot-lines"), [])
+        payload = {"revision": blueprint["revision"], "published_revision": blueprint["published"]["revision"],
+                   "keys": [item["key"] for item in preview["items"]], "confirm_create": True}
+        result = self.request("POST", path, json=payload)
+        self.request("POST", path, 409, json=payload)
+        created = {item["name"]: item["id"] for item in result["created"]}
+        entities = {item["name"]: item for item in self.get(self.book)["entities"]}
+        gate, hero = entities["南门"], entities["林岚"]
+        self.assert_fields(gate, id=created["南门"], status="待确认", kind="地点")
+        self.assert_fields(hero, id=created["林岚"], status="待确认", kind="角色")
+        self.assert_fields(hero["character_profile"], occupation="信使", fear="辜负守卫的信任")
+        self.assertEqual(hero["jung"]["notes"], "建议关注 Si")
+        self.assertEqual(hero["ocean"]["notes"], "尽责性偏高，待作者核实")
+        lines = {line["kind"]: line for line in self.get(self.book + "/plot-lines")}
+        self.assertEqual(lines["主线"]["id"], created["双门送信"])
+        self.assertEqual(lines["支线"]["id"], created["守卫的信"])
+        edited = self.request("PUT", "/entities/" + hero["id"], json={
+            "revision": hero["revision"], "kind": hero["kind"], "name": hero["name"], "content": hero["content"],
+            "status": "已确认", "character_profile": hero["character_profile"] | {"secret": PRIVATE},
+            "relationships": [{"target_type": "entity", "target_id": gate["id"], "relation": "秘密据点"}],
+        })
+        self.assert_fields(edited, revision=2, status="已确认", jung=hero["jung"], ocean=hero["ocean"])
+        return gate, edited, lines["主线"]
+
+    def write_manuscript(self, blueprint):
+        gate, hero, line = self.adopt_blueprint(blueprint)
+        modules = blueprint["published"]["modules"]
         initial, = self.get(self.book)["chapters"]
         titles = modules["chapters"].splitlines()
         first = self.request("PATCH", "/chapters/" + initial["id"], json={
@@ -213,12 +245,8 @@ class AgentJourneyTests(unittest.TestCase):
         })
         second = self.create(self.book + "/chapters", title=titles[1], content=SECOND, source="manual")
         third = self.create(self.book + "/chapters", title=titles[2], content=ORIGINAL, source="manual")
-        gate = self.create(self.book + "/entities", kind="地点", name="南门", content=modules["world"])
-        hero = self.create(self.book + "/entities", kind="角色", name="林岚", content=modules["characters"],
-                           character_profile={"secret": PRIVATE, "occupation": "信使"},
-                           relationships=[{"target_type": "entity", "target_id": gate["id"], "relation": "秘密据点"}])
         event = self.create(self.book + "/story-events", title="北门交接", world_time="三更", world_time_order=2,
-                            description=modules["plot"])
+                            description=line["description"])
         self.assertEqual([chapter["id"] for chapter in self.get(self.book)["chapters"]],
                          [first["id"], second["id"], third["id"]])
         return first, second, third, gate, hero, event
@@ -282,6 +310,8 @@ class AgentJourneyTests(unittest.TestCase):
                 self.assertEqual(sources[hero["id"]]["character_profile"]["secret"], PRIVATE)
             else:
                 self.assertNotIn(PRIVATE, encoded)
+                self.assertNotIn(hero["jung"]["notes"], encoded)
+                self.assertNotIn(hero["ocean"]["notes"], encoded)
                 self.assertNotIn(hero["content"], encoded)
             if role in ("editor", "writer"):
                 self.assertEqual(sources[second["id"]]["content"], SECOND)
@@ -354,6 +384,7 @@ class AgentJourneyTests(unittest.TestCase):
             ("blueprint_run.completed", blueprint["run"], {"revision": generated_revision}),
             ("blueprint.accepted_all", blueprint, {"revision": generated_revision + 2}),
             ("blueprint.published", blueprint, {"revision": blueprint["revision"]}),
+            ("blueprint.adopted", blueprint, {"published_revision": blueprint["published"]["revision"]}),
             ("run.created", run, {}), ("run.completed", run, {}),
             ("proposal.created", proposal, {"base_revision": 1}), ("proposal.applied", chapter, {"revision": 2}),
             ("proposal.approve", proposal, {"base_revision": 1, "result_revision": 2}),
@@ -372,7 +403,7 @@ class AgentJourneyTests(unittest.TestCase):
 
     def pending_review(self):
         blueprint = self.review_blueprint()
-        manuscript = self.write_manuscript(blueprint["published"]["modules"])
+        manuscript = self.write_manuscript(blueprint)
         second, third = manuscript[1:3]
         history = "/chapters/" + third["id"] + "/history"
         original, = self.get(history)

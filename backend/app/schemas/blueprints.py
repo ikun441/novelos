@@ -71,3 +71,59 @@ class BlueprintPublish(BlueprintRevision):
         if len(stages) != len(set(stages)):
             raise ValueError("发布模块不能重复。")
         return stages
+
+
+class BlueprintAdoptionRequest(BlueprintRevision):
+    revision: int = Field(ge=1, le=2**53 - 1)
+    published_revision: int = Field(ge=1, le=2**53 - 1)
+    keys: list[str] = Field(min_length=1, max_length=50)
+    confirm_create: Literal[True]
+
+    @field_validator("confirm_create", mode="before")
+    @classmethod
+    def require_confirmation(cls, value: object) -> object:
+        if value is not True:
+            raise ValueError("请确认按勾选项新增档案。")
+        return value
+
+    @field_validator("keys")
+    @classmethod
+    def distinct_keys(cls, keys: list[str]) -> list[str]:
+        if any(not key.strip() or "\x00" in key or len(key) > 80 for key in keys) or len(keys) != len(set(keys)):
+            raise ValueError("建档条目标识不能为空、超长或重复。")
+        return keys
+
+
+class BlueprintAdoptionItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    key: str = Field(min_length=1)
+    stage: Literal["world", "characters", "plot"]
+    kind: str
+    name: str
+    content: str
+    fields: dict[str, str]
+    blocked: str | None = None
+
+
+class BlueprintAdoptionPreview(BaseModel):
+    novel_id: str
+    blueprint_id: str
+    revision: int
+    published_revision: int | None
+    items: list[BlueprintAdoptionItem]
+    warnings: list[str]
+
+
+class BlueprintCreatedItem(BaseModel):
+    key: str
+    id: str
+    kind: str
+    name: str
+
+
+class BlueprintAdoptionResult(BaseModel):
+    novel_id: str
+    blueprint_id: str
+    revision: int
+    published_revision: int
+    created: list[BlueprintCreatedItem]

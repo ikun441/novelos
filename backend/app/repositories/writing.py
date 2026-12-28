@@ -59,7 +59,7 @@ class AuditRepository:
     _summary_fields = (
         "revision", "base_revision", "result_revision", "target_revision", "source_revision",
         "restored_from_revision", "rule_revision", "chapter_revision", "structure_revision",
-        "reanalysis_count",
+        "reanalysis_count", "published_revision",
     )
     _metadata_fields = {
         "id", "novel_id", "chapter_id", "entity_id", "task_id", "run_id", "replacement_id",

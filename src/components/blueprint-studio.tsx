@@ -5,6 +5,7 @@ import {
   Pause, Pencil, Play, RefreshCw, RotateCcw, Save, ShieldCheck, Square, Wand2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { BlueprintAdoption } from "@/components/blueprint-adoption";
 import { CreateButton } from "@/components/create-button";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
 import {
@@ -14,6 +15,9 @@ import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { MarkdownContent } from "@/components/markdown-content";
 import { api } from "@/lib/api";
+import {
+  ADOPTION_POLICY, adoptionLabels, checkAdoptionResult, prepareAdoption, type AdoptionChange,
+} from "@/lib/blueprint-adoption";
 import {
   BRIEF_LIMIT, MODULE_LIMIT, NAME_LIMIT, STAGES, assignmentProblem, availableProfiles, blankBlueprint,
   briefFields, briefProblem, checkBlueprint, editedContent, moduleBlocks, outdatedRun, prepareChange, publishableStages,
@@ -30,6 +34,7 @@ type Props = {
   guard?: RefObject<(() => boolean) | null>;
 };
 type Step = Stage | "author";
+type WorkspaceChange = BlueprintChange | AdoptionChange;
 type Draft = { kind: "new"; input: BlueprintInput } | ModuleEdit;
 type Issue = { message: string; refresh?: boolean; poll?: boolean };
 type PanelProps = {
@@ -77,9 +82,18 @@ function stageState(item: Blueprint, stage: Stage) {
   return entry.stale ? "待复核" : decisions[entry.decision];
 }
 
-function confirmation(item: Blueprint, change: BlueprintChange) {
+function confirmation(item: Blueprint, change: WorkspaceChange) {
   const cost = "将调用模型，可能产生费用。生成结果仅作为草稿，不会改动正文或世界库。";
   switch (change.kind) {
+    case "adoption": {
+      const entries = change.preview.items.filter(entry => change.keys.includes(entry.key));
+      const names = entries.map(entry => adoptionLabels[entry.stage] + " · " + entry.kind + "｜" + entry.name);
+      return {
+        title: "为所选 " + entries.length + " 项建档？",
+        text: "正式快照 r" + change.preview.published_revision + "。" + ADOPTION_POLICY + "\n\n" + names.join("\n"),
+        submit: "确认建档",
+      };
+    }
     case "generate": {
       const stage = change.stage;
       const label = stage ? stageLabels[stage] : "全部六个阶段";
@@ -133,6 +147,15 @@ function notice(change: BlueprintChange | null) {
   }
 }
 
+function workspaceRequest(base: string, current: Blueprint | null, input: BlueprintInput | null,
+  change: WorkspaceChange | null, pending: WorkspaceChange | null) {
+  if (!change) return { path: base, method: "POST", body: input };
+  if (!current) throw new Error("请先选择蓝图。");
+  if (change.kind === "adoption") return prepareAdoption(current, change, pending === change);
+  const request = prepareChange(current, change);
+  return { ...request, path: base + "/" + encodeURIComponent(current.id) + request.path };
+}
+
 export function BlueprintStudio(props: Props) {
   if (!props.novelId.trim()) return <p className="bp-empty" role="status">请先关联书籍，再创建整书蓝图。</p>;
   return <BlueprintWorkspace key={props.novelId} {...props} />;
@@ -148,7 +171,8 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
   const [step, setStep] = useState<Step>(edit?.stage ?? "concept");
   const [busy, setBusy] = useState<"load" | "write" | null>("load");
   const [issue, setIssue] = useState<Issue | null>(null);
-  const [pending, setPending] = useState<BlueprintChange | null>(null);
+  const [pending, setPending] = useState<WorkspaceChange | null>(null);
+  const [adoptionRefresh, setAdoptionRefresh] = useState(0);
   const reading = useRef<AbortController | null>(null);
   const writing = useRef<AbortController | null>(null);
   const current = items?.find(entry => entry.id === (edit?.id ?? selectedId)) ?? (edit ? null : items?.[0] ?? null);
@@ -186,6 +210,7 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
         for (const record of list) checkBlueprint(record, novelId);
         if (new Set(list.map(record => record.id)).size !== list.length) throw new Error("蓝图编号重复。");
         setItems(list);
+        setAdoptionRefresh(previous => previous + 1);
         setProfiles(agents);
         setSelectedId(previous => list.some(record => record.id === previous) ? previous : list[0]?.id ?? "");
       } else if (id) {
@@ -207,13 +232,15 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
     }
   }, [base, novelId]);
 
+  const reloadBlueprints = useCallback(() => void load("list"), [load]);
+
   useEffect(() => {
-    void load("list");
+    reloadBlueprints();
     return () => {
       reading.current?.abort();
       writing.current?.abort();
     };
-  }, [load]);
+  }, [reloadBlueprints]);
 
   const currentId = current?.id;
   useEffect(() => {
@@ -244,7 +271,7 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
   }, [guard, dirty, busy, pending]);
 
   function leaveDraft() {
-    if (busy || pending || (dirty && !window.confirm("放弃尚未保存的蓝图修改？"))) return false;
+    if (busy || writing.current || pending || (dirty && !window.confirm("放弃尚未保存的蓝图修改？"))) return false;
     remember(null);
     return true;
   }
@@ -260,10 +287,13 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
     if (next !== step && leaveDraft()) setStep(next);
   }
 
-  async function submit(change: BlueprintChange | null) {
+  async function submit(change: WorkspaceChange | null) {
     if (busy || writing.current || issue?.refresh || issue?.poll) return;
     if (change ? !current || input : !input || !profiles || briefProblem(input) || assignmentProblem(input.profiles, profiles)) return;
     if (change?.kind === "modules" && edit && edit.revision !== current?.revision) return;
+    const adopting = change?.kind === "adoption";
+    if (adopting && (active || pending !== change)) return;
+    let reload = false;
     reading.current?.abort();
     reading.current = null;
     const controller = new AbortController();
@@ -273,9 +303,8 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
     setBusy("write");
     setIssue(null);
     try {
-      const request = change && current ? prepareChange(current, change) : { path: "", method: "POST", body: input };
-      const path = change && current ? base + "/" + encodeURIComponent(current.id) + request.path : base;
-      const response = await fetch("/api" + path, {
+      const request = workspaceRequest(base, current, input, change, pending);
+      const response = await fetch("/api" + request.path, {
         method: request.method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(request.body), signal,
       });
       const result = await response.json().catch(() => null);
@@ -284,8 +313,20 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
         const message = result?.error?.message ?? result?.detail;
         const conflict = response.status === 409;
         const refresh = conflict || response.status === 404 || response.status >= 500;
+        if (adopting && refresh) {
+          reload = true;
+          onNotify((conflict ? "建档冲突，正在刷新蓝图和建档列表，请重新核对。" : "正在刷新，请核对建档结果。") +
+            (typeof message === "string" ? message : ""));
+          return;
+        }
         const hint = conflict ? "版本或任务状态冲突，草稿已保留。请刷新后核对。" : refresh ? "请刷新核对操作结果。" : "";
         setIssue({ message: hint + (typeof message === "string" ? message : "提交失败，请检查填写内容。"), refresh });
+        return;
+      }
+      if (adopting) {
+        if (!current) return;
+        const { created } = checkAdoptionResult(result, current, change);
+        onNotify("已从正式快照 r" + change.preview.published_revision + " 新增 " + created.length + " 项，已有档案未改动。");
         return;
       }
       checkBlueprint(result, novelId, change ? current?.id : undefined);
@@ -295,17 +336,25 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
       if (!change) setStep("concept");
       onNotify(notice(change));
     } catch {
-      if (!signal.aborted) setIssue({ message: "无法确认操作结果，已保留草稿。请刷新核对，避免重复提交。", refresh: true });
+      if (signal.aborted) return;
+      if (adopting) {
+        reload = true;
+        onNotify("无法确认建档结果，正在刷新。请核对已有档案，避免重复提交。");
+      } else setIssue({ message: "无法确认操作结果，已保留草稿。请刷新核对，避免重复提交。", refresh: true });
     } finally {
       if (!signal.aborted) {
         writing.current = null;
-        setBusy(null);
+        if (reload) reloadBlueprints();
+        else {
+          if (adopting) setAdoptionRefresh(previous => previous + 1);
+          setBusy(null);
+        }
       }
     }
   }
 
-  function requestChange(change: BlueprintChange) {
-    if (!current || locked || writing.current) return;
+  function requestChange(change: WorkspaceChange) {
+    if (!current || locked || writing.current || (change.kind === "adoption" && active)) return;
     if (confirmation(current, change)) {
       reading.current?.abort();
       reading.current = null;
@@ -326,7 +375,7 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
         <span role="status">{busy === "load" ? "正在加载蓝图…" : busy === "write" ? "正在提交…" : dirty ? "有未保存的修改" : ""}</span>
       </div>
       <div className="bp-tools">
-        <button type="button" className="bp-btn" disabled={!!busy} onClick={() => void load("list")}><RefreshCw size={13} />刷新蓝图与档案</button>
+        <button type="button" className="bp-btn" disabled={!!busy} onClick={reloadBlueprints}><RefreshCw size={13} />刷新蓝图与档案</button>
         {current && !input && <CreateButton size="sm" disabled={!!busy} onClick={() => {
           if (!leaveDraft()) return;
           reading.current?.abort();
@@ -355,6 +404,8 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
         </div>
         <Sources item={current} />
         {current.published && <Snapshot published={current.published} />}
+        {current.published && <BlueprintAdoption key={current.id} item={current} locked={locked} active={active}
+          refresh={adoptionRefresh} onReload={reloadBlueprints} onRequest={requestChange} />}
       </>)}
     {dialog && pending && current && <GlassDialog alert open onOpenChange={open => { if (!open) setPending(null); }}>
       <GlassDialogContent className="bp-dialog">

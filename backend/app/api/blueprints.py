@@ -1,11 +1,12 @@
 from fastapi import APIRouter, HTTPException
 
 from backend.app.schemas.blueprints import (
-    BlueprintAction, BlueprintCreate, BlueprintGenerate, BlueprintModuleUpdate,
-    BlueprintPublish, BlueprintRevision, Stage,
+    BlueprintAction, BlueprintAdoptionPreview, BlueprintAdoptionRequest, BlueprintAdoptionResult,
+    BlueprintCreate, BlueprintGenerate, BlueprintModuleUpdate, BlueprintPublish, BlueprintRevision, Stage,
 )
 from backend.app.services.blueprint_access import assigned_profiles
 from backend.app.services.blueprint_actions import act, start_generation
+from backend.app.services.blueprint_adoption import adopt_entries, preview_adoption
 
 
 def blueprints_router(work_factory, settings_data, secrets, schedule):
@@ -68,5 +69,17 @@ def blueprints_router(work_factory, settings_data, secrets, schedule):
             blueprint = work.blueprints.get(novel_id, blueprint_id, payload.revision, idle=True)
             work.blueprints.publish(blueprint, payload.stages)
             return work.blueprints.view(blueprint)
+
+    @router.get("/{blueprint_id}/adoption", response_model=BlueprintAdoptionPreview)
+    def adoption(novel_id: str, blueprint_id: str):
+        with work_factory() as work:
+            blueprint = work.blueprints.get(novel_id, blueprint_id)
+            return preview_adoption(work, blueprint)
+
+    @router.post("/{blueprint_id}/adoption", response_model=BlueprintAdoptionResult)
+    def create_entries(novel_id: str, blueprint_id: str, payload: BlueprintAdoptionRequest):
+        with work_factory() as work:
+            blueprint = work.blueprints.get(novel_id, blueprint_id, payload.revision, idle=True)
+            return adopt_entries(work, blueprint, payload)
 
     return router
