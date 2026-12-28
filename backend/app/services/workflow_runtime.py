@@ -4,7 +4,6 @@ import logging
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import select
 
 from backend.app.models import WorkflowRun, WorkflowTask
 from backend.app.schemas.workflows import WorkflowDraft, WorkflowNode
@@ -19,6 +18,33 @@ logger = logging.getLogger("novelos.workflows")
 
 class ContextLimit(Exception):
     pass
+
+
+def _identity(run):
+    return (run.novel_id, run.workflow_id, run.workflow_revision, run.definition_json, run.grants_json)
+
+
+def _authorized(work, run, expected, settings_data, secrets, node=None, sources=None):
+    try:
+        if _identity(run) != expected:
+            raise ValueError("Changed workflow snapshot")
+        check_snapshot(work, run, settings_data, secrets)
+        if node is not None and node.kind in READS:
+            _, current_sources = retrieve(work.session, run.novel_id, node)
+            if current_sources != sources:
+                raise SourceConflict()
+    except (HTTPException, ValueError, TypeError, KeyError, RecursionError):
+        repo = work.workflows
+        message = "运行授权或引用来源已变化，已停止整轮。请核对配置与资料后新建运行；已发出的请求可能仍计费。"
+        run.status, run.worker_id = "failed", None
+        for task in repo.tasks(run.id).values():
+            if task.status in ("pending", "running", "waiting"):
+                task.status, task.error = "failed", message
+                task.output, task.branch, task.sources_json = "", None, "[]"
+                repo.log(run, message, task)
+        repo.log(run, message, action="authorization_revoked")
+        return False
+    return True
 
 
 def _combined(node, parents, nodes):
@@ -99,15 +125,17 @@ def _matches(node, content):
     return node.keyword not in content
 
 
-async def _execute(work_factory, run_id, token, node, content, settings_data, secrets, generate_text):
-    if node.kind == "condition":
-        return content, "yes" if _matches(node, content) else "no", []
-    if node.kind not in (*READS, "agent"):
-        return content, None, []
+async def _execute(work_factory, run_id, token, node, content, settings_data, secrets, generate_text, expected):
     with work_factory() as work:
-        run = work.session.get(WorkflowRun, run_id)
-        if not run or run.worker_id != token or run.status != "running":
+        run = work.workflows.owned(run_id, token)
+        if not run or run.status != "running":
             return None
+        if not _authorized(work, run, expected, settings_data, secrets):
+            return None
+        if node.kind == "condition":
+            return content, "yes" if _matches(node, content) else "no", []
+        if node.kind not in (*READS, "agent"):
+            return content, None, []
         _, profiles, connections = check_snapshot(work, run, settings_data, secrets)
         if node.kind in READS:
             output, sources = retrieve(work.session, run.novel_id, node)
@@ -127,12 +155,12 @@ async def _execute(work_factory, run_id, token, node, content, settings_data, se
     return output, None, []
 
 
-async def _run_node(work_factory, run_id, token, node, content, settings_data, secrets, generate_text):
+async def _run_node(work_factory, run_id, token, node, content, settings_data, secrets, generate_text, expected):
     for attempt in range(node.retries + 1):
         if attempt:
             with work_factory() as work:
                 run = work.workflows.owned(run_id, token)
-                if not run:
+                if not run or not _authorized(work, run, expected, settings_data, secrets):
                     return
                 task = work.session.get(WorkflowTask, (run_id, node.id))
                 if run.status == "paused":
@@ -145,7 +173,7 @@ async def _run_node(work_factory, run_id, token, node, content, settings_data, s
         retryable = False
         try:
             async with asyncio.timeout(node.timeout_seconds):
-                result = await _execute(work_factory, run_id, token, node, content, settings_data, secrets, generate_text)
+                result = await _execute(work_factory, run_id, token, node, content, settings_data, secrets, generate_text, expected)
         except ContextLimit:
             message = "节点输入超过上下文预算。"
         except SourceConflict as error:
@@ -162,7 +190,11 @@ async def _run_node(work_factory, run_id, token, node, content, settings_data, s
         with work_factory() as work:
             repo = work.workflows
             run = repo.owned(run_id, token)
-            if not run:
+            if not run or not _authorized(
+                work, run, expected, settings_data, secrets,
+                node if not message and result is not None else None,
+                result[2] if not message and result is not None else None,
+            ):
                 return
             task = work.session.get(WorkflowTask, (run_id, node.id))
             if task.status != "running":
@@ -191,6 +223,8 @@ async def _run_node(work_factory, run_id, token, node, content, settings_data, s
 async def execute_workflow(run_id, work_factory, settings_data, secrets, generate_text):
     with work_factory() as work:
         token = work.workflows.claim(run_id)
+        run = work.session.get(WorkflowRun, run_id) if token else None
+        expected = _identity(run) if run else None
     if not token:
         return
     active: set[asyncio.Task[None]] = set()
@@ -198,12 +232,12 @@ async def execute_workflow(run_id, work_factory, settings_data, secrets, generat
         while True:
             with work_factory() as work:
                 run = work.workflows.owned(run_id, token)
-                if not run:
+                if not run or not _authorized(work, run, expected, settings_data, secrets):
                     return
                 ready = _ready(work, run, MAX_CONCURRENCY - len(active))
             for node, content in ready:
                 active.add(asyncio.create_task(_run_node(
-                    work_factory, run_id, token, node, content, settings_data, secrets, generate_text,
+                    work_factory, run_id, token, node, content, settings_data, secrets, generate_text, expected,
                 )))
             if not active:
                 return
@@ -214,8 +248,8 @@ async def execute_workflow(run_id, work_factory, settings_data, secrets, generat
                         worker.result()
                     break
                 with work_factory() as work:
-                    owner = work.session.scalar(select(WorkflowRun.worker_id).where(WorkflowRun.id == run_id))
-                    if token != owner:
+                    run = work.workflows.owned(run_id, token)
+                    if not run or not _authorized(work, run, expected, settings_data, secrets):
                         return
     except Exception as error:
         logger.error("Workflow interrupted: %s", type(error).__name__)

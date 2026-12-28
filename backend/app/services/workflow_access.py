@@ -41,7 +41,9 @@ def authorize(work, novel_id, draft, settings_data, secrets, *, expected=None):
         if node.profile_id not in profiles:
             profile = work.agents.view(work.agents.get(node.profile_id, novel_id))
             profiles[node.profile_id] = profile
-            snapshots[node.profile_id] = {"revision": profile["revision"], "provider_id": profile["provider_id"]}
+            snapshots[node.profile_id] = {
+                "revision": profile["revision"], "provider_id": profile["provider_id"], "profile": profile,
+            }
         if node.kind == "agent" and not required[node_id].issubset(profile_capabilities(profiles[node.profile_id])):
             raise HTTPException(403, f"节点 {node_id} 的档案未获准读取所有上游材料。")
     connections = {}
@@ -55,6 +57,7 @@ def authorize(work, novel_id, draft, settings_data, secrets, *, expected=None):
             provider = work.providers.view(work.providers.get(provider_id))
             settings = {key: provider[key] for key in CONNECTION_FIELDS}
             snapshots[node.profile_id]["provider_revision"] = provider["revision"]
+            snapshots[node.profile_id]["provider"] = provider
             settings["api_key"] = secrets.get_for_reference("agent-provider-" + provider_id)
         else:
             if defaults is None:
@@ -66,25 +69,37 @@ def authorize(work, novel_id, draft, settings_data, secrets, *, expected=None):
         if not settings["api_key"]:
             raise HTTPException(409, f"节点 {node.id} 尚未配置可用的模型密钥。")
         connections[node.profile_id] = settings
-    if expected is not None and snapshots != expected:
+    if expected is not None and _canonical(snapshots) != _canonical(expected):
         raise HTTPException(409, "Agent 或模型配置已变化，请检查并新建一次运行。")
     return order, snapshots, profiles, connections
 
 
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, allow_nan=False)
+
+
 def check_snapshot(work, run, settings_data, secrets):
-    draft = WorkflowDraft.model_validate_json(run.definition_json)
-    _, _, profiles, connections = authorize(
-        work, run.novel_id, draft, settings_data, secrets, expected=json.loads(run.grants_json),
-    )
-    for node in draft.nodes:
-        if node.kind not in READS:
-            continue
-        task = work.session.get(WorkflowTask, (run.id, node.id))
-        if task.status == "completed":
-            _, sources = retrieve(work.session, run.novel_id, node)
-            if sources != json.loads(task.sources_json):
-                raise SourceConflict()
-    return draft, profiles, connections
+    try:
+        draft = WorkflowDraft.model_validate_json(run.definition_json)
+        expected = json.loads(run.grants_json)
+        if not isinstance(expected, dict):
+            raise ValueError("Invalid workflow grants")
+        _, _, profiles, connections = authorize(
+            work, run.novel_id, draft, settings_data, secrets, expected=expected,
+        )
+        for node in draft.nodes:
+            if node.kind not in READS:
+                continue
+            task = work.session.get(WorkflowTask, (run.id, node.id))
+            if task is None:
+                raise ValueError("Missing workflow task")
+            if task.status == "completed":
+                _, sources = retrieve(work.session, run.novel_id, node)
+                if _canonical(sources) != _canonical(json.loads(task.sources_json)):
+                    raise SourceConflict()
+        return draft, profiles, connections
+    except (ValueError, TypeError, KeyError, RecursionError) as error:
+        raise HTTPException(409, "工作流快照已损坏，请检查并新建运行。") from error
 
 
 def retrieve(session, novel_id, node):
