@@ -7,6 +7,9 @@ export const RELATION_POLICY = "关系项只新增当前关系，不会自动创
 export const NODE_POLICY = "剧情节点以草稿新建，不自动连线。若有归属，请先建立对应剧情线，再刷新列表勾选节点。";
 export const EDGE_POLICY = "请先为起点和终点建档，再勾选连线。条件说明只保存文字，不会执行。";
 const timePolicy = "请先建立相关人物和地点，再创建故事事件。时间线按所列顺序关联已有事件，不改变事件的世界时间。";
+const cluePolicy = "请先建立关联的人物、事件、时间线和章节。伏笔一律以「未回收」建档，正式回收须由作者另行确认。";
+const clueLinks = new Map([["关联人物", 80], ["关联事件", 160], ["关联时间线", 120]]);
+const clueText = new Map([["描述", 12000], ["表层含义", 4000], ["真实含义", 4000], ["埋设章节", 120], ["计划回收章节", 120]]);
 const eventFields = new Set(["世界时间", "顺序", "说明", "叙事时间", "叙事顺序", "作者时间", "叙事模式", "人物", "地点", "剧情节点"]);
 const narrativeModes = new Set(["线性", "闪回", "预叙", "时间跳跃", "平行叙事"]);
 const timelineFields = new Set(["类型", "范围", "事件", "说明"]);
@@ -22,7 +25,7 @@ type AdoptionStage = keyof typeof adoptionLabels;
 const kinds: Record<AdoptionStage, string[]> = {
   world: ["世界规则", "地点", "势力", "历史", "设定", "组织", "地图"],
   characters: ["角色", "人物关系"],
-  plot: ["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义", "剧情节点", "剧情连线", "故事事件", "时间线"],
+  plot: ["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义", "剧情节点", "剧情连线", "故事事件", "时间线", "伏笔"],
 };
 
 type Source = Pick<Blueprint, "novel_id" | "id" | "revision" | "published">;
@@ -99,9 +102,24 @@ function validTimeline({ name, fields }: AdoptionItem) {
   return limit ? validNames(范围, limit, 1) : (类型 === "全局" || 类型 === "平行") && 范围 === undefined;
 }
 
+function validClue({ name, fields }: AdoptionItem) {
+  if (!fits(name, 160) || !fits(fields.描述, 12000) || !/^[1-5]$/.test(fields.重要程度)) return false;
+  let links = 0;
+  for (const [label, value] of Object.entries(fields)) {
+    if (label === "重要程度") continue;
+    const limit = clueLinks.get(label);
+    if (limit !== undefined) {
+      if (!validNames(value, limit, 100)) return false;
+      links += value.split("、").length;
+    } else if (!fits(value, clueText.get(label) ?? 0)) return false;
+  }
+  return links <= 100;
+}
+
 function validPlotItem(item: AdoptionItem) {
   const { stage, kind, name, fields } = item;
   if (stage !== "plot") return true;
+  if (kind === "伏笔") return validClue(item);
   if (kind === "故事事件") return validEvent(item);
   if (kind === "时间线") return validTimeline(item);
   if (kind === "剧情连线") {
@@ -133,6 +151,10 @@ function validCharacterItem({ stage, kind, name, content, fields }: AdoptionItem
 }
 
 export function adoptionHeading({ stage, kind, name, fields }: AdoptionItem) {
+  if (kind === "伏笔") {
+    const plan = fields.计划回收章节 ? " · 计划回收：" + fields.计划回收章节 : "";
+    return { label: kind, title: name, detail: "未回收 · 重要度 " + fields.重要程度 + "/5" + plan };
+  }
   if (kind === "故事事件") {
     return { label: kind, title: name, detail: fields.世界时间 + " · 顺序 " + fields.顺序 + " · " + fields.叙事模式 };
   }
@@ -165,6 +187,7 @@ export function adoptionGuidance(entries: AdoptionItem[]) {
   if (kinds.has("剧情节点")) rules.push(NODE_POLICY);
   if (kinds.has("剧情连线")) rules.push(EDGE_POLICY);
   if (kinds.has("故事事件") || kinds.has("时间线")) rules.push(timePolicy);
+  if (kinds.has("伏笔")) rules.push(cluePolicy);
   return rules;
 }
 

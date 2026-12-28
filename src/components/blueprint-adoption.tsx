@@ -99,7 +99,7 @@ export function AdoptionChoices({ preview, locked, onRequest }: Pick<Props, "loc
       {guidance.map(rule => <small key={rule}>{rule}</small>)}
     </details>}
     {!preview.items.length ? <p className="bp-banner" role="status">
-      正式快照中没有可建档条目。请用「## 分类｜名称」分隔设定、地图、人物、剧情线、节点、连线、故事事件或时间线，填写正文后重新发布。
+      正式快照中没有可建档条目。请用「## 分类｜名称」分隔设定、地图、人物、剧情线、节点、连线、故事事件、时间线或伏笔，填写正文后重新发布。
     </p> : <>
       <div className="bp-adoption-list" role="group" aria-label="选择要新增的条目">
         {preview.items.map(entry => {
@@ -127,6 +127,9 @@ export function AdoptionChoices({ preview, locked, onRequest }: Pick<Props, "loc
 }
 
 function detailFields(entry: AdoptionItem) {
+  if (entry.kind === "伏笔") {
+    return Object.entries(entry.fields).filter(([label]) => label === "埋设章节" || label.startsWith("关联"));
+  }
   if (entry.kind === "故事事件") {
     return Object.entries(entry.fields).filter(([label]) => !["世界时间", "顺序", "叙事模式", "说明"].includes(label));
   }

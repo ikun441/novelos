@@ -501,6 +501,63 @@ test("six timeline kinds validate their single scope and unique members and disc
   assert.deepEqual(prepareAdoption(source, change, true).body.keys, change.keys);
 });
 
+test("clue previews show chapter and link context but keep the reveal out of the confirmation", () => {
+  const fixture = sample();
+  const { source, preview, change, result } = fixture;
+  const item = addPlotRecord(fixture, "clue-a", "伏笔", "半枚蓝印", {
+    描述: "灯座上留有半枚蓝印。", 重要程度: "4", 表层含义: "旧票印记", 真实含义: "失踪者的暗号",
+    关联人物: "叶舟、陈星", 关联事件: "熄灯", 关联时间线: "归航", 埋设章节: "入港", 计划回收章节: "退潮",
+  });
+  const html = renderChoices(checkAdoptionPreview(preview, source));
+  assert.match(html, /半枚蓝印<\/strong><small>未回收 · 重要度 4\/5 · 计划回收：退潮/);
+  assert.match(html, /<dt>埋设章节<\/dt><dd>入港/);
+  assert.match(html, /<dt>关联人物<\/dt><dd>叶舟、陈星/);
+  assert.doesNotMatch(html, /<dt>真实含义/);
+  assert.doesNotMatch(adoptionConfirmation(change).text, /正式回收须由作者/);
+  change.keys = [item.key];
+  const dialog = adoptionConfirmation(change);
+  assert.match(dialog.text, /正式回收须由作者/);
+  assert.match(dialog.text, /伏笔｜半枚蓝印 · 未回收 · 重要度 4\/5 · 计划回收：退潮/);
+  assert.doesNotMatch(dialog.text, /失踪者的暗号|旧票印记|clue-a/);
+  assert.throws(() => prepareAdoption(source, change, false));
+  assert.deepEqual(prepareAdoption(source, change, true).body, {
+    revision: 9, published_revision: 5, keys: [item.key], confirm_create: true,
+  });
+  result.created = [{ id: "clue-id", key: item.key, kind: item.kind, name: item.name }];
+  assert.equal(checkAdoptionResult(result, source, change), result);
+});
+
+test("clues reject private author fields, malformed chapter names and excessive combined links", () => {
+  const fixture = sample();
+  const { source, preview } = fixture;
+  const item = addPlotRecord(fixture, "clue-a", "伏笔", "蓝印", { 描述: "暗号", 重要程度: "3" });
+  const check = patch => checkAdoptionPreview({ ...preview, items: [{ ...item, fields: { ...item.fields, ...patch } }] }, source);
+  const names = Array.from({ length: 100 }, (_, index) => String(index)).join("、");
+  check({ 关联人物: names, 表层含义: "印记", 重要程度: "1" });
+  check({ 重要程度: "5", 描述: "字".repeat(12000), 计划回收章节: "第三章，退潮" });
+  for (const patch of [{ 描述: " " }, { 描述: "字".repeat(12001) }, { 真实含义: "字".repeat(4001) }, { 重要程度: "0" },
+    { 重要程度: "6" }, { 重要程度: "03" }, { 作者备注: "私有" }, { 实际回收章节: "退潮" }, { 状态: "resolved" },
+    { 关联人物: names, 关联时间线: "潮汐" }, { 关联人物: "甲，乙" }, { 关联时间线: "潮汐、" }, { 关联事件: "A、a" },
+    { 关联人物: "人".repeat(81) }, { 埋设章节: "甲\n乙" }, { 计划回收章节: "章".repeat(121) }]) assert.throws(() => check(patch));
+  for (const bad of [{ name: "题".repeat(161) }, { fields: { 重要程度: "2" } }, { fields: { 描述: "暗号" } }]) {
+    assert.throws(() => checkAdoptionPreview({ ...preview, items: [{ ...item, ...bad }] }, source));
+  }
+});
+
+test("clue dependencies block mixed submissions and refreshed bindings require new consent", () => {
+  const fixture = sample();
+  const { source, preview, change } = fixture;
+  const item = addPlotRecord(fixture, "clue-old", "伏笔", "蓝印", { 描述: "印记", 重要程度: "3", 关联人物: "叶舟" }, "缺少人物。");
+  assert.match(renderChoices(checkAdoptionPreview(preview, source)), /不可建档：缺少人物/);
+  change.keys.push(item.key);
+  assert.throws(() => prepareAdoption(source, change, true));
+  item.key = "clue-new";
+  item.blocked = null;
+  assert.throws(() => prepareAdoption(source, change, true));
+  change.keys = [item.key];
+  assert.deepEqual(prepareAdoption(source, change, true).body.keys, ["clue-new"]);
+});
+
 test("a fenced relationship example inside a normal character does not become an adoption candidate", () => {
   const { source, preview, change } = sample();
   const role = preview.items[1];

@@ -658,6 +658,12 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
       <small>事件必填世界时间、整数顺序和说明。叙事模式可选线性、闪回、预叙、时间跳跃或平行叙事。人物和地点须先建档。</small>
       <small>全局、平行时间线不填范围，人物、地点、剧情线、事件时间线各指定一个范围。按展示顺序列出事件名，同一事件可属于多条线。</small>
     </details>}
+    {stage === "plot" && edit && !preview && <details className="bp-fold">
+      <summary>伏笔格式示例</summary>
+      <p className="bp-plain">{"## 伏笔｜半枚蓝印\n描述：灯座上留有半枚蓝印。\n表层含义：旧船票印记\n真实含义：失踪者留下的暗号\n重要程度：4\n关联人物：叶舟、陈星\n关联事件：熄灯\n关联时间线：归航\n埋设章节：入港\n计划回收章节：退潮"}</p>
+      <small>只需填写标题和描述。重要程度为 1 至 5，默认 3。多项关联用顿号分隔，章节写本书完整章名，未定可省略。</small>
+      <small>新伏笔默认为未回收。实际回收章节、状态和作者备注请在「伏笔追踪」中编辑。</small>
+    </details>}
     {stage === "world" && edit && !preview && <details className="bp-fold">
       <summary>地图格式示例</summary>
       <p className="bp-plain">{"## 地点｜雾港\n退潮时通航。\n\n## 地图｜海湾\n区域：北岸｜礁石密布\n地点：渡口｜摆渡人值守｜绑定地点：雾港\n地点：灯塔"}</p>
