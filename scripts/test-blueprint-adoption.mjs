@@ -92,6 +92,14 @@ function addEdge({ source, preview }, type = "条件", blocked = null) {
   return item;
 }
 
+function addPlotRecord({ source, preview }, key, kind, name, fields, blocked = null) {
+  const content = Object.entries(fields).map(([label, value]) => label + "：" + value).join("\n");
+  source.published.modules.plot += "\n## " + kind + "｜" + name + "\n" + content;
+  const item = { key, stage: "plot", kind, name, content, blocked, fields };
+  preview.items.push(item);
+  return item;
+}
+
 function renderChoices(preview, locked = false) {
   return renderToStaticMarkup(React.createElement(AdoptionChoices, {
     preview, locked, onRequest: () => assert.fail("no automatic writes"),
@@ -414,6 +422,82 @@ test("unavailable edges cannot be submitted with valid entries or by reusing sta
   change.keys = [item.key];
   assert.throws(() => prepareAdoption(source, change, true));
   change.keys = [current.key];
+  assert.deepEqual(prepareAdoption(source, change, true).body.keys, change.keys);
+});
+
+test("events and ordered timelines show scoped, compact summaries and require explicit approval", () => {
+  const fixture = sample();
+  const { source, preview, change, result } = fixture;
+  addMap(fixture);
+  const event = addPlotRecord(fixture, "event-1", "故事事件", "启航", {
+    世界时间: "初冬", 顺序: "-3", 说明: "船队离开雾港。", 人物: "林舟、叶舟", 地点: "雾港",
+    叙事模式: "闪回", 叙事时间: "第二章", 叙事顺序: "0", 作者时间: "初稿",
+  });
+  const timeline = addPlotRecord(fixture, "timeline-1", "时间线", "回港", { 类型: "人物", 范围: "叶舟", 事件: "启航、灯灭" });
+  const html = renderChoices(checkAdoptionPreview(preview, source));
+  assert.match(html, /分批建档顺序与说明/);
+  assert.equal(html.match(/先建立相关人物和地点/g)?.length, 1);
+  assert.match(html, /启航<\/strong><small>初冬 · 顺序 -3 · 闪回/);
+  assert.match(html, /<dt>人物<\/dt><dd>林舟、叶舟/);
+  assert.match(html, /回港<\/strong><small>人物 · 叶舟 · 2 个事件/);
+  assert.match(html, /<dt>事件顺序<\/dt><dd>启航 → 灯灭/);
+  assert.doesNotMatch(adoptionConfirmation(change).text, /按所列顺序/);
+  change.keys = [event.key, timeline.key];
+  const dialog = adoptionConfirmation(change);
+  assert.match(dialog.text, /故事事件｜启航 · 初冬 · 顺序 -3 · 闪回/);
+  assert.match(dialog.text, /时间线｜回港 · 人物 · 叶舟 · 2 个事件/);
+  assert.doesNotMatch(dialog.text, /初稿|船队离开|可编辑地图|timeline-1/);
+  assert.throws(() => prepareAdoption(source, change, false));
+  assert.deepEqual(prepareAdoption(source, change, true).body, {
+    revision: 9, published_revision: 5, keys: change.keys, confirm_create: true,
+  });
+  result.created = [event, timeline].map(({ key, kind, name }) => ({ key, kind, name, id: key + "-id" }));
+  assert.equal(checkAdoptionResult(result, source, change), result);
+});
+
+test("event validation checks normalized times, participant lists and unsupported node references", () => {
+  const fixture = sample();
+  const { source, preview, change } = fixture;
+  const event = addPlotRecord(fixture, "event-a", "故事事件", "启航", {
+    世界时间: "初冬", 顺序: "-10000000", 叙事模式: "线性", 说明: "船队离开。",
+  });
+  const check = patch => checkAdoptionPreview({ ...preview, items: [{ ...event, fields: { ...event.fields, ...patch } }] }, source);
+  for (const 叙事模式 of ["线性", "闪回", "预叙", "时间跳跃", "平行叙事"]) check({ 叙事模式, 叙事顺序: "10000000" });
+  for (const patch of [{ 世界时间: " " }, { 说明: "文".repeat(12001) }, { 作者时间: "字".repeat(201) }, { 叙事时间: "A\nB" },
+    { 叙事模式: "未知" }, { 叙事顺序: "-1" }, { 叙事顺序: "" }, { 人物: "A、a" }, { 地点: "港，岸" }, { 人物: "叶舟、" },
+    { 人物: Array.from({ length: 200 }, (_, index) => String(index)).join("、"), 地点: "雾港" },
+    { 剧情节点: "熄灯" }, { 目标: "伪造" }, ...["01", "-0", "1e2", "-10000001", "2.1", "10000001"].map(顺序 => ({ 顺序 }))]) {
+    assert.throws(() => check(patch));
+  }
+  event.blocked = "请从剧情节点侧关联。";
+  event.fields.剧情节点 = "熄灯";
+  assert.match(renderChoices(checkAdoptionPreview(preview, source)), /不可建档：请从剧情节点侧关联/);
+  change.keys = [event.key];
+  assert.throws(() => prepareAdoption(source, change, true));
+});
+
+test("six timeline kinds validate their single scope and unique members and discard stale choices", () => {
+  const fixture = sample();
+  const { source, preview, change } = fixture;
+  const item = addPlotRecord(fixture, "timeline-a", "时间线", "归港", { 类型: "全局", 事件: "启航、熄灯" });
+  const check = patch => checkAdoptionPreview({ ...preview, items: [{ ...item, fields: { ...item.fields, ...patch } }] }, source);
+  for (const 类型 of ["人物", "地点", "事件", "剧情线"]) {
+    check({ 类型, 范围: "目标" });
+    assert.throws(() => check({ 类型 }));
+    assert.throws(() => check({ 类型, 范围: "甲、乙" }));
+  }
+  for (const 类型 of ["全局", "平行"]) {
+    check({ 类型 });
+    assert.throws(() => check({ 类型, 范围: "目标" }));
+  }
+  for (const patch of [{ 类型: "未知" }, { 事件: "" }, { 事件: "甲、甲" }, { 事件: "甲、 乙" }, { 顺序: "1" },
+    { 事件: "名".repeat(161) }, { 说明: "字".repeat(4001) }]) assert.throws(() => check(patch));
+  change.keys = [item.key];
+  item.blocked = "本书缺少事件，请先确认建档。";
+  assert.throws(() => prepareAdoption(source, change, true));
+  change.preview = { ...preview, items: [{ ...item, blocked: null, key: "timeline-b" }] };
+  assert.throws(() => prepareAdoption(source, change, true));
+  change.keys = ["timeline-b"];
   assert.deepEqual(prepareAdoption(source, change, true).body.keys, change.keys);
 });
 

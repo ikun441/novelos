@@ -6,6 +6,7 @@ from typing import get_args
 
 from backend.app.schemas.blueprints import MODULE_LIMIT
 from backend.app.schemas.plot import PlotEdgeKind, PlotLineKind, PlotNodeKind, PlotNodeLevel
+from backend.app.services.blueprint_time_fields import EVENT_KIND, TIMELINE_KINDS, timeline_fields
 
 STAGE_LABELS = {"world": "世界观", "characters": "人物", "plot": "剧情"}
 DEFAULT_KINDS = {"world": "设定", "characters": "角色", "plot": "支线"}
@@ -16,7 +17,7 @@ EDGE_KIND = "剧情连线"
 ALLOWED_KINDS = {
     "world": ("世界规则", "地点", "势力", "历史", "设定", "组织", MAP_KIND),
     "characters": ("角色", "人物", RELATIONSHIP_KIND),
-    "plot": (*get_args(PlotLineKind), NODE_KIND, EDGE_KIND),
+    "plot": (*get_args(PlotLineKind), NODE_KIND, EDGE_KIND, *TIMELINE_KINDS),
 }
 FIELD_LIMITS = {
     "身份": 80, "职业": 120, "核心目标": 1000, "恐惧": 1000,
@@ -136,6 +137,8 @@ def _parse_title(stage: str, title: str) -> tuple[str, str]:
             raise ValueError("剧情连线必须使用「## 剧情连线｜连线类型」标题")
         if stage == "plot" and title.startswith(NODE_KIND):
             raise ValueError("剧情节点必须使用「## 剧情节点｜名称」标题")
+        if stage == "plot" and title.startswith(TIMELINE_KINDS):
+            raise ValueError("故事事件和时间线必须使用「## 分类｜名称」标题")
         kind, name = DEFAULT_KINDS[stage], title
     elif len(parts) == 2:
         kind, name = (part.strip() for part in parts)
@@ -147,9 +150,10 @@ def _parse_title(stage: str, title: str) -> tuple[str, str]:
         if not name or len(name) > 60 or "\x00" in name:
             raise ValueError("人物关系类型为空、无效或超过 60 字")
         return kind, name
-    if kind == NODE_KIND:
-        if not name or len(name) > 160 or "\x00" in name:
-            raise ValueError("剧情节点名称为空、无效或超过 160 字")
+    if kind in (NODE_KIND, *TIMELINE_KINDS):
+        limit = 160 if kind in (NODE_KIND, EVENT_KIND) else 120
+        if not name or len(name) > limit or "\x00" in name:
+            raise ValueError(f"{kind}名称为空、无效或超过 {limit} 字")
         return kind, name
     if kind == EDGE_KIND:
         if name not in get_args(PlotEdgeKind):
@@ -216,6 +220,8 @@ def _relationship_fields(lines: list[str]) -> dict[str, str]:
 
 
 def parse_plot_fields(kind: str, lines: list[str]) -> dict[str, str]:
+    if kind in TIMELINE_KINDS:
+        return timeline_fields(kind, lines)
     if kind == EDGE_KIND:
         fields = _structured_fields(lines, EDGE_KIND, EDGE_FIELD, EDGE_LIMITS)
         if "起点" not in fields or "终点" not in fields:
@@ -226,6 +232,8 @@ def parse_plot_fields(kind: str, lines: list[str]) -> dict[str, str]:
     if kind != NODE_KIND:
         for line in lines:
             label = re.sub(r"^[-*+]\s+", "", line.lstrip())
+            if re.match(r"(?:世界时间(?:顺序)?|世界顺序|叙事时间|叙事顺序|叙事模式|作者时间|事件顺序|事件|范围|顺序)[ \t]*[：:]", label):
+                raise ValueError("事件和时间线字段必须使用「## 故事事件｜名称」或「## 时间线｜名称」标题")
             if EDGE_FIELD.match(label):
                 raise ValueError("连线字段只能写在「## 剧情连线｜连线类型」下")
             if re.match(r"节点类型[ \t]*[：:]", label):
@@ -279,7 +287,7 @@ def parse_adoption_entries(modules: dict[str, str]) -> tuple[list[dict], list[st
             try:
                 kind, name = _parse_title(stage, title)
                 content_limit = 4000 if stage == "plot" and kind != EDGE_KIND else 20000
-                if kind == NODE_KIND:
+                if kind in (NODE_KIND, *TIMELINE_KINDS):
                     content_limit = MODULE_LIMIT
                 if not content.strip() or len(content) > content_limit:
                     raise ValueError(f"正文为空或超过 {content_limit} 字")

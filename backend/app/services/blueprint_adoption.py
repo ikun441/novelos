@@ -21,8 +21,12 @@ from backend.app.services.blueprint_entries import (
 from backend.app.services.blueprint_maps import MAP_KEY, plan_maps
 from backend.app.services.blueprint_nodes import NODE_KEY, NodeAdoption, plan_nodes
 from backend.app.services.blueprint_relationships import RELATIONSHIP_KEY, plan_relationships
+from backend.app.services.blueprint_time_fields import TIMELINE_KINDS
+from backend.app.services.blueprint_timelines import TIMELINE_KEY, TimelineAdoption, plan_timelines
 
-AdoptionRecord = EntityCreate | PlotLineCreate | CharacterRelationshipCreate | WorldMapCreate | NodeAdoption | PlotEdgeCreate
+AdoptionRecord = (
+    EntityCreate | PlotLineCreate | CharacterRelationshipCreate | WorldMapCreate | NodeAdoption | PlotEdgeCreate | TimelineAdoption
+)
 
 
 class _Publication(BaseModel):
@@ -108,7 +112,9 @@ def _plan(work: UnitOfWork, blueprint: BookBlueprint, expected_revision: int | N
     records.update(plan_maps(work, preview, maps))
     records.update(plan_nodes(work, preview))
     records.update(plan_edges(work, preview))
-    ordinary = [item for item in preview.items if item.kind not in (RELATIONSHIP_KIND, MAP_KIND, NODE_KIND, EDGE_KIND)]
+    records.update(plan_timelines(work, preview))
+    special = {RELATIONSHIP_KIND, MAP_KIND, NODE_KIND, EDGE_KIND, *TIMELINE_KINDS}
+    ordinary = [item for item in preview.items if item.kind not in special]
     existing = _existing_names(work, blueprint.novel_id, ordinary)
     counts = Counter(_identity(item) for item in ordinary)
     for item in ordinary:
@@ -144,6 +150,8 @@ def adopt_entries(work: UnitOfWork, blueprint: BookBlueprint, payload: Blueprint
         raise HTTPException(409, "剧情节点预览已过期，请刷新后核对剧情线并重新勾选。")
     if any(EDGE_KEY.fullmatch(key) for key in unknown):
         raise HTTPException(409, "剧情连线预览已过期，请刷新后重新勾选。")
+    if any(TIMELINE_KEY.fullmatch(key) for key in unknown):
+        raise HTTPException(409, "故事事件或时间线预览已过期，请刷新后重新勾选。")
     if unknown:
         raise HTTPException(422, "勾选项不属于本次发布的蓝图，请重新预览。")
     if any(key not in records for key in payload.keys):
@@ -162,6 +170,8 @@ def adopt_entries(work: UnitOfWork, blueprint: BookBlueprint, payload: Blueprint
             identifier = work.plot.create_node(blueprint.novel_id, record.payload, plot_line_ids=record.plot_line_ids)["id"]
         elif isinstance(record, PlotEdgeCreate):
             identifier = work.plot.create_edge(blueprint.novel_id, record)["id"]
+        elif isinstance(record, TimelineAdoption):
+            identifier = record.create(work, blueprint.novel_id)
         elif isinstance(record, PlotLineCreate):
             identifier = work.plot.create_plot_line(blueprint.novel_id, record)["id"]
         else:

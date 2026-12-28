@@ -55,7 +55,7 @@ const hints: Record<Stage, string> = {
   concept: "核对题材、主题、核心冲突、叙事视角、风格与创作约束。",
   world: "核对地理、历史、社会结构、势力与世界运转的规则。用「## 地图｜海湾」单列地图，区域和地点各占一行。",
   characters: "核对人物档案、心理、动机和弧光。用「## 人物关系｜师徒」（也可用 |）单列关系，人物甲、人物乙各写一行。",
-  plot: "核对主支线、冲突、分支、转折、伏笔回收与结局。可单独修订剧情线、节点或连线。",
+  plot: "核对主支线、分支、转折、事件时间、伏笔回收与结局。各条目可单独修订。",
   chapters: "核对分卷、章节摘要、剧情节点、人物出场与事件分配。",
   review: "核对人物、世界观、因果、时间线、伏笔与角色的信息边界。",
 };
@@ -620,7 +620,7 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
   const invalid = !fullText.trim() || size > MODULE_LIMIT;
   const conflict = !!edit && (edit.revision !== item.revision || edit.original !== content);
   const title = stageLabels[stage];
-  const group = stage === "characters" ? "人物或关系" : stage === "plot" ? "剧情线、节点或连线" : stage === "world" ? "设定或地图" : "段落";
+  const group = stage === "characters" ? "人物或关系" : stage === "plot" ? "剧情条目" : stage === "world" ? "设定或地图" : "段落";
   const downstream = STAGES.slice(index + 1).filter(key => item.modules[key].content.trim());
 
   function begin() {
@@ -652,6 +652,12 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
       <small>节点类型、等级（S、A、B、C、D）、说明各占一行。剧情线选填，多条线名用顿号分隔。</small>
       <small>连线类型为普通、条件、互斥、平行或自定义。起点与终点分别写节点名，条件说明选填。多条连线可共用起点或终点。</small>
     </details>}
+    {stage === "plot" && edit && !preview && <details className="bp-fold">
+      <summary>故事事件与时间线格式示例</summary>
+      <p className="bp-plain">{"## 故事事件｜起航\n世界时间：初冬\n顺序：1\n说明：船队离开雾港。\n人物：叶舟\n地点：雾港\n叙事模式：闪回\n叙事时间：第二章\n叙事顺序：2\n作者时间：初稿\n\n## 故事事件｜熄灯\n世界时间：冬至\n顺序：2\n说明：远处的灯塔熄灭。\n人物：叶舟\n\n## 时间线｜归航\n类型：人物\n范围：叶舟\n事件：起航、熄灯"}</p>
+      <small>事件必填世界时间、整数顺序和说明。叙事模式可选线性、闪回、预叙、时间跳跃或平行叙事。人物和地点须先建档。</small>
+      <small>全局、平行时间线不填范围，人物、地点、剧情线、事件时间线各指定一个范围。按展示顺序列出事件名，同一事件可属于多条线。</small>
+    </details>}
     {stage === "world" && edit && !preview && <details className="bp-fold">
       <summary>地图格式示例</summary>
       <p className="bp-plain">{"## 地点｜雾港\n退潮时通航。\n\n## 地图｜海湾\n区域：北岸｜礁石密布\n地点：渡口｜摆渡人值守｜绑定地点：雾港\n地点：灯塔"}</p>
@@ -678,7 +684,7 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
       </div>
       {preview ? <Preview text={fullText} label={title + "修订预览"} /> : <textarea autoFocus className="bp-editor" rows={14}
         aria-label={title + (edit.block ? "单段修订" : "全文修订")} value={edit.text} readOnly={disabled} aria-invalid={invalid}
-        placeholder={stage === "characters" ? "用 ## 姓名 分隔人物档案" : stage === "plot" ? "用 ## 分类｜名称 分隔剧情线、节点和连线" : "填写模块内容，支持 Markdown"}
+        placeholder={stage === "characters" ? "用 ## 姓名 分隔人物档案" : stage === "plot" ? "用 ## 分类｜名称 分隔剧情条目" : "填写模块内容，支持 Markdown"}
         onChange={event => update({ ...edit, text: event.target.value })} />}
       <small className={invalid ? "bp-danger" : ""} role="status">
         {invalid ? "模块全文须为 1 至 32000 字。" : (edit.block ? "仅替换选中段落。" : "") + "保存后本模块转为待审阅。"}

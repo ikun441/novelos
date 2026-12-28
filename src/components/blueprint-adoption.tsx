@@ -4,7 +4,7 @@ import { BookCheck, ChevronDown, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
 import {
-  ADOPTION_LIMIT, ADOPTION_POLICY, EDGE_POLICY, MAP_POLICY, NODE_POLICY, RELATION_DETAILS, RELATION_POLICY, AdoptionConflict, adoptionHeading, readAdoption,
+  ADOPTION_LIMIT, ADOPTION_POLICY, RELATION_DETAILS, AdoptionConflict, adoptionGuidance, adoptionHeading, readAdoption,
   type AdoptionChange, type AdoptionItem, type AdoptionPreview,
 } from "@/lib/blueprint-adoption";
 import type { Blueprint } from "@/lib/blueprint-draft";
@@ -87,20 +87,19 @@ export function AdoptionChoices({ preview, locked, onRequest }: Pick<Props, "loc
 }) {
   const [keys, setKeys] = useState<string[]>([]);
   const available = preview.items.filter(entry => entry.blocked === null).length;
-  const kinds = new Set(preview.items.map(entry => entry.kind));
+  const guidance = adoptionGuidance(preview.items);
   const full = keys.length >= ADOPTION_LIMIT;
   return <>
     {!!preview.warnings.length && <ul className="bp-banner bp-warning bp-adoption-warnings" aria-label="未导入内容">
       {preview.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
     </ul>}
-    {kinds.has("地图") && <small>{MAP_POLICY}</small>}
-    {kinds.has("人物关系") && <small>
-      双方姓名须在本书中各对应一人。请先完成人物建档或处理重名，刷新建档列表后再勾选并确认关系。{RELATION_POLICY}
-    </small>}
-    {kinds.has("剧情节点") && <small>{NODE_POLICY}</small>}
-    {kinds.has("剧情连线") && <small>{EDGE_POLICY}</small>}
+    {guidance.length === 1 && <small>{guidance[0]}</small>}
+    {guidance.length > 1 && <details className="bp-fold">
+      <summary>分批建档顺序与说明</summary>
+      {guidance.map(rule => <small key={rule}>{rule}</small>)}
+    </details>}
     {!preview.items.length ? <p className="bp-banner" role="status">
-      正式快照中没有可建档条目。请用「## 分类｜名称」分隔世界观、地图、人物、剧情线、节点或连线，填写正文后重新发布。
+      正式快照中没有可建档条目。请用「## 分类｜名称」分隔设定、地图、人物、剧情线、节点、连线、故事事件或时间线，填写正文后重新发布。
     </p> : <>
       <div className="bp-adoption-list" role="group" aria-label="选择要新增的条目">
         {preview.items.map(entry => {
@@ -128,6 +127,10 @@ export function AdoptionChoices({ preview, locked, onRequest }: Pick<Props, "loc
 }
 
 function detailFields(entry: AdoptionItem) {
+  if (entry.kind === "故事事件") {
+    return Object.entries(entry.fields).filter(([label]) => !["世界时间", "顺序", "叙事模式", "说明"].includes(label));
+  }
+  if (entry.kind === "时间线") return [["事件顺序", entry.fields.事件.split("、").join(" → ")]];
   if (entry.kind === "地图" || entry.kind === "剧情节点") return [];
   if (entry.kind === "剧情连线") return entry.fields.条件说明 ? [["条件说明", entry.fields.条件说明]] : [];
   if (entry.kind !== "人物关系") return Object.entries(entry.fields);

@@ -6,6 +6,11 @@ export const MAP_POLICY = "每项新建一张可编辑地图，不覆盖原图�
 export const RELATION_POLICY = "关系项只新增当前关系，不会自动创建或修改人物档案。";
 export const NODE_POLICY = "剧情节点以草稿新建，不自动连线。若有归属，请先建立对应剧情线，再刷新列表勾选节点。";
 export const EDGE_POLICY = "请先为起点和终点建档，再勾选连线。条件说明只保存文字，不会执行。";
+const timePolicy = "请先建立相关人物和地点，再创建故事事件。时间线按所列顺序关联已有事件，不改变事件的世界时间。";
+const eventFields = new Set(["世界时间", "顺序", "说明", "叙事时间", "叙事顺序", "作者时间", "叙事模式", "人物", "地点", "剧情节点"]);
+const narrativeModes = new Set(["线性", "闪回", "预叙", "时间跳跃", "平行叙事"]);
+const timelineFields = new Set(["类型", "范围", "事件", "说明"]);
+const scopedTypes = new Map([["人物", 80], ["地点", 80], ["剧情线", 120], ["事件", 160]]);
 const edgeKinds = new Set(["普通", "条件", "互斥", "平行", "自定义"]);
 const edgeFields = new Set(["起点", "终点", "条件说明"]);
 const nodeKinds = new Set(["开端", "转折", "冲突", "揭示", "高潮", "伏笔", "回收", "结局", "线索", "自定义"]);
@@ -17,7 +22,7 @@ type AdoptionStage = keyof typeof adoptionLabels;
 const kinds: Record<AdoptionStage, string[]> = {
   world: ["世界规则", "地点", "势力", "历史", "设定", "组织", "地图"],
   characters: ["角色", "人物关系"],
-  plot: ["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义", "剧情节点", "剧情连线"],
+  plot: ["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义", "剧情节点", "剧情连线", "故事事件", "时间线"],
 };
 
 type Source = Pick<Blueprint, "novel_id" | "id" | "revision" | "published">;
@@ -53,8 +58,52 @@ function validWorldItem({ stage, kind, name, fields }: AdoptionItem) {
   return total >= 1 && total <= 50 && Number(绑定数) <= total;
 }
 
-function validPlotItem({ stage, kind, name, fields }: AdoptionItem) {
+function fits(value: string, limit: number) {
+  return singleLine(value) && value === value.trim() && Array.from(value).length <= limit;
+}
+
+function validNames(value: string, limit: number, count: number) {
+  if (!singleLine(value) || /[,，]/.test(value)) return false;
+  const names = value.split("、");
+  return names.length <= count && names.every(name => fits(name, limit)) &&
+    new Set(names.map(name => name.toLowerCase())).size === names.length;
+}
+
+function validOrder(value: string, minimum: number) {
+  return /^-?(?:0|[1-9]\d{0,7})$/.test(value) && String(Number(value)) === value &&
+    Number(value) >= minimum && Number(value) <= 10000000;
+}
+
+function validEvent({ name, fields, blocked }: AdoptionItem) {
+  if (!fits(name, 160) || !fits(fields.世界时间, 200) || !fits(fields.说明, 12000) ||
+    !validOrder(fields.顺序, -10000000) || !narrativeModes.has(fields.叙事模式) ||
+    !Object.keys(fields).every(label => eventFields.has(label))) return false;
+  if ((fields.叙事顺序 !== undefined && !validOrder(fields.叙事顺序, 0)) ||
+    (fields.剧情节点 !== undefined && !blocked) ||
+    [fields.叙事时间, fields.作者时间].some(value => value !== undefined && !fits(value, 200))) return false;
+  let count = 0;
+  for (const label of ["人物", "地点", "剧情节点"]) {
+    const value = fields[label];
+    if (value === undefined) continue;
+    if (!validNames(value, label === "剧情节点" ? 160 : 80, 200)) return false;
+    count += value.split("、").length;
+  }
+  return count <= 200;
+}
+
+function validTimeline({ name, fields }: AdoptionItem) {
+  const { 类型, 范围, 事件, 说明 } = fields;
+  if (!fits(name, 120) || !validNames(事件, 160, 10000) || !Object.keys(fields).every(label => timelineFields.has(label)) ||
+    (说明 !== undefined && !fits(说明, 4000))) return false;
+  const limit = scopedTypes.get(类型);
+  return limit ? validNames(范围, limit, 1) : (类型 === "全局" || 类型 === "平行") && 范围 === undefined;
+}
+
+function validPlotItem(item: AdoptionItem) {
+  const { stage, kind, name, fields } = item;
   if (stage !== "plot") return true;
+  if (kind === "故事事件") return validEvent(item);
+  if (kind === "时间线") return validTimeline(item);
   if (kind === "剧情连线") {
     const { 起点, 终点, 条件说明 } = fields;
     return edgeKinds.has(name) && [起点, 终点].every(value => singleLine(value) && value === value.trim() && Array.from(value).length <= 160) &&
@@ -66,10 +115,7 @@ function validPlotItem({ stage, kind, name, fields }: AdoptionItem) {
   if (!singleLine(name) || Array.from(name).length > 160 || !nodeKinds.has(节点类型) || !/^[SABCD]$/.test(等级) ||
     !singleLine(说明) || Array.from(说明).length > 12000 ||
     !Object.entries(fields).every(([label, value]) => nodeFields.has(label) && singleLine(value))) return false;
-  if (剧情线 === undefined) return true;
-  const lines = 剧情线.split("、");
-  return lines.length <= 100 && lines.every(line => nonblank(line) && line === line.trim() &&
-    !/[,，]/.test(line) && Array.from(line).length <= 120) && new Set(lines.map(line => line.toLowerCase())).size === lines.length;
+  return 剧情线 === undefined || validNames(剧情线, 120, 100);
 }
 
 function validCharacterItem({ stage, kind, name, content, fields }: AdoptionItem) {
@@ -87,6 +133,13 @@ function validCharacterItem({ stage, kind, name, content, fields }: AdoptionItem
 }
 
 export function adoptionHeading({ stage, kind, name, fields }: AdoptionItem) {
+  if (kind === "故事事件") {
+    return { label: kind, title: name, detail: fields.世界时间 + " · 顺序 " + fields.顺序 + " · " + fields.叙事模式 };
+  }
+  if (kind === "时间线") {
+    const scope = fields.类型 + (fields.范围 ? " · " + fields.范围 : "");
+    return { label: kind, title: name, detail: scope + " · " + fields.事件.split("、").length + " 个事件" };
+  }
   if (kind === "剧情连线") {
     return { label: kind, title: fields.起点 + " → " + fields.终点, detail: name + (fields.条件说明 ? " · 含条件说明" : "") };
   }
@@ -104,11 +157,20 @@ export function adoptionHeading({ stage, kind, name, fields }: AdoptionItem) {
   return { label: kind, title, detail };
 }
 
+export function adoptionGuidance(entries: AdoptionItem[]) {
+  const kinds = new Set(entries.map(entry => entry.kind));
+  const rules: string[] = [];
+  if (kinds.has("地图")) rules.push(MAP_POLICY);
+  if (kinds.has("人物关系")) rules.push("请先完成人物建档或处理重名，刷新建档列表后再勾选并确认关系。" + RELATION_POLICY);
+  if (kinds.has("剧情节点")) rules.push(NODE_POLICY);
+  if (kinds.has("剧情连线")) rules.push(EDGE_POLICY);
+  if (kinds.has("故事事件") || kinds.has("时间线")) rules.push(timePolicy);
+  return rules;
+}
+
 export function adoptionConfirmation({ preview, keys }: AdoptionChange) {
   const entries = preview.items.filter(entry => keys.includes(entry.key));
-  const selected = new Set(entries.map(entry => entry.kind));
-  const policy = [ADOPTION_POLICY, selected.has("人物关系") && RELATION_POLICY, selected.has("地图") && MAP_POLICY,
-    selected.has("剧情节点") && NODE_POLICY, selected.has("剧情连线") && EDGE_POLICY].filter(Boolean).join("\n");
+  const policy = [ADOPTION_POLICY, ...adoptionGuidance(entries)].join("\n");
   const names = entries.map(entry => {
     const { label, title, detail } = adoptionHeading(entry);
     return label + "｜" + title + (detail ? " · " + detail : "");

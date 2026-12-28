@@ -183,7 +183,9 @@ class BlueprintEntryTests(unittest.TestCase):
             ("world", "## 分类｜名称", ("世界规则", "地点", "势力", "历史", "设定", "组织", "## 地图｜", "区域：", "地点：", "绑定地点：")),
             ("characters", "## 姓名", ("身份：", "职业：", "核心目标：", "恐惧：", "人物弧光：", "荣格八维：", "大五人格：")),
             ("plot", "## 分类｜线名", (*get_args(PlotLineKind), "## 剧情节点｜", "节点类型：", "等级：", "说明：", "剧情线：",
-                                    "## 剧情连线｜", *get_args(PlotEdgeKind), "起点：", "终点：", "条件说明：")),
+                                    "## 剧情连线｜", *get_args(PlotEdgeKind), "起点：", "终点：", "条件说明：",
+                                    "## 故事事件｜", "世界时间：", "顺序：", "叙事模式：", "叙事时间：", "作者时间：",
+                                    "## 时间线｜", "类型：", "范围：", "事件：")),
         ):
             with self.subTest(stage=stage):
                 prompt = stage_prompt(blueprint, stage)
