@@ -1,5 +1,9 @@
 # NovelOS 数据库结构与迁移
 
+## 剧情线编辑会话逆操作（v1.7.18）
+
+复用 story_plot_lines 的 revision 乐观锁与既有更新逻辑，不增加表、迁移或剧情线持久版本历史。客户端七类混合栈仅存可写快照，撤销/重做按最新 revision 更新元数据，不修改节点或归属。剧情线新建/删除尚无会话结构恢复；迁移 head 0046、作品包 v28 不变。
+
 ## 原子复制与同 ID 副本恢复（v1.7.17）
 
 复制命令复用现有 story_plot_nodes、story_plot_node_references、story_plot_node_lines 与审计，不新增表或迁移。BEGIN IMMEDIATE 覆盖完整图清单、源记录、命名/位置避让、独立引用及归属；失败整批回滚。撤销复用节点删除历史，重做恢复同 ID、created_at 和下一 revision，源记录与源历史不变。客户端命令栈不导出，数据库 head 0046、作品包 v28 保持兼容。

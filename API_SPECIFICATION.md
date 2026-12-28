@@ -1,5 +1,11 @@
 # NovelOS API 规范与现状
 
+## 剧情线编辑逆操作（v1.7.18）
+
+复用 PUT /api/plot-lines/{id}：发送 name、kind、description、color、position 与当前 revision；撤销/重做产生新版本，保留节点内容、备注和归属。客户端仅在同书/同 ID、created_at 不变、精确下一版、节点计数及五项内容匹配时接受回执，整图只读刷新一致才保留最多 50 项混合历史。
+
+创建仍走原 POST，预期 r1 与零节点计数，不进入逆操作。打开草稿冻结原记录与整图基线；409/404、异常或刷新失败不会将编辑自动改成新建或采用新 revision。确认写入而刷新失败提示已保存；未知结果读回失败禁止重发。切书/离页取消等待并丢弃旧回调，不撤销已提交事务。剧情线新建/删除尚未纳入混合历史，无新接口或权限语义。
+
 ## 原子节点复制（v1.7.17）
 
 POST /api/novels/{novel_id}/plot-graph/node-operations 新增 operation: {action: "duplicate", node_id}，expected 仍为完整三类 ID→revision 清单。不可附带 value、revision 或 plot_line_ids；事务首先校验全部清单，再使用其中源节点的当前版本调用同书复制逻辑。响应 graph 与 inverse: {action: "delete", node_id: 副本ID}。旧 POST duplicate 路由仍按原契约返回 201。

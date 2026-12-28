@@ -12,6 +12,7 @@ import { downloadPlotGraph } from "@/lib/plot-graph-export";
 import { checkedPlotLayout, clampPlotPosition, plotGraphCanvasSize } from "@/lib/plot-graph-layout";
 import "./plot-graph-viewport.css";
 import { clampPlotZoom, fitPlotZoom, plotZoomMaximum, plotZoomMinimum, plotZoomScroll } from "@/lib/plot-graph-viewport";
+import { canRetainPlotLineHistory, checkedPlotLineSave, plotLineEditSnapshot, type PlotLineEdit, type PlotLineRecord } from "@/lib/plot-line-history";
 import { checkedPlotNodeStructure, type PlotNodeCommand, type PlotNodeStructureResult } from "@/lib/plot-node-operations";
 import { checkedPlotEdgeStructure, plotGraphRevisions, samePlotStructureGraph, type PlotEdgeCommand, type PlotEdgeStructureResult } from "@/lib/plot-edge-operations";
 import { advancePlotHistory, canRetainPlotHistory, canRetainPlotEdgeHistory, canRetainPlotMembershipHistory, checkedPlotMembership, plotMembershipIds, checkedPlotEdgeEdit, checkedPlotNodeEdit, plotEdgeEditSnapshot, plotNodeEditSnapshot, type PlotEdgeEdit, type PlotNodeEdit, type PlotOperationHistory } from "@/lib/plot-graph-history";
@@ -55,11 +56,7 @@ type NodeDraft = {
 
 type TargetOption = { value: string; label: string };
 type PositionSnapshot = Record<string, { x: number; y: number }>;
-type PlotLineKind = "主线" | "人物线" | "感情线" | "阵营线" | "悬疑线" | "支线" | "隐藏线" | "自定义";
-type PlotLineRecord = {
-  id: string; novel_id: string; name: string; kind: PlotLineKind; description: string; color: string;
-  position: number; revision: number; created_at: string; updated_at: string; node_count: number;
-};
+type PlotLineKind = PlotLineEdit["kind"];
 type PlotNodeWithLines = PlotNodeRecord & { plot_lines: PlotLineRecord[] };
 type PlotGraphWithLines = Omit<PlotGraphRecord, "nodes"> & { plot_lines: PlotLineRecord[]; nodes: PlotNodeWithLines[] };
 type PlotLineDraft = Pick<PlotLineRecord, "name" | "kind" | "description" | "color">;
@@ -322,6 +319,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const assignmentRequestRef = useRef<AbortController | null>(null);
   const edgeStructureRequestRef = useRef<AbortController | null>(null);
   const edgeCreationBaseRef = useRef<PlotGraphWithLines | null>(null);
+  const plotLineRequestRef = useRef<AbortController | null>(null);
+  const plotLineBaseRef = useRef<{ graph: PlotGraphWithLines; original: PlotLineRecord | null } | null>(null);
   const nodeStructureRequestRef = useRef<AbortController | null>(null);
   const nodeCreationBaseRef = useRef<PlotGraphWithLines | null>(null);
   const revealCopyRef = useRef("");
@@ -335,6 +334,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   useEffect(() => {
     historyRequestRef.current += 1;
     closeEditor();
+    closePlotLineEditor();
     resetEdgeForm();
     setAssignmentDraft(null);
     setHistoryPanel(null);
@@ -392,6 +392,10 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       edgeEditRequestRef.current = null;
       markSaving(false);
     }
+    if (plotLineRequestRef.current?.signal.aborted) {
+      plotLineRequestRef.current = null;
+      markSaving(false);
+    }
     if (nodeStructureRequestRef.current?.signal.aborted) {
       nodeStructureRequestRef.current = null;
       markSaving(false);
@@ -414,6 +418,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       assignmentRequestRef.current?.abort();
       edgeStructureRequestRef.current?.abort();
       nodeStructureRequestRef.current?.abort();
+      plotLineRequestRef.current?.abort();
       revealCopyRef.current = "";
     };
   }, [refresh]);
@@ -615,6 +620,11 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     if (operation.kind === "node-structure") await persistNodeStructure(current, operation.command, direction);
     else if (operation.kind === "edge-structure") await persistEdgeStructure(current, operation.command, direction);
     else if (operation.kind === "layout") await persistLayout(current, operation.positions, direction);
+    else if (operation.kind === "line") {
+      const line = current.plot_lines.find(line => line.id === operation.lineId);
+      if (!line) { setOperationHistory({ past: [], future: [] }); return; }
+      await persistPlotLine(current, line, operation.value, direction);
+    }
     else if (operation.kind === "assignment") {
       const node = current.nodes.find(node => node.id === operation.nodeId);
       if (!node) { setOperationHistory({ past: [], future: [] }); return; }
@@ -649,7 +659,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   function changePlotLineFilter(value: string | null) {
-    if (savingRef.current || assignmentChanged) return;
+    if (savingRef.current || assignmentChanged || plotLineDraft) return;
     const nextFilter = value || "all";
     setPlotLineFilter(nextFilter);
     const nextVisibleNodes = nextFilter === "all" ? nodes : nodes.filter((node) => node.plot_lines?.some((line) => line.id === nextFilter));
@@ -657,35 +667,75 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   function openPlotLineEditor(line?: PlotLineRecord) {
-    if (busy || draft || edgeFormOpen || assignmentChanged) return;
+    if (busy || loadError || draft || edgeFormOpen || assignmentChanged || plotLineDraft || !graphRef.current || graphRef.current.novel_id !== novelId) return;
+    if (line && (line.novel_id !== novelId || !graphRef.current.plot_lines.some(candidate => candidate.id === line.id && candidate.revision === line.revision))) return;
+    plotLineBaseRef.current = { graph: structuredClone(graphRef.current), original: line ? structuredClone(line) : null };
     setPlotLineEditorId(line?.id ?? null);
     setPlotLineDraft(line
       ? { name: line.name, kind: line.kind, description: line.description, color: line.color }
       : { name: "", kind: "主线", description: "", color: "#6B9B83" });
   }
 
+  function closePlotLineEditor() {
+    plotLineBaseRef.current = null;
+    setPlotLineDraft(null); setPlotLineEditorId(null);
+  }
+
   async function savePlotLine() {
-    if (!plotLineDraft || savingRef.current) return;
+    if (!plotLineDraft || savingRef.current || dragRef.current) return;
+    if (loading || loadError) { onNotify("请先重新载入剧情图核对，勿重复提交剧情线草稿。"); return; }
     const name = plotLineDraft.name.trim();
     if (!name) { onNotify("请先填写剧情线名称。"); return; }
-    const editingLine = plotLines.find((line) => line.id === plotLineEditorId);
+    const base = plotLineBaseRef.current, before = graphRef.current;
+    if (!base || !before || !samePlotStructureGraph(base.graph, before)) {
+      onNotify("剧情图已变化，请先取消剧情线草稿，再重新打开核对，勿重复提交。"); return;
+    }
+    await persistPlotLine(before, base.original, { ...plotLineDraft, name, position: base.original?.position ?? base.graph.plot_lines.length });
+  }
+
+  async function persistPlotLine(before: PlotGraphWithLines, original: PlotLineRecord | null, value: PlotLineEdit, direction?: "undo" | "redo") {
+    if (before.novel_id !== novelId || (original && original.novel_id !== novelId) || savingRef.current) return;
+    const controller = new AbortController();
+    const previousHistory = operationHistory;
+    plotLineRequestRef.current = controller;
     markSaving(true);
+    let confirmed = false;
     try {
-      const payload = { ...plotLineDraft, name };
-      const saved = await api<PlotLineRecord>(
-        editingLine ? `/plot-lines/${encodeURIComponent(editingLine.id)}` : `/novels/${encodeURIComponent(novelId)}/plot-lines`,
-        { method: editingLine ? "PUT" : "POST", body: JSON.stringify(editingLine ? { ...payload, position: editingLine.position, revision: editingLine.revision } : { ...payload, position: plotLines.length }) },
-      );
-      await refresh();
+      const response = await api<PlotLineRecord>(original ? "/plot-lines/" + encodeURIComponent(original.id) : "/novels/" + encodeURIComponent(novelId) + "/plot-lines", {
+        method: original ? "PUT" : "POST", signal: controller.signal,
+        body: JSON.stringify(original ? { ...value, revision: original.revision } : value),
+      });
+      if (controller.signal.aborted || plotLineRequestRef.current !== controller) return;
+      const saved = checkedPlotLineSave(novelId, original, response, value);
+      if (!original && before.plot_lines.some(line => line.id === saved.id)) throw new Error("剧情线回执 ID 已存在，请重新载入核对，勿重复提交。");
+      confirmed = true;
+      closePlotLineEditor();
+      historyRequestRef.current += 1;
+      setHistoryPanel(null);
+      const reloaded = await refresh();
+      if (controller.signal.aborted || plotLineRequestRef.current !== controller) return;
+      const retained = original && reloaded && canRetainPlotLineHistory(before, graphRef.current, saved);
+      if (retained) setOperationHistory(advancePlotHistory(previousHistory, { kind: "line", lineId: saved.id, value: plotLineEditSnapshot(original) }, direction));
       setPlotLineFilter(saved.id);
-      setPlotLineDraft(null); setPlotLineEditorId(null);
-      onNotify(editingLine ? "剧情线已更新。" : "剧情线已创建。");
-    } catch (error) { onNotify(error instanceof Error ? error.message : "剧情线保存失败。"); }
-    finally { markSaving(false); }
+      onNotify(!reloaded ? "剧情线已保存，但刷新失败。请重新载入核对，无需再次提交。"
+        : original && !retained ? "剧情线已保存，剧情图另有变化，本次操作历史已清空。"
+        : direction === "undo" ? "已撤销剧情线编辑并保存。" : direction === "redo" ? "已重做剧情线编辑并保存。"
+        : original ? "剧情线已更新。" : "剧情线已创建。");
+    } catch (error) {
+      if (controller.signal.aborted || plotLineRequestRef.current !== controller) return;
+      onNotify(confirmed ? "剧情线已保存，请重新载入核对，无需再次提交。"
+        : error instanceof Error ? error.message : "无法确认剧情线保存结果，请重新载入核对，勿重复提交。");
+      await refresh();
+    } finally {
+      if (plotLineRequestRef.current === controller && !controller.signal.aborted) {
+        plotLineRequestRef.current = null;
+        markSaving(false);
+      }
+    }
   }
 
   async function deletePlotLine(line: PlotLineRecord) {
-    if (savingRef.current || assignmentChanged || !window.confirm(`删除“${line.name}”？关联节点将保留，但会移除这条剧情线的归属。`)) return;
+    if (savingRef.current || dragRef.current || plotLineDraft || draft || edgeFormOpen || assignmentChanged || !window.confirm(`删除“${line.name}”？关联节点将保留，但会移除这条剧情线的归属。`)) return;
     markSaving(true);
     try {
       await api<void>(`/plot-lines/${encodeURIComponent(line.id)}?revision=${line.revision}`, { method: "DELETE" });
@@ -1109,11 +1159,11 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       <header className="plot-board-toolbar" style={{ flexWrap: "wrap", gap: 8 }}>
         <div><span className="planning-eyebrow">PLOT CANVAS · SAVED DATA</span><strong>{visibleNodes.length} / {nodes.length} 个节点 · {visibleEdges.length} / {edges.length} 条连线</strong></div>
         <div style={{ flexWrap: "wrap", gap: 6 }}>
-          <GlassSelect label={<span className="sr-only">按剧情线筛选</span>} value={plotLineFilter} onValueChange={changePlotLineFilter} options={[{ value: "all", label: "全部剧情线" }, ...plotLines.map((line) => ({ value: line.id, label: line.name }))]} density="compact" disabled={busy || !!draft || edgeFormOpen || assignmentChanged} className="novel-glass-select plot-line-filter" />
+          <GlassSelect label={<span className="sr-only">按剧情线筛选</span>} value={plotLineFilter} onValueChange={changePlotLineFilter} options={[{ value: "all", label: "全部剧情线" }, ...plotLines.map((line) => ({ value: line.id, label: line.name }))]} density="compact" disabled={busy || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} className="novel-glass-select plot-line-filter" />
           <PlotLevelSettings key={novelId} novelId={novelId} saved={savedLevels} onSaved={setLevelConfig} />
-          <CreateButton size="sm" disabled={busy || !!draft || edgeFormOpen || assignmentChanged} onClick={() => plotLineDraft ? (setPlotLineDraft(null), setPlotLineEditorId(null)) : openPlotLineEditor()}><Plus size={12} />{plotLineDraft ? "取消编辑" : "新增剧情线"}</CreateButton>
-          {plotLineFilter !== "all" && (() => { const activeLine = plotLines.find((line) => line.id === plotLineFilter); return activeLine ? <><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen || assignmentChanged} onClick={() => openPlotLineEditor(activeLine)}><Pencil size={12} />编辑剧情线</button><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen || assignmentChanged} onClick={() => void deletePlotLine(activeLine)}><Trash2 size={12} />删除剧情线</button></> : null; })()}
-          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.past.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("undo")} title="撤销本次会话中的节点编辑/新建/复制/删除、连线编辑/新建/删除、剧情线归属、拖动或自动布局（Ctrl / ⌘ Z）；剧情线新建/编辑/删除等尚未支持的操作会清空历史"><Undo2 size={12} />撤销操作</button>
+          <CreateButton size="sm" disabled={busy || !!draft || edgeFormOpen || assignmentChanged} onClick={() => plotLineDraft ? closePlotLineEditor() : openPlotLineEditor()}><Plus size={12} />{plotLineDraft ? "取消编辑" : "新增剧情线"}</CreateButton>
+          {plotLineFilter !== "all" && (() => { const activeLine = plotLines.find((line) => line.id === plotLineFilter); return activeLine ? <><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => openPlotLineEditor(activeLine)}><Pencil size={12} />编辑剧情线</button><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void deletePlotLine(activeLine)}><Trash2 size={12} />删除剧情线</button></> : null; })()}
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.past.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("undo")} title="撤销本次会话中的节点编辑/新建/复制/删除、连线编辑/新建/删除、剧情线编辑/归属、拖动或自动布局（Ctrl / ⌘ Z）；剧情线新建/删除等尚未支持的操作会清空历史"><Undo2 size={12} />撤销操作</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.future.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("redo")} title="重做节点编辑、连线操作、归属或布局（Ctrl / ⌘ Shift Z）"><Redo2 size={12} />重做操作</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !nodes.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void applyLayout()}><LayoutGrid size={12} />自动布局</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("json")} title="导出当前已保存的剧情图数据，非完整作品备份"><Download size={12} />JSON</button>
@@ -1125,7 +1175,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
           <CreateButton size="sm" disabled={busy || !novelId || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={openNewNode}><Plus size={13} />添加节点</CreateButton>
         </div>
       </header>
-      {plotLineDraft && <div className="plot-line-form" aria-busy={saving}><div className="plot-line-form-heading"><strong>{plotLineEditorId ? "编辑剧情线" : "新建剧情线"}</strong><small>剧情线可独立筛选，并支持为节点设置多个归属。</small></div><div className="plot-line-form-fields"><label className="plot-line-form-name"><span>名称</span><input className="story-data-input" autoFocus maxLength={120} value={plotLineDraft.name} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, name: event.target.value })} placeholder="例如：北境继承主线" /></label><GlassSelect label="剧情线类型" value={plotLineDraft.kind} onValueChange={(value) => value && setPlotLineDraft({ ...plotLineDraft, kind: value as PlotLineKind })} options={plotLineKinds} density="compact" className="novel-glass-select" /><label className="plot-line-form-description"><span>说明</span><input className="story-data-input" maxLength={4000} value={plotLineDraft.description} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, description: event.target.value })} placeholder="这条剧情线的叙事重点（可选）" /></label><label className="plot-line-form-color"><span>颜色</span><input type="color" value={plotLineDraft.color} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, color: event.target.value.toUpperCase() })} aria-label="剧情线颜色" /></label></div><div className="plot-line-form-actions"><button className="planning-secondary" disabled={saving} onClick={() => { setPlotLineDraft(null); setPlotLineEditorId(null); }}>取消</button><CreateButton size="sm" disabled={saving || !plotLineDraft.name.trim()} onClick={() => void savePlotLine()}><Check size={12} />{saving ? "保存中…" : plotLineEditorId ? "保存剧情线" : "创建剧情线"}</CreateButton></div></div>}
+      {plotLineDraft && <div className="plot-line-form" inert={saving} aria-busy={saving}><div className="plot-line-form-heading"><strong>{plotLineEditorId ? "编辑剧情线" : "新建剧情线"}</strong><small>剧情线可独立筛选，并支持为节点设置多个归属。</small></div><div className="plot-line-form-fields"><label className="plot-line-form-name"><span>名称</span><input className="story-data-input" autoFocus maxLength={120} value={plotLineDraft.name} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, name: event.target.value })} placeholder="例如：北境继承主线" /></label><GlassSelect label="剧情线类型" value={plotLineDraft.kind} onValueChange={(value) => value && setPlotLineDraft({ ...plotLineDraft, kind: value as PlotLineKind })} options={plotLineKinds} density="compact" className="novel-glass-select" /><label className="plot-line-form-description"><span>说明</span><input className="story-data-input" maxLength={4000} value={plotLineDraft.description} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, description: event.target.value })} placeholder="这条剧情线的叙事重点（可选）" /></label><label className="plot-line-form-color"><span>颜色</span><input type="color" value={plotLineDraft.color} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, color: event.target.value.toUpperCase() })} aria-label="剧情线颜色" /></label></div><div className="plot-line-form-actions"><button className="planning-secondary" disabled={saving} onClick={closePlotLineEditor}>取消</button><CreateButton size="sm" disabled={saving || !plotLineDraft.name.trim()} onClick={() => void savePlotLine()}><Check size={12} />{saving ? "保存中…" : plotLineEditorId ? "保存剧情线" : "创建剧情线"}</CreateButton></div></div>}
       {edgeFormOpen && <div className="plot-edge-form" inert={saving} aria-busy={saving}><div className="plot-edge-form-row"><GlassSelect label={<span className="sr-only">起点节点</span>} value={edgeSource || null} placeholder="起点" onValueChange={(value) => value && setEdgeSource(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><ArrowRight size={14} /><GlassSelect label={<span className="sr-only">终点节点</span>} value={edgeTarget || null} placeholder="终点" onValueChange={(value) => value && setEdgeTarget(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">连线类型</span>} value={edgeKind} onValueChange={(value) => setEdgeKind((value ?? "普通") as PlotEdgeKind)} options={edgeKinds} density="compact" className="novel-glass-select" /></div><div className="plot-edge-condition-row"><GlassSelect label={<span className="sr-only">条件模式</span>} value={edgeConditionMode} onValueChange={(value) => setEdgeConditionMode((value ?? "text") as "text" | "declarative")} options={conditionModes} density="compact" className="novel-glass-select" /><input className="plot-edge-condition" maxLength={4000} value={edgeCondition} onChange={(event) => setEdgeCondition(event.target.value)} placeholder="条件说明（可选）" /><button className="planning-icon-button" disabled={saving} aria-label="保存连线" onClick={() => void saveEdge()}><Check size={14} /></button></div>{edgeConditionMode === "declarative" && <div className="plot-condition-editor"><div className="plot-condition-editor-heading"><span>组合条件</span><small>可嵌套全部满足、任一满足与否定条件</small><div><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createGroupDraft())}>添加组合</button><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createNotDraft())}>添加否定</button></div></div><ConditionEditor draft={edgeConditionDraft} onChange={setEdgeConditionDraft} /></div>}</div>}
       <div ref={viewportRef} id={viewportId} className="plot-viewport" aria-label="剧情图可滚动画布" aria-busy={saving}>
       <div className="plot-zoom-stage" style={{ width: canvasActive ? canvasSize.width * zoom : "100%", height: canvasActive ? canvasSize.height * zoom : 380 }}>

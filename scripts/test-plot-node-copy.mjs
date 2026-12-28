@@ -33,9 +33,10 @@ const layout = compile("lib/plot-graph-layout.ts")();
 const notes = compile("lib/plot-node-notes.ts")();
 const operations = compile("lib/plot-graph-history.ts")({ "./plot-node-notes": notes });
 const edgeOperations = compile("lib/plot-edge-operations.ts")({ "./plot-graph-history": operations });
+const lineHistory = compile("lib/plot-line-history.ts")({ "./plot-edge-operations": edgeOperations });
 const nodeOperations = compile("lib/plot-node-operations.ts")({ "./plot-graph-history": operations, "./plot-edge-operations": edgeOperations });
 const foreshadowingLinks = compile("lib/foreshadowing-links.ts")();
-const lines = ["主线", "悬疑线"].map(name => ({ id: name, novel_id: "北/岸 ?", name, kind: name, node_count: 1, revision: 1 }));
+const lines = ["主线", "悬疑线"].map(name => ({ id: name, novel_id: "北/岸 ?", name, kind: name, description: "原说明", color: "#6B9B83", position: 0, created_at: "created", updated_at: "updated", node_count: 1, revision: 1 }));
 const source = {
   novel_id: "北/岸 ?", id: "节点/甲#", revision: 8, title: "归航", summary: "海上相遇", kind: "转折", level: "A", status: "草稿",
   position: { x: 30, y: 40 }, plot_lines: lines,
@@ -688,8 +689,8 @@ test("节点结构在途切书不会污染新书或解锁新请求", async () =>
   assert.equal(view.find("自动布局").disabled, false);
 });
 
-async function board(responses, graphs = [], history = [], layoutResponses = [], nodeResponses = [], { initialGraph = graph, edgeResponses = [], structureResponses = [], nodeStructureResponses = [] } = {}) {
-  const writes = [], reads = [], messages = [], layouts = [], edits = [], edgeEdits = [], structures = [], nodeStructures = [];
+async function board(responses, graphs = [], history = [], layoutResponses = [], nodeResponses = [], { initialGraph = graph, edgeResponses = [], structureResponses = [], nodeStructureResponses = [], lineResponses = [] } = {}) {
+  const writes = [], reads = [], messages = [], layouts = [], edits = [], edgeEdits = [], structures = [], nodeStructures = [], lineEdits = [];
   const snapshots = [initialGraph, ...graphs];
   let novelId = source.novel_id;
   async function api(path, options) {
@@ -705,6 +706,7 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
         return nodeStructureResponses.shift();
       }
       if (path.endsWith("/edge-operations")) { structures.push({ path, ...options }); return structureResponses.shift(); }
+      if (path.startsWith("/plot-lines/") || (path.startsWith("/novels/") && path.endsWith("/plot-lines"))) { lineEdits.push({ path, ...options }); return lineResponses.shift(); }
       if (path.startsWith("/plot-nodes/")) { edits.push({ path, ...options }); return nodeResponses.shift(); }
       if (path.startsWith("/plot-edges/")) { edgeEdits.push({ path, ...options }); return edgeResponses.shift(); }
       assert.match(path, /plot-graph\/(layout|positions)$/);
@@ -720,7 +722,7 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
   const view = mount(react => {
     const { PlotGraphWorkspace } = workspace({
       react, "react/jsx-runtime": jsxRuntime, "lucide-react": icons, "@/lib/api": { api },
-      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-graph-history": operations, "@/lib/plot-edge-operations": edgeOperations, "@/lib/plot-node-operations": nodeOperations, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-viewport": viewport, "./plot-graph-viewport.css": {}, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
+      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-graph-history": operations, "@/lib/plot-edge-operations": edgeOperations, "@/lib/plot-node-operations": nodeOperations, "@/lib/plot-line-history": lineHistory, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-viewport": viewport, "./plot-graph-viewport.css": {}, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
       "@/components/create-button": { CreateButton: "button" }, "@/components/liquid-glass/glass-select": { GlassSelect: "select" },
       "@/components/plot-levels": { PlotLevelSettings: "settings", PlotLevelBadge: "badge", PlotLevelSelect: "level" },
       "@/components/plot-node-notes": { PlotNodeNotesPanel: "notes" },
@@ -735,9 +737,121 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
   const filter = () => find("按剧情线筛选");
   const canvas = () => view.render().find(item => item.props.className === "plot-canvas plot-canvas-live")?.props;
   const node = identifier => view.render().find(item => item.props["data-plot-node"] === identifier)?.props;
-  return { ...view, find, checks, filter, active, canvas, node, writes, reads, messages, edits, edgeEdits, structures, nodeStructures,
+  return { ...view, find, checks, filter, active, canvas, node, writes, reads, messages, edits, edgeEdits, structures, nodeStructures, lineEdits,
     changeBook: identifier => { novelId = identifier; view.render(); }, copyButton: () => find("复制节点"), layouts };
 }
+
+const lineNameInput = view => view.render().find(item => item.props.maxLength === 120)?.props;
+function changeLine(view, name = "主线新名") {
+  view.filter().onValueChange(lines[0].id);
+  view.find("编辑剧情线").onClick();
+  lineNameInput(view).onChange({ target: { value: name } });
+}
+function graphWithLine(snapshot, saved) {
+  return { ...snapshot, plot_lines: snapshot.plot_lines.map(line => line.id === saved.id ? saved : line),
+    nodes: snapshot.nodes.map(node => ({ ...node, plot_lines: node.plot_lines.map(line => line.id === saved.id ? saved : line) })) };
+}
+
+test("剧情线编辑与布局共享顺序，撤销重做按当前版本保留节点及归属", async () => {
+  const saved = { ...lines[0], name: "主线新名", revision: 2 };
+  const editedGraph = graphWithLine(graph, saved);
+  const arranged = layoutReceipt(editedGraph);
+  const restoredLayout = layoutReceipt(arranged, positionsOf(graph));
+  const undone = { ...lines[0], revision: 3 };
+  const undoneGraph = graphWithLine(restoredLayout, undone);
+  const redone = { ...saved, revision: 4 };
+  const view = await board([], [editedGraph, undoneGraph, graphWithLine(undoneGraph, redone)], [], [arranged, restoredLayout], [], { lineResponses: [saved, undone, redone] });
+  changeLine(view); view.find("保存剧情线").onClick(); await flush();
+  assert.equal(view.find("撤销操作").disabled, false);
+  assert.deepEqual(JSON.parse(view.lineEdits[0].body), { ...lineHistory.plotLineEditSnapshot(saved), revision: 1 });
+  view.find("自动布局").onClick(); await flush();
+  view.find("撤销操作").onClick(); await flush();
+  view.find("撤销操作").onClick(); await flush();
+  assert.deepEqual(JSON.parse(view.lineEdits[1].body), { ...lineHistory.plotLineEditSnapshot(lines[0]), revision: 2 });
+  assert.equal(view.find("重做操作").disabled, false);
+  view.find("重做操作").onClick(); await flush();
+  assert.equal(JSON.parse(view.lineEdits[2].body).revision, 3);
+  assert.equal(view.filter().value, lines[0].id);
+  assert.match(view.messages.at(-1), /重做剧情线编辑/);
+});
+
+test("剧情线保存和刷新都即时互斥，表单inert且筛选删除和二次保存被锁定", async () => {
+  const pending = deferred(), reload = deferred();
+  const saved = { ...lines[0], name: "主线新名", revision: 2 };
+  const view = await board([], [reload.promise], [], [], [], { lineResponses: [pending.promise] });
+  changeLine(view); const action = view.find("保存剧情线"); action.onClick(); action.onClick();
+  assert.equal(view.lineEdits.length, 1);
+  assert.equal(view.filter().disabled, true);
+  assert.equal(view.find("删除剧情线").disabled, true);
+  assert.equal(view.render().find(item => item.props.className === "plot-line-form").props.inert, true);
+  pending.release(saved); await flush();
+  assert.equal(view.find("自动布局").disabled, true);
+  action.onClick(); assert.equal(view.lineEdits.length, 1);
+  reload.release(graphWithLine(graph, saved)); await flush();
+  assert.equal(view.find("自动布局").disabled, false);
+});
+
+test("剧情线异常回执与409保留草稿并冻结原版本，刷新不会把更新变成新建", async () => {
+  for (const failure of ["receipt", "conflict", "deleted"]) {
+    const pending = deferred();
+    const newer = failure === "deleted" ? { ...graph, plot_lines: [lines[1]], nodes: graph.nodes.map(node => ({ ...node, plot_lines: [] })) }
+      : graphWithLine(graph, { ...lines[0], revision: 2, name: "外窗名称" });
+    const view = await board([], [newer], [], [], [], { lineResponses: [pending.promise] });
+    changeLine(view); view.find("保存剧情线").onClick();
+    if (failure === "receipt") pending.release({ ...lines[0], revision: 2, name: "错误名称" });
+    else pending.fail(new Error(failure === "deleted" ? "404 目标已删除" : "409 版本冲突"));
+    await flush();
+    assert.equal(lineNameInput(view).value, "主线新名");
+    assert.equal(view.find("撤销操作").disabled, true);
+    view.find("保存剧情线").onClick(); await flush();
+    assert.equal(view.lineEdits.length, 1);
+    assert.match(view.messages.at(-1), /取消剧情线草稿/);
+  }
+});
+
+test("剧情线确认已写但刷新失败关闭草稿，未知结果且刷新失败禁止重复新建", async () => {
+  const failed = deferred();
+  const saved = { ...lines[0], name: "主线新名", revision: 2 };
+  const view = await board([], [failed.promise], [], [], [], { lineResponses: [saved] });
+  changeLine(view); view.find("保存剧情线").onClick(); await flush();
+  failed.fail(new Error("刷新失败")); await flush();
+  assert.equal(lineNameInput(view), undefined);
+  assert.match(view.messages.at(-1), /已保存.*刷新失败.*无需再次提交/);
+  assert.equal(view.find("撤销操作").disabled, true);
+  const post = deferred(), reload = deferred();
+  const creation = await board([], [reload.promise], [], [], [], { lineResponses: [post.promise] });
+  creation.find("新增剧情线").onClick(); lineNameInput(creation).onChange({ target: { value: "新线" } });
+  creation.find("创建剧情线").onClick(); post.fail(new Error("回执丢失")); await flush();
+  reload.fail(new Error("仍不可读")); await flush();
+  creation.find("创建剧情线").onClick(); await flush();
+  assert.equal(creation.lineEdits.length, 1);
+  assert.equal(lineNameInput(creation).value, "新线");
+  assert.match(creation.messages.at(-1), /重新载入.*勿重复提交/);
+});
+
+test("剧情线编辑写入或刷新中卸载会中止等待，迟到回执不能改草稿或通知", async () => {
+  for (const phase of ["write", "refresh"]) {
+    const pending = deferred(), saved = { ...lines[0], name: "主线新名", revision: 2 };
+    const view = await board([], phase === "refresh" ? [pending.promise] : [], [], [], [], { lineResponses: [phase === "write" ? pending.promise : saved] });
+    changeLine(view); view.find("保存剧情线").onClick(); await flush();
+    const messages = [...view.messages], reads = view.reads.length;
+    view.unmount(); assert.equal(view.lineEdits[0].signal.aborted, true);
+    pending.release(phase === "write" ? saved : graphWithLine(graph, saved)); await flush();
+    assert.deepEqual(view.messages, messages); assert.equal(view.reads.length, reads);
+  }
+});
+
+test("切书清空剧情线草稿，旧请求迟到不能解除新书保存锁", async () => {
+  const pending = deferred(), layoutPending = deferred();
+  const newGraph = { ...graph, novel_id: "new-book", plot_lines: [], nodes: [{ ...source, id: "new-node", novel_id: "new-book", plot_lines: [] }] };
+  const view = await board([], [newGraph], [], [layoutPending.promise], [], { lineResponses: [pending.promise] });
+  changeLine(view); view.find("保存剧情线").onClick(); view.changeBook("new-book"); await flush();
+  assert.equal(lineNameInput(view), undefined); assert.equal(view.lineEdits[0].signal.aborted, true);
+  view.find("自动布局").onClick(); pending.release({ ...lines[0], revision: 2, name: "主线新名" }); await flush();
+  assert.equal(view.find("自动布局").disabled, true); assert.deepEqual(view.messages, []);
+  layoutPending.release(layoutReceipt(newGraph)); await flush();
+  assert.equal(view.find("自动布局").disabled, false);
+});
 
 test("复制与节点编辑共享撤销顺序，重做恢复原副本而不是再次复制源节点", async () => {
   const edited = { ...copy, title: "副本新标题", revision: 2 };
