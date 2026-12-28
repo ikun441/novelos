@@ -2,6 +2,7 @@
 import json
 import math
 from collections import defaultdict
+from itertools import chain
 
 from fastapi import HTTPException
 from pydantic import TypeAdapter
@@ -20,6 +21,7 @@ from backend.app.schemas.writing import (
 )
 from backend.app.services.agent_capabilities import filter_agent_context
 from backend.app.services.branch_report_sources import branch_report_materials, branch_report_targets
+from backend.app.services.foreshadow_report_sources import foreshadow_materials
 
 
 _REQUIRED = {
@@ -373,7 +375,8 @@ def report_materials(
     elif scope == "world":
         records = _world(session, novel_id, capabilities)
     elif scope == "plot":
-        records = _plot(session, novel_id)
+        records = chain(_plot(session, novel_id), foreshadow_materials(session, novel_id, capabilities)
+                        if "read_foreshadowing" in capabilities else ())
     else:
         records = _chapters(session, novel_id, scope, target_id)
 

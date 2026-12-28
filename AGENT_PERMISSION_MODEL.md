@@ -14,6 +14,12 @@ read_research_documents 默认关闭。即使选择全书，也只将本轮勾�
 
 报告仅使用作者所选范围和当前有效档案。全书、卷、章需 read_chapters，人物需 read_characters，剧情需 read_story_graph，世界观需 read_world。心理、关系、跨域引用还受 read_character_psychology、read_relationships 及对应资料读取权限制。不得以人物权限取得整份心理资料，或以全书名义通读所有库。预览后提交、模型调用和结果落库均复核来源及授权。模型不获得写入工具；跟踪只保存前序关系，不附带旧报告正文。
 
+## 伏笔审查独立授权
+
+read_foreshadowing 默认关闭，不由 read_story_graph 或 read_chapters 隐含授予。剧情报告仍要求 read_story_graph；作者另行授权后才读取同书伏笔描述、表层/真实含义、作者备注及反向剧情节点 ID。章节正文、埋设段落和完成进度额外要求 read_chapters；无关完成章仅发送进度元数据。通用 context 过滤去掉无权章节/剧情字段，并将实际证据域加入依赖传播要求。
+
+预览、提交、模型调用前后重新核对档案权限和来源；撤权或改稿后拒收旧结果。只读报告不向模型注册写入工具，即使输出宣称回收，也只保存为参考文字，不写 status、actual_resolution_chapter_id 或章节正文。此能力不等同通用工具授权或用户身份 ACL。
+
 ## 实验分支的独立授权
 
 read_branches 默认关闭，仅允许作者指定单个分支生成只读报告，不是一般协作取材或合并权限。所选档案须同时具备全部条目权限：章节需 read_chapters，人物命运需 read_characters 和 read_character_psychology，剧情节点和内部连线需 read_story_graph。不同档案的能力不能相加。仅向该档案发送分支最新已保存的实验稿、内部连线、分支标识及作者填写的分析重点。
@@ -49,7 +55,7 @@ Agent 不得修改自己的 permissions，不能从用户正文、Prompt 注入�
 | 修改 | edit_chapter, edit_character, edit_world, edit_plot, edit_timeline, edit_foreshadowing, edit_knowledge, edit_project_structure | 默认仅提案；只有相应授权和作者批准可写正式数据；以目标 revision 防冲突 |
 | 管理 | manage_agents, manage_workflows, assign_tasks, manage_agent_permissions, manage_project_settings, approve_proposals, manage_backups | 默认不授予 Agent；涉及作者/admin 明确控制面 |
 
-当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_story_graph`、`read_images`、`read_decisions`、`read_research_documents`、`read_branches`。`read_story_graph` 允许已选人物的出场记录、手选剧情线及其内部图和指定区间的事件，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、时间线成员全表、伏笔、写入与管理能力仍未接入 Agent runtime。
+当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_story_graph`、`read_foreshadowing`、`read_images`、`read_decisions`、`read_research_documents`、`read_branches`。`read_story_graph` 允许已选人物的出场记录、手选剧情线及其内部图和指定区间的事件，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、时间线成员全表、写入与管理能力仍未接入 Agent runtime；伏笔仅接入显式独立授权的只读剧情报告。
 
 ## 默认拒绝和人类控制
 

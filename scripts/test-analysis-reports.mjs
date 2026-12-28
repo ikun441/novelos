@@ -9,7 +9,7 @@ const compiled = ts.transpileModule(source, {
 }).outputText;
 const {
   allReports, checkReportCreated, checkReportDetail, checkReportOptions, checkReportPage, checkReportPreview, checkReportTrace, compareProblem,
-  eligibleProfiles, focusLength, isActive, needsTarget, profileAccess, reportBase, reportCancelPath, reportChanged, reportLastOffset,
+  eligibleProfiles, focusLength, foreshadowingReviewFocus, isActive, needsTarget, profileAccess, reportBase, reportCancelPath, reportChanged, reportLastOffset,
   reportLink, reportPath, reportQuery, reportRelation, reportRequest, sourceChanges,
 } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
 
@@ -48,6 +48,15 @@ function pageOf(items, total = items.length, novel_id = "book") {
   });
   return { novel_id, total, items: summaries };
 }
+
+test("伏笔审查重点只提供建议，正文权限单独披露", () => {
+  assert.match(foreshadowingReviewFocus, /正式回收须作者确认/);
+  assert.match(foreshadowingReviewFocus, /未读取章节正文/);
+  assert.doesNotMatch(profileAccess("plot"), /伏笔/);
+  assert.match(profileAccess("plot", { capabilities: ["read_story_graph", "read_foreshadowing"] }), /伏笔登记/);
+  assert.doesNotMatch(profileAccess("plot"), /章节正文/);
+  assert.match(profileAccess("plot", { capabilities: ["read_story_graph", "read_foreshadowing", "read_chapters"] }), /直接关联的章节正文/);
+});
 
 const draft = { scope: "book", target_id: null, profile_id: "editor", focus: "叙事节奏" };
 

@@ -8,6 +8,7 @@ AGENT_CAPABILITY_CODES = (
     "read_relationships",
     "read_world",
     "read_story_graph",
+    "read_foreshadowing",
     "read_branches",
     "read_decisions",
     "read_research_documents",
@@ -20,6 +21,11 @@ _CAPABILITY_SET = frozenset(AGENT_CAPABILITY_CODES)
 STORY_CONTEXT_TYPES = ("plot_line", "plot_node", "plot_edge", "story_event")
 _CHARACTER_PRIVATE_FIELDS = (
     "content", "notes", "character_profile", "jung", "bazi", "ocean",
+)
+_FORESHADOW_CHAPTER_FIELDS = (
+    "setup_chapter_id", "setup_chapter", "setup_paragraph", "planned_resolution_chapter_id",
+    "planned_resolution_chapter", "actual_resolution_chapter_id", "actual_resolution_chapter",
+    "latest_completed_chapter_id", "latest_completed_position", "is_overdue",
 )
 
 
@@ -60,6 +66,16 @@ def filter_agent_context(sources: list[dict], capabilities: set[str]) -> list[di
         elif source_type == "research_document":
             permitted = "read_research_documents" in capabilities
             filtered_content = content
+        elif source_type == "foreshadowing":
+            permitted = "read_foreshadowing" in capabilities
+            filtered_content = dict(content)
+            if "read_chapters" not in capabilities:
+                for field in _FORESHADOW_CHAPTER_FIELDS:
+                    filtered_content.pop(field, None)
+                if "chapter_evidence_authorized" in filtered_content:
+                    filtered_content["chapter_evidence_authorized"] = False
+            if "read_story_graph" not in capabilities:
+                filtered_content.pop("plot_node_ids", None)
         elif source_type in STORY_CONTEXT_TYPES:
             permitted = "read_story_graph" in capabilities
             filtered_content = content
@@ -112,6 +128,12 @@ def capabilities_for_context(sources: list[dict]) -> set[str]:
             capabilities.add("read_decisions")
         elif source_type == "research_document":
             capabilities.add("read_research_documents")
+        elif source_type == "foreshadowing":
+            capabilities.add("read_foreshadowing")
+            if any(field in content for field in _FORESHADOW_CHAPTER_FIELDS) or content.get("chapter_evidence_authorized"):
+                capabilities.add("read_chapters")
+            if "plot_node_ids" in content:
+                capabilities.add("read_story_graph")
         elif source_type in STORY_CONTEXT_TYPES:
             capabilities.add("read_story_graph")
         elif source_type == "entity":

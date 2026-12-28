@@ -128,6 +128,7 @@ type AgentCapability =
   | "read_relationships"
   | "read_world"
   | "read_story_graph"
+  | "read_foreshadowing"
   | "read_branches"
   | "read_decisions"
   | "read_research_documents"
@@ -141,6 +142,7 @@ const agentCapabilityOptions: { id: AgentCapability; label: string; detail: stri
   { id: "read_relationships", label: "人物关系", detail: "关系记录与双方认知" },
   { id: "read_world", label: "世界观与地点", detail: "仅限本次运行选中的设定" },
   { id: "read_story_graph", label: "剧情图与故事事件", detail: "协作可读取手选剧情线、所属节点及内部连线、指定时段事件和人物出场记录，不附带人物档案" },
+  { id: "read_foreshadowing", label: "伏笔登记（只读）", detail: "剧情报告可读取伏笔描述、真实含义及作者备注；旧档案默认不授予，关联章节正文另需章节读取权限，不允许自动回收" },
   { id: "read_branches", label: "实验分支", detail: "只分析已保存的实验稿，还需授予所含资料的读取权限" },
   { id: "read_images", label: "本次运行附带图片", detail: "协作消息中临时附加的图片" },
   { id: "read_decisions", label: "创作决策", detail: "仅限本轮手选的历史决策摘要，不含原稿与建议正文" },

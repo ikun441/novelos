@@ -1,5 +1,9 @@
 # NovelOS 数据库结构与迁移
 
+## 伏笔审查取材
+
+复用 foreshadowings、story_plot_node_references、chapters 与 analysis_reports，不新增字段或回填权限。新能力 read_foreshadowing 仅作为已有档案权限数组中的显式选项，旧数组保持原样。报告仅保存来源清单、摘要及非敏感授权快照，不写入伏笔状态和实际回收章。迁移 head 保持 0045_plot_node_notes，作品包仍为 v27。
+
 ## 人物移动与地点时间核对
 
 继续复用事件、引用、实体与多线成员，不新增表或写入推断事实。仅精确关系「移动人物」「出发地点」「到达地点」「发生地点」参与计算；移动人物同时加入生命边界核对。JSON/ZIP v27 恢复后按新 ID 重算，迁移 head 仍为 0045_plot_node_notes。
@@ -10,7 +14,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-文档同步至 v1.7.6：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，`0029_run_recovery` 为 run 增加图片请求、受限恢复标记及唯一续跑来源关系，`0030_agent_teams` 新增作品级团队及成员职责/依赖数据，`0031_proposals` 新增章节提案与逐项审批，`0032_proposal_reanalysis` 关联复核运行，`0033_workflow_engine` 新增工作流定义、运行、节点任务与日志，`0034_book_blueprints`、`0035_blueprint_grants` 增加蓝图与运行授权快照，`0036_research_library` 新增研究资料与引文，`0037_decision_log` 新增决策记录与关联，`0038_chapter_volumes` 增加卷和章节归属，`0039_analysis_reports` 增加分析报告，`0040_knowledge_search` 安装实体与决策全文索引，`0041_story_branches` 增加实验分支与版本，`0042_branch_reports` 允许报告关联实验分支，`0043_story_search` 为当前章节、剧情节点与剧情线增加本地全文索引，`0044_plot_levels` 保存本书剧情等级，`0045_plot_node_notes` 增加节点备注；密钥只存于本机 `.env.local`，不进入数据库。作品备份为 v27，已包含蓝图输入与快照、节点备注、剧情等级、决策、关联、实验分支与修订，尚未包含 Agent 档案、Provider、团队、Proposal、工作流、蓝图分工或分析报告。图片只在当前请求中转发，不存入 run/task。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案/Provider/团队和 Proposal 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+文档同步至 v1.7.7：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，`0029_run_recovery` 为 run 增加图片请求、受限恢复标记及唯一续跑来源关系，`0030_agent_teams` 新增作品级团队及成员职责/依赖数据，`0031_proposals` 新增章节提案与逐项审批，`0032_proposal_reanalysis` 关联复核运行，`0033_workflow_engine` 新增工作流定义、运行、节点任务与日志，`0034_book_blueprints`、`0035_blueprint_grants` 增加蓝图与运行授权快照，`0036_research_library` 新增研究资料与引文，`0037_decision_log` 新增决策记录与关联，`0038_chapter_volumes` 增加卷和章节归属，`0039_analysis_reports` 增加分析报告，`0040_knowledge_search` 安装实体与决策全文索引，`0041_story_branches` 增加实验分支与版本，`0042_branch_reports` 允许报告关联实验分支，`0043_story_search` 为当前章节、剧情节点与剧情线增加本地全文索引，`0044_plot_levels` 保存本书剧情等级，`0045_plot_node_notes` 增加节点备注；密钥只存于本机 `.env.local`，不进入数据库。作品备份为 v27，已包含蓝图输入与快照、节点备注、剧情等级、决策、关联、实验分支与修订，尚未包含 Agent 档案、Provider、团队、Proposal、工作流、蓝图分工或分析报告。图片只在当前请求中转发，不存入 run/task。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案/Provider/团队和 Proposal 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
 
 ## 正式蓝图建档
 

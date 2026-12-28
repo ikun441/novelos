@@ -12,7 +12,7 @@ import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { api, formatNumber } from "@/lib/api";
 import {
   allReports, checkReportCreated, checkReportDetail, checkReportOptions, checkReportPage, checkReportPreview, checkReportTrace,
-  compareProblem, eligibleProfiles, focusLength, focusLimit, isActive, needsTarget, profileAccess, reportBase,
+  compareProblem, eligibleProfiles, focusLength, focusLimit, foreshadowingReviewFocus, isActive, needsTarget, profileAccess, reportBase,
   reportCancelPath, reportChanged, reportLastOffset, reportLink, reportPageSize, reportPath, reportProblem, reportQuery,
   reportRelation, reportRequest, reportStatuses, sameSubject, scopeLabels, sourceChanges,
   type ReportDetail, type ReportDraft, type ReportFilters, type ReportLink, type ReportOptions, type ReportPage,
@@ -446,8 +446,14 @@ function Composer({ form, options, problem, disabled, change, close, run }: {
           <small>仅分析分支已保存的实验稿和内部连线，不读取正式作品、分支基线或未保存的编辑。</small>
           <small>同一档案须具备全部权限：{profileAccess(scope, profile, target)}。</small>
         </> : <small>{profile ? "档案可读" : "所需权限"}：{profileAccess(scope, profile)}。仅使用本书授权资料，报告自动存档。</small>}
+        {scope === "plot" && <small>{!profile?.capabilities.includes("read_foreshadowing")
+          ? "当前未授权伏笔登记，不读取伏笔。审查伏笔需在档案中额外授予只读伏笔权限。"
+          : <>伏笔审查只提出建议，正式回收须作者在伏笔档案确认。{!profile.capabilities.includes("read_chapters") && "当前未授权章节正文，不能核实实际回收。"}</>}</small>}
         {problem && <small role="status" className={length > focusLimit || previous && !target ? "ar-danger" : ""}>{problem}</small>}
       </div>
+      {!previous && scope === "plot" && <button type="button" className="ar-btn" disabled={!profile?.capabilities.includes("read_foreshadowing")} onClick={() => {
+        if (!focus.trim() || window.confirm("用伏笔审查重点替换当前输入？")) change({ ...draft, focus: foreshadowingReviewFocus });
+      }}>填入伏笔审查重点</button>}
       <CreateButton size="sm" icon={<Sparkles size={14} />} disabled={disabled || !!problem} onClick={run}>
         {previous ? "提交追踪" : "开始分析"}
       </CreateButton>
@@ -588,7 +594,7 @@ function Reader({ panel, read, rerun, busy, pin, sameTarget }: {
 const sourceTypes: Record<string, string> = {
   novel: "作品", book: "全书", volume: "卷", chapter: "章节", character: "人物", character_psychology: "心理档案",
   character_domain: "人物记录", relationship: "人物关系", plot: "剧情", plot_node: "剧情节点", plot_line: "剧情线",
-  plot_edge: "剧情连线", world: "世界观", entity: "设定",
+  plot_edge: "剧情连线", foreshadowing: "伏笔登记", world: "世界观", entity: "设定",
   branch: "分支快照", branch_chapter: "分支章节稿", branch_character: "分支人物命运",
   branch_plot_node: "分支剧情节点", branch_plot_edge: "分支内部连线",
 };

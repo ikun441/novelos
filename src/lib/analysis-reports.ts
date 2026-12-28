@@ -4,6 +4,7 @@ export const reportStatuses = {
 } as const;
 export const reportPageSize = 20;
 export const focusLimit = 1000;
+export const foreshadowingReviewFocus = "逐项审查伏笔的埋设、表层与真实含义、计划与实际回收及超期提醒；按已授权的来源给出回收建议和证据。计划不等于实际回收；未读取章节正文时明确证据不足，不确认已回收。正式回收须作者确认，不修改伏笔状态。";
 export type ReportScope = keyof typeof scopeLabels;
 export type ReportStatus = keyof typeof reportStatuses;
 export type ReportSubject = { scope: ReportScope; target_id: string | null };
@@ -109,6 +110,10 @@ export function profileAccess(scope: ReportScope, profile?: Pick<ReportProfile, 
   }
   const labels: string[] = [accessLabels[required[scope]]];
   if (scope === "volume") labels.unshift("卷摘要");
+  if (scope === "plot" && profile?.capabilities.includes("read_foreshadowing")) {
+    labels.push("伏笔登记");
+    if (profile.capabilities.includes("read_chapters")) labels.push("伏笔直接关联的章节正文与完成进度");
+  }
   if (scope === "world" && profile?.capabilities.includes("read_relationships")) labels.push("设定关联");
   if (scope === "character") {
     if (profile?.capabilities.includes("read_character_psychology")) labels.push("心理档案与状态记录");
