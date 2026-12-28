@@ -2,6 +2,23 @@
 
 项目正在开发中，部分工作台功能仍在完善。
 
+<!-- project-film:start -->
+
+## 90 秒项目短片
+
+<a href=".github/media/promo.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset=".github/media/poster.png">
+    <img src=".github/media/preview.gif" alt="NovelOS · 90 秒项目短片" width="960">
+  </picture>
+</a>
+
+[观看完整短片](.github/media/promo.mp4) · [静态封面](.github/media/poster.png) · [中文字幕](.github/media/captions.vtt) · [可编辑源码](.github/media/promo-source.zip)
+
+90 秒 · 1080p · 原创配乐。功能动效采用已标注的示例数据，具体能力与限制以本文档为准。
+
+<!-- project-film:end -->
+
 ## 功能
 
 - 创作决策记录：按作品保存设定前后对照、理由和作者决定，可关联人物、章节、剧情节点或提案。替代旧决定会保留历史。章节审批自动留档，重新提交曾被否决的相同建议须补充新原文证据。可手选决策摘要提供给获授权的 Agent。
