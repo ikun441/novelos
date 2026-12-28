@@ -53,6 +53,176 @@ function deferred() {
   return { promise, release, fail };
 }
 
+const sourceEdge = { id: "连线/甲#", novel_id: source.novel_id, revision: 3, source: source.id, target: other.id,
+  source_title: source.title, target_title: other.title, kind: "条件", condition: "旧条件",
+  condition_expression: { op: "all", items: [{ op: "equals", field: "node.status", value: "计划中" }, { op: "not", item: { op: "exists", field: "reference.exists", value: null } }] } };
+const graphWithEdge = { ...graph, edges: [sourceEdge] };
+const replaceEdge = (snapshot, saved) => ({ ...snapshot, edges: snapshot.edges.map(edge => edge.id === saved.id ? saved : edge) });
+const edgeConditionInput = view => view.render().find(item => item.props.className === "plot-edge-condition")?.props;
+function changeEdge(view, condition = "新条件") {
+  view.find("编辑剧情连线").onClick();
+  edgeConditionInput(view).onChange({ target: { value: condition } });
+}
+
+test("节点、连线及布局混合撤销按当前 revision 保存，嵌套条件和备注均保留", async () => {
+  const editedNode = { ...source, title: "返航", revision: 9 };
+  const nodeGraph = replaceNode(graphWithEdge, editedNode);
+  const edited = { ...sourceEdge, condition: "新条件", revision: 4 };
+  const editedGraph = replaceEdge(nodeGraph, edited);
+  const arranged = layoutReceipt(editedGraph);
+  const undoneLayout = layoutReceipt(arranged, positionsOf(editedGraph));
+  const undoneEdge = { ...sourceEdge, revision: 5 };
+  const undoneEdgeGraph = replaceEdge(undoneLayout, undoneEdge);
+  const undoneNode = { ...source, revision: 12 };
+  const undoneNodeGraph = replaceNode(undoneEdgeGraph, undoneNode);
+  const redoneNode = { ...editedNode, revision: 13 };
+  const redoneNodeGraph = replaceNode(undoneNodeGraph, redoneNode);
+  const redoneEdge = { ...edited, revision: 6 };
+  const view = await board([], [nodeGraph, editedGraph, undoneEdgeGraph, undoneNodeGraph, redoneNodeGraph, replaceEdge(redoneNodeGraph, redoneEdge)], [],
+    [arranged, undoneLayout], [editedNode, undoneNode, redoneNode], { initialGraph: graphWithEdge, edgeResponses: [edited, undoneEdge, redoneEdge] });
+  changeTitle(view, "返航"); view.find("保存节点").onClick(); await flush();
+  changeEdge(view); view.find("保存连线").onClick(); await flush();
+  assert.deepEqual(JSON.parse(view.edgeEdits[0].body), { ...operations.plotEdgeEditSnapshot(edited), revision: 3 });
+  assert.equal(view.edgeEdits[0].path, "/plot-edges/" + encodeURIComponent(sourceEdge.id));
+  view.find("自动布局").onClick(); await flush();
+  for (let index = 0; index < 3; index++) { view.find("撤销操作").onClick(); await flush(); }
+  assert.deepEqual(JSON.parse(view.edgeEdits[1].body), { ...operations.plotEdgeEditSnapshot(sourceEdge), revision: 4 });
+  assert.deepEqual(JSON.parse(view.edits[1].body), { ...operations.plotNodeEditSnapshot(source), revision: 11 });
+  assert.equal(view.find("撤销操作").disabled, true);
+  for (let index = 0; index < 2; index++) { view.find("重做操作").onClick(); await flush(); }
+  assert.deepEqual(JSON.parse(view.edgeEdits[2].body), { ...operations.plotEdgeEditSnapshot(edited), revision: 5 });
+  assert.equal(view.find("重做操作").disabled, false);
+  assert.match(view.messages.at(-1), /已重做连线编辑/);
+});
+
+test("连线编辑即时互斥，回执和整图刷新完成前锁定表单、缩放及其他写入", async () => {
+  const pending = deferred(), reload = deferred();
+  const edited = { ...sourceEdge, condition: "新条件", revision: 4 };
+  const view = await board([], [reload.promise], [], [], [], { initialGraph: graphWithEdge, edgeResponses: [pending.promise] });
+  changeEdge(view);
+  const action = view.find("保存连线");
+  action.onClick(); action.onClick();
+  assert.equal(view.edgeEdits.length, 1);
+  assert.equal(view.render().find(item => item.props.className === "plot-edge-form").props.inert, true);
+  assert.equal(view.find("放大剧情图").disabled, true);
+  assert.equal(view.find("编辑剧情连线").disabled, true);
+  pending.release(edited); await flush();
+  action.onClick(); assert.equal(view.edgeEdits.length, 1);
+  assert.deepEqual(view.messages, []);
+  reload.release(replaceEdge(graphWithEdge, edited)); await flush();
+  assert.equal(view.find("撤销操作").disabled, false);
+  assert.equal(edgeConditionInput(view), undefined);
+  assert.equal(view.messages.at(-1), "剧情连线已更新。");
+});
+
+test("连线异常回执保留草稿，只读刷新后清空历史，不自动重发", async () => {
+  for (const patch of [{ novel_id: "foreign" }, { id: "foreign" }, { revision: 5 }, { condition: "错误条件" }, { condition_expression: null }]) {
+    const view = await board([], [graphWithEdge], [], [], [], { initialGraph: graphWithEdge, edgeResponses: [{ ...sourceEdge, condition: "新条件", revision: 4, ...patch }] });
+    changeEdge(view); view.find("保存连线").onClick(); await flush();
+    assert.equal(edgeConditionInput(view).value, "新条件");
+    assert.match(view.messages.at(-1), /回执/);
+    assert.equal(view.edgeEdits.length, 1);
+    assert.equal(view.find("撤销操作").disabled, true);
+  }
+});
+
+test("连线确认写入但刷新失败时明确已保存，禁止重发且不创建逆操作", async () => {
+  const reload = deferred(), edited = { ...sourceEdge, condition: "新条件", revision: 4 };
+  const view = await board([], [reload.promise], [], [], [], { initialGraph: graphWithEdge, edgeResponses: [edited] });
+  changeEdge(view); view.find("保存连线").onClick(); await flush();
+  reload.fail(new Error("读取失败")); await flush();
+  assert.equal(view.edgeEdits.length, 1);
+  assert.match(view.messages.at(-1), /连线已保存.*刷新失败.*无需再次提交/);
+  assert.equal(view.find("撤销操作").disabled, true);
+  assert.equal(edgeConditionInput(view), undefined);
+});
+
+test("连线写入后其他节点或结构已变化，保存成功但不保留失效混合历史", async () => {
+  const edited = { ...sourceEdge, condition: "新条件", revision: 4 };
+  const changed = { ...replaceEdge(graphWithEdge, edited), nodes: [{ ...source, revision: 9 }, other] };
+  const view = await board([], [changed], [], [], [], { initialGraph: graphWithEdge, edgeResponses: [edited] });
+  changeEdge(view); view.find("保存连线").onClick(); await flush();
+  assert.match(view.messages.at(-1), /另有变化.*清空/);
+  assert.equal(view.find("撤销操作").disabled, true);
+});
+
+test("连线撤销遇到外窗改稿冲突，只刷新不重试并清空失效历史", async () => {
+  const pending = deferred(), edited = { ...sourceEdge, condition: "新条件", revision: 4 };
+  const fresh = replaceEdge(graphWithEdge, edited);
+  const newer = replaceEdge(fresh, { ...edited, revision: 5, condition: "外窗条件" });
+  const view = await board([], [fresh, newer], [], [], [], { initialGraph: graphWithEdge, edgeResponses: [edited, pending.promise] });
+  changeEdge(view); view.find("保存连线").onClick(); await flush();
+  view.find("撤销操作").onClick(); pending.fail(new Error("409 版本冲突")); await flush();
+  assert.equal(JSON.parse(view.edgeEdits[1].body).revision, 4);
+  assert.equal(view.edgeEdits.length, 2);
+  assert.match(view.messages.at(-1), /409/);
+  assert.equal(view.find("撤销操作").disabled, true);
+  assert.equal(view.find("重做操作").disabled, true);
+});
+
+test("连线保存与刷新期间卸载，取消请求且丢弃迟到通知和历史", async () => {
+  for (const stage of ["write", "refresh"]) {
+    const pending = deferred(), edited = { ...sourceEdge, condition: "新条件", revision: 4 };
+    const view = await board([], stage === "refresh" ? [pending.promise] : [], [], [], [],
+      { initialGraph: graphWithEdge, edgeResponses: [stage === "write" ? pending.promise : edited] });
+    changeEdge(view); view.find("保存连线").onClick(); await flush();
+    const signal = view.edgeEdits[0].signal;
+    view.unmount();
+    assert.equal(signal.aborted, true);
+    pending.release(stage === "write" ? edited : replaceEdge(graphWithEdge, edited)); await flush();
+    assert.deepEqual(view.messages, []);
+    assert.equal(view.find("撤销操作").disabled, true);
+  }
+});
+
+test("节点草稿或未保存剧情线归属阻止打开连线编辑，切书清理连线草稿", async () => {
+  const nextGraph = { ...graphWithEdge, novel_id: "next", plot_lines: lines.map(line => ({ ...line, novel_id: "next" })), nodes: graphWithEdge.nodes.map(node => ({ ...node, novel_id: "next" })), edges: [{ ...sourceEdge, novel_id: "next" }] };
+  const view = await board([], [nextGraph], [], [], [], { initialGraph: graphWithEdge });
+  view.find("编辑节点").onClick();
+  assert.equal(view.find("编辑剧情连线"), undefined);
+  assert.equal(edgeConditionInput(view), undefined);
+  view.find("关闭节点编辑").onClick();
+  const check = view.checks()[0]; check.onChange({ target: { checked: !check.checked } });
+  view.find("编辑剧情连线").onClick(); assert.equal(edgeConditionInput(view), undefined);
+  check.onChange({ target: { checked: check.checked } });
+  changeEdge(view); assert.equal(edgeConditionInput(view).value, "新条件");
+  view.changeBook("next"); await flush();
+  assert.equal(edgeConditionInput(view), undefined);
+  assert.equal(view.find("撤销操作").disabled, true);
+});
+
+test("切书终止旧连线请求，迟到结果不能覆盖或解除新书布局保存锁", async () => {
+  const first = deferred(), second = deferred();
+  const edited = { ...sourceEdge, condition: "新条件", revision: 4 };
+  const nextGraph = { ...graphWithEdge, novel_id: "next", plot_lines: lines.map(line => ({ ...line, novel_id: "next" })), nodes: graphWithEdge.nodes.map(node => ({ ...node, novel_id: "next" })), edges: [{ ...sourceEdge, novel_id: "next" }] };
+  const view = await board([], [nextGraph], [], [second.promise], [], { initialGraph: graphWithEdge, edgeResponses: [first.promise] });
+  changeEdge(view); view.find("保存连线").onClick();
+  const oldSignal = view.edgeEdits[0].signal;
+  view.changeBook("next"); await flush();
+  assert.equal(oldSignal.aborted, true);
+  assert.equal(edgeConditionInput(view), undefined);
+  view.find("自动布局").onClick();
+  first.release(edited); await flush();
+  assert.equal(view.find("放大剧情图").disabled, true);
+  assert.deepEqual(view.messages, []);
+  second.release(layoutReceipt(nextGraph)); await flush();
+  assert.equal(view.find("放大剧情图").disabled, false, JSON.stringify({ messages: view.messages, layouts: view.layouts }));
+  assert.equal(view.find("撤销操作").disabled, false);
+  assert.equal(view.messages.length, 1);
+});
+
+test("连线草稿发生冲突后保持原 revision，不用只读刷新抬升基线", async () => {
+  const pending = deferred();
+  const updated = { ...sourceEdge, condition: "外窗条件", revision: 4 };
+  const view = await board([], [replaceEdge(graphWithEdge, updated)], [], [], [], { initialGraph: graphWithEdge, edgeResponses: [pending.promise] });
+  changeEdge(view); view.find("保存连线").onClick();
+  pending.fail(new Error("409 版本冲突")); await flush();
+  assert.equal(edgeConditionInput(view).value, "新条件");
+  view.find("保存连线").onClick(); await flush();
+  assert.equal(view.edgeEdits.length, 1);
+  assert.match(view.messages.at(-1), /版本已变化/);
+});
+
 test("仅对同书已保存节点发起请求，校验路径与版本；不采信串书、原 ID 或残缺回执", async () => {
   let requests = 0;
   const client = library({}, async () => { requests++; return created(); });
@@ -117,19 +287,20 @@ function mount(create) {
   return { render, unmount: () => slots.forEach(slot => { if (typeof slot?.current === "function") slot.current(); }) };
 }
 
-async function board(responses, graphs = [], history = [], layoutResponses = [], nodeResponses = []) {
-  const writes = [], reads = [], messages = [], layouts = [], edits = [];
-  const snapshots = [graph, ...graphs];
+async function board(responses, graphs = [], history = [], layoutResponses = [], nodeResponses = [], { initialGraph = graph, edgeResponses = [] } = {}) {
+  const writes = [], reads = [], messages = [], layouts = [], edits = [], edgeEdits = [];
+  const snapshots = [initialGraph, ...graphs];
   let novelId = source.novel_id;
   async function api(path, options) {
     if (options) {
       if (path.startsWith("/plot-nodes/")) { edits.push({ path, ...options }); return nodeResponses.shift(); }
+      if (path.startsWith("/plot-edges/")) { edgeEdits.push({ path, ...options }); return edgeResponses.shift(); }
       assert.match(path, /plot-graph\/(layout|positions)$/);
       layouts.push({ path, ...options });
       return layoutResponses.shift();
     }
     reads.push(path);
-    if (path.endsWith("/plot-graph")) return snapshots.shift() ?? graph;
+    if (path.endsWith("/plot-graph")) return snapshots.shift() ?? initialGraph;
     if (path.endsWith("/analysis")) return { unreachable_node_ids: [], cycle_node_ids: [], conditional_edges_without_text: [], invalid_condition_edge_ids: [] };
     if (path.endsWith("/history")) return history;
     return [];
@@ -156,7 +327,7 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
   const filter = () => find("按剧情线筛选");
   const canvas = () => view.render().find(item => item.props.className === "plot-canvas plot-canvas-live")?.props;
   const node = identifier => view.render().find(item => item.props["data-plot-node"] === identifier)?.props;
-  return { ...view, find, checks, filter, active, canvas, node, writes, reads, messages, edits,
+  return { ...view, find, checks, filter, active, canvas, node, writes, reads, messages, edits, edgeEdits,
     changeBook: identifier => { novelId = identifier; view.render(); }, copyButton: () => find("复制节点"), layouts };
 }
 

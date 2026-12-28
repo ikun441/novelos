@@ -13,7 +13,7 @@ import { checkedPlotLayout, clampPlotPosition, plotGraphCanvasSize } from "@/lib
 import "./plot-graph-viewport.css";
 import { clampPlotZoom, fitPlotZoom, plotZoomMaximum, plotZoomMinimum, plotZoomScroll } from "@/lib/plot-graph-viewport";
 import { requestPlotNodeCopy } from "@/lib/plot-node-copy";
-import { advancePlotHistory, canRetainPlotHistory, checkedPlotNodeEdit, plotNodeEditSnapshot, type PlotNodeEdit, type PlotOperationHistory } from "@/lib/plot-graph-history";
+import { advancePlotHistory, canRetainPlotHistory, canRetainPlotEdgeHistory, checkedPlotEdgeEdit, checkedPlotNodeEdit, plotEdgeEditSnapshot, plotNodeEditSnapshot, type PlotEdgeEdit, type PlotNodeEdit, type PlotOperationHistory } from "@/lib/plot-graph-history";
 import { foreshadowingPlotLinks } from "@/lib/foreshadowing-links";
 import { describePlotNodeNotes, plotNodeNotesForSave, preserveLayoutNotes, readPlotNodeNotes } from "@/lib/plot-node-notes";
 import {
@@ -318,6 +318,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const copyRequestRef = useRef<AbortController | null>(null);
   const layoutRequestRef = useRef<AbortController | null>(null);
   const nodeEditRequestRef = useRef<AbortController | null>(null);
+  const edgeEditRequestRef = useRef<AbortController | null>(null);
   const revealCopyRef = useRef("");
   const boardRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<PlotGraphWithLines | null>(null);
@@ -329,6 +330,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   useEffect(() => {
     historyRequestRef.current += 1;
     setDraft(null);
+    resetEdgeForm();
     setHistoryPanel(null);
     setHistoryEdgeSelection("");
     return () => { historyRequestRef.current += 1; };
@@ -380,6 +382,10 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       nodeEditRequestRef.current = null;
       markSaving(false);
     }
+    if (edgeEditRequestRef.current?.signal.aborted) {
+      edgeEditRequestRef.current = null;
+      markSaving(false);
+    }
     if (copyRequestRef.current?.signal.aborted) {
       copyRequestRef.current = null;
       markSaving(false);
@@ -391,6 +397,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       copyRequestRef.current?.abort();
       layoutRequestRef.current?.abort();
       nodeEditRequestRef.current?.abort();
+      edgeEditRequestRef.current?.abort();
       revealCopyRef.current = "";
     };
   }, [refresh]);
@@ -590,7 +597,11 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     const operation = entries.at(-1);
     if (!current || !operation || loading || loadError || savingRef.current || dragRef.current || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
     if (operation.kind === "layout") await persistLayout(current, operation.positions, direction);
-    else {
+    else if (operation.kind === "edge") {
+      const edge = current.edges.find(edge => edge.id === operation.edgeId);
+      if (!edge) { setOperationHistory({ past: [], future: [] }); return; }
+      await persistEdgeEdit(current, edge, operation.value, direction);
+    } else {
       const node = current.nodes.find(node => node.id === operation.nodeId);
       if (!node) { setOperationHistory({ past: [], future: [] }); return; }
       await persistNodeEdit(current, node, operation.value, direction);
@@ -703,7 +714,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   function openNewNode() {
-    if (savingRef.current || dragRef.current || draft) return;
+    if (savingRef.current || dragRef.current || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
     const index = nodes.length;
     setSelectedId(""); setReferenceTargetId(""); setReferenceRelation("关联剧情"); setReferenceEvidence("");
     setDraft({ original: null, notes: readPlotNodeNotes(), title: "", summary: "", kind: "自定义", level: "C", status: "草稿", x: 12 + (index % 4) * 24, y: 18 + (Math.floor(index / 4) % 3) * 27, references: [] });
@@ -719,7 +730,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   function openNewEdge() {
-    if (savingRef.current || dragRef.current) return;
+    if (savingRef.current || dragRef.current || loading || loadError || draft || plotLineDraft || assignmentChanged) return;
     const source = selectedNode?.id ?? nodes[0]?.id ?? "";
     setEditingEdge(null); setEdgeFormOpen(true); setEdgeSource(source);
     setEdgeTarget(nodes.find((node) => node.id !== source)?.id ?? ""); setEdgeKind("普通");
@@ -727,8 +738,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   function openEdgeEditor(edge: PlotEdgeRecord) {
-    if (savingRef.current || dragRef.current) return;
-    setEditingEdge(edge); setEdgeFormOpen(true); setEdgeSource(edge.source); setEdgeTarget(edge.target);
+    if (savingRef.current || dragRef.current || loading || loadError || draft || edgeFormOpen || plotLineDraft || assignmentChanged || edge.novel_id !== novelId) return;
+    setEditingEdge(structuredClone(edge)); setEdgeFormOpen(true); setEdgeSource(edge.source); setEdgeTarget(edge.target);
     setEdgeKind(edge.kind); setEdgeCondition(edge.condition);
     setEdgeConditionMode(edge.condition_expression ? "declarative" : "text");
     setEdgeConditionDraft(conditionDraftFromValue(edge.condition_expression));
@@ -864,21 +875,66 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     finally { markSaving(false); }
   }
 
+  async function persistEdgeEdit(before: PlotGraphWithLines, original: PlotEdgeRecord, value: PlotEdgeEdit, direction?: "undo" | "redo") {
+    if (before.novel_id !== novelId || original.novel_id !== novelId || savingRef.current) return;
+    const controller = new AbortController();
+    const previousHistory = operationHistory;
+    edgeEditRequestRef.current = controller;
+    markSaving(true);
+    let confirmed = false;
+    try {
+      const response = await api<PlotEdgeRecord>("/plot-edges/" + encodeURIComponent(original.id), {
+        method: "PUT", signal: controller.signal, body: JSON.stringify({ ...value, revision: original.revision }),
+      });
+      if (controller.signal.aborted || edgeEditRequestRef.current !== controller) return;
+      const saved = checkedPlotEdgeEdit(original, response, value);
+      confirmed = true;
+      historyRequestRef.current += 1;
+      setHistoryPanel(null);
+      resetEdgeForm();
+      const reloaded = await refresh();
+      if (controller.signal.aborted || edgeEditRequestRef.current !== controller) return;
+      const retained = reloaded && canRetainPlotEdgeHistory(before, graphRef.current, saved);
+      if (retained) setOperationHistory(advancePlotHistory(previousHistory, {
+        kind: "edge", edgeId: original.id, value: plotEdgeEditSnapshot(original),
+      }, direction));
+      onNotify(!reloaded ? "连线已保存，但刷新失败。请重新载入核对，无需再次提交。"
+        : !retained ? "连线已保存，剧情图另有变化，本次操作历史已清空。"
+        : direction === "undo" ? "已撤销连线编辑并保存。" : direction === "redo" ? "已重做连线编辑并保存。" : "剧情连线已更新。");
+    } catch (error) {
+      if (controller.signal.aborted || edgeEditRequestRef.current !== controller) return;
+      onNotify(confirmed ? "连线已保存，请重新载入核对，无需再次提交。"
+        : error instanceof Error ? error.message : "无法确认连线保存结果，请重新载入核对，勿重复提交。");
+      await refresh();
+    } finally {
+      if (edgeEditRequestRef.current === controller && !controller.signal.aborted) {
+        edgeEditRequestRef.current = null;
+        markSaving(false);
+      }
+    }
+  }
+
   async function saveEdge() {
-    if (savingRef.current || dragRef.current) return;
+    if (savingRef.current || dragRef.current || loading || loadError || draft || plotLineDraft || assignmentChanged) return;
     if (!edgeSource || !edgeTarget || edgeSource === edgeTarget) { onNotify("请选择两个不同的剧情节点。"); return; }
     const conditionExpression = buildConditionExpression();
     if (edgeConditionMode === "declarative" && !conditionExpression) { onNotify("请填写声明式条件值，或选择“存在”。"); return; }
+    const payload = { source: edgeSource, target: edgeTarget, kind: edgeKind, condition: edgeCondition.trim(), condition_expression: conditionExpression };
+    if (editingEdge) {
+      const before = graphRef.current;
+      const current = before?.edges.find(edge => edge.id === editingEdge.id);
+      if (!before || editingEdge.novel_id !== novelId || !current || current.revision !== editingEdge.revision) {
+        onNotify("连线版本已变化，请保留修改内容并重新打开连线。"); return;
+      }
+      await persistEdgeEdit(before, editingEdge, payload);
+      return;
+    }
     markSaving(true);
     try {
-      const payload = { source: edgeSource, target: edgeTarget, kind: edgeKind, condition: edgeCondition.trim(), condition_expression: conditionExpression };
-      await api<PlotEdgeRecord>(editingEdge ? `/plot-edges/${editingEdge.id}` : `/novels/${novelId}/plot-edges`, {
-        method: editingEdge ? "PUT" : "POST",
-        body: JSON.stringify(editingEdge ? { ...payload, revision: editingEdge.revision } : payload),
-      });
-      resetEdgeForm(); await refresh(); onNotify(editingEdge ? "剧情连线已更新。" : "剧情连线已创建。");
+      await api<PlotEdgeRecord>("/novels/" + encodeURIComponent(novelId) + "/plot-edges", { method: "POST", body: JSON.stringify(payload) });
+      resetEdgeForm(); await refresh(); onNotify("剧情连线已创建。");
     }
-    catch (error) { onNotify(error instanceof Error ? error.message : editingEdge ? "剧情连线更新失败。" : "剧情连线创建失败。"); }
+    catch (error) { onNotify(error instanceof Error ? error.message : "剧情连线创建失败。"); }
     finally { markSaving(false); }
   }
 
@@ -961,20 +1017,20 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
           <PlotLevelSettings key={novelId} novelId={novelId} saved={savedLevels} onSaved={setLevelConfig} />
           <CreateButton size="sm" disabled={busy || !!draft || edgeFormOpen} onClick={() => plotLineDraft ? (setPlotLineDraft(null), setPlotLineEditorId(null)) : openPlotLineEditor()}><Plus size={12} />{plotLineDraft ? "取消编辑" : "新增剧情线"}</CreateButton>
           {plotLineFilter !== "all" && (() => { const activeLine = plotLines.find((line) => line.id === plotLineFilter); return activeLine ? <><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen} onClick={() => openPlotLineEditor(activeLine)}><Pencil size={12} />编辑剧情线</button><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen} onClick={() => void deletePlotLine(activeLine)}><Trash2 size={12} />删除剧情线</button></> : null; })()}
-          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.past.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("undo")} title="撤销本次会话中的节点编辑、拖动或自动布局（Ctrl / ⌘ Z）；新建、删除及其他图结构修改后清空历史"><Undo2 size={12} />撤销操作</button>
-          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.future.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("redo")} title="重做节点编辑或布局（Ctrl / ⌘ Shift Z）"><Redo2 size={12} />重做操作</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.past.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("undo")} title="撤销本次会话中的节点/连线编辑、拖动或自动布局（Ctrl / ⌘ Z）；新建、删除及其他图结构修改后清空历史"><Undo2 size={12} />撤销操作</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.future.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("redo")} title="重做节点/连线编辑或布局（Ctrl / ⌘ Shift Z）"><Redo2 size={12} />重做操作</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !nodes.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void applyLayout()}><LayoutGrid size={12} />自动布局</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("json")} title="导出当前已保存的剧情图数据，非完整作品备份"><Download size={12} />JSON</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("svg")} title="导出静态 SVG 剧情图"><Download size={12} />SVG</button>
           <button type="button" className="planning-secondary" disabled={busy || !selectedNode} onClick={() => selectedNode && void openHistory("node", selectedNode.id, selectedNode.title)}><History size={12} />节点历史</button>
           <GlassSelect label={<span className="sr-only">选择要查看历史的连线</span>} value={historyEdgeSelection || null} placeholder="连线历史" onValueChange={(value) => { setHistoryEdgeSelection(value ?? ""); const edge = edges.find((item) => item.id === value); if (edge) void openHistory("edge", edge.id, edge.source_title + " → " + edge.target_title); }} options={edges.map((edge) => ({ value: edge.id, label: edge.source_title + " → " + edge.target_title }))} density="compact" disabled={busy || !edges.length} className="novel-glass-select plot-history-edge-select" />
           <button type="button" className="planning-secondary" disabled={busy} onClick={() => void openDeletedHistory()}><History size={12} />已删除</button>
-          <button className="planning-secondary" disabled={busy || nodes.length < 2} onClick={() => edgeFormOpen ? resetEdgeForm() : openNewEdge()}>{edgeFormOpen ? "取消编辑" : "添加连线"}</button>
-          <CreateButton size="sm" disabled={busy || !novelId || !!draft} onClick={openNewNode}><Plus size={13} />添加节点</CreateButton>
+          <button className="planning-secondary" disabled={busy || nodes.length < 2 || !!draft || !!plotLineDraft || assignmentChanged} onClick={() => edgeFormOpen ? resetEdgeForm() : openNewEdge()}>{edgeFormOpen ? "取消编辑" : "添加连线"}</button>
+          <CreateButton size="sm" disabled={busy || !novelId || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={openNewNode}><Plus size={13} />添加节点</CreateButton>
         </div>
       </header>
       {plotLineDraft && <div className="plot-line-form" aria-busy={saving}><div className="plot-line-form-heading"><strong>{plotLineEditorId ? "编辑剧情线" : "新建剧情线"}</strong><small>剧情线可独立筛选，并支持为节点设置多个归属。</small></div><div className="plot-line-form-fields"><label className="plot-line-form-name"><span>名称</span><input className="story-data-input" autoFocus maxLength={120} value={plotLineDraft.name} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, name: event.target.value })} placeholder="例如：北境继承主线" /></label><GlassSelect label="剧情线类型" value={plotLineDraft.kind} onValueChange={(value) => value && setPlotLineDraft({ ...plotLineDraft, kind: value as PlotLineKind })} options={plotLineKinds} density="compact" className="novel-glass-select" /><label className="plot-line-form-description"><span>说明</span><input className="story-data-input" maxLength={4000} value={plotLineDraft.description} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, description: event.target.value })} placeholder="这条剧情线的叙事重点（可选）" /></label><label className="plot-line-form-color"><span>颜色</span><input type="color" value={plotLineDraft.color} onChange={(event) => setPlotLineDraft({ ...plotLineDraft, color: event.target.value.toUpperCase() })} aria-label="剧情线颜色" /></label></div><div className="plot-line-form-actions"><button className="planning-secondary" disabled={saving} onClick={() => { setPlotLineDraft(null); setPlotLineEditorId(null); }}>取消</button><CreateButton size="sm" disabled={saving || !plotLineDraft.name.trim()} onClick={() => void savePlotLine()}><Check size={12} />{saving ? "保存中…" : plotLineEditorId ? "保存剧情线" : "创建剧情线"}</CreateButton></div></div>}
-      {edgeFormOpen && <div className="plot-edge-form"><div className="plot-edge-form-row"><GlassSelect label={<span className="sr-only">起点节点</span>} value={edgeSource || null} placeholder="起点" onValueChange={(value) => value && setEdgeSource(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><ArrowRight size={14} /><GlassSelect label={<span className="sr-only">终点节点</span>} value={edgeTarget || null} placeholder="终点" onValueChange={(value) => value && setEdgeTarget(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">连线类型</span>} value={edgeKind} onValueChange={(value) => setEdgeKind((value ?? "普通") as PlotEdgeKind)} options={edgeKinds} density="compact" className="novel-glass-select" /></div><div className="plot-edge-condition-row"><GlassSelect label={<span className="sr-only">条件模式</span>} value={edgeConditionMode} onValueChange={(value) => setEdgeConditionMode((value ?? "text") as "text" | "declarative")} options={conditionModes} density="compact" className="novel-glass-select" /><input className="plot-edge-condition" maxLength={4000} value={edgeCondition} onChange={(event) => setEdgeCondition(event.target.value)} placeholder="条件说明（可选）" /><button className="planning-icon-button" disabled={saving} aria-label="保存连线" onClick={() => void saveEdge()}><Check size={14} /></button></div>{edgeConditionMode === "declarative" && <div className="plot-condition-editor"><div className="plot-condition-editor-heading"><span>组合条件</span><small>可嵌套全部满足、任一满足与否定条件</small><div><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createGroupDraft())}>添加组合</button><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createNotDraft())}>添加否定</button></div></div><ConditionEditor draft={edgeConditionDraft} onChange={setEdgeConditionDraft} /></div>}</div>}
+      {edgeFormOpen && <div className="plot-edge-form" inert={saving} aria-busy={saving}><div className="plot-edge-form-row"><GlassSelect label={<span className="sr-only">起点节点</span>} value={edgeSource || null} placeholder="起点" onValueChange={(value) => value && setEdgeSource(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><ArrowRight size={14} /><GlassSelect label={<span className="sr-only">终点节点</span>} value={edgeTarget || null} placeholder="终点" onValueChange={(value) => value && setEdgeTarget(value)} options={nodeOptions} density="compact" className="novel-glass-select" /><GlassSelect label={<span className="sr-only">连线类型</span>} value={edgeKind} onValueChange={(value) => setEdgeKind((value ?? "普通") as PlotEdgeKind)} options={edgeKinds} density="compact" className="novel-glass-select" /></div><div className="plot-edge-condition-row"><GlassSelect label={<span className="sr-only">条件模式</span>} value={edgeConditionMode} onValueChange={(value) => setEdgeConditionMode((value ?? "text") as "text" | "declarative")} options={conditionModes} density="compact" className="novel-glass-select" /><input className="plot-edge-condition" maxLength={4000} value={edgeCondition} onChange={(event) => setEdgeCondition(event.target.value)} placeholder="条件说明（可选）" /><button className="planning-icon-button" disabled={saving} aria-label="保存连线" onClick={() => void saveEdge()}><Check size={14} /></button></div>{edgeConditionMode === "declarative" && <div className="plot-condition-editor"><div className="plot-condition-editor-heading"><span>组合条件</span><small>可嵌套全部满足、任一满足与否定条件</small><div><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createGroupDraft())}>添加组合</button><button className="planning-text-button" onClick={() => setEdgeConditionDraft(createNotDraft())}>添加否定</button></div></div><ConditionEditor draft={edgeConditionDraft} onChange={setEdgeConditionDraft} /></div>}</div>}
       <div ref={viewportRef} id={viewportId} className="plot-viewport" aria-label="剧情图可滚动画布" aria-busy={saving}>
       <div className="plot-zoom-stage" style={{ width: canvasActive ? canvasSize.width * zoom : "100%", height: canvasActive ? canvasSize.height * zoom : 380 }}>
       <div ref={boardRef} className="plot-canvas plot-canvas-live" style={{ width: canvasActive ? canvasSize.width : "100%", height: canvasActive ? canvasSize.height : 380, minWidth: canvasActive ? canvasSize.width : 0, minHeight: canvasActive ? canvasSize.height : 380, transform: canvasActive ? "scale(" + zoom + ")" : undefined }} onPointerDown={handleBoardPointerDown} onPointerMove={handleBoardPointerMove} onPointerUp={(event) => void handleBoardPointerUp(event)} onPointerCancel={cancelDrag} onLostPointerCapture={cancelDrag}>

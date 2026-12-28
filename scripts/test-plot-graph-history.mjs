@@ -16,7 +16,7 @@ function compile(name, dependencies = {}) {
 }
 
 const notes = compile("plot-node-notes.ts");
-const { plotNodeEditSnapshot, checkedPlotNodeEdit, advancePlotHistory, canRetainPlotHistory } = compile("plot-graph-history.ts", { "./plot-node-notes": notes });
+const { plotNodeEditSnapshot, checkedPlotNodeEdit, plotEdgeEditSnapshot, checkedPlotEdgeEdit, canRetainPlotEdgeHistory, advancePlotHistory, canRetainPlotHistory } = compile("plot-graph-history.ts", { "./plot-node-notes": notes });
 const original = {
   id: "node", novel_id: "book", revision: 4, title: "归航", summary: "旧摘要", kind: "转折", level: "A", status: "草稿",
   position: { x: 20, y: 30 }, author_notes: "私有备注", agent_notes: "", plot_logic: "旧因果", creative_intent: "留白",
@@ -25,6 +25,59 @@ const original = {
 const saved = { ...original, revision: 5, title: "返航", summary: "新摘要", author_notes: "" };
 const graph = { novel_id: "book", nodes: [original], edges: [], plot_lines: [{ id: "line", revision: 2 }] };
 const fresh = { ...graph, nodes: [saved] };
+
+const edge = { id: "edge", novel_id: "book", revision: 3, source: "node", target: "other", source_title: "归航", target_title: "揭晓", kind: "条件", condition: "天亮后",
+  condition_expression: { op: "all", items: [{ op: "equals", field: "node.status", value: "计划中" }, { op: "not", item: { op: "exists", field: "reference.exists" } }] } };
+const editedEdge = { ...edge, revision: 4, condition: "重新出发" };
+const edgeGraph = { ...graph, nodes: [original, { ...original, id: "other" }], edges: [edge] };
+
+test("连线操作快照只复制端点、类型和条件，嵌套条件深拷贝且不携带显示名", () => {
+  const snapshot = plotEdgeEditSnapshot(edge);
+  assert.deepEqual(Object.keys(snapshot), ["source", "target", "kind", "condition", "condition_expression"]);
+  snapshot.condition_expression.items[0].value = "已完成";
+  assert.equal(edge.condition_expression.items[0].value, "计划中");
+  assert.equal(plotEdgeEditSnapshot({ ...edge, condition_expression: null }).condition_expression, null);
+});
+
+test("连线回执核对书籍、记录、精确下一版、端点、类型与嵌套条件，忽略属性顺序和显示名", () => {
+  const value = plotEdgeEditSnapshot(editedEdge);
+  checkedPlotEdgeEdit(edge, { ...editedEdge, condition_expression: { op: "all", items: [editedEdge.condition_expression.items[0], { op: "not", item: { op: "exists", field: "reference.exists", value: null } }] } }, value);
+  assert.equal(checkedPlotEdgeEdit(edge, editedEdge, value), editedEdge);
+  checkedPlotEdgeEdit(edge, { ...editedEdge, source_title: "已改名", condition_expression: { items: editedEdge.condition_expression.items, op: "all" } }, value);
+  for (const patch of [null, { id: "foreign" }, { novel_id: "foreign" }, { revision: 3 }, { revision: 5 }, { revision: "4" },
+    { source: "other" }, { target: "node" }, { kind: "普通" }, { condition: "伪造条件" }, { condition_expression: null },
+    { condition_expression: { op: "all", items: [...edge.condition_expression.items].reverse() } }]) {
+    assert.throws(() => checkedPlotEdgeEdit(edge, patch && { ...editedEdge, ...patch }, value), /回执/);
+  }
+});
+
+test("只有目标连线预期改变才保留逆操作，节点、端点、边或剧情线变动均失效", () => {
+  const fresh = { ...edgeGraph, edges: [editedEdge] };
+  assert.equal(canRetainPlotEdgeHistory(edgeGraph, fresh, editedEdge), true);
+  for (const patch of [null, { novel_id: "other" }, { nodes: [] }, { nodes: [original, original] },
+    { nodes: edgeGraph.nodes.map(node => ({ ...node, revision: node.revision + 1 })) }, { edges: [] }, { edges: [editedEdge, editedEdge] },
+    { edges: [{ ...editedEdge, revision: 5 }] }, { edges: [{ ...editedEdge, novel_id: "foreign" }] }, { edges: [{ ...editedEdge, target: "missing" }] },
+    { edges: [{ ...editedEdge, condition: "外窗改稿" }] }, { plot_lines: [] }]) {
+    assert.equal(canRetainPlotEdgeHistory(edgeGraph, patch && { ...fresh, ...patch }, editedEdge), false);
+  }
+  const otherEdge = { ...edge, id: "another", source: "other", target: "node" };
+  const before = { ...edgeGraph, edges: [edge, otherEdge] };
+  assert.equal(canRetainPlotEdgeHistory(before, { ...fresh, edges: [otherEdge, editedEdge] }, editedEdge), true);
+  assert.equal(canRetainPlotEdgeHistory(before, { ...fresh, edges: [{ ...otherEdge, condition: "另改" }, editedEdge] }, editedEdge), false);
+});
+
+test("连线、节点和布局按同一栈顺序往返，条件快照不被外部修改", () => {
+  let history = advancePlotHistory({ past: [], future: [] }, { kind: "node", nodeId: original.id, value: plotNodeEditSnapshot(original) });
+  const inverse = { kind: "edge", edgeId: edge.id, value: plotEdgeEditSnapshot(edge) };
+  history = advancePlotHistory(history, inverse);
+  inverse.value.condition_expression.items.length = 0;
+  assert.equal(history.past[1].value.condition_expression.items.length, 2);
+  history = advancePlotHistory(history, { kind: "edge", edgeId: edge.id, value: plotEdgeEditSnapshot(editedEdge) }, "undo");
+  assert.equal(history.past.at(-1).kind, "node");
+  assert.equal(history.future.at(-1).kind, "edge");
+  history = advancePlotHistory(history, { kind: "layout", positions: {} });
+  assert.deepEqual(history.future, []);
+});
 
 test("节点操作快照只复制可写字段，四项备注、坐标与关联独立保留", () => {
   const snapshot = plotNodeEditSnapshot(original);
