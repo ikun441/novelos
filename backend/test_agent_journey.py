@@ -18,7 +18,10 @@ IDEA = "林岚必须在天亮前穿过只有一把钥匙的双门城。"
 REQUIREMENTS = "分三章推进，交代钥匙的唯一性和去向。"
 BLUEPRINT = {
     "concept": ("editor", "双门城的唯一钥匙不能同时出现在两座城门。"),
-    "world": ("world", "## 地点｜南门\n南门可由守卫从内侧开启，外侧需要青铜钥匙。"),
+    "world": (
+        "world", "## 地点｜南门\n南门可由守卫从内侧开启，外侧需要青铜钥匙。\n"
+        "## 地图｜双门城\n区域：南城\n地点：南门岗｜守城｜绑定地点：南门",
+    ),
     "characters": (
         "character", "## 小岚\n职业：信使\n恐惧：辜负守卫的信任\n荣格八维：建议关注 Si\n大五人格：尽责性偏高，待作者核实\n"
         "## 沈默\n职业：守卫\n## 人物关系｜委托\n人物甲：小岚\n人物乙：沈默\n甲方认知：可以托付家书\n乙方认知：来意仍有疑点\n关系强度：72",
@@ -216,11 +219,12 @@ class AgentJourneyTests(unittest.TestCase):
         preview = self.get(path)
         self.assertEqual(preview["warnings"], [])
         self.assertEqual([item["name"] for item in preview["items"]],
-                         ["南门", "小岚", "沈默", "委托", "双门送信", "守卫的信", "南门的鼓"])
-        relation, = [item for item in preview["items"] if item["kind"] == "人物关系"]
-        self.assertTrue(relation["blocked"])
+                         ["南门", "双门城", "小岚", "沈默", "委托", "双门送信", "守卫的信", "南门的鼓"])
+        blocked = {item["name"]: item["key"] for item in preview["items"] if item["blocked"]}
+        self.assertEqual(set(blocked), {"双门城", "委托"})
         self.assertEqual(self.get(self.book)["entities"], [])
         self.assertEqual(self.get(self.book + "/plot-lines"), [])
+        self.assertEqual(self.get(self.book + "/maps"), [])
         payload = {"revision": blueprint["revision"], "published_revision": blueprint["published"]["revision"],
                    "keys": [item["key"] for item in preview["items"] if not item["blocked"]], "confirm_create": True}
         result = self.request("POST", path, json=payload)
@@ -239,11 +243,24 @@ class AgentJourneyTests(unittest.TestCase):
             self.assert_fields(lines[name], id=created[name], kind="主线" if name == "双门送信" else "支线")
         network = self.book + "/character-relationships"
         self.assertEqual(self.get(network), [])
-        available, = [item for item in self.get(path)["items"] if not item["blocked"]]
-        self.assert_fields(available, kind="人物关系", name="委托")
-        self.assertNotEqual(available["key"], relation["key"])
-        confirmed = self.request("POST", path, json=payload | {"keys": [available["key"]]})
-        created_relation, = confirmed["created"]
+        available = [item for item in self.get(path)["items"] if not item["blocked"]]
+        self.assertEqual([item["kind"] for item in available], ["地图", "人物关系"])
+        for item in available:
+            self.assertNotEqual(item["key"], blocked[item["name"]])
+        confirmed = self.request("POST", path, json=payload | {"keys": [item["key"] for item in available]})
+        created_map, created_relation = confirmed["created"]
+        chart = self.get("/maps/" + created_map["id"])
+        self.assert_fields(chart, name="双门城", novel_id=self.novel_id, revision=1)
+        document = chart["document"]
+        layers = {layer["name"]: layer["id"] for layer in document["layers"] if not layer["locked"]}
+        self.assertEqual(len(set(layers.values())), 3)
+        region, label, marker, caption = document["objects"]
+        self.assert_fields(region, name="南城", kind="polygon", layer_id=layers["区域"])
+        self.assert_fields(marker, name="南门岗", kind="marker", layer_id=layers["地点"], notes="守城")
+        self.assert_fields(label, text="南城", kind="label", layer_id=layers["标注"])
+        self.assert_fields(caption, text="南门岗", kind="label", layer_id=layers["标注"])
+        binding, = marker["bindings"]
+        self.assert_fields(binding, target_type="entity", target_id=gate["id"])
         original, = self.get(network)
         self.assert_fields(original, id=created_relation["id"], left_character_id=hero["id"], right_character_id=created["沈默"],
                            left_name="小岚", right_name="沈默", left_perception="可以托付家书", right_perception="来意仍有疑点",
@@ -407,7 +424,7 @@ class AgentJourneyTests(unittest.TestCase):
         self.assertEqual(len(adoptions), 2)
         summaries = {entry["id"] for entry in adoptions}
         batches = [event for event in self.get("/audit-events", limit=200) if event["id"] in summaries]
-        self.assertCountEqual([entry["details"]["count"] for entry in batches], [6, 1])
+        self.assertCountEqual([entry["details"]["count"] for entry in batches], [6, 2])
         for entry in adoptions:
             self.assertNotIn("count", entry["details"])
             self.assertEqual(entry["target_id"], blueprint["id"])

@@ -180,7 +180,7 @@ class BlueprintEntryTests(unittest.TestCase):
             modules_json=json.dumps({stage: {"content": ""} for stage in STAGES}),
         )
         for stage, heading, labels in (
-            ("world", "## 分类｜名称", ("世界规则", "地点", "势力", "历史", "设定", "组织")),
+            ("world", "## 分类｜名称", ("世界规则", "地点", "势力", "历史", "设定", "组织", "## 地图｜", "区域：", "地点：", "绑定地点：")),
             ("characters", "## 姓名", ("身份：", "职业：", "核心目标：", "恐惧：", "人物弧光：", "荣格八维：", "大五人格：")),
             ("plot", "## 分类｜线名", get_args(PlotLineKind)),
         ):

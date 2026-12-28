@@ -63,6 +63,15 @@ function addRelation({ source, preview }, key, fields, blocked = null, separator
   return item;
 }
 
+function addMap({ source, preview }, blocked = null) {
+  const content = "区域：北岸\n地点：渡口｜渡船停靠｜绑定地点：潮港\n地点：灯塔";
+  source.published.modules.world += "\n## 地图｜海湾\n" + content;
+  const item = { key: "map-" + "a".repeat(64), stage: "world", kind: "地图", name: "海湾", content, blocked,
+    fields: { 区域数: "1", 地点数: "2", 绑定数: "1" } };
+  preview.items.push(item);
+  return item;
+}
+
 function renderChoices(preview, locked = false) {
   return renderToStaticMarkup(React.createElement(AdoptionChoices, {
     preview, locked, onRequest: () => assert.fail("no automatic writes"),
@@ -202,6 +211,62 @@ test("collapsed panel identifies the snapshot, choices are opt-in and blocked en
   preview.items = [];
   assert.match(renderChoices(preview), /没有可建档条目/);
   assert.match(renderChoices(preview), /简介已跳过。/);
+});
+
+test("map summaries are compact, retain source text and need an explicit key-only confirmation", () => {
+  const fixture = sample();
+  const { preview, source, change, result } = fixture;
+  const item = addMap(fixture);
+  const html = renderChoices(checkAdoptionPreview(preview, source));
+  const detail = "1 个区域 · 2 个地点 · 1 处绑定";
+  assert.ok(html.includes("<strong>海湾</strong><small>" + detail + "</small>"));
+  assert.ok(html.includes(item.content));
+  assert.doesNotMatch(html, /<dt>区域数|<dt>地点数|<dt>绑定数|checked=|map-aaaa/);
+  assert.doesNotMatch(adoptionConfirmation(change).text, /可编辑地图|海湾/);
+  change.keys = [item.key];
+  const dialog = adoptionConfirmation(change);
+  assert.ok(dialog.text.includes("地图｜海湾 · " + detail));
+  assert.match(dialog.text, /新建一张可编辑地图，不覆盖原图/);
+  assert.doesNotMatch(dialog.text, /渡船停靠|map-aaaa|只新增当前关系/);
+  assert.throws(() => prepareAdoption(source, change, false));
+  assert.deepEqual(prepareAdoption(source, change, true).body, {
+    revision: 9, published_revision: 5, keys: [item.key], confirm_create: true,
+  });
+  result.created = [{ key: item.key, name: item.name, kind: item.kind, id: "chart" }];
+  assert.equal(checkAdoptionResult(result, source, change), result);
+  result.created[0].kind = "地点";
+  assert.throws(() => checkAdoptionResult(result, source, change));
+});
+
+test("maps require three bounded counts, no extra fields and the published world module", () => {
+  const fixture = sample();
+  const { preview, source } = fixture;
+  const item = addMap(fixture);
+  const check = patch => checkAdoptionPreview({ ...preview, items: [{ ...item, ...patch }] }, source);
+  for (const fields of [{ 区域数: "0", 地点数: "50", 绑定数: "50" }, { 区域数: "1", 地点数: "0", 绑定数: "0" }]) check({ fields });
+  for (const fields of [{}, { 区域数: "1", 地点数: "2" }, { ...item.fields, 备注: "未知" },
+    { 区域数: "0", 地点数: "0", 绑定数: "0" }, { ...item.fields, 地点数: "50" }, { ...item.fields, 绑定数: "4" },
+    ...[0, "-1", "09", "1.5", " 1", "0\n", "", "1e0", "NaN", "一"].map(区域数 => ({ ...item.fields, 区域数 })),
+  ]) assert.throws(() => check({ fields }));
+  assert.throws(() => check({ kind: "设定" }));
+  assert.throws(() => check({ stage: "plot", content: preview.items[2].content }));
+});
+
+test("a missing binding blocks the entire map and a refresh requires the new map key", () => {
+  const fixture = sample();
+  const { preview, source, change } = fixture;
+  const item = addMap(fixture, "本书缺少绑定地点，请先建档，再刷新预览。");
+  const html = renderChoices(checkAdoptionPreview(preview, source));
+  assert.match(html, /先为对应地点建档，再刷新列表勾选地图/);
+  assert.match(html, /不可建档：本书缺少绑定地点/);
+  assert.equal(html.match(/<input[^>]*disabled/g)?.length, 2);
+  change.keys = ["world-2", item.key];
+  assert.throws(() => prepareAdoption(source, change, true));
+  const replacement = { ...item, blocked: null, key: "map-" + "b".repeat(64) };
+  change.preview = { ...preview, items: [preview.items[0], replacement] };
+  assert.throws(() => prepareAdoption(source, change, true));
+  change.keys = [replacement.key];
+  assert.deepEqual(prepareAdoption(source, change, true).body.keys, change.keys);
 });
 
 test("a fenced relationship example inside a normal character does not become an adoption candidate", () => {

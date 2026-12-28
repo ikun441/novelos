@@ -1,14 +1,15 @@
 import type { Blueprint } from "./blueprint-draft";
 
 export const ADOPTION_LIMIT = 50;
-export const ADOPTION_POLICY = "发布不会自动写入作品。确认后仅新增勾选项，不覆盖已有档案，不改正文。世界观和角色标为「待确认」，剧情线无状态。";
+export const ADOPTION_POLICY = "发布不会自动写入作品。确认后仅新增勾选项，不覆盖已有档案，不改正文。知识条目和角色标为「待确认」，剧情线无状态。";
+export const MAP_POLICY = "每项新建一张可编辑地图，不覆盖原图。若需绑定，请先为对应地点建档，再刷新列表勾选地图。";
 export const RELATION_POLICY = "关系项只新增当前关系，不会自动创建或修改人物档案。";
 export const RELATION_DETAILS = ["甲方认知", "乙方认知", "开始时间", "变化原因"] as const;
 const relationFields = new Set(["人物甲", "人物乙", "关系强度", "是否公开", ...RELATION_DETAILS]);
 export const adoptionLabels = { world: "世界观", characters: "人物", plot: "剧情线" } as const;
 type AdoptionStage = keyof typeof adoptionLabels;
 const kinds: Record<AdoptionStage, string[]> = {
-  world: ["世界规则", "地点", "势力", "历史", "设定", "组织"],
+  world: ["世界规则", "地点", "势力", "历史", "设定", "组织", "地图"],
   characters: ["角色", "人物关系"],
   plot: ["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义"],
 };
@@ -36,6 +37,16 @@ const singleLine = (value: string) => nonblank(value) && !value.includes("\0") &
 const validId = (value: string) => nonblank(value) && !value.includes("\0") && value !== "." && value !== "..";
 const validRevision = (value: number) => Number.isSafeInteger(value) && value >= 1;
 
+function validWorldItem({ stage, kind, name, fields }: AdoptionItem) {
+  if (stage !== "world") return true;
+  if (kind !== "地图") return Object.keys(fields).length === 0;
+  const { 区域数, 地点数, 绑定数 } = fields;
+  if (!singleLine(name) || Object.keys(fields).length !== 3 ||
+    ![区域数, 地点数, 绑定数].every(value => /^(?:0|[1-9][0-9]?)$/.test(value))) return false;
+  const total = Number(区域数) + Number(地点数);
+  return total >= 1 && total <= 50 && Number(绑定数) <= total;
+}
+
 function validCharacterItem({ stage, kind, name, content, fields }: AdoptionItem) {
   if (stage !== "characters") return true;
   if (/^\s*人物关系\s*[｜|]/u.test(name)) return false;
@@ -51,6 +62,10 @@ function validCharacterItem({ stage, kind, name, content, fields }: AdoptionItem
 }
 
 export function adoptionHeading({ stage, kind, name, fields }: AdoptionItem) {
+  if (kind === "地图") {
+    const detail = fields.区域数 + " 个区域 · " + fields.地点数 + " 个地点 · " + fields.绑定数 + " 处绑定";
+    return { label: kind, title: name, detail };
+  }
   if (kind !== "人物关系") return { label: adoptionLabels[stage] + " · " + kind, title: name, detail: "" };
   const title = name + " · 甲：" + fields.人物甲 + " · 乙：" + fields.人物乙;
   const detail = "强度 " + fields.关系强度 + " · " + (fields.是否公开 === "是" ? "公开" : "隐藏");
@@ -59,7 +74,8 @@ export function adoptionHeading({ stage, kind, name, fields }: AdoptionItem) {
 
 export function adoptionConfirmation({ preview, keys }: AdoptionChange) {
   const entries = preview.items.filter(entry => keys.includes(entry.key));
-  const policy = ADOPTION_POLICY + (entries.some(entry => entry.kind === "人物关系") ? RELATION_POLICY : "");
+  const selected = new Set(entries.map(entry => entry.kind));
+  const policy = ADOPTION_POLICY + (selected.has("人物关系") ? RELATION_POLICY : "") + (selected.has("地图") ? MAP_POLICY : "");
   const names = entries.map(entry => {
     const { label, title, detail } = adoptionHeading(entry);
     return label + "｜" + title + (detail ? " · " + detail : "");
@@ -102,7 +118,7 @@ export function checkAdoptionPreview(preview: AdoptionPreview, source: Source) {
       !source.published.modules[item.stage]?.includes(item.content) || (item.blocked !== null && !nonblank(item.blocked)) ||
       !item.fields || typeof item.fields !== "object" || Array.isArray(item.fields) ||
       Object.entries(item.fields).some(([label, value]) => !nonblank(label) || typeof value !== "string") ||
-      !validCharacterItem(item)) {
+      !validWorldItem(item) || !validCharacterItem(item)) {
       throw new Error("建档条目重复、格式无效或不属于正式快照。");
     }
     keys.add(item.key);

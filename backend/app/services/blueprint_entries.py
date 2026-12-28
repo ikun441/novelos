@@ -1,5 +1,7 @@
 import re
+import unicodedata
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import get_args
 
 from backend.app.schemas.blueprints import MODULE_LIMIT
@@ -8,8 +10,9 @@ from backend.app.schemas.plot import PlotLineKind
 STAGE_LABELS = {"world": "世界观", "characters": "人物", "plot": "剧情线"}
 DEFAULT_KINDS = {"world": "设定", "characters": "角色", "plot": "支线"}
 RELATIONSHIP_KIND = "人物关系"
+MAP_KIND = "地图"
 ALLOWED_KINDS = {
-    "world": ("世界规则", "地点", "势力", "历史", "设定", "组织"),
+    "world": ("世界规则", "地点", "势力", "历史", "设定", "组织", MAP_KIND),
     "characters": ("角色", "人物", RELATIONSHIP_KIND),
     "plot": get_args(PlotLineKind),
 }
@@ -23,12 +26,65 @@ RELATIONSHIP_LIMITS = {
 }
 MAX_MODULE_LINES = 4000
 MAX_MODULE_ENTRIES = 50
+MAX_MAP_FEATURES = 50
 MAX_HEADING_LENGTH = 256
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 HEADING = re.compile(r"^ {0,3}(#{1,2})(?:[ \t]+(.*)|$)")
 INTRODUCTION = re.compile(r"(?:世界观?|人物|角色|剧情线?|故事|内容|模块)?(?:简介|前言|引言|概述|概览|总览|梗概|说明)")
 CHARACTER_FIELD = re.compile(r"^ {0,3}(?:[-*+][ \t]+)?(" + "|".join(FIELD_LIMITS) + r")[ \t]*[：:](.*)$")
 RELATIONSHIP_FIELD = re.compile(r" {0,3}(" + "|".join(RELATIONSHIP_LIMITS) + r")[ \t]*[：:](.*)$")
+MAP_ROW = re.compile(r" {0,3}(区域|地点)[ \t]*[：:](.*)")
+MAP_BINDING = re.compile(r"绑定地点[ \t]*[：:](.*)")
+MAP_TEXT = re.compile(r"[\w ,.?!;、。《》“”‘’「」『』·—'\"-]+")
+MAP_HOST = re.compile(r"\w\.[^\W\d]|[^\W\d]\.\d|\d(?:\.\d{1,3}){3}")
+
+
+@dataclass(frozen=True)
+class MapFeature:
+    kind: str
+    name: str
+    notes: str
+    binding: str
+
+
+def _map_text(value: str, limit: int) -> str:
+    normalized = unicodedata.normalize("NFKC", value)
+    if not value or len(value) > limit or not value.isprintable() or not MAP_TEXT.fullmatch(normalized):
+        raise ValueError(f"地图名称和说明只支持安全纯文本，当前字段须为 1 至 {limit} 字")
+    if MAP_HOST.search(normalized):
+        raise ValueError("地图不支持外链")
+    return value
+
+
+def _map_features(name: str, lines: list[str]) -> list[MapFeature]:
+    _map_text(name, 80)
+    features: list[MapFeature] = []
+    seen: set[str] = set()
+    for line in lines:
+        if not line.strip():
+            continue
+        match = MAP_ROW.fullmatch(line)
+        if not match:
+            raise ValueError("地图正文只支持每行一个区域或地点")
+        parts = [part.strip() for part in re.split(r"[｜|]", match[2])]
+        binding = MAP_BINDING.fullmatch(parts[-1]) if len(parts) > 1 else None
+        target = ""
+        if binding:
+            target = _map_text(binding[1].strip(), 80)
+            parts.pop()
+        if len(parts) > 2 or (len(parts) == 2 and parts[1].startswith("绑定")):
+            raise ValueError("地图条目格式应为「区域/地点：名称｜说明｜绑定地点：档案名」")
+        title = _map_text(parts[0], 80)
+        notes = _map_text(parts[1], 1000) if len(parts) == 2 else ""
+        if title.casefold() in seen:
+            raise ValueError("同一地图中的区域和地点不能重名")
+        seen.add(title.casefold())
+        features.append(MapFeature(match[1], title, notes, target))
+        if len(features) > MAX_MAP_FEATURES:
+            raise ValueError(f"每张地图最多支持 {MAX_MAP_FEATURES} 个区域和地点")
+    if not features:
+        raise ValueError("地图至少需要一个区域或地点")
+    return features
 
 
 def _sections(lines: list[str]) -> Iterator[tuple[int, str | None, str, list[str]]]:
@@ -67,6 +123,8 @@ def _parse_title(stage: str, title: str) -> tuple[str, str]:
     if len(parts) == 1:
         if stage == "characters" and title.startswith(RELATIONSHIP_KIND):
             raise ValueError("人物关系必须使用「## 人物关系｜关系类型」标题")
+        if stage == "world" and re.match(r"地图(?:$|\W)", title):
+            raise ValueError("地图必须使用「## 地图｜名称」标题")
         kind, name = DEFAULT_KINDS[stage], title
     elif len(parts) == 2:
         kind, name = (part.strip() for part in parts)
@@ -131,9 +189,10 @@ def _relationship_fields(lines: list[str]) -> dict[str, str]:
     return fields
 
 
-def parse_entries(modules: dict[str, str]) -> tuple[list[dict], list[str]]:
+def parse_adoption_entries(modules: dict[str, str]) -> tuple[list[dict], list[str], dict[str, list[MapFeature]]]:
     items: list[dict] = []
     warnings: list[str] = []
+    maps: dict[str, list[MapFeature]] = {}
     for stage, label in STAGE_LABELS.items():
         if stage not in modules:
             continue
@@ -163,14 +222,29 @@ def parse_entries(modules: dict[str, str]) -> tuple[list[dict], list[str]]:
                 content_limit = 4000 if stage == "plot" else 20000
                 if not content.strip() or len(content) > content_limit:
                     raise ValueError(f"正文为空或超过 {content_limit} 字")
+                key = f"{stage}-{ordinal}"
                 fields = {}
                 if stage == "characters":
                     fields = _relationship_fields(visible) if kind == RELATIONSHIP_KIND else _character_fields(visible)
+                elif kind == MAP_KIND:
+                    features = _map_features(name, visible)
+                    maps[key] = features
+                    regions = sum(feature.kind == "区域" for feature in features)
+                    fields = {"区域数": str(regions), "地点数": str(len(features) - regions),
+                              "绑定数": str(sum(bool(feature.binding) for feature in features))}
+                elif stage == "world" and name.startswith(MAP_KIND) and not re.search(r"[｜|]", title):
+                    if any(MAP_ROW.fullmatch(line) for line in visible):
+                        raise ValueError("地图必须使用「## 地图｜名称」标题")
             except ValueError as error:
                 warnings.append(f"{label}模块第 {line_number} 行：{error}，已跳过该条目。")
                 continue
             items.append({
-                "key": f"{stage}-{ordinal}", "stage": stage, "kind": kind, "name": name,
+                "key": key, "stage": stage, "kind": kind, "name": name,
                 "content": content, "fields": fields, "blocked": None,
             })
+    return items, warnings, maps
+
+
+def parse_entries(modules: dict[str, str]) -> tuple[list[dict], list[str]]:
+    items, warnings, _ = parse_adoption_entries(modules)
     return items, warnings

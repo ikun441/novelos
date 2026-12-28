@@ -11,11 +11,14 @@ from backend.app.schemas.blueprints import (
     BlueprintAdoptionResult, BlueprintCreatedItem, Stage,
 )
 from backend.app.schemas.plot import PlotLineCreate
-from backend.app.schemas.writing import CharacterProfile, CharacterRelationshipCreate, EntityCreate, JungProfile, OceanProfile
-from backend.app.services.blueprint_entries import ALLOWED_KINDS, RELATIONSHIP_KIND, parse_entries
+from backend.app.schemas.writing import (
+    CharacterProfile, CharacterRelationshipCreate, EntityCreate, JungProfile, OceanProfile, WorldMapCreate,
+)
+from backend.app.services.blueprint_entries import ALLOWED_KINDS, MAP_KIND, RELATIONSHIP_KIND, parse_adoption_entries
+from backend.app.services.blueprint_maps import MAP_KEY, plan_maps
 from backend.app.services.blueprint_relationships import RELATIONSHIP_KEY, plan_relationships
 
-AdoptionRecord = EntityCreate | PlotLineCreate | CharacterRelationshipCreate
+AdoptionRecord = EntityCreate | PlotLineCreate | CharacterRelationshipCreate | WorldMapCreate
 
 
 class _Publication(BaseModel):
@@ -53,7 +56,7 @@ def _record(item: BlueprintAdoptionItem) -> EntityCreate | PlotLineCreate:
     if item.stage == "plot":
         return PlotLineCreate.model_validate({"name": item.name, "kind": item.kind, "description": item.content})
     if item.stage == "world":
-        if item.kind not in ALLOWED_KINDS["world"]:
+        if item.kind == MAP_KIND or item.kind not in ALLOWED_KINDS["world"]:
             raise ValueError("不支持的世界观分类。")
         return EntityCreate(name=item.name, kind=item.kind, content=item.content, status="待确认")
     if item.kind != "角色":
@@ -88,7 +91,7 @@ def _plan(work: UnitOfWork, blueprint: BookBlueprint, expected_revision: int | N
     if published is None:
         return preview, records
 
-    entries, preview.warnings = parse_entries({stage: body for stage, body in published.modules.items()})
+    entries, preview.warnings, maps = parse_adoption_entries({stage: body for stage, body in published.modules.items()})
     try:
         preview.items = [BlueprintAdoptionItem.model_validate(entry) for entry in entries]
     except ValidationError:
@@ -98,7 +101,8 @@ def _plan(work: UnitOfWork, blueprint: BookBlueprint, expected_revision: int | N
     ):
         raise HTTPException(422, "正式蓝图条目标识或来源无效，请重新发布。")
     records.update(plan_relationships(work, preview))
-    ordinary = [item for item in preview.items if item.kind != RELATIONSHIP_KIND]
+    records.update(plan_maps(work, preview, maps))
+    ordinary = [item for item in preview.items if item.kind not in (RELATIONSHIP_KIND, MAP_KIND)]
     existing = _existing_names(work, blueprint.novel_id, ordinary)
     counts = Counter(_identity(item) for item in ordinary)
     for item in ordinary:
@@ -128,6 +132,8 @@ def adopt_entries(work: UnitOfWork, blueprint: BookBlueprint, payload: Blueprint
     unknown = set(payload.keys).difference(items)
     if any(RELATIONSHIP_KEY.fullmatch(key) for key in unknown):
         raise HTTPException(409, "人物关系预览已过期，请刷新后重新勾选。")
+    if any(MAP_KEY.fullmatch(key) for key in unknown):
+        raise HTTPException(409, "地图预览已过期，请刷新后重新勾选。")
     if unknown:
         raise HTTPException(422, "勾选项不属于本次发布的蓝图，请重新预览。")
     if any(key not in records for key in payload.keys):
@@ -138,6 +144,8 @@ def adopt_entries(work: UnitOfWork, blueprint: BookBlueprint, payload: Blueprint
         record = records[key]
         if isinstance(record, CharacterRelationshipCreate):
             identifier = work.characters.create_relationship(blueprint.novel_id, record.model_dump())["id"]
+        elif isinstance(record, WorldMapCreate):
+            identifier = work.maps.create(blueprint.novel_id, record).id
         elif isinstance(record, PlotLineCreate):
             identifier = work.plot.create_plot_line(blueprint.novel_id, record)["id"]
         else:
