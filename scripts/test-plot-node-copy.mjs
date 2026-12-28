@@ -30,6 +30,7 @@ const library = compile("lib/plot-node-copy.ts");
 const workspace = compile("components/plot-graph-workspace.tsx");
 const layout = compile("lib/plot-graph-layout.ts")();
 const notes = compile("lib/plot-node-notes.ts")();
+const operations = compile("lib/plot-graph-history.ts")({ "./plot-node-notes": notes });
 const foreshadowingLinks = compile("lib/foreshadowing-links.ts")();
 const lines = ["主线", "悬疑线"].map(name => ({ id: name, novel_id: "北/岸 ?", name, kind: name, node_count: 1 }));
 const source = {
@@ -115,12 +116,13 @@ function mount(create) {
   return { render, unmount: () => slots.forEach(slot => { if (typeof slot?.current === "function") slot.current(); }) };
 }
 
-async function board(responses, graphs = [], history = [], layoutResponses = []) {
-  const writes = [], reads = [], messages = [], layouts = [];
+async function board(responses, graphs = [], history = [], layoutResponses = [], nodeResponses = []) {
+  const writes = [], reads = [], messages = [], layouts = [], edits = [];
   const snapshots = [graph, ...graphs];
   let novelId = source.novel_id;
   async function api(path, options) {
     if (options) {
+      if (path.startsWith("/plot-nodes/")) { edits.push({ path, ...options }); return nodeResponses.shift(); }
       assert.match(path, /plot-graph\/(layout|positions)$/);
       layouts.push({ path, ...options });
       return layoutResponses.shift();
@@ -138,7 +140,7 @@ async function board(responses, graphs = [], history = [], layoutResponses = [])
   const view = mount(react => {
     const { PlotGraphWorkspace } = workspace({
       react, "react/jsx-runtime": jsxRuntime, "lucide-react": icons, "@/lib/api": { api },
-      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-node-copy": client, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
+      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-graph-history": operations, "@/lib/plot-node-copy": client, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
       "@/components/create-button": { CreateButton: "button" }, "@/components/liquid-glass/glass-select": { GlassSelect: "select" },
       "@/components/plot-levels": { PlotLevelSettings: "settings", PlotLevelBadge: "badge", PlotLevelSelect: "level" },
       "@/components/plot-node-notes": { PlotNodeNotesPanel: "notes" },
@@ -153,7 +155,7 @@ async function board(responses, graphs = [], history = [], layoutResponses = [])
   const filter = () => find("按剧情线筛选");
   const canvas = () => view.render().find(item => item.props.className === "plot-canvas plot-canvas-live")?.props;
   const node = identifier => view.render().find(item => item.props["data-plot-node"] === identifier)?.props;
-  return { ...view, find, checks, filter, active, canvas, node, writes, reads, messages,
+  return { ...view, find, checks, filter, active, canvas, node, writes, reads, messages, edits,
     changeBook: identifier => { novelId = identifier; view.render(); }, copyButton: () => find("复制节点"), layouts };
 }
 
@@ -343,7 +345,7 @@ test("自动布局即时互斥，撤销重做按最新版本整批保存并维�
   const undone = layoutReceipt(arranged, positionsOf(graph));
   const redone = layoutReceipt(undone, positionsOf(arranged));
   const view = await board([], [], [], [pending.promise, undone, redone]);
-  assert.equal(view.find("撤销布局").disabled, true);
+  assert.equal(view.find("撤销操作").disabled, true);
   const action = view.find("自动布局");
   action.onClick(); action.onClick();
   assert.equal(view.layouts.length, 1);
@@ -358,22 +360,22 @@ test("自动布局即时互斥，撤销重做按最新版本整批保存并维�
   });
   pending.release(arranged);
   await flush();
-  assert.equal(view.find("撤销布局").disabled, false);
-  assert.equal(view.find("重做布局").disabled, true);
-  view.find("撤销布局").onClick();
+  assert.equal(view.find("撤销操作").disabled, false);
+  assert.equal(view.find("重做操作").disabled, true);
+  view.find("撤销操作").onClick();
   await flush();
   assert.deepEqual(JSON.parse(view.layouts[1].body), {
     positions: positionsOf(graph), node_revisions: Object.fromEntries(arranged.nodes.map(node => [node.id, node.revision])),
   });
-  assert.equal(view.find("撤销布局").disabled, true);
-  assert.equal(view.find("重做布局").disabled, false);
-  view.find("重做布局").onClick();
+  assert.equal(view.find("撤销操作").disabled, true);
+  assert.equal(view.find("重做操作").disabled, false);
+  view.find("重做操作").onClick();
   await flush();
   assert.deepEqual(JSON.parse(view.layouts[2].body), {
     positions: positionsOf(arranged), node_revisions: Object.fromEntries(undone.nodes.map(node => [node.id, node.revision])),
   });
-  assert.equal(view.find("撤销布局").disabled, false);
-  assert.equal(view.find("重做布局").disabled, true);
+  assert.equal(view.find("撤销操作").disabled, false);
+  assert.equal(view.find("重做操作").disabled, true);
   assert.equal(view.reads.filter(path => path.endsWith("/plot-graph")).length, 1);
   assert.deepEqual(view.messages, ["剧情图已自动布局并整批保存。", "已撤销布局调整并保存。", "已重做布局调整并保存。"]);
 });
@@ -387,8 +389,8 @@ test("异常布局回执只读刷新，不进入撤销历史或自动重发", as
     await flush();
     assert.equal(view.layouts.length, 1);
     assert.equal(view.reads.filter(path => path.endsWith("/plot-graph")).length, 2);
-    assert.equal(view.find("撤销布局").disabled, true);
-    assert.equal(view.find("重做布局").disabled, true);
+    assert.equal(view.find("撤销操作").disabled, true);
+    assert.equal(view.find("重做操作").disabled, true);
     assert.equal(view.find("自动布局").disabled, false);
     assert.match(view.messages[0], /回执.*勿重复提交/);
   }
@@ -400,7 +402,7 @@ test("撤销冲突刷新期间保持互斥，失败读图禁止继续写入，�
   const view = await board([], [reload.promise, arranged], [], [arranged, pending.promise]);
   view.find("自动布局").onClick();
   await flush();
-  const undo = view.find("撤销布局");
+  const undo = view.find("撤销操作");
   undo.onClick();
   pending.fail(new Error("409：节点已由其他窗口更新"));
   await flush();
@@ -409,14 +411,14 @@ test("撤销冲突刷新期间保持互斥，失败读图禁止继续写入，�
   assert.equal(view.layouts.length, 2);
   reload.fail(new Error("暂时无法读图"));
   await flush();
-  assert.equal(view.find("撤销布局").disabled, true);
-  assert.equal(view.find("重做布局").disabled, true);
+  assert.equal(view.find("撤销操作").disabled, true);
+  assert.equal(view.find("重做操作").disabled, true);
   assert.equal(view.find("自动布局").disabled, true);
   assert.match(view.messages[1], /409/);
   view.find("重新载入").onClick();
   await flush();
   assert.equal(view.find("自动布局").disabled, false);
-  assert.equal(view.find("撤销布局").disabled, true);
+  assert.equal(view.find("撤销操作").disabled, true);
   assert.equal(view.layouts.length, 2);
 });
 
@@ -428,21 +430,21 @@ test("剧情线草稿、未保存归属与连线草稿阻止布局和布局快�
   for (const label of ["新增剧情线", "添加连线", "编辑节点"]) {
     view.find(label).onClick();
     assert.equal(view.find("自动布局").disabled, true);
-    assert.equal(view.find("撤销布局").disabled, true);
+    assert.equal(view.find("撤销操作").disabled, true);
     view.find("自动布局").onClick();
-    view.find("撤销布局").onClick();
+    view.find("撤销操作").onClick();
     if (label === "编辑节点") view.find("关闭节点编辑").onClick();
     else view.find("取消编辑").onClick();
   }
   view.checks()[0].onChange();
   assert.equal(view.find("自动布局").disabled, true);
-  assert.equal(view.find("撤销布局").disabled, true);
+  assert.equal(view.find("撤销操作").disabled, true);
   view.find("自动布局").onClick();
-  view.find("撤销布局").onClick();
+  view.find("撤销操作").onClick();
   assert.equal(view.layouts.length, 1);
   view.checks()[0].onChange();
   assert.equal(view.find("自动布局").disabled, false);
-  assert.equal(view.find("撤销布局").disabled, false);
+  assert.equal(view.find("撤销操作").disabled, false);
 });
 
 test("布局快捷键保留输入框原生撤销，画布支持撤销与重做", async () => {
@@ -470,12 +472,12 @@ test("自动布局、撤销与重做卸载会中止请求，忽略迟到成功�
   const arranged = layoutReceipt(graph);
   const undone = layoutReceipt(arranged, positionsOf(graph));
   const redone = layoutReceipt(undone, positionsOf(arranged));
-  for (const stage of ["自动布局", "撤销布局", "重做布局"]) {
+  for (const stage of ["自动布局", "撤销操作", "重做操作"]) {
     for (const success of [true, false]) {
       const pending = deferred();
-      const initial = stage === "自动布局" ? [] : stage === "撤销布局" ? [arranged] : [arranged, undone];
+      const initial = stage === "自动布局" ? [] : stage === "撤销操作" ? [arranged] : [arranged, undone];
       const view = await board([], [], [], [...initial, pending.promise]);
-      for (const label of ["自动布局", "撤销布局"].slice(0, initial.length)) {
+      for (const label of ["自动布局", "撤销操作"].slice(0, initial.length)) {
         view.find(label).onClick();
         await flush();
       }
@@ -484,7 +486,7 @@ test("自动布局、撤销与重做卸载会中止请求，忽略迟到成功�
       const messages = [...view.messages], reads = view.reads.length;
       view.unmount();
       assert.equal(view.layouts.at(-1).signal.aborted, true);
-      if (success) pending.release(stage === "自动布局" ? arranged : stage === "撤销布局" ? undone : redone);
+      if (success) pending.release(stage === "自动布局" ? arranged : stage === "撤销操作" ? undone : redone);
       else pending.fail(new Error("迟到的写入错误"));
       await flush();
       assert.equal(words(view.render()[0]), before);
@@ -513,8 +515,8 @@ test("拖动单节点仅推进该节点版本，撤销发送拖前快照", async
   assert.match(view.layouts[0].path, /positions$/);
   assert.deepEqual(JSON.parse(view.layouts[0].body).positions, movedPositions);
   assert.deepEqual(view.messages, []);
-  assert.equal(view.find("撤销布局").disabled, false);
-  view.find("撤销布局").onClick();
+  assert.equal(view.find("撤销操作").disabled, false);
+  view.find("撤销操作").onClick();
   await flush();
   assert.deepEqual(JSON.parse(view.layouts[1].body).positions, positionsOf(graph));
   assert.deepEqual(JSON.parse(view.layouts[1].body).node_revisions, { [source.id]: 9, other: 8 });
@@ -540,7 +542,7 @@ test("切书终止旧布局，旧请求迟到不能覆盖或解锁新书在途�
   second.release(layoutReceipt(newGraph));
   await flush();
   assert.equal(view.find("自动布局").disabled, false);
-  assert.equal(view.find("撤销布局").disabled, false);
+  assert.equal(view.find("撤销操作").disabled, false);
   assert.equal(view.messages.length, 1);
 });
 
@@ -560,4 +562,209 @@ test("拖动中切书清理手势，松手不把旧位置写入新书", async ()
   assert.equal(view.active(), "new-node");
   assert.equal(view.find("自动布局").disabled, false);
   assert.deepEqual(view.layouts, []);
+});
+
+function titleInput(view) {
+  return view.render().find(item => item.type === "input" && item.props.maxLength === 160)?.props;
+}
+
+function changeTitle(view, title) {
+  view.find("编辑节点").onClick();
+  titleInput(view).onChange({ target: { value: title } });
+}
+
+function replaceNode(snapshot, saved) {
+  return { ...snapshot, nodes: snapshot.nodes.map(node => node.id === saved.id ? saved : node) };
+}
+
+test("节点编辑、布局、撤销和重做共享顺序，四项备注与关联使用最新版本保存", async () => {
+  const edited = { ...source, title: "返航", revision: 9 };
+  const editedGraph = replaceNode(graph, edited);
+  const arranged = layoutReceipt(editedGraph);
+  const undoneLayout = layoutReceipt(arranged, positionsOf(editedGraph));
+  const undoneNode = { ...source, revision: 12 };
+  const undoneGraph = replaceNode(undoneLayout, undoneNode);
+  const redoneNode = { ...edited, revision: 13 };
+  const redoneGraph = replaceNode(undoneGraph, redoneNode);
+  const view = await board([], [editedGraph, undoneGraph, redoneGraph], [], [arranged, undoneLayout], [edited, undoneNode, redoneNode]);
+  changeTitle(view, "返航");
+  view.find("保存节点").onClick();
+  await flush();
+  assert.equal(view.edits.length, 1);
+  assert.equal(view.edits[0].path, "/plot-nodes/" + encodeURIComponent(source.id));
+  assert.deepEqual(JSON.parse(view.edits[0].body), { ...operations.plotNodeEditSnapshot(edited), revision: 8 });
+  assert.equal(view.find("撤销操作").disabled, false);
+  assert.equal(view.find("关闭节点编辑"), undefined);
+  view.find("自动布局").onClick();
+  await flush();
+  view.find("撤销操作").onClick();
+  await flush();
+  assert.equal(view.edits.length, 1);
+  view.find("撤销操作").onClick();
+  await flush();
+  assert.deepEqual(JSON.parse(view.edits[1].body), { ...operations.plotNodeEditSnapshot(source), revision: 11 });
+  assert.equal(view.find("撤销操作").disabled, true);
+  assert.equal(view.find("重做操作").disabled, false);
+  view.find("重做操作").onClick();
+  await flush();
+  assert.deepEqual(JSON.parse(view.edits[2].body), { ...operations.plotNodeEditSnapshot(edited), revision: 12 });
+  assert.equal(view.find("重做操作").disabled, false);
+  assert.equal(view.find("撤销操作").disabled, false);
+  assert.match(view.messages.at(-1), /已重做节点编辑/);
+});
+
+test("节点编辑即时互斥，保存回执与全图刷新完成前不允许二次写入", async () => {
+  const pending = deferred(), reload = deferred();
+  const edited = { ...source, title: "返航", revision: 9 };
+  const view = await board([], [reload.promise], [], [], [pending.promise]);
+  changeTitle(view, "返航");
+  const save = view.find("保存节点");
+  save.onClick(); save.onClick();
+  assert.equal(view.edits.length, 1);
+  assert.equal(view.find("关闭节点编辑").disabled, true);
+  assert.equal(view.render().find(item => item.type === "aside").props.inert, true);
+  pending.release(edited);
+  await flush();
+  assert.equal(view.find("自动布局").disabled, true);
+  save.onClick();
+  assert.equal(view.edits.length, 1);
+  reload.release(replaceNode(graph, edited));
+  await flush();
+  assert.equal(view.find("撤销操作").disabled, false);
+  assert.deepEqual(view.messages, ["剧情节点已更新。"]);
+});
+
+test("节点异常回执保留草稿并只读刷新，已确认保存后的刷新失败不鼓励重发", async () => {
+  const edited = { ...source, title: "返航", revision: 9 };
+  const view = await board([], [graph], [], [], [{ ...edited, novel_id: "foreign" }]);
+  changeTitle(view, "返航");
+  view.find("保存节点").onClick();
+  await flush();
+  assert.equal(titleInput(view).value, "返航");
+  assert.match(view.messages[0], /回执.*勿重复提交/);
+  assert.equal(view.find("撤销操作").disabled, true);
+  const reload = deferred();
+  const second = await board([], [reload.promise, replaceNode(graph, edited)], [], [], [edited]);
+  changeTitle(second, "返航");
+  second.find("保存节点").onClick();
+  await flush();
+  reload.fail(new Error("暂不可读"));
+  await flush();
+  assert.equal(titleInput(second), undefined);
+  assert.match(second.messages[0], /已保存.*刷新失败.*无需再次提交/);
+  second.find("重新载入").onClick();
+  await flush();
+  assert.equal(second.edits.length, 1);
+  assert.equal(second.find("撤销操作").disabled, true);
+});
+
+test("节点撤销遇到 409 不自动重发，刷新后清空重做与旧历史", async () => {
+  const pending = deferred();
+  const edited = { ...source, title: "返航", revision: 9 };
+  const newer = { ...edited, title: "外窗新稿", revision: 10 };
+  const view = await board([], [replaceNode(graph, edited), replaceNode(graph, newer)], [], [], [edited, pending.promise]);
+  changeTitle(view, "返航");
+  view.find("保存节点").onClick();
+  await flush();
+  view.find("撤销操作").onClick();
+  pending.fail(new Error("409：剧情节点已在其他窗口更新"));
+  await flush();
+  assert.equal(view.edits.length, 2);
+  assert.equal(view.find("撤销操作").disabled, true);
+  assert.equal(view.find("重做操作").disabled, true);
+  assert.match(words(view.render()[0]), /外窗新稿/);
+  assert.match(view.messages.at(-1), /409/);
+});
+
+test("刷新读到其他节点的新修订时不保留可误撤销的会话历史", async () => {
+  const edited = { ...source, title: "返航", revision: 9 };
+  const changed = { ...graph, nodes: [edited, { ...other, revision: 9 }] };
+  const view = await board([], [changed], [], [], [edited]);
+  changeTitle(view, "返航");
+  view.find("保存节点").onClick();
+  await flush();
+  assert.equal(view.find("撤销操作").disabled, true);
+  assert.match(view.messages[0], /已保存.*另有变化.*历史已清空/);
+});
+
+test("节点保存或刷新中卸载中止并忽略迟到成功和错误", async () => {
+  const edited = { ...source, title: "返航", revision: 9 };
+  for (const stage of ["write", "refresh"]) {
+    for (const success of [true, false]) {
+      const pending = deferred();
+      const view = await board([], stage === "refresh" ? [pending.promise] : [], [], [], [stage === "write" ? pending.promise : edited]);
+      changeTitle(view, "返航");
+      view.find("保存节点").onClick();
+      await flush();
+      const before = words(view.render()[0]), reads = view.reads.length;
+      view.unmount();
+      assert.equal(view.edits[0].signal.aborted, true);
+      if (success) pending.release(stage === "write" ? edited : replaceNode(graph, edited));
+      else pending.fail(new Error("迟到的错误"));
+      await flush();
+      assert.equal(words(view.render()[0]), before);
+      assert.equal(view.reads.length, reads);
+      assert.deepEqual(view.messages, []);
+    }
+  }
+});
+
+test("切书中止旧节点编辑请求，旧回调不能解除新书布局保存锁", async () => {
+  const first = deferred(), second = deferred();
+  const newGraph = { ...graph, novel_id: "new-book", plot_lines: [],
+    nodes: [{ ...source, id: "new-node", novel_id: "new-book", plot_lines: [] }] };
+  const view = await board([], [newGraph], [], [second.promise], [first.promise]);
+  changeTitle(view, "返航");
+  view.find("保存节点").onClick();
+  view.changeBook("new-book");
+  await flush();
+  assert.equal(view.edits[0].signal.aborted, true);
+  assert.equal(titleInput(view), undefined);
+  view.find("自动布局").onClick();
+  first.release({ ...source, title: "返航", revision: 9 });
+  await flush();
+  assert.equal(view.find("自动布局").disabled, true);
+  assert.equal(view.active(), "new-node");
+  assert.deepEqual(view.messages, []);
+  second.release(layoutReceipt(newGraph));
+  await flush();
+  assert.equal(view.find("自动布局").disabled, false);
+  assert.equal(view.messages.length, 1);
+});
+
+test("撤销后新的节点编辑清空重做，草稿改动不写入只读显示名", async () => {
+  const edited = { ...source, title: "返航", revision: 9 };
+  const undone = { ...source, revision: 10 };
+  const changed = { ...source, title: "新的岔路", revision: 11 };
+  const view = await board([], [replaceNode(graph, edited), replaceNode(graph, undone), replaceNode(graph, changed)], [], [], [edited, undone, changed]);
+  changeTitle(view, "返航");
+  view.find("保存节点").onClick();
+  await flush();
+  view.find("撤销操作").onClick();
+  await flush();
+  assert.equal(view.find("重做操作").disabled, false);
+  changeTitle(view, "新的岔路");
+  view.find("保存节点").onClick();
+  await flush();
+  assert.equal(view.find("重做操作").disabled, true);
+  const payload = JSON.parse(view.edits[2].body);
+  assert.equal(payload.revision, 10);
+  assert.equal(payload.references[0].target_name, undefined);
+  assert.equal(payload.references[0].id, undefined);
+});
+
+test("修改节点剧情线归属清空不包含归属的旧操作历史", async () => {
+  const edited = { ...source, title: "返航", revision: 9 };
+  const assigned = { ...edited, revision: 10, plot_lines: [lines[1]] };
+  const view = await board([], [replaceNode(graph, edited)], [], [], [edited, assigned]);
+  changeTitle(view, "返航");
+  view.find("保存节点").onClick();
+  await flush();
+  assert.equal(view.find("撤销操作").disabled, false);
+  view.checks()[0].onChange();
+  view.find("保存剧情线归属").onClick();
+  await flush();
+  assert.equal(view.find("撤销操作").disabled, true);
+  assert.equal(view.find("重做操作").disabled, true);
+  assert.deepEqual(view.checks().map(check => check.checked), [false, true]);
 });

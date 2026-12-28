@@ -11,6 +11,7 @@ import type { PlotLevelConfig } from "@/lib/plot-levels";
 import { downloadPlotGraph } from "@/lib/plot-graph-export";
 import { checkedPlotLayout, clampPlotPosition, plotGraphCanvasSize } from "@/lib/plot-graph-layout";
 import { requestPlotNodeCopy } from "@/lib/plot-node-copy";
+import { advancePlotHistory, canRetainPlotHistory, checkedPlotNodeEdit, plotNodeEditSnapshot, type PlotNodeEdit, type PlotOperationHistory } from "@/lib/plot-graph-history";
 import { foreshadowingPlotLinks } from "@/lib/foreshadowing-links";
 import { describePlotNodeNotes, plotNodeNotesForSave, preserveLayoutNotes, readPlotNodeNotes } from "@/lib/plot-node-notes";
 import {
@@ -51,7 +52,6 @@ type NodeDraft = {
 
 type TargetOption = { value: string; label: string };
 type PositionSnapshot = Record<string, { x: number; y: number }>;
-type LayoutHistory = { past: PositionSnapshot[]; future: PositionSnapshot[] };
 type PlotLineKind = "主线" | "人物线" | "感情线" | "阵营线" | "悬疑线" | "支线" | "隐藏线" | "自定义";
 type PlotLineRecord = {
   id: string; novel_id: string; name: string; kind: PlotLineKind; description: string; color: string;
@@ -303,13 +303,14 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const [dragging, setDragging] = useState(false);
   const [canvasSize, setCanvasSize] = useState(() => plotGraphCanvasSize(null));
   const [loadError, setLoadError] = useState("");
-  const [layoutHistory, setLayoutHistory] = useState<LayoutHistory>({ past: [], future: [] });
+  const [operationHistory, setOperationHistory] = useState<PlotOperationHistory>({ past: [], future: [] });
   const [historyPanel, setHistoryPanel] = useState<PlotHistoryPanel | null>(null);
   const [historyEdgeSelection, setHistoryEdgeSelection] = useState("");
   const historyRequestRef = useRef(0);
   const refreshRequestRef = useRef(0);
   const copyRequestRef = useRef<AbortController | null>(null);
   const layoutRequestRef = useRef<AbortController | null>(null);
+  const nodeEditRequestRef = useRef<AbortController | null>(null);
   const revealCopyRef = useRef("");
   const boardRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<PlotGraphWithLines | null>(null);
@@ -328,7 +329,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
 
   const refresh = useCallback(async (expectedCopyId?: string) => {
     const request = ++refreshRequestRef.current;
-    setLayoutHistory({ past: [], future: [] });
+    setOperationHistory({ past: [], future: [] });
     if (!novelId) { setGraph(null); setAnalysis(null); setConsistency(null); setEvaluation(null); setDetail(null); setEvents([]); setTimelines([]); setForeshadowings([]); setLoading(false); return; }
     if (!savingRef.current) setLoading(true);
     setLoadError("");
@@ -366,6 +367,10 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       layoutRequestRef.current = null;
       markSaving(false);
     }
+    if (nodeEditRequestRef.current?.signal.aborted) {
+      nodeEditRequestRef.current = null;
+      markSaving(false);
+    }
     if (copyRequestRef.current?.signal.aborted) {
       copyRequestRef.current = null;
       markSaving(false);
@@ -376,6 +381,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       refreshRequestRef.current += 1;
       copyRequestRef.current?.abort();
       layoutRequestRef.current?.abort();
+      nodeEditRequestRef.current?.abort();
       revealCopyRef.current = "";
     };
   }, [refresh]);
@@ -505,7 +511,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   function acceptPositionChange(before: PlotGraphWithLines, saved: PlotGraphWithLines) {
     const previous = graphPositions(before);
     if (!samePositions(previous, graphPositions(saved))) {
-      setLayoutHistory((current) => ({ past: [...current.past, previous].slice(-50), future: [] }));
+      setOperationHistory(current => advancePlotHistory(current, { kind: "layout", positions: previous }));
     }
     applyPositionResponse(before, saved); setLoadError("");
   }
@@ -525,9 +531,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       const saved = checkedPlotLayout(before, response, positions);
       if (direction) {
         const previous = graphPositions(before);
-        setLayoutHistory(history => direction === "undo"
-          ? { past: history.past.slice(0, -1), future: [...history.future, previous].slice(-50) }
-          : { past: [...history.past, previous].slice(-50), future: history.future.slice(0, -1) });
+        setOperationHistory(history => advancePlotHistory(history, { kind: "layout", positions: previous }, direction));
         applyPositionResponse(before, saved);
         onNotify(direction === "undo" ? "已撤销布局调整并保存。" : "已重做布局调整并保存。");
       } else {
@@ -546,12 +550,17 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     }
   }
 
-  async function restoreLayout(direction: "undo" | "redo") {
+  async function restoreOperation(direction: "undo" | "redo") {
     const current = graphRef.current;
-    const entries = direction === "undo" ? layoutHistory.past : layoutHistory.future;
-    const positions = entries.at(-1);
-    if (!current || !positions || loading || loadError || savingRef.current || dragRef.current || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
-    await persistLayout(current, positions, direction);
+    const entries = direction === "undo" ? operationHistory.past : operationHistory.future;
+    const operation = entries.at(-1);
+    if (!current || !operation || loading || loadError || savingRef.current || dragRef.current || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
+    if (operation.kind === "layout") await persistLayout(current, operation.positions, direction);
+    else {
+      const node = current.nodes.find(node => node.id === operation.nodeId);
+      if (!node) { setOperationHistory({ past: [], future: [] }); return; }
+      await persistNodeEdit(current, node, operation.value, direction);
+    }
   }
 
   async function applyLayout() {
@@ -650,6 +659,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
         };
         graphRef.current = updatedGraph; setGraph(updatedGraph);
       }
+      setOperationHistory({ past: [], future: [] });
       setSelectedPlotLineIds(saved.plot_lines.map((line) => line.id));
       onNotify("节点所属剧情线已保存。");
     } catch (error) {
@@ -691,11 +701,51 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   function openNodeEditor(node: PlotNodeRecord) {
-    if (savingRef.current || dragRef.current || draft) return;
+    if (savingRef.current || dragRef.current || draft || plotLineDraft || edgeFormOpen || assignmentChanged) return;
     setSelectedId(node.id); setReferenceType(node.references?.[0]?.target_type ?? "entity"); setReferenceTargetId(""); setReferenceRelation("关联剧情"); setReferenceEvidence(""); setDraft(draftFromNode(node));
   }
 
   function closeEditor() { setDraft(null); }
+
+  async function persistNodeEdit(before: PlotGraphWithLines, original: PlotNodeRecord, value: PlotNodeEdit, direction?: "undo" | "redo") {
+    if (before.novel_id !== novelId || original.novel_id !== novelId || savingRef.current) return;
+    const controller = new AbortController();
+    const previousHistory = operationHistory;
+    nodeEditRequestRef.current = controller;
+    markSaving(true);
+    let confirmed = false;
+    try {
+      const response = await api<PlotNodeRecord>("/plot-nodes/" + encodeURIComponent(original.id), {
+        method: "PUT", signal: controller.signal, body: JSON.stringify({ ...value, revision: original.revision }),
+      });
+      if (controller.signal.aborted || nodeEditRequestRef.current !== controller) return;
+      const saved = checkedPlotNodeEdit(original, response, value);
+      confirmed = true;
+      historyRequestRef.current += 1;
+      setHistoryPanel(null);
+      closeEditor();
+      const reloaded = await refresh();
+      if (controller.signal.aborted || nodeEditRequestRef.current !== controller) return;
+      const retained = reloaded && canRetainPlotHistory(before, graphRef.current, saved);
+      if (retained) setOperationHistory(advancePlotHistory(previousHistory, {
+        kind: "node", nodeId: original.id, value: plotNodeEditSnapshot(original),
+      }, direction));
+      if (graphRef.current?.nodes.some(node => node.id === saved.id)) setSelectedId(saved.id);
+      onNotify(!reloaded ? "节点已保存，但刷新失败。请重新载入核对，无需再次提交。"
+        : !retained ? "节点已保存，剧情图另有变化，本次操作历史已清空。"
+        : direction === "undo" ? "已撤销节点编辑并保存。" : direction === "redo" ? "已重做节点编辑并保存。" : "剧情节点已更新。");
+    } catch (error) {
+      if (controller.signal.aborted || nodeEditRequestRef.current !== controller) return;
+      onNotify(confirmed ? "节点已保存，请重新载入核对，无需再次提交。"
+        : error instanceof Error ? error.message : "无法确认节点保存结果，请重新载入核对，勿重复提交。");
+      await refresh();
+    } finally {
+      if (nodeEditRequestRef.current === controller && !controller.signal.aborted) {
+        nodeEditRequestRef.current = null;
+        markSaving(false);
+      }
+    }
+  }
 
   async function saveNode() {
     if (savingRef.current || dragRef.current) return;
@@ -704,18 +754,19 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     if (draft.original && (draft.original.novel_id !== novelId || draft.original.id !== selectedNode?.id || draft.original.revision !== selectedNode.revision)) {
       onNotify("节点版本已变化，请保留修改内容并重新打开节点。"); return;
     }
+    const payload = {
+      title: draft.title.trim(), summary: draft.summary, kind: draft.kind, level: draft.level, status: draft.status,
+      position: { x: clampPosition(draft.x), y: clampPosition(draft.y) }, references: draft.references,
+      ...readPlotNodeNotes(draft.original ?? undefined), ...plotNodeNotesForSave(draft.notes, draft.original),
+    };
+    if (draft.original) {
+      const before = graphRef.current;
+      if (before) await persistNodeEdit(before, draft.original, plotNodeEditSnapshot(payload));
+      return;
+    }
     markSaving(true);
     try {
-      const payload = {
-        title: draft.title.trim(), summary: draft.summary, kind: draft.kind, level: draft.level, status: draft.status,
-        position: { x: clampPosition(draft.x), y: clampPosition(draft.y) }, references: draft.references,
-        ...plotNodeNotesForSave(draft.notes, draft.original),
-      };
-      const saved = newNode
-        ? await api<PlotNodeRecord>(`/novels/${novelId}/plot-nodes`, { method: "POST", body: JSON.stringify(payload) })
-        : selectedNode
-          ? await api<PlotNodeRecord>(`/plot-nodes/${selectedNode.id}`, { method: "PUT", body: JSON.stringify({ ...payload, revision: selectedNode.revision }) })
-          : null;
+      const saved = await api<PlotNodeRecord>("/novels/" + encodeURIComponent(novelId) + "/plot-nodes", { method: "POST", body: JSON.stringify(payload) });
       if (!saved) return;
       await refresh(); setSelectedId(saved.id); closeEditor(); onNotify(newNode ? "剧情节点已创建。" : "剧情节点已更新。");
     } catch (error) { onNotify(error instanceof Error ? error.message : "剧情节点保存失败。"); }
@@ -866,7 +917,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     const key = event.key.toLowerCase();
     if (key !== "z" && key !== "y") return;
     event.preventDefault();
-    void restoreLayout(key === "y" || event.shiftKey ? "redo" : "undo");
+    void restoreOperation(key === "y" || event.shiftKey ? "redo" : "undo");
   }}>
     <section className="planning-surface plot-board">
       <header className="plot-board-toolbar" style={{ flexWrap: "wrap", gap: 8 }}>
@@ -876,8 +927,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
           <PlotLevelSettings key={novelId} novelId={novelId} saved={savedLevels} onSaved={setLevelConfig} />
           <CreateButton size="sm" disabled={busy || !!draft || edgeFormOpen} onClick={() => plotLineDraft ? (setPlotLineDraft(null), setPlotLineEditorId(null)) : openPlotLineEditor()}><Plus size={12} />{plotLineDraft ? "取消编辑" : "新增剧情线"}</CreateButton>
           {plotLineFilter !== "all" && (() => { const activeLine = plotLines.find((line) => line.id === plotLineFilter); return activeLine ? <><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen} onClick={() => openPlotLineEditor(activeLine)}><Pencil size={12} />编辑剧情线</button><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen} onClick={() => void deletePlotLine(activeLine)}><Trash2 size={12} />删除剧情线</button></> : null; })()}
-          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !layoutHistory.past.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreLayout("undo")} title="撤销本次会话中的拖动或自动布局（Ctrl / ⌘ Z）；编辑节点或连线后清空布局历史"><Undo2 size={12} />撤销布局</button>
-          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !layoutHistory.future.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreLayout("redo")} title="重做布局（Ctrl / ⌘ Shift Z）"><Redo2 size={12} />重做布局</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.past.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("undo")} title="撤销本次会话中的节点编辑、拖动或自动布局（Ctrl / ⌘ Z）；新建、删除及其他图结构修改后清空历史"><Undo2 size={12} />撤销操作</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.future.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("redo")} title="重做节点编辑或布局（Ctrl / ⌘ Shift Z）"><Redo2 size={12} />重做操作</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !nodes.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void applyLayout()}><LayoutGrid size={12} />自动布局</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("json")} title="导出当前已保存的剧情图数据，非完整作品备份"><Download size={12} />JSON</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("svg")} title="导出静态 SVG 剧情图"><Download size={12} />SVG</button>
@@ -897,7 +948,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       </div>
       <footer className="plot-board-footer"><span><span className="planning-dot" />拖动节点后自动保存</span><span>布局整批保存 · 滚动查看画布</span>{analysis && <span className={issueCount ? "plot-analysis-warning" : "plot-analysis-ok"}>{issueCount ? "发现 " + issueCount + " 项需要检查" : "结构检查通过"}</span>}</footer>
     </section>
-    <aside className="planning-surface plot-inspector plot-live-inspector">
+    <aside className="planning-surface plot-inspector plot-live-inspector" inert={saving} aria-busy={saving}>
       {draft ? <><div className="plot-inspector-heading"><div><span className="planning-eyebrow">{newNode ? "NEW PLOT NODE" : "EDIT PLOT NODE"}</span><h3>{newNode ? "新建剧情节点" : "编辑剧情节点"}</h3></div><button className="planning-icon-button" aria-label="关闭节点编辑" disabled={saving} onClick={closeEditor}><X size={15} /></button></div><label className="plot-live-field"><span>节点名称</span><input autoFocus className="story-data-input" maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：潮汐集市" /></label><label className="plot-live-field"><span>节点说明</span><textarea className="story-data-input story-data-textarea" rows={4} maxLength={12000} value={draft.summary} onChange={(event) => setDraft({ ...draft, summary: event.target.value })} placeholder="记录节点发生的变化" /></label><div className="plot-live-field-grid plot-level-fields"><GlassSelect label="节点类型" value={draft.kind} onValueChange={(value) => setDraft({ ...draft, kind: (value ?? "自定义") as PlotNodeKind })} options={nodeKinds} density="compact" className="novel-glass-select" /><GlassSelect label="状态" value={draft.status} onValueChange={(value) => setDraft({ ...draft, status: (value ?? "草稿") as PlotNodeStatus })} options={statuses} density="compact" className="novel-glass-select" /><PlotLevelSelect code={draft.level} levels={levels} onChange={level => setDraft({ ...draft, level })} /></div><div className="plot-position-grid"><label className="plot-live-field"><span>横向位置</span><input className="story-data-input" type="number" min={0} max={100} value={draft.x} onChange={(event) => setDraft({ ...draft, x: Number(event.target.value) })} /></label><label className="plot-live-field"><span>纵向位置</span><input className="story-data-input" type="number" min={0} max={100} value={draft.y} onChange={(event) => setDraft({ ...draft, y: Number(event.target.value) })} /></label></div>
         <PlotNodeNotesPanel
           key={draft.original?.id ?? "new"}
@@ -910,7 +961,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
         <div className="plot-inspector-field"><span>前置节点</span><strong>{edges.filter((edge) => edge.target === selectedNode.id).map((edge) => edge.source_title).join("、") || "无 · 故事起点"}</strong></div><div className="plot-inspector-field"><span>后续节点</span><strong>{edges.filter((edge) => edge.source === selectedNode.id).map((edge) => edge.target_title).join("、") || "尚未连接"}</strong></div>
         <div style={{ display: "grid", gap: 5 }}>
           <div className="plot-inspector-actions" style={{ flexWrap: "wrap", gap: 5 }}>
-            <button type="button" className="planning-secondary" style={nodeActionStyle} disabled={busy} onClick={() => openNodeEditor(selectedNode)}>编辑节点</button>
+            <button type="button" className="planning-secondary" style={nodeActionStyle} disabled={busy || !!plotLineDraft || edgeFormOpen || assignmentChanged} onClick={() => openNodeEditor(selectedNode)}>编辑节点</button>
             <button type="button" className="planning-secondary" style={nodeActionStyle} disabled={copyDisabled} aria-label="复制节点" aria-busy={copying}
               title={copyHint} aria-describedby={copyHintId} onClick={event => { if (event?.detail > 1) return; void copyNode(); }}>
               <Copy size={12} aria-hidden />{copying ? "复制中…" : "复制节点"}

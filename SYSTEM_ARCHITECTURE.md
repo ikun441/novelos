@@ -1,5 +1,11 @@
 # NovelOS 系统架构
 
+## 节点编辑命令与混合历史
+
+plot-graph-history 将布局位置和节点编辑定义为两类逆操作，快照只复制可写字段、坐标、四项备注及引用，不复制只读目标标签、修订或成员权限。advancePlotHistory 按时间顺序维护至多 50 项，新增操作清空 redo；原生输入撤销不进入命令栈。
+
+persistNodeEdit 以独立 AbortController 和共享 savingRef 覆盖写入、回执、刷新，切书/卸载后旧回调不能改图或解锁新请求。checkedPlotNodeEdit 核对下一修订及完整内容，canRetainPlotHistory 再核对整图的目标变化、其他节点及边/线版本；只在一致时压入逆操作。失败只读刷新，已确认成功与未知结果分开提示。节点新建/删除、连线及归属尚未纳入逆操作，执行这些操作会清空既有栈。
+
 ## 布局写入通道与会话生命周期
 
 persistLayout 统一自动布局、拖动及位置撤销/重做，以 savingRef 立即互斥、AbortController 标识当前请求。checkedPlotLayout 在应用响应前核对作品、完整节点集合、精确版本及请求坐标；仅有效回执更新画布与位置历史，缺失备注仍按节点 ID 从此前快照补齐。

@@ -34,6 +34,7 @@ const workspace = await compile("components/plot-graph-workspace.tsx");
 const layout = (await compile("lib/plot-graph-layout.ts"))();
 const copy = (await compile("lib/plot-node-copy.ts"))();
 const notes = (await compile("lib/plot-node-notes.ts"))();
+const operations = (await compile("lib/plot-graph-history.ts"))({ "./plot-node-notes": notes });
 const foreshadowingLinks = (await compile("lib/foreshadowing-links.ts"))();
 const glass = (await compile("components/liquid-glass/glass-select.tsx"))({
   "@ui-sdk/react/select": select,
@@ -314,24 +315,27 @@ test("切书卸载后中断读取和保存，即使旧请求迟到也不应用�
 test("剧情图和检查器仅显示同书配置，换等级不重置节点草稿，保存节点只提交稳定代码", async () => {
   const node = { id: "node", novel_id: "book", kind: "冲突", title: "旧标题", summary: "原文", level: "A", status: "草稿",
     position: { x: 42, y: 33 }, references: [], plot_lines: [], revision: 8 };
-  const writes = [];
+  const writes = [], messages = [];
+  let stored = node;
   async function api(path, options) {
     if (options) {
-      writes.push({ path, method: options.method, body: JSON.parse(options.body) });
-      return node;
+      const body = JSON.parse(options.body);
+      writes.push({ path, method: options.method, body });
+      stored = { ...stored, ...body, revision: stored.revision + 1 };
+      return stored;
     }
-    if (path.endsWith("/plot-graph")) return { novel_id: "book", nodes: [node], edges: [], plot_lines: [] };
+    if (path.endsWith("/plot-graph")) return { novel_id: "book", nodes: [stored], edges: [], plot_lines: [] };
     if (path.endsWith("/analysis")) return { unreachable_node_ids: [], cycle_node_ids: [], conditional_edges_without_text: [], invalid_condition_edge_ids: [] };
     return [];
   }
   const board = mount(react => {
     const { PlotGraphWorkspace } = workspace({
       ...dependencies, react, "@/lib/api": { api }, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-export": {},
-      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-node-copy": copy,
+      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-node-copy": copy, "@/lib/plot-graph-history": operations,
       "@/lib/plot-node-notes": notes, "@/components/plot-node-notes": { PlotNodeNotesPanel: "details" },
       "@/components/plot-levels": views, "@/components/create-button": { CreateButton: "button" },
     });
-    return () => PlotGraphWorkspace({ novelId: "book", onNotify: () => {} });
+    return () => PlotGraphWorkspace({ novelId: "book", onNotify: message => messages.push(message) });
   });
   await flush();
   const parts = type => elements(board.render()).filter(item => item.type === type);
@@ -354,5 +358,7 @@ test("剧情图和检查器仅显示同书配置，换等级不重置节点草�
   await flush();
   assert.deepEqual(writes, [{ path: "/plot-nodes/node", method: "PUT", body: {
     title: "作者草稿", kind: "冲突", summary: "原文", level: "B", status: "草稿", position: node.position, references: [], revision: 8,
+    author_notes: "", agent_notes: "", plot_logic: "", creative_intent: "",
   } }]);
+  assert.deepEqual(messages, ["剧情节点已更新。"]);
 });
