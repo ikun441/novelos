@@ -55,7 +55,7 @@ const hints: Record<Stage, string> = {
   concept: "核对题材、主题、核心冲突、叙事视角、风格与创作约束。",
   world: "核对地理、历史、社会结构、势力与世界运转的规则。用「## 地图｜海湾」单列地图，区域和地点各占一行。",
   characters: "核对人物档案、心理、动机和弧光。用「## 人物关系｜师徒」（也可用 |）单列关系，人物甲、人物乙各写一行。",
-  plot: "核对主支线、冲突、分支、转折、伏笔回收与结局。可单独修订一条剧情线。",
+  plot: "核对主支线、冲突、分支、转折、伏笔回收与结局。可单独修订剧情线或节点。",
   chapters: "核对分卷、章节摘要、剧情节点、人物出场与事件分配。",
   review: "核对人物、世界观、因果、时间线、伏笔与角色的信息边界。",
 };
@@ -620,7 +620,7 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
   const invalid = !fullText.trim() || size > MODULE_LIMIT;
   const conflict = !!edit && (edit.revision !== item.revision || edit.original !== content);
   const title = stageLabels[stage];
-  const group = stage === "characters" ? "人物或关系" : stage === "plot" ? "剧情线" : stage === "world" ? "设定或地图" : "段落";
+  const group = stage === "characters" ? "人物或关系" : stage === "plot" ? "剧情线或节点" : stage === "world" ? "设定或地图" : "段落";
   const downstream = STAGES.slice(index + 1).filter(key => item.modules[key].content.trim());
 
   function begin() {
@@ -646,6 +646,11 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
       </button>}
     </div>
     <small>{hints[stage]}</small>
+    {stage === "plot" && edit && !preview && <details className="bp-fold">
+      <summary>剧情节点格式示例</summary>
+      <p className="bp-plain">{"## 主线｜寻找灯塔\n船队寻找回港的航路。\n\n## 剧情节点｜灯塔熄灭\n节点类型：转折\n等级：A\n说明：船队失去航向。\n剧情线：寻找灯塔"}</p>
+      <small>节点类型、等级（S、A、B、C、D）、说明各占一行。剧情线选填，多条线名用顿号分隔。</small>
+    </details>}
     {stage === "world" && edit && !preview && <details className="bp-fold">
       <summary>地图格式示例</summary>
       <p className="bp-plain">{"## 地点｜雾港\n退潮时通航。\n\n## 地图｜海湾\n区域：北岸｜礁石密布\n地点：渡口｜摆渡人值守｜绑定地点：雾港\n地点：灯塔"}</p>
@@ -672,7 +677,7 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
       </div>
       {preview ? <Preview text={fullText} label={title + "修订预览"} /> : <textarea autoFocus className="bp-editor" rows={14}
         aria-label={title + (edit.block ? "单段修订" : "全文修订")} value={edit.text} readOnly={disabled} aria-invalid={invalid}
-        placeholder={stage === "characters" ? "用 ## 姓名 分隔人物档案" : stage === "plot" ? "用 ## 线名 分隔剧情线" : "填写模块内容，支持 Markdown"}
+        placeholder={stage === "characters" ? "用 ## 姓名 分隔人物档案" : stage === "plot" ? "用 ## 分类｜名称 分隔剧情线和节点" : "填写模块内容，支持 Markdown"}
         onChange={event => update({ ...edit, text: event.target.value })} />}
       <small className={invalid ? "bp-danger" : ""} role="status">
         {invalid ? "模块全文须为 1 至 32000 字。" : (edit.block ? "仅替换选中段落。" : "") + "保存后本模块转为待审阅。"}

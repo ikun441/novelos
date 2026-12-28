@@ -1,5 +1,6 @@
 """Transactional directed story plot graph persistence."""
 import json
+from collections.abc import Iterator
 from heapq import heappop, heappush
 from typing import TypeVar
 
@@ -7,7 +8,7 @@ from fastapi import HTTPException
 from pydantic import TypeAdapter
 from sqlalchemy import Insert, Update, delete, func, literal, select, update
 from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from backend.app.models import (
     Chapter, Entity, Foreshadowing, ForeshadowingLink, Novel, StoryEvent, StoryEventReference,
@@ -847,9 +848,23 @@ class StoryPlotRepository:
         self.session.expire_all()
         return self.graph(novel_id)
 
-    def create_node(self, novel_id: str, payload: PlotNodeCreate) -> dict:
+    def new_node_positions(self, novel_id: str) -> Iterator[PlotNodePosition]:
+        nodes = self.session.scalars(select(StoryPlotNode).where(
+            StoryPlotNode.novel_id == novel_id,
+        ).options(load_only(StoryPlotNode.position_json)))
+        positions = [self._decode_position(node) for node in nodes]
+        center = PlotNodePosition(x=50, y=50)
+        while True:
+            position = _copy_position(center, positions) if positions else center
+            positions.append(position)
+            yield position
+
+    def create_node(self, novel_id: str, payload: PlotNodeCreate, *, plot_line_ids: list[str] | None = None) -> dict:
         self._require_novel(novel_id)
         node = self._insert_node(novel_id, payload)
+        if plot_line_ids:
+            self._replace_plot_lines(node, plot_line_ids)
+            self.session.flush()
         self.audit.record("story_plot_node.created", "story_plot_node", node.id, {
             "novel_id": novel_id, "revision": node.revision,
         })

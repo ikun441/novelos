@@ -4,7 +4,7 @@ import { BookCheck, ChevronDown, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
 import {
-  ADOPTION_LIMIT, ADOPTION_POLICY, MAP_POLICY, RELATION_DETAILS, RELATION_POLICY, AdoptionConflict, adoptionHeading, readAdoption,
+  ADOPTION_LIMIT, ADOPTION_POLICY, MAP_POLICY, NODE_POLICY, RELATION_DETAILS, RELATION_POLICY, AdoptionConflict, adoptionHeading, readAdoption,
   type AdoptionChange, type AdoptionItem, type AdoptionPreview,
 } from "@/lib/blueprint-adoption";
 import type { Blueprint } from "@/lib/blueprint-draft";
@@ -87,17 +87,19 @@ export function AdoptionChoices({ preview, locked, onRequest }: Pick<Props, "loc
 }) {
   const [keys, setKeys] = useState<string[]>([]);
   const available = preview.items.filter(entry => entry.blocked === null).length;
+  const kinds = new Set(preview.items.map(entry => entry.kind));
   const full = keys.length >= ADOPTION_LIMIT;
   return <>
     {!!preview.warnings.length && <ul className="bp-banner bp-warning bp-adoption-warnings" aria-label="未导入内容">
       {preview.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
     </ul>}
-    {preview.items.some(entry => entry.kind === "地图") && <small>{MAP_POLICY}</small>}
-    {preview.items.some(entry => entry.kind === "人物关系") && <small>
+    {kinds.has("地图") && <small>{MAP_POLICY}</small>}
+    {kinds.has("人物关系") && <small>
       双方姓名须在本书中各对应一人。请先完成人物建档或处理重名，刷新建档列表后再勾选并确认关系。{RELATION_POLICY}
     </small>}
+    {kinds.has("剧情节点") && <small>{NODE_POLICY}</small>}
     {!preview.items.length ? <p className="bp-banner" role="status">
-      正式快照中没有可建档条目。请用「## 分类｜名称」分隔世界观、地图、人物或剧情线，填写正文后重新发布。
+      正式快照中没有可建档条目。请用「## 分类｜名称」分隔世界观、地图、人物、剧情线或剧情节点，填写正文后重新发布。
     </p> : <>
       <div className="bp-adoption-list" role="group" aria-label="选择要新增的条目">
         {preview.items.map(entry => {
@@ -124,15 +126,19 @@ export function AdoptionChoices({ preview, locked, onRequest }: Pick<Props, "loc
   </>;
 }
 
+function detailFields(entry: AdoptionItem) {
+  if (entry.kind === "地图" || entry.kind === "剧情节点") return [];
+  if (entry.kind !== "人物关系") return Object.entries(entry.fields);
+  return RELATION_DETAILS.filter(field => Object.hasOwn(entry.fields, field)).map(field => [field, entry.fields[field]]);
+}
+
 function AdoptionRow({ entry, checked, disabled, onCheck }: {
   entry: AdoptionItem; checked: boolean; disabled: boolean; onCheck: (next: boolean) => void;
 }) {
   const id = useId();
   const [expanded, setExpanded] = useState(false);
   const { label, title, detail } = adoptionHeading(entry);
-  const fields = entry.kind === "人物关系"
-    ? RELATION_DETAILS.filter(field => Object.hasOwn(entry.fields, field)).map(field => [field, entry.fields[field]])
-    : entry.kind === "地图" ? [] : Object.entries(entry.fields);
+  const fields = detailFields(entry);
   return <div className="bp-adoption-row">
     <label>
       <input type="checkbox" disabled={disabled} checked={checked} aria-describedby={entry.blocked ? id + "-reason" : undefined}

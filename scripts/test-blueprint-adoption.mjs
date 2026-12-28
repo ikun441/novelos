@@ -72,6 +72,16 @@ function addMap({ source, preview }, blocked = null) {
   return item;
 }
 
+function addNode({ source, preview }, lines, blocked = null) {
+  const fields = { 节点类型: "转折", 等级: "A", 说明: "灯塔熄灭，船队失去航向。" };
+  if (lines !== undefined) fields.剧情线 = lines;
+  const content = Object.entries(fields).map(([label, value]) => label + "：" + value).join("\n");
+  source.published.modules.plot += "\n## 剧情节点｜灯塔熄灭\n" + content;
+  const item = { key: "node-" + "b".repeat(64), stage: "plot", kind: "剧情节点", name: "灯塔熄灭", content, blocked, fields };
+  preview.items.push(item);
+  return item;
+}
+
 function renderChoices(preview, locked = false) {
   return renderToStaticMarkup(React.createElement(AdoptionChoices, {
     preview, locked, onRequest: () => assert.fail("no automatic writes"),
@@ -266,6 +276,74 @@ test("a missing binding blocks the entire map and a refresh requires the new map
   change.preview = { ...preview, items: [preview.items[0], replacement] };
   assert.throws(() => prepareAdoption(source, change, true));
   change.keys = [replacement.key];
+  assert.deepEqual(prepareAdoption(source, change, true).body.keys, change.keys);
+});
+
+test("plot nodes disclose their type, level and memberships before a key-only submission", () => {
+  for (const lines of [undefined, "归途", "归途、失踪之谜"]) {
+    const fixture = sample();
+    const { preview, change, source, result } = fixture;
+    const item = addNode(fixture, lines);
+    const html = renderChoices(checkAdoptionPreview(preview, source));
+    const detail = "转折 · A 级 · " + (lines || "未归入剧情线");
+    assert.ok(html.includes("<strong>灯塔熄灭</strong><small>" + detail + "</small>"));
+    assert.ok(html.includes(item.content));
+    assert.doesNotMatch(html, /<dt>等级|<dt>节点类型|node-bbbb|checked=/);
+    assert.doesNotMatch(adoptionConfirmation(change).text, /节点以草稿/);
+    change.keys = [item.key];
+    const dialog = adoptionConfirmation(change);
+    assert.ok(dialog.text.includes("剧情节点｜灯塔熄灭 · " + detail));
+    assert.match(dialog.text, /剧情节点以草稿新建，不自动连线/);
+    assert.doesNotMatch(dialog.text, /船队失去航向|node-bbbb/);
+    assert.deepEqual(prepareAdoption(source, change, true).body, {
+      revision: 9, published_revision: 5, keys: [item.key], confirm_create: true,
+    });
+    result.created = [{ key: item.key, name: item.name, kind: item.kind, id: "turn" }];
+    assert.equal(checkAdoptionResult(result, source, change), result);
+    result.created[0].kind = "支线";
+    assert.throws(() => checkAdoptionResult(result, source, change));
+  }
+});
+
+test("invalid plot node fields, misplaced nodes and duplicate or malformed line memberships are refused", () => {
+  const fixture = sample();
+  const { source, preview } = fixture;
+  const item = addNode(fixture, "归途、失踪之谜");
+  const check = patch => checkAdoptionPreview({ ...preview, items: [{ ...item, ...patch }] }, source);
+  for (const kind of ["开端", "转折", "冲突", "揭示", "高潮", "伏笔", "回收", "结局", "线索", "自定义"]) {
+    for (const level of "SABCD") check({ fields: { ...item.fields, 节点类型: kind, 等级: level } });
+  }
+  for (const label of ["节点类型", "等级", "说明"]) {
+    const fields = { ...item.fields };
+    delete fields[label];
+    assert.throws(() => check({ fields }));
+  }
+  for (const patch of [{ 等级: "E" }, { 等级: "S级" }, { 节点类型: "主线" }, { 说明: " " }, { 说明: "文".repeat(12001) },
+    { 说明: "一\n二" }, { 作者备注: "不可写" }, { 状态: "已完成" },
+    ...[" ", "甲、", "甲、甲", "甲，乙", "甲、 乙", "One、ONE", "名".repeat(121), Array.from({ length: 101 }, (_, index) => index).join("、")]
+      .map(剧情线 => ({ 剧情线 })),
+  ]) assert.throws(() => check({ fields: { ...item.fields, ...patch } }));
+  assert.throws(() => check({ name: "名".repeat(161) }));
+  assert.throws(() => check({ kind: "支线" }));
+  assert.throws(() => check({ stage: "world", content: preview.items[0].content }));
+});
+
+test("blocked plot nodes cannot be mixed with lines and refreshed nodes need fresh consent", () => {
+  const fixture = sample();
+  const { preview, change, source } = fixture;
+  const item = addNode(fixture, "归途", "本书缺少剧情线「归途」，请先建档，再刷新预览。");
+  preview.items[2].blocked = null;
+  const html = renderChoices(checkAdoptionPreview(preview, source));
+  assert.match(html, /先建立对应剧情线，再刷新列表勾选节点/);
+  assert.match(html, /不可建档：本书缺少剧情线/);
+  assert.equal(html.match(/<input[^>]*disabled/g)?.length, 1);
+  change.keys = ["plot-1", item.key];
+  assert.throws(() => prepareAdoption(source, change, true));
+  const current = { ...item, key: "node-" + "c".repeat(64), blocked: null };
+  change.preview = { ...preview, items: [current] };
+  change.keys = [item.key];
+  assert.throws(() => prepareAdoption(source, change, true));
+  change.keys = [current.key];
   assert.deepEqual(prepareAdoption(source, change, true).body.keys, change.keys);
 });
 

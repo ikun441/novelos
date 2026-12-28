@@ -5,16 +5,17 @@ from dataclasses import dataclass
 from typing import get_args
 
 from backend.app.schemas.blueprints import MODULE_LIMIT
-from backend.app.schemas.plot import PlotLineKind
+from backend.app.schemas.plot import PlotLineKind, PlotNodeKind, PlotNodeLevel
 
-STAGE_LABELS = {"world": "世界观", "characters": "人物", "plot": "剧情线"}
+STAGE_LABELS = {"world": "世界观", "characters": "人物", "plot": "剧情"}
 DEFAULT_KINDS = {"world": "设定", "characters": "角色", "plot": "支线"}
 RELATIONSHIP_KIND = "人物关系"
 MAP_KIND = "地图"
+NODE_KIND = "剧情节点"
 ALLOWED_KINDS = {
     "world": ("世界规则", "地点", "势力", "历史", "设定", "组织", MAP_KIND),
     "characters": ("角色", "人物", RELATIONSHIP_KIND),
-    "plot": get_args(PlotLineKind),
+    "plot": (*get_args(PlotLineKind), NODE_KIND),
 }
 FIELD_LIMITS = {
     "身份": 80, "职业": 120, "核心目标": 1000, "恐惧": 1000,
@@ -33,6 +34,8 @@ HEADING = re.compile(r"^ {0,3}(#{1,2})(?:[ \t]+(.*)|$)")
 INTRODUCTION = re.compile(r"(?:世界观?|人物|角色|剧情线?|故事|内容|模块)?(?:简介|前言|引言|概述|概览|总览|梗概|说明)")
 CHARACTER_FIELD = re.compile(r"^ {0,3}(?:[-*+][ \t]+)?(" + "|".join(FIELD_LIMITS) + r")[ \t]*[：:](.*)$")
 RELATIONSHIP_FIELD = re.compile(r" {0,3}(" + "|".join(RELATIONSHIP_LIMITS) + r")[ \t]*[：:](.*)$")
+_NODE_FIELD = re.compile(r" {0,3}(节点类型|等级|说明|剧情线)[ \t]*[：:](.*)$")
+_LINE_SEPARATOR = re.compile(r"[、，,]")
 MAP_ROW = re.compile(r" {0,3}(区域|地点)[ \t]*[：:](.*)")
 MAP_BINDING = re.compile(r"绑定地点[ \t]*[：:](.*)")
 MAP_TEXT = re.compile(r"[\w ,.?!;、。《》“”‘’「」『』·—'\"-]+")
@@ -125,6 +128,8 @@ def _parse_title(stage: str, title: str) -> tuple[str, str]:
             raise ValueError("人物关系必须使用「## 人物关系｜关系类型」标题")
         if stage == "world" and re.match(r"地图(?:$|\W)", title):
             raise ValueError("地图必须使用「## 地图｜名称」标题")
+        if stage == "plot" and title.startswith(NODE_KIND):
+            raise ValueError("剧情节点必须使用「## 剧情节点｜名称」标题")
         kind, name = DEFAULT_KINDS[stage], title
     elif len(parts) == 2:
         kind, name = (part.strip() for part in parts)
@@ -135,6 +140,10 @@ def _parse_title(stage: str, title: str) -> tuple[str, str]:
     if kind == RELATIONSHIP_KIND:
         if not name or len(name) > 60 or "\x00" in name:
             raise ValueError("人物关系类型为空、无效或超过 60 字")
+        return kind, name
+    if kind == NODE_KIND:
+        if not name or len(name) > 160 or "\x00" in name:
+            raise ValueError("剧情节点名称为空、无效或超过 160 字")
         return kind, name
     name_limit = 120 if stage == "plot" else 80
     if not name or len(name) > name_limit:
@@ -189,6 +198,44 @@ def _relationship_fields(lines: list[str]) -> dict[str, str]:
     return fields
 
 
+def parse_plot_fields(kind: str, lines: list[str]) -> dict[str, str]:
+    if kind != NODE_KIND:
+        if any(re.match(r"\s*(?:[-*+]\s+)?节点类型[ \t]*[：:]", line) for line in lines):
+            raise ValueError("节点类型只能写在「## 剧情节点｜名称」下")
+        return {}
+    fields: dict[str, str] = {}
+    for line in lines:
+        if not line.strip():
+            continue
+        match = _NODE_FIELD.fullmatch(line)
+        if not match:
+            raise ValueError("剧情节点正文只支持每行一个节点字段")
+        label, value = match[1], match[2].strip()
+        if label in fields:
+            raise ValueError(f"「{label}」重复，无法确定字段值")
+        if not value or "\x00" in value:
+            raise ValueError(f"「{label}」为空或无效")
+        if _NODE_FIELD.search(value):
+            raise ValueError("剧情节点每行只能填写一个字段")
+        fields[label] = value
+    if not {"节点类型", "等级", "说明"} <= fields.keys():
+        raise ValueError("剧情节点必须填写节点类型、等级和说明")
+    if fields["节点类型"] not in get_args(PlotNodeKind):
+        raise ValueError("剧情节点类型无效")
+    if fields["等级"] not in get_args(PlotNodeLevel):
+        raise ValueError("剧情节点等级只能填写 S、A、B、C 或 D")
+    if len(fields["说明"]) > 12000:
+        raise ValueError("剧情节点说明超过 12000 字")
+    if "剧情线" in fields:
+        names = [part.strip() for part in _LINE_SEPARATOR.split(fields["剧情线"])]
+        if len(names) > 100 or any(not name or len(name) > 120 for name in names):
+            raise ValueError("剧情线最多填写 100 条，每个线名须为 1 至 120 字")
+        if len({name.casefold() for name in names}) != len(names):
+            raise ValueError("同一节点不能重复填写同名剧情线")
+        fields["剧情线"] = "、".join(names)
+    return fields
+
+
 def parse_adoption_entries(modules: dict[str, str]) -> tuple[list[dict], list[str], dict[str, list[MapFeature]]]:
     items: list[dict] = []
     warnings: list[str] = []
@@ -220,12 +267,16 @@ def parse_adoption_entries(modules: dict[str, str]) -> tuple[list[dict], list[st
             try:
                 kind, name = _parse_title(stage, title)
                 content_limit = 4000 if stage == "plot" else 20000
+                if kind == NODE_KIND:
+                    content_limit = MODULE_LIMIT
                 if not content.strip() or len(content) > content_limit:
                     raise ValueError(f"正文为空或超过 {content_limit} 字")
                 key = f"{stage}-{ordinal}"
                 fields = {}
                 if stage == "characters":
                     fields = _relationship_fields(visible) if kind == RELATIONSHIP_KIND else _character_fields(visible)
+                elif stage == "plot":
+                    fields = parse_plot_fields(kind, visible)
                 elif kind == MAP_KIND:
                     features = _map_features(name, visible)
                     maps[key] = features
