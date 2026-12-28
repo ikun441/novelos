@@ -572,8 +572,13 @@ class RunRepository:
             if (frozen["responsibility"] != member.responsibility or frozen["position"] != member.position
                     or frozen["depends_on"] != json.loads(member.depends_on_json)):
                 raise ValueError("团队职责或依赖已变化。")
+        self._check_profile_recovery(run)
+
+    def _check_profile_recovery(self, run):
         for task in run["tasks"]:
-            frozen = task["_agent_profile_config"]
+            frozen = task.get("_agent_profile_config")
+            if frozen is None:
+                continue
             profile = self.session.get(AgentProfile, frozen["id"])
             if (profile is None or not profile.enabled or profile.novel_id not in (None, run["novel_id"])
                     or any(frozen[key] != getattr(profile, key) for key in (
@@ -587,6 +592,46 @@ class RunRepository:
             } | {"secret_ref": f"agent-provider-{provider.id}"}) if provider is not None else None
             if (profile.provider_id and provider is None) or frozen["provider"] != expected_provider:
                 raise ValueError("Agent Provider 与冻结配置不一致。")
+
+    def authorize_run(self, run_id, frozen, task_id=None):
+        locked = affected_rows(self.session.execute(update(Run).where(
+            Run.id == run_id, Run.status == "running"
+        ).values(updated_at=Run.updated_at).execution_options(synchronize_session=False)))
+        self.session.expire_all()
+        if locked != 1:
+            return False
+        current = self.view(run_id, include_context_payload=True)
+        try:
+            if current["novel_id"] != frozen["novel_id"] or current["agent_team"] != frozen["agent_team"]:
+                raise ValueError("运行授权快照已变化。")
+            original_tasks = {task["id"]: task for task in frozen["tasks"]}
+            if set(original_tasks) != {task["id"] for task in current["tasks"]}:
+                raise ValueError("运行任务已变化。")
+            for task in current["tasks"]:
+                original = original_tasks[task["id"]]
+                if any(task.get(key) != original.get(key) for key in ("role", "position", "_agent_profile_config")):
+                    raise ValueError("任务授权快照已变化。")
+            if any(task.agent_profile_snapshot_json is not None and not original_tasks[task.id].get("_agent_profile_config")
+                   for task in self.get(run_id).tasks):
+                raise ValueError("任务授权快照无效。")
+            if team_dependencies(current):
+                self._check_team_recovery(current)
+            else:
+                self._check_profile_recovery(current)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            target = next((task for task in current["tasks"]
+                           if task["status"] in ("queued", "running") and (task_id is None or task["id"] == task_id)), None)
+            if target is not None:
+                self.session.execute(update(Task).where(
+                    Task.id == target["id"], Task.run_id == run_id, Task.status.in_(("queued", "running"))
+                ).values(
+                    status="failed", error="Agent 授权或团队配置已变化，已停止协作；在途结果未采用，请核对配置后新建。",
+                    finished_at=self.now(),
+                ).execution_options(synchronize_session=False))
+            if self.fail_run(run_id):
+                self.audit.record("run.authorization_revoked", "run", run_id, {"task_id": task_id})
+            return False
+        return True
 
     def interrupt(self, run_id):
         if self._transition(run_id, ("queued", "running"), "interrupted", "run.interrupted"):

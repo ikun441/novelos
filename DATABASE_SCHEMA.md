@@ -1,5 +1,11 @@
 # NovelOS 数据库结构与迁移
 
+## 协作授权复核事务（v1.7.20）
+
+复用 runs、tasks、Agent 档案/Provider/团队与 audit_events，无新表或迁移。每次 runtime 检查以运行中 run 的无值变更写入取得 SQLite 写锁，读取当前配置并比对冻结快照；结果接收在同一事务完成，避免检查后被另一写者撤权再提交旧输出。锁不跨网络 await，不改变正常检查的更新时间。
+
+撤权失败状态与 run.authorization_revoked 审计原子保存；记录只含任务 ID，不保存被丢弃的响应、指令或密钥。已完成成果保留，活动与未开始兄弟任务由既有失败转换取消/跳过。迁移 head 0046、作品包 v28 不变，执行配置仍不进入作品包。
+
 ## 团队中断续跑（v1.7.19）
 
 复用 runs、tasks、团队/档案/Provider 及现有 run.resumed 审计，无新表或迁移。新建无图团队 run 可获 recovery_supported；历史 false 不回填。恢复创建独立 run 与全新任务 ID，在新任务的非敏感档案快照中重映射 depends_on_task_ids，保留原团队快照和 profile 依赖 ID，不改写原记录。completed 的成果/时间以及 continue 失败/skipped 的错误/时间保留，仅 interrupted 重新排队。

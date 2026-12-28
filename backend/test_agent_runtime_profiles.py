@@ -86,10 +86,6 @@ class AgentRuntimeProfileTests(unittest.TestCase):
         }
         changed["system_prompt"] = "后续版本的新指令。"
         changed["revision"] = profile["revision"]
-        updated = self.client.put(f"/api/agent-studio/agents/{profile['id']}", json=changed)
-        self.assertEqual(updated.status_code, 200, updated.text)
-        self.assertEqual(updated.json()["revision"], 2)
-
         calls = []
 
         async def generate(_client, settings, system_prompt, _user_prompt, max_tokens, model_params=None):
@@ -105,6 +101,9 @@ class AgentRuntimeProfileTests(unittest.TestCase):
         self.assertNotIn("后续版本的新指令", calls[0][1])
         self.assertEqual(calls[0][2], 777)
         self.assertEqual(calls[0][3]["temperature"], 0.3)
+        updated = self.client.put(f"/api/agent-studio/agents/{profile['id']}", json=changed)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["revision"], 2)
         with main.unit_of_work() as work:
             saved = work.runs.view(run["id"], include_context_payload=True)
         self.assertEqual(saved["tasks"][0]["agent_profile"], {

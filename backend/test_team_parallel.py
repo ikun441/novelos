@@ -201,10 +201,6 @@ class TeamParallelTests(unittest.IsolatedAsyncioTestCase):
             private={"capabilities": ["read_chapters", "read_images"], "provider_id": provider.id},
             limited={"capabilities": ["read_chapters"]}, allowed={"capabilities": ["read_chapters", "read_images"]},
         )
-        with main.unit_of_work() as work:
-            work.agents.get(run["tasks"][0]["agent_profile"]["id"]).system_prompt = "后来修改的指令"
-            work.providers.get(provider.id).model = "changed"
-            work.agent_teams.delete(run["agent_team"]["id"], run["novel_id"], 1)
         self.settings["model"] = "changed-workspace"
         received = {}
 

@@ -76,6 +76,9 @@ async def execute_run(
                 return work.runs.is_running(run_id)
 
         async def execute_task(task):
+            with unit_of_work_factory() as work:
+                if not work.runs.authorize_run(run_id, run, task["id"]):
+                    return False
             profile = task.get("_agent_profile_config") or {}
             grants = profile_capabilities(profile) if profile else None
             if grants is not None and (
@@ -136,8 +139,9 @@ async def execute_run(
             output = ""
             last_error = None
             for attempt in range(attempts):
-                if attempt and not is_running():
-                    return False
+                with unit_of_work_factory() as work:
+                    if not work.runs.authorize_run(run_id, run, task["id"]):
+                        return False
                 try:
                     if run["mode"] == "model":
                         context = json.dumps({"novel": project_context, "selected_sources": task_sources,
@@ -222,6 +226,8 @@ async def execute_run(
                 else:
                     message = "模型响应失败或超时，请检查服务连接后重试。"
                 with unit_of_work_factory() as work:
+                    if not work.runs.authorize_run(run_id, run, task["id"]):
+                        return False
                     changed = work.runs.fail_task(
                         run_id, task["id"], message, continue_run=failure_policy == "continue",
                     )
@@ -230,6 +236,8 @@ async def execute_run(
                     return True
                 return False
             with unit_of_work_factory() as work:
+                if not work.runs.authorize_run(run_id, run, task["id"]):
+                    return False
                 if not work.runs.finish_task(run_id, task["id"], output):
                     return False
                 if (run.get("character_id") and task["role"] == "editor"
@@ -247,6 +255,8 @@ async def execute_run(
                 work.runs.interrupt(run_id)
             elif not any(completed_by_task_id.values()):
                 work.runs.fail_run_without_output(run_id)
+            elif not work.runs.authorize_run(run_id, run):
+                return
             elif not work.runs.complete(run_id, allow_task_errors=None in completed_by_task_id.values()):
                 work.runs.interrupt(run_id)
     except (asyncio.CancelledError, Exception):
