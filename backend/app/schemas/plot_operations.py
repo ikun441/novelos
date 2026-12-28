@@ -1,8 +1,8 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from backend.app.schemas.plot import PlotEdgeCreate, PlotGraphRecord
+from backend.app.schemas.plot import PlotEdgeCreate, PlotGraphRecord, PlotNodeCreate
 
 
 PlotIdentifier = Annotated[str, Field(min_length=1, max_length=120)]
@@ -54,3 +54,58 @@ class PlotEdgeOperationRequest(BaseModel):
 class PlotEdgeOperationResult(BaseModel):
     graph: PlotGraphRecord
     inverse: PlotEdgeRemove | PlotEdgeRecover
+
+
+class PlotNodeValue(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    value: PlotNodeCreate
+    plot_line_ids: list[PlotIdentifier] = Field(default_factory=list, max_length=100)
+
+    @field_validator("plot_line_ids")
+    @classmethod
+    def unique_lines(cls, values: list[str]) -> list[str]:
+        if len(values) != len(set(values)):
+            raise ValueError("剧情线不能重复。")
+        return values
+
+
+class PlotNodeInsert(PlotNodeValue):
+    action: Literal["create"]
+
+
+class PlotNodeRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    action: Literal["delete"]
+    node_id: PlotIdentifier
+
+
+class PlotNodeRecover(PlotNodeValue):
+    action: Literal["restore"]
+    node_id: PlotIdentifier
+    version_id: PlotIdentifier
+    deleted_revision: Annotated[int, Field(ge=1, le=2**53 - 2, strict=True)]
+    edges: list[PlotEdgeRecover] = Field(max_length=50000)
+
+    @field_validator("edges")
+    @classmethod
+    def unique_edges(cls, values: list[PlotEdgeRecover]) -> list[PlotEdgeRecover]:
+        if len({edge.edge_id for edge in values}) != len(values):
+            raise ValueError("随节点恢复的连线不能重复。")
+        return values
+
+
+PlotNodeOperation = Annotated[PlotNodeInsert | PlotNodeRemove | PlotNodeRecover, Field(discriminator="action")]
+
+
+class PlotNodeOperationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    expected: PlotGraphRevisions
+    operation: PlotNodeOperation
+
+
+class PlotNodeOperationResult(BaseModel):
+    graph: PlotGraphRecord
+    inverse: PlotNodeRemove | PlotNodeRecover

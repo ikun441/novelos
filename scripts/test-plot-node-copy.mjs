@@ -33,6 +33,7 @@ const layout = compile("lib/plot-graph-layout.ts")();
 const notes = compile("lib/plot-node-notes.ts")();
 const operations = compile("lib/plot-graph-history.ts")({ "./plot-node-notes": notes });
 const edgeOperations = compile("lib/plot-edge-operations.ts")({ "./plot-graph-history": operations });
+const nodeOperations = compile("lib/plot-node-operations.ts")({ "./plot-graph-history": operations, "./plot-edge-operations": edgeOperations });
 const foreshadowingLinks = compile("lib/foreshadowing-links.ts")();
 const lines = ["主线", "悬疑线"].map(name => ({ id: name, novel_id: "北/岸 ?", name, kind: name, node_count: 1, revision: 1 }));
 const source = {
@@ -575,12 +576,124 @@ function mount(create) {
   return { render, unmount: () => slots.forEach(slot => { if (typeof slot?.current === "function") slot.current(); }) };
 }
 
-async function board(responses, graphs = [], history = [], layoutResponses = [], nodeResponses = [], { initialGraph = graph, edgeResponses = [], structureResponses = [] } = {}) {
-  const writes = [], reads = [], messages = [], layouts = [], edits = [], edgeEdits = [], structures = [];
+
+function startNodeCreation(view) {
+  view.find("添加节点").onClick();
+  titleInput(view).onChange({ target: { value: "新节点" } });
+}
+
+function newNodeFixture() {
+  const saved = { ...source, id: "new-node", title: "新节点", summary: "", kind: "自定义", level: "C", status: "草稿", revision: 1,
+    position: { x: 60, y: 18 }, references: [], plot_lines: [], ...notes.readPlotNodeNotes() };
+  const created = { ...graph, nodes: [...graph.nodes, saved] };
+  const remove = { action: "delete", node_id: saved.id };
+  const recovery = { action: "restore", node_id: saved.id, version_id: "node-tombstone", deleted_revision: 1,
+    value: operations.plotNodeEditSnapshot(saved), plot_line_ids: [], edges: [] };
+  return { saved, created, remove, recovery };
+}
+
+test("节点创建与删除往返保留结构逆操作，并与节点编辑及布局混合排序", async () => {
+  const { saved, created, remove, recovery } = newNodeFixture();
+  const edited = { ...saved, revision: 2, title: "返航节点" };
+  const editedGraph = replaceNode(created, edited);
+  const arranged = layoutReceipt(editedGraph);
+  const node = arranged.nodes.find(node => node.id === saved.id);
+  const deleted = { ...arranged, nodes: arranged.nodes.filter(node => node.id !== saved.id) };
+  const restore = { ...recovery, deleted_revision: node.revision, value: operations.plotNodeEditSnapshot(node) };
+  const restored = replaceNode(arranged, { ...node, revision: node.revision + 1 });
+  const undoneLayout = layoutReceipt(restored, positionsOf(editedGraph));
+  const undoneEdit = { ...saved, revision: node.revision + 3 };
+  const undone = replaceNode(undoneLayout, undoneEdit);
+  const baseline = { ...undone, nodes: undone.nodes.filter(node => node.id !== saved.id) };
+  const view = await board([], [created, editedGraph, deleted, restored, undone, baseline], [], [arranged, undoneLayout], [edited, undoneEdit], {
+    nodeStructureResponses: [{ graph: created, inverse: remove }, { graph: deleted, inverse: restore },
+      { graph: restored, inverse: remove }, { graph: baseline, inverse: { ...recovery, deleted_revision: undoneEdit.revision } }],
+  });
+  startNodeCreation(view); view.find("保存节点").onClick(); await flush();
+  changeTitle(view, edited.title); view.find("保存节点").onClick(); await flush();
+  view.find("自动布局").onClick(); await flush();
+  const oldWindow = globalThis.window;
+  globalThis.window = { confirm: () => true };
+  try { view.find("删除节点").onClick(); await flush(); }
+  finally { globalThis.window = oldWindow; }
+  for (let index = 0; index < 4; index++) { view.find("撤销操作").onClick(); await flush(); }
+  assert.equal(view.find("撤销操作").disabled, true);
+  assert.equal(view.find("重做操作").disabled, false, JSON.stringify({ messages: view.messages, nodeStructures: view.nodeStructures, edits: view.edits }));
+  assert.deepEqual(JSON.parse(view.nodeStructures[2].body).operation, restore);
+  assert.equal(JSON.parse(view.nodeStructures[3].body).expected.node_revisions[saved.id], undoneEdit.revision);
+  assert.equal(JSON.parse(view.edits[1].body).revision, undoneEdit.revision - 1);
+});
+
+test("节点创建即时互斥并冻结整图基线，409和异常回执后保留草稿且不重复POST", async () => {
+  const { created, remove } = newNodeFixture();
+  for (const failure of [new Error("409 图发生变化"), { graph: created, inverse: { ...remove, node_id: "wrong" } }]) {
+    const pending = deferred();
+    const newer = failure instanceof Error ? { ...graph, nodes: graph.nodes.map(node => ({ ...node, revision: node.revision + 1 })) } : created;
+    const view = await board([], [newer], [], [], [], { nodeStructureResponses: [pending.promise] });
+    startNodeCreation(view);
+    const save = view.find("保存节点"); save.onClick(); save.onClick();
+    assert.equal(view.nodeStructures.length, 1);
+    if (failure instanceof Error) pending.fail(failure); else pending.release(failure);
+    await flush();
+    assert.equal(titleInput(view).value, "新节点");
+    assert.equal(view.find("撤销操作").disabled, true);
+    view.find("保存节点").onClick(); await flush();
+    assert.equal(view.nodeStructures.length, 1);
+  }
+});
+
+test("节点结构已确认写入但刷新失败关闭草稿，避免再次提交", async () => {
+  const { created, remove } = newNodeFixture();
+  const reload = deferred();
+  const view = await board([], [reload.promise], [], [], [], { nodeStructureResponses: [{ graph: created, inverse: remove }] });
+  startNodeCreation(view); view.find("保存节点").onClick(); await flush();
+  reload.fail(new Error("刷新失败")); await flush();
+  assert.equal(titleInput(view), undefined);
+  assert.match(view.messages.at(-1), /已保存.*刷新失败.*无需再次提交/);
+  assert.equal(view.find("撤销操作").disabled, true);
+});
+
+test("节点结构提交或刷新期间卸载取消等待，不接纳迟到写入", async () => {
+  const { created, remove } = newNodeFixture();
+  for (const phase of ["write", "refresh"]) {
+    const pending = deferred();
+    const receipt = { graph: created, inverse: remove };
+    const view = await board([], phase === "refresh" ? [pending.promise] : [], [], [], [], {
+      nodeStructureResponses: [phase === "write" ? pending.promise : receipt],
+    });
+    startNodeCreation(view); view.find("保存节点").onClick(); await flush();
+    const messages = [...view.messages], reads = view.reads.length;
+    view.unmount();
+    assert.equal(view.nodeStructures[0].signal.aborted, true);
+    pending.release(phase === "write" ? receipt : created); await flush();
+    assert.deepEqual(view.messages, messages);
+    assert.equal(view.reads.length, reads);
+  }
+});
+
+test("节点结构在途切书不会污染新书或解锁新请求", async () => {
+  const { created, remove } = newNodeFixture();
+  const pending = deferred(), layoutPending = deferred();
+  const newGraph = { ...graph, novel_id: "new-book", plot_lines: [], nodes: [{ ...source, id: "new-node", novel_id: "new-book", plot_lines: [] }] };
+  const view = await board([], [newGraph], [], [layoutPending.promise], [], { nodeStructureResponses: [pending.promise] });
+  startNodeCreation(view); view.find("保存节点").onClick();
+  view.changeBook("new-book"); await flush();
+  assert.equal(view.nodeStructures[0].signal.aborted, true);
+  view.find("自动布局").onClick();
+  pending.release({ graph: created, inverse: remove }); await flush();
+  assert.equal(view.find("自动布局").disabled, true);
+  assert.deepEqual(view.messages, []);
+  layoutPending.release(layoutReceipt(newGraph)); await flush();
+  assert.equal(view.find("自动布局").disabled, false);
+});
+
+async function board(responses, graphs = [], history = [], layoutResponses = [], nodeResponses = [], { initialGraph = graph, edgeResponses = [], structureResponses = [], nodeStructureResponses = [] } = {}) {
+  const writes = [], reads = [], messages = [], layouts = [], edits = [], edgeEdits = [], structures = [], nodeStructures = [];
   const snapshots = [initialGraph, ...graphs];
   let novelId = source.novel_id;
   async function api(path, options) {
     if (options) {
+      if (path.endsWith("/node-operations")) { nodeStructures.push({ path, ...options }); return nodeStructureResponses.shift(); }
       if (path.endsWith("/edge-operations")) { structures.push({ path, ...options }); return structureResponses.shift(); }
       if (path.startsWith("/plot-nodes/")) { edits.push({ path, ...options }); return nodeResponses.shift(); }
       if (path.startsWith("/plot-edges/")) { edgeEdits.push({ path, ...options }); return edgeResponses.shift(); }
@@ -601,7 +714,7 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
   const view = mount(react => {
     const { PlotGraphWorkspace } = workspace({
       react, "react/jsx-runtime": jsxRuntime, "lucide-react": icons, "@/lib/api": { api },
-      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-graph-history": operations, "@/lib/plot-edge-operations": edgeOperations, "@/lib/plot-node-copy": client, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-viewport": viewport, "./plot-graph-viewport.css": {}, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
+      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-graph-history": operations, "@/lib/plot-edge-operations": edgeOperations, "@/lib/plot-node-operations": nodeOperations, "@/lib/plot-node-copy": client, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-viewport": viewport, "./plot-graph-viewport.css": {}, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
       "@/components/create-button": { CreateButton: "button" }, "@/components/liquid-glass/glass-select": { GlassSelect: "select" },
       "@/components/plot-levels": { PlotLevelSettings: "settings", PlotLevelBadge: "badge", PlotLevelSelect: "level" },
       "@/components/plot-node-notes": { PlotNodeNotesPanel: "notes" },
@@ -616,7 +729,7 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
   const filter = () => find("按剧情线筛选");
   const canvas = () => view.render().find(item => item.props.className === "plot-canvas plot-canvas-live")?.props;
   const node = identifier => view.render().find(item => item.props["data-plot-node"] === identifier)?.props;
-  return { ...view, find, checks, filter, active, canvas, node, writes, reads, messages, edits, edgeEdits, structures,
+  return { ...view, find, checks, filter, active, canvas, node, writes, reads, messages, edits, edgeEdits, structures, nodeStructures,
     changeBook: identifier => { novelId = identifier; view.render(); }, copyButton: () => find("复制节点"), layouts };
 }
 

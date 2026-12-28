@@ -1,5 +1,13 @@
 # NovelOS API 规范与现状
 
+## 节点结构命令（v1.7.16）
+
+POST /api/novels/{novel_id}/plot-graph/node-operations 接收 expected（与 edge-operations 相同的完整三类 ID→revision 清单）和 operation。create 接收白名单 value 与 plot_line_ids；delete 接收 node_id；restore 接收 node_id、version_id、deleted_revision、value、plot_line_ids、edges。edges 为每条关联连线的精确 restore 命令，不接受遗漏、重复、夹带或跨书目标。
+
+BEGIN IMMEDIATE 事务内比对完整清单；删除历史记录本次全部连线的版本 ID。恢复核对当前缺失、最新删除身份、版本和内容，先恢复节点、引用与归属，再恢复全部连线，任一步失败回滚节点、边、审计和历史。伏笔直接引用的节点仍禁止删除。返回 graph 与 inverse（delete 或 restore），创建/恢复保持节点和连线独立递增版本。
+
+前端严格核对节点增减、关联边集合和条件、其他节点内容/备注/归属、线计数及服务端逆操作；只读刷新一致后保留 50 项混合栈。创建表单冻结整图基线，异常/冲突不抬高基线重发；已确认提交但刷新失败关闭草稿并明确提示。会话恢复凭据不进入作品包。
+
 ## 连线结构命令（v1.7.15）
 
 POST /api/novels/{novel_id}/plot-graph/edge-operations 接收 expected（node_revisions、edge_revisions、plot_line_revisions 的完整 ID→revision 清单）与 operation。operation.action=create 时接收白名单 value；delete 接收 edge_id；restore 接收 edge_id、version_id、deleted_revision 与白名单 value。请求严格拒绝额外字段、布尔/非整数/越界版本。事务使用 BEGIN IMMEDIATE，清单不符整批 409、零写入。

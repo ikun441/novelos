@@ -12,6 +12,7 @@ import { downloadPlotGraph } from "@/lib/plot-graph-export";
 import { checkedPlotLayout, clampPlotPosition, plotGraphCanvasSize } from "@/lib/plot-graph-layout";
 import "./plot-graph-viewport.css";
 import { clampPlotZoom, fitPlotZoom, plotZoomMaximum, plotZoomMinimum, plotZoomScroll } from "@/lib/plot-graph-viewport";
+import { checkedPlotNodeStructure, type PlotNodeCommand, type PlotNodeStructureResult } from "@/lib/plot-node-operations";
 import { checkedPlotEdgeStructure, plotGraphRevisions, samePlotStructureGraph, type PlotEdgeCommand, type PlotEdgeStructureResult } from "@/lib/plot-edge-operations";
 import { requestPlotNodeCopy } from "@/lib/plot-node-copy";
 import { advancePlotHistory, canRetainPlotHistory, canRetainPlotEdgeHistory, canRetainPlotMembershipHistory, checkedPlotMembership, plotMembershipIds, checkedPlotEdgeEdit, checkedPlotNodeEdit, plotEdgeEditSnapshot, plotNodeEditSnapshot, type PlotEdgeEdit, type PlotNodeEdit, type PlotOperationHistory } from "@/lib/plot-graph-history";
@@ -323,6 +324,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const assignmentRequestRef = useRef<AbortController | null>(null);
   const edgeStructureRequestRef = useRef<AbortController | null>(null);
   const edgeCreationBaseRef = useRef<PlotGraphWithLines | null>(null);
+  const nodeStructureRequestRef = useRef<AbortController | null>(null);
+  const nodeCreationBaseRef = useRef<PlotGraphWithLines | null>(null);
   const revealCopyRef = useRef("");
   const boardRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<PlotGraphWithLines | null>(null);
@@ -333,7 +336,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
 
   useEffect(() => {
     historyRequestRef.current += 1;
-    setDraft(null);
+    closeEditor();
     resetEdgeForm();
     setAssignmentDraft(null);
     setHistoryPanel(null);
@@ -391,6 +394,10 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       edgeEditRequestRef.current = null;
       markSaving(false);
     }
+    if (nodeStructureRequestRef.current?.signal.aborted) {
+      nodeStructureRequestRef.current = null;
+      markSaving(false);
+    }
     if (edgeStructureRequestRef.current?.signal.aborted) {
       edgeStructureRequestRef.current = null;
       markSaving(false);
@@ -413,6 +420,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       edgeEditRequestRef.current?.abort();
       assignmentRequestRef.current?.abort();
       edgeStructureRequestRef.current?.abort();
+      nodeStructureRequestRef.current?.abort();
       revealCopyRef.current = "";
     };
   }, [refresh]);
@@ -611,7 +619,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     const entries = direction === "undo" ? operationHistory.past : operationHistory.future;
     const operation = entries.at(-1);
     if (!current || !operation || loading || loadError || savingRef.current || dragRef.current || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
-    if (operation.kind === "edge-structure") await persistEdgeStructure(current, operation.command, direction);
+    if (operation.kind === "node-structure") await persistNodeStructure(current, operation.command, direction);
+    else if (operation.kind === "edge-structure") await persistEdgeStructure(current, operation.command, direction);
     else if (operation.kind === "layout") await persistLayout(current, operation.positions, direction);
     else if (operation.kind === "assignment") {
       const node = current.nodes.find(node => node.id === operation.nodeId);
@@ -754,6 +763,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
 
   function openNewNode() {
     if (savingRef.current || dragRef.current || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
+    if (loading || loadError || !graphRef.current || graphRef.current.novel_id !== novelId) return;
+    nodeCreationBaseRef.current = structuredClone(graphRef.current);
     const index = nodes.length;
     setSelectedId(""); setReferenceTargetId(""); setReferenceRelation("关联剧情"); setReferenceEvidence("");
     setDraft({ original: null, notes: readPlotNodeNotes(), title: "", summary: "", kind: "自定义", level: "C", status: "草稿", x: 12 + (index % 4) * 24, y: 18 + (Math.floor(index / 4) % 3) * 27, references: [] });
@@ -791,7 +802,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     setSelectedId(node.id); setReferenceType(node.references?.[0]?.target_type ?? "entity"); setReferenceTargetId(""); setReferenceRelation("关联剧情"); setReferenceEvidence(""); setDraft(draftFromNode(node));
   }
 
-  function closeEditor() { setDraft(null); }
+  function closeEditor() { nodeCreationBaseRef.current = null; setDraft(null); }
 
   async function persistNodeEdit(before: PlotGraphWithLines, original: PlotNodeRecord, value: PlotNodeEdit, direction?: "undo" | "redo") {
     if (before.novel_id !== novelId || original.novel_id !== novelId || savingRef.current) return;
@@ -850,13 +861,11 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       if (before) await persistNodeEdit(before, draft.original, plotNodeEditSnapshot(payload));
       return;
     }
-    markSaving(true);
-    try {
-      const saved = await api<PlotNodeRecord>("/novels/" + encodeURIComponent(novelId) + "/plot-nodes", { method: "POST", body: JSON.stringify(payload) });
-      if (!saved) return;
-      await refresh(); setSelectedId(saved.id); closeEditor(); onNotify(newNode ? "剧情节点已创建。" : "剧情节点已更新。");
-    } catch (error) { onNotify(error instanceof Error ? error.message : "剧情节点保存失败。"); }
-    finally { markSaving(false); }
+    const before = graphRef.current;
+    if (!before || !nodeCreationBaseRef.current || !samePlotStructureGraph(nodeCreationBaseRef.current, before)) {
+      onNotify("剧情图已变化，请先取消节点草稿，再重新创建，勿重复提交。"); return;
+    }
+    await persistNodeStructure(before, { action: "create", value: plotNodeEditSnapshot(payload), plot_line_ids: [] });
   }
 
   async function copyNode() {
@@ -908,12 +917,56 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   async function deleteNode(node: PlotNodeRecord) {
-    if (savingRef.current || dragRef.current || assignmentChanged) return;
-    if (!window.confirm(`删除“${node.title}”？相关连线和关联也会被移除。`)) return;
+    if (savingRef.current || dragRef.current || assignmentChanged || loading || loadError || draft || edgeFormOpen || plotLineDraft) return;
+    if (!window.confirm("删除“" + node.title + "”？相关连线和关联也会被移除，可通过撤销一起恢复。")) return;
+    const before = graphRef.current;
+    if (!before || node.novel_id !== novelId || before.nodes.find(current => current.id === node.id)?.revision !== node.revision) return;
+    await persistNodeStructure(before, { action: "delete", node_id: node.id });
+  }
+
+  async function persistNodeStructure(before: PlotGraphWithLines, command: PlotNodeCommand, direction?: "undo" | "redo") {
+    if (before.novel_id !== novelId || savingRef.current) return;
+    const controller = new AbortController();
+    const previousHistory = operationHistory;
+    nodeStructureRequestRef.current = controller;
     markSaving(true);
-    try { await api<void>(`/plot-nodes/${node.id}?revision=${node.revision}`, { method: "DELETE" }); setSelectedId(""); closeEditor(); await refresh(); onNotify("剧情节点已删除。"); }
-    catch (error) { onNotify(error instanceof Error ? error.message : "剧情节点删除失败。"); }
-    finally { markSaving(false); }
+    let confirmed = false;
+    try {
+      const response = await api<PlotNodeStructureResult>("/novels/" + encodeURIComponent(novelId) + "/plot-graph/node-operations", {
+        method: "POST", signal: controller.signal, body: JSON.stringify({ expected: plotGraphRevisions(before), operation: command }),
+      });
+      if (controller.signal.aborted || nodeStructureRequestRef.current !== controller) return;
+      const receipt = checkedPlotNodeStructure(before, response, command);
+      confirmed = true;
+      historyRequestRef.current += 1;
+      setHistoryPanel(null);
+      closeEditor();
+      const reloaded = await refresh();
+      if (controller.signal.aborted || nodeStructureRequestRef.current !== controller) return;
+      const retained = reloaded && samePlotStructureGraph(receipt.graph, graphRef.current);
+      if (retained) setOperationHistory(advancePlotHistory(previousHistory, { kind: "node-structure", command: receipt.inverse }, direction));
+      if (command.action !== "delete") {
+        const identifier = receipt.inverse.node_id;
+        if (graphRef.current?.nodes.some(node => node.id === identifier)) {
+          revealCopyRef.current = identifier;
+          setSelectedId(identifier);
+        }
+      }
+      onNotify(!reloaded ? "节点操作已保存，但刷新失败。请重新载入核对，无需再次提交。"
+        : !retained ? "节点操作已保存，剧情图另有变化，本次操作历史已清空。"
+        : direction === "undo" ? "已撤销节点结构操作并保存。" : direction === "redo" ? "已重做节点结构操作并保存。"
+        : command.action === "create" ? "剧情节点已创建。" : "剧情节点及其关联连线已删除，可撤销恢复。");
+    } catch (error) {
+      if (controller.signal.aborted || nodeStructureRequestRef.current !== controller) return;
+      onNotify(confirmed ? "节点操作已保存，请重新载入核对，无需再次提交。"
+        : error instanceof Error ? error.message : "无法确认节点操作结果，请重新载入核对，勿重复提交。");
+      await refresh();
+    } finally {
+      if (nodeStructureRequestRef.current === controller && !controller.signal.aborted) {
+        nodeStructureRequestRef.current = null;
+        markSaving(false);
+      }
+    }
   }
 
   async function persistEdgeEdit(before: PlotGraphWithLines, original: PlotEdgeRecord, value: PlotEdgeEdit, direction?: "undo" | "redo") {

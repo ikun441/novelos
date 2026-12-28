@@ -23,7 +23,7 @@ from backend.app.schemas.plot import (
     PlotNodeCreate, PlotNodeNotes, PlotNodePlotLinesUpdate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate,
 )
 
-from backend.app.schemas.plot_operations import PlotEdgeOperationRequest
+from backend.app.schemas.plot_operations import PlotEdgeOperationRequest, PlotEdgeRecover, PlotGraphRevisions, PlotNodeOperationRequest
 
 
 _NODE_NOTE_FIELDS = set(PlotNodeNotes.model_fields)
@@ -983,16 +983,15 @@ class StoryPlotRepository:
             "novel_id": node.novel_id, "revision": node.revision,
         })
 
-    def delete_node(self, node_id: str, revision: int) -> None:
+    def delete_node(self, node_id: str, revision: int) -> tuple[StoryPlotNodeVersion, list[StoryPlotEdgeVersion]]:
         node = self.get_node(node_id)
         self._protect_foreshadowing_links(node.novel_id, "plot_node", node.id)
         incident_edges = list(self.session.scalars(select(StoryPlotEdge).where(
             StoryPlotEdge.novel_id == node.novel_id,
             (StoryPlotEdge.source == node.id) | (StoryPlotEdge.target == node.id),
         )))
-        self._record_node_version(node, "delete")
-        for edge in incident_edges:
-            self._record_edge_version(edge, "delete")
+        version = self._record_node_version(node, "delete")
+        edge_versions = [self._record_edge_version(edge, "delete") for edge in incident_edges]
         changed = self.session.execute(delete(StoryPlotNode).where(
             StoryPlotNode.id == node.id, StoryPlotNode.novel_id == node.novel_id,
             StoryPlotNode.revision == revision,
@@ -1007,6 +1006,7 @@ class StoryPlotRepository:
             "novel_id": node.novel_id, "revision": revision,
             "deleted_edge_count": len(incident_edges),
         })
+        return version, edge_versions
 
     def _validate_edge_nodes(self, novel_id: str, source: str, target: str) -> None:
         if source == target:
@@ -1390,14 +1390,18 @@ class StoryPlotRepository:
         })
         return version
 
-    def apply_edge_operation(self, novel_id: str, payload: PlotEdgeOperationRequest) -> dict:
+    def _require_graph_revisions(self, novel_id: str, expected: PlotGraphRevisions) -> dict:
         before = self.graph(novel_id)
         actual = {
             field: {record["id"]: record["revision"] for record in before[collection]}
             for field, collection in [("node_revisions", "nodes"), ("edge_revisions", "edges"), ("plot_line_revisions", "plot_lines")]
         }
-        if actual != payload.expected.model_dump():
+        if actual != expected.model_dump():
             raise HTTPException(409, "剧情图已在其他窗口变化，请重新载入后再操作。")
+        return before
+
+    def apply_edge_operation(self, novel_id: str, payload: PlotEdgeOperationRequest) -> dict:
+        before = self._require_graph_revisions(novel_id, payload.expected)
         operation = payload.operation
         if operation.action == "create":
             saved = self.create_edge(novel_id, operation.value)
@@ -1415,24 +1419,89 @@ class StoryPlotRepository:
                 "deleted_revision": current["revision"], "value": value.model_dump(mode="json"),
             }
         else:
-            version = self._get_edge_version(operation.edge_id, operation.version_id)
-            if version.novel_id != novel_id:
-                raise HTTPException(404, "本书剧情连线历史不存在。")
-            latest = self.session.scalar(select(StoryPlotEdgeVersion).where(
-                StoryPlotEdgeVersion.edge_id == operation.edge_id, StoryPlotEdgeVersion.novel_id == novel_id,
-            ).order_by(StoryPlotEdgeVersion.revision.desc(), StoryPlotEdgeVersion.created_at.desc(), StoryPlotEdgeVersion.id.desc()).limit(1))
-            if (version.source != "delete" or version.revision != operation.deleted_revision
-                    or latest is None or latest.id != version.id
-                    or any(edge["id"] == operation.edge_id for edge in before["edges"])):
-                raise HTTPException(409, "连线删除基线已变化，请重新载入核对，不会覆盖当前连线。")
-            snapshot = self._snapshot_json(version.snapshot_json, "剧情连线删除历史损坏。")
-            try:
-                value = PlotEdgeCreate.model_validate({field: snapshot[field] for field in PlotEdgeCreate.model_fields})
-            except (KeyError, TypeError, ValueError) as error:
-                raise HTTPException(422, "剧情连线删除历史损坏，无法恢复。") from error
-            if value != operation.value:
-                raise HTTPException(409, "连线删除内容与本次逆操作不符，请重新载入。")
+            self._check_edge_recovery(novel_id, operation)
             self.restore_edge(operation.edge_id, operation.version_id, PlotHistoryRestore())
             inverse = {"action": "delete", "edge_id": operation.edge_id}
         self.session.flush()
+        return {"graph": self.graph(novel_id), "inverse": inverse}
+
+    def _check_edge_recovery(self, novel_id: str, operation: PlotEdgeRecover) -> None:
+        version = self._get_edge_version(operation.edge_id, operation.version_id)
+        if version.novel_id != novel_id:
+            raise HTTPException(404, "本书剧情连线历史不存在。")
+        latest = self.session.scalar(select(StoryPlotEdgeVersion).where(
+            StoryPlotEdgeVersion.edge_id == operation.edge_id, StoryPlotEdgeVersion.novel_id == novel_id,
+        ).order_by(StoryPlotEdgeVersion.revision.desc(), StoryPlotEdgeVersion.created_at.desc(), StoryPlotEdgeVersion.id.desc()).limit(1))
+        if (version.source != "delete" or version.revision != operation.deleted_revision
+                or latest is None or latest.id != version.id or self.session.get(StoryPlotEdge, operation.edge_id) is not None):
+            raise HTTPException(409, "连线删除基线已变化，请重新载入核对，不会覆盖当前连线。")
+        snapshot = self._snapshot_json(version.snapshot_json, "剧情连线删除历史损坏。")
+        try:
+            value = PlotEdgeCreate.model_validate({field: snapshot[field] for field in PlotEdgeCreate.model_fields})
+        except (KeyError, TypeError, ValueError) as error:
+            raise HTTPException(422, "剧情连线删除历史损坏，无法恢复。") from error
+        if value != operation.value:
+            raise HTTPException(409, "连线删除内容与本次逆操作不符，请重新载入。")
+
+    def apply_node_operation(self, novel_id: str, payload: PlotNodeOperationRequest) -> dict:
+        before = self._require_graph_revisions(novel_id, payload.expected)
+        operation = payload.operation
+        if operation.action == "create":
+            saved = self.create_node(novel_id, operation.value, plot_line_ids=operation.plot_line_ids)
+            inverse = {"action": "delete", "node_id": saved["id"]}
+        elif operation.action == "delete":
+            current = next((node for node in before["nodes"] if node["id"] == operation.node_id), None)
+            if current is None:
+                raise HTTPException(404, "本书剧情节点不存在，或已被删除。")
+            incident = [edge for edge in before["edges"] if operation.node_id in (edge["source"], edge["target"])]
+            if any(record["revision"] >= 2**53 - 1 for record in [current, *incident]):
+                raise HTTPException(409, "节点或连线修订号达到上限，无法创建可撤销删除。")
+            snapshot = self._node_snapshot(self.get_node(operation.node_id))
+            value = PlotNodeCreate.model_validate({field: snapshot[field] for field in PlotNodeCreate.model_fields})
+            version, edge_versions = self.delete_node(operation.node_id, current["revision"])
+            edges = []
+            for edge_version in sorted(edge_versions, key=lambda item: item.edge_id):
+                edge_snapshot = self._snapshot_json(edge_version.snapshot_json, "剧情连线删除历史损坏。")
+                edges.append({
+                    "action": "restore", "edge_id": edge_version.edge_id, "version_id": edge_version.id,
+                    "deleted_revision": edge_version.revision,
+                    "value": PlotEdgeCreate.model_validate({field: edge_snapshot[field] for field in PlotEdgeCreate.model_fields}).model_dump(mode="json"),
+                })
+            snapshot = self._snapshot_json(version.snapshot_json, "剧情节点删除历史损坏。")
+            snapshot["_deleted_edge_versions"] = [{"edge_id": edge["edge_id"], "version_id": edge["version_id"]} for edge in edges]
+            version.snapshot_json = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+            inverse = {
+                "action": "restore", "node_id": operation.node_id, "version_id": version.id,
+                "deleted_revision": current["revision"], "value": value.model_dump(mode="json"),
+                "plot_line_ids": sorted(line["id"] for line in current["plot_lines"]), "edges": edges,
+            }
+        else:
+            version = self._get_node_version(operation.node_id, operation.version_id)
+            if version.novel_id != novel_id:
+                raise HTTPException(404, "本书剧情节点历史不存在。")
+            latest = self.session.scalar(select(StoryPlotNodeVersion).where(
+                StoryPlotNodeVersion.node_id == operation.node_id, StoryPlotNodeVersion.novel_id == novel_id,
+            ).order_by(StoryPlotNodeVersion.revision.desc(), StoryPlotNodeVersion.created_at.desc(), StoryPlotNodeVersion.id.desc()).limit(1))
+            if (version.source != "delete" or version.revision != operation.deleted_revision
+                    or latest is None or latest.id != version.id or self.session.get(StoryPlotNode, operation.node_id) is not None):
+                raise HTTPException(409, "节点删除基线已变化，请重新载入核对，不会覆盖当前节点。")
+            snapshot = self._snapshot_json(version.snapshot_json, "剧情节点删除历史损坏。")
+            try:
+                value = PlotNodeCreate.model_validate({field: snapshot[field] for field in PlotNodeCreate.model_fields})
+            except (KeyError, TypeError, ValueError) as error:
+                raise HTTPException(422, "剧情节点删除历史损坏，无法恢复。") from error
+            if (value != operation.value or sorted(operation.plot_line_ids) != snapshot.get("plot_line_ids")
+                    or [{"edge_id": edge.edge_id, "version_id": edge.version_id} for edge in sorted(operation.edges, key=lambda item: item.edge_id)]
+                    != snapshot.get("_deleted_edge_versions")):
+                raise HTTPException(409, "节点删除内容或关联连线与本次逆操作不符，请重新载入。")
+            for edge in operation.edges:
+                self._check_edge_recovery(novel_id, edge)
+                if operation.node_id not in (edge.value.source, edge.value.target):
+                    raise HTTPException(409, "恢复连线不属于本次节点删除。")
+            self.restore_node(operation.node_id, operation.version_id, PlotHistoryRestore())
+            for edge in operation.edges:
+                self.restore_edge(edge.edge_id, edge.version_id, PlotHistoryRestore())
+            inverse = {"action": "delete", "node_id": operation.node_id}
+        self.session.flush()
+        self.session.expire_all()
         return {"graph": self.graph(novel_id), "inverse": inverse}

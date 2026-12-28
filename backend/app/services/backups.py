@@ -1063,6 +1063,11 @@ def build_backup(connection, novel_id):
         "FROM story_plot_node_versions WHERE novel_id=? ORDER BY node_id,revision,id",
         (novel_id,),
     )] if _table_exists(connection, "story_plot_node_versions") else []
+    for node_version in plot_node_versions:
+        snapshot = json.loads(node_version["snapshot_json"], object_pairs_hook=_unique_json_object)
+        if isinstance(snapshot, dict) and "_deleted_edge_versions" in snapshot:
+            snapshot.pop("_deleted_edge_versions")
+            node_version["snapshot_json"] = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     plot_edge_versions = [dict(row) for row in connection.execute(
         "SELECT id,edge_id,novel_id,revision,snapshot_json,source,created_at "
         "FROM story_plot_edge_versions WHERE novel_id=? ORDER BY edge_id,revision,id",

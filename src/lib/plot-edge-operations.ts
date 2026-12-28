@@ -6,7 +6,7 @@ export type PlotEdgeCommand =
   | { action: "delete"; edge_id: string }
   | { action: "restore"; edge_id: string; version_id: string; deleted_revision: number; value: PlotEdgeEdit };
 type Line = { id: string; novel_id: string; revision: number; node_count: number };
-export type PlotStructureGraph = PlotGraphRecord & { nodes: (PlotNodeRecord & { plot_lines: Line[] })[]; plot_lines: Line[] };
+export type PlotStructureGraph = Omit<PlotGraphRecord, "nodes"> & { nodes: (PlotNodeRecord & { plot_lines: Line[] })[]; plot_lines: Line[] };
 export type PlotEdgeStructureResult = { graph: PlotStructureGraph; inverse: Exclude<PlotEdgeCommand, { action: "create" }> };
 
 const validId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 120;

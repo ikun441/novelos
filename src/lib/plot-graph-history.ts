@@ -1,4 +1,5 @@
 import type { PlotCondition, PlotEdgeRecord, PlotGraphRecord, PlotNodeNotes, PlotNodeRecord, PlotNodeReferenceInput } from "./api";
+import type { PlotNodeCommand } from "./plot-node-operations";
 import type { PlotEdgeCommand } from "./plot-edge-operations";
 import { readPlotNodeNotes } from "./plot-node-notes";
 
@@ -7,7 +8,7 @@ export type PlotNodeEdit = Pick<PlotNodeRecord, "title" | "summary" | "kind" | "
   references: PlotNodeReferenceInput[];
 };
 export type PlotEdgeEdit = Pick<PlotEdgeRecord, "source" | "target" | "kind" | "condition" | "condition_expression">;
-export type PlotOperation = { kind: "edge-structure"; command: PlotEdgeCommand } | { kind: "layout"; positions: PlotPositions } | { kind: "node"; nodeId: string; value: PlotNodeEdit } | { kind: "edge"; edgeId: string; value: PlotEdgeEdit } | { kind: "assignment"; nodeId: string; plotLineIds: string[] };
+export type PlotOperation = { kind: "node-structure"; command: PlotNodeCommand } | { kind: "edge-structure"; command: PlotEdgeCommand } | { kind: "layout"; positions: PlotPositions } | { kind: "node"; nodeId: string; value: PlotNodeEdit } | { kind: "edge"; edgeId: string; value: PlotEdgeEdit } | { kind: "assignment"; nodeId: string; plotLineIds: string[] };
 export type PlotOperationHistory = { past: PlotOperation[]; future: PlotOperation[] };
 
 export function plotNodeEditSnapshot(node: PlotNodeEdit | PlotNodeRecord): PlotNodeEdit {
