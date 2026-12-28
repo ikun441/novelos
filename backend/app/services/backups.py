@@ -25,6 +25,9 @@ from backend.app.services.backup_branches import (
     BRANCH_TABLES, BackupBranch, BackupBranchVersion, alias_archived_characters, branch_references, check_branch_owners,
     read_branches, remap_branch_references, restore_branches, validate_branches,
 )
+from backend.app.services.backup_decisions import (
+    DECISION_TABLES, BackupDecision, BackupDecisionLink, read_decisions, restore_decisions, validate_decisions,
+)
 from backend.app.services.backup_research_volumes import (
     RESEARCH_VOLUME_TABLES, BackupResearchCitation, BackupResearchDocument, BackupVolume,
     read_research_volumes, restore_research_volumes, validate_research_volumes,
@@ -32,7 +35,7 @@ from backend.app.services.backup_research_volumes import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 23
+BACKUP_VERSION = 24
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -596,6 +599,8 @@ class BackupPackage(StrictModel):
     research_citations: list[BackupResearchCitation] = Field(default_factory=list, max_length=500_000)
     story_branches: list[BackupBranch] = Field(default_factory=list, max_length=10_000)
     story_branch_versions: list[BackupBranchVersion] = Field(default_factory=list, max_length=500_000)
+    decision_records: list[BackupDecision] = Field(default_factory=list, max_length=100_000)
+    decision_links: list[BackupDecisionLink] = Field(default_factory=list, max_length=500_000)
 
     @model_validator(mode="after")
     def validate_version_fields(self):
@@ -610,6 +615,11 @@ class BackupPackage(StrictModel):
                 raise ValueError("incomplete branch backup")
         elif self.story_branches or self.story_branch_versions:
             raise ValueError("branch data exceeds declared version")
+        if self.version >= 24:
+            if not set(DECISION_TABLES).issubset(self.model_fields_set):
+                raise ValueError("incomplete decision backup")
+        elif self.decision_records or self.decision_links:
+            raise ValueError("decisions exceed declared version")
         return self
 
 
@@ -727,6 +737,8 @@ def build_backup(connection, novel_id):
         raise HTTPException(503, "分卷或研究资料迁移尚未完成，暂时无法完整备份。")
     if any(not _table_exists(connection, table) for table in BRANCH_TABLES):
         raise HTTPException(503, "实验分支迁移尚未完成，暂时无法完整备份。")
+    if any(not _table_exists(connection, table) for table in DECISION_TABLES):
+        raise HTTPException(503, "创作决策迁移尚未完成，暂时无法完整备份。")
     chapters = [dict(row) for row in connection.execute(
         "SELECT id,novel_id,title,content,status,position,revision,created_at,updated_at FROM chapters WHERE novel_id=? ORDER BY position,id",
         (novel_id,),
@@ -1064,6 +1076,7 @@ def build_backup(connection, novel_id):
         "foreshadowing_links": foreshadowing_links,
         **read_research_volumes(connection, novel_id),
         **read_branches(connection, novel_id, MAX_BACKUP_BYTES, _unique_json_object),
+        **read_decisions(connection, novel_id, MAX_BACKUP_BYTES, _unique_json_object),
     }
     try:
         package, _, _, _ = _validated_package(data, export_connection=connection)
@@ -1093,6 +1106,8 @@ def build_backup(connection, novel_id):
         "research_citations": len(package.research_citations),
         "story_branches": len(package.story_branches),
         "story_branch_versions": len(package.story_branch_versions),
+        "decision_records": len(package.decision_records),
+        "decision_links": len(package.decision_links),
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
     return document
@@ -2041,6 +2056,7 @@ def _validated_package(document, *, export_connection=None):
         ids.extend(item.id for item in package.research_documents)
         ids.extend(item.id for item in package.research_citations)
         ids.extend(item.id for item in package.story_branches)
+        ids.extend(item.id for item in package.decision_records)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
         record_types = _history_target_types(package, ids)
@@ -2050,6 +2066,8 @@ def _validated_package(document, *, export_connection=None):
             validate_research_volumes(package, record_types, volume_groups)
         if package.story_branches or package.story_branch_versions:
             validate_branches(package, record_types)
+        if package.decision_records or package.decision_links:
+            validate_decisions(package, record_types, export_connection)
         if package.novel.custom_fields and type_data is None:
             raise ValueError("missing project type schema")
         clean_custom_fields = {}
@@ -2137,6 +2155,8 @@ def restore_backup(connection, document):
         raise HTTPException(503, "分卷或研究资料迁移尚未完成，暂时无法恢复此备份。")
     if package.version >= 23 and any(not _table_exists(connection, table) for table in BRANCH_TABLES):
         raise HTTPException(503, "实验分支迁移尚未完成，暂时无法恢复此备份。")
+    if package.version >= 24 and any(not _table_exists(connection, table) for table in DECISION_TABLES):
+        raise HTTPException(503, "创作决策迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -2171,6 +2191,7 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("research") for item in package.research_documents})
     id_map.update({item.id: _new_id("citation") for item in package.research_citations})
     id_map.update({item.id: _new_id("branch") for item in package.story_branches})
+    id_map.update({item.id: _new_id("decision") for item in package.decision_records})
     for version in package.plot_node_versions:
         id_map.setdefault(version.node_id, _new_id("plot-node"))
         id_map[version.id] = _new_id("plot-node-version")
@@ -2602,6 +2623,8 @@ def restore_backup(connection, document):
             restore_research_volumes(connection, package, novel_id, id_map)
         if package.story_branches:
             restore_branches(connection, package, novel_id, id_map)
+        if package.decision_records:
+            restore_decisions(connection, package, novel_id, id_map)
         _audit(connection, "backup.restored", novel_id, {
             "source_novel_id": package.novel.id,
             "project_type_id": type_id,
@@ -2627,6 +2650,8 @@ def restore_backup(connection, document):
             "research_citations": len(package.research_citations),
             "story_branches": len(package.story_branches),
             "story_branch_versions": len(package.story_branch_versions),
+            "decision_records": len(package.decision_records),
+            "decision_links": len(package.decision_links),
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),
         })
@@ -2850,6 +2875,7 @@ def _text_import_package(raw_body, format_name):
         "character_state_suggestions": [],
         "volumes": [], "research_documents": [], "research_citations": [],
         "story_branches": [], "story_branch_versions": [],
+        "decision_records": [], "decision_links": [],
     }
 
 

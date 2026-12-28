@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.6.11。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。实验分支、卷结构、研究资料及引文与剧情历史使用 v23 作品备份（兼容 v1–v22）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.6.12。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。决策、实验分支、卷结构、研究资料及引文与剧情历史使用 v24 作品备份（兼容 v1–v23）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 研究资料协作上下文
 
@@ -60,7 +60,7 @@ GET /api/novels/{novel_id}/knowledge/search 支持 q（最多 120 字符）、ca
 - POST 根路径（201）：title、reason、author_decision、status 为必填；original_content 和 suggested_content 至少一项非空。status 取 accepted、rejected 或 revised。links 最多 50 个不重复的 {target_type, target_id}，类型为 character、chapter、plot_node 或 proposal。
 - POST /{decision_id}/supersede（201）：传入同样的完整新记录及旧 revision，原记录标记 superseded。并发冲突为 409，不提供原位编辑和删除。
 - 章节提案审批、取代与决策写入同一事务。已否决的同书同章相同建议必须补充可核验的新章节、设定或灵感摘录，否则创建返回 409。比较忽略空白、部分不可见字符、兼容字形和大小写，非语义推断。每条证据最多 2,000 码点，最多 100 条。
-- 协作 context.decision_ids 可手选最多 30 条摘要，要求同一可用角色具备 read_decisions；全书模式不会自动加入。提案与决策不在 v23 作品包内。
+- 协作 context.decision_ids 可手选最多 30 条摘要，要求同一可用角色具备 read_decisions；全书模式不会自动加入。v24 起备份决策但不打包提案原件。
 
 ## 研究资料库
 
@@ -94,7 +94,7 @@ GET /api/novels/{novel_id}/knowledge/search 支持 q（最多 120 字符）、ca
 | POST /{blueprint_id}/accept-all | 仅接受有内容、未过期的待审模块；无可接受模块返回 409，不逆转拒绝。 |
 | POST /{blueprint_id}/publish | 需 confirm_publish=true 与非空、不重复的 stages，只允许已接受且无需复核的模块。替换正式框架快照，不写入章节、地图或设定库。 |
 
-生成前后及恢复时复核档案与模型配置；拒绝和待复核稿件不进入下游上下文。暂停不撤回已发出的请求。蓝图不在 v23 作品包中。
+生成前后及恢复时复核档案与模型配置；拒绝和待复核稿件不进入下游上下文。暂停不撤回已发出的请求。蓝图不在 v24 作品包中。
 
 ## 通用错误与请求限制
 
@@ -112,13 +112,19 @@ v1.3.0 撤下整个 `/api/project-types` 活动接口族：集合 GET/POST、资
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| GET `/api/novels/{novel_id}/backup?format=json` 或 `format=zip` | 当前 v23 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
-| POST /api/backups/preview | 校验 JSON/ZIP/Markdown/TXT 并返回作品/章节/章节归档/版本/设定/地图（含地图历史与规则正文证据）/故事事件/时间线/剧情节点/连线/笔记数量与同名冲突预览；含实验分支、分支修订、分卷、研究资料、引文及剧情节点/连线历史数量，不写入数据 |
+| GET `/api/novels/{novel_id}/backup?format=json` 或 `format=zip` | 当前 v24 JSON 或安全 ZIP attachment，最大 10 MiB；ZIP 含 project.json、章节 Markdown、SHA-256 manifest |
+| POST /api/backups/preview | 校验 JSON/ZIP/Markdown/TXT 并返回作品/章节/章节归档/版本/设定/地图（含地图历史与规则正文证据）/故事事件/时间线/剧情节点/连线/笔记数量与同名冲突预览；含决策、决策关联、实验分支、分支修订、分卷、研究资料、引文及剧情节点/连线历史数量，不写入数据 |
 | POST /api/backups/restore | JSON/ZIP/Markdown/TXT raw body，最大 10 MiB；成功 201 恢复为新副本，不覆盖已有作品；验证失败 422，超限 413 |
 
-JSON 格式当前为 `novelos-project-backup` v23，包含 `plot_node_versions`、`plot_edge_versions`，保留已删除节点/连线的身份与快照；兼容 v1–v22，旧包缺少历史字段时按空列表处理，不补造历史。历史项含 `id`、`node_id` 或 `edge_id`、`novel_id`、`revision`、`snapshot_json`、`source`、`created_at`。导入验证快照身份/归属/revision 与外层一致、修订号唯一、位置有效、连线端点可由活动或历史节点解释、已知关联类型匹配；活动记录的历史 revision 必须小于当前 revision。验证失败返回 422；历史迁移未就绪时恢复返回 503。导出同样校验完整性，损坏或错误跨作品关联返回 409。
+JSON 格式当前为 `novelos-project-backup` v24，包含 `plot_node_versions`、`plot_edge_versions`，保留已删除节点/连线的身份与快照；兼容 v1–v23，旧包缺少历史字段时按空列表处理，不补造历史。历史项含 `id`、`node_id` 或 `edge_id`、`novel_id`、`revision`、`snapshot_json`、`source`、`created_at`。导入验证快照身份/归属/revision 与外层一致、修订号唯一、位置有效、连线端点可由活动或历史节点解释、已知关联类型匹配；活动记录的历史 revision 必须小于当前 revision。验证失败返回 422；历史迁移未就绪时恢复返回 503。导出同样校验完整性，损坏或错误跨作品关联返回 409。
 
-恢复始终创建新作品，重映射剧情线、活动及已删除节点/连线、历史项和快照内 ID、节点跨域目标、多线归属，以及活动/历史条件树中 `reference.target_id` 的 `equals` 字符串值；不对自由文本进行 ID 替换。历史目标已删除时生成副本独立的归档引用，不创建目标对象、不复用源作品 ID，后续历史恢复仍需目标存在且归属正确。章节归档仍包含正文、快照、版本和引用；章节恢复尽可能重建有效关联，缺失或冲突以 `restoration_warnings` 返回。作品包排除 API key/settings、author profile、Agent 档案、团队、提案、决策、工作流、蓝图、分析报告、全局笔记、runs/tasks 及尚未实现的未来领域/媒体附件。
+恢复始终创建新作品，重映射剧情线、活动及已删除节点/连线、历史项和快照内 ID、节点跨域目标、多线归属，以及活动/历史条件树中 `reference.target_id` 的 `equals` 字符串值；不对自由文本进行 ID 替换。历史目标已删除时生成副本独立的归档引用，不创建目标对象、不复用源作品 ID，后续历史恢复仍需目标存在且归属正确。章节归档仍包含正文、快照、版本和引用；章节恢复尽可能重建有效关联，缺失或冲突以 `restoration_warnings` 返回。作品包排除 API key/settings、author profile、Agent 档案、团队、提案原件、工作流、蓝图、分析报告、全局笔记、runs/tasks 及尚未实现的未来领域/媒体附件。
+
+### 创作决策（v24 起）
+
+- JSON 和 ZIP 内的 project.json 必须包含 decision_records 和 decision_links，预览提供同名计数。v1–v23 可省略或使用空数组，不允许非空降版。正文格式不携带决策。
+- 包含原稿、建议、原因、作者决定、原始及当前状态、双向替代关系、证据摘录和关联。拒绝跨书、重复关联、来源矛盾、修订不符、断链与循环。原提案、任务及无法恢复的目标仅保留按类型隔离的归档引用。
+- 新副本为记录、历史身份与证据来源分配新 ID。写入、检索索引更新与恢复审计同事务，不创建任务或重新审批。
 
 ### 实验分支（v23 起）
 

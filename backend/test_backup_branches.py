@@ -170,7 +170,7 @@ class BranchBackupTests(unittest.TestCase):
     def assert_copy(self, original, restored):
         base = f"/api/novels/{restored['id']}"
         result = self.read(base + "/backup")
-        self.assertEqual(result["version"], 23)
+        self.assertEqual(result["version"], 24)
         mapping = {self.novel["id"]: restored["id"]}
         labels = (("chapters", "title"), ("entities", "name"), ("plot_nodes", "title"), ("story_branches", "name"))
         for field, label in labels:
@@ -237,7 +237,7 @@ class BranchBackupTests(unittest.TestCase):
                 if backup_format == "zip":
                     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
                         manifest = json.loads(archive.read("manifest.json"))
-                        self.assertEqual(manifest["project_version"], 23)
+                        self.assertEqual(manifest["project_version"], 24)
                         package = json.loads(archive.read("project.json"))
                         chapters = [name for name in archive.namelist() if name.startswith("chapters/")]
                         self.assertEqual(len(chapters), len(package["chapters"]))
@@ -250,7 +250,7 @@ class BranchBackupTests(unittest.TestCase):
                 else:
                     package = response.json()
                     options = {"json": package}
-                self.assertEqual(package["version"], 23)
+                self.assertEqual(package["version"], 24)
                 for field in BRANCH_FIELDS:
                     self.assertCountEqual(package[field], expected[field])
                 encoded = json.dumps(package, ensure_ascii=False)
@@ -263,7 +263,7 @@ class BranchBackupTests(unittest.TestCase):
                     before = counts(connection)
                     preview = self.client.post("/api/backups/preview", **options).raise_for_status().json()
                     self.assertEqual(counts(connection), before)
-                self.assertEqual(preview["version"], 23)
+                self.assertEqual(preview["version"], 24)
                 self.assertEqual((preview["restore_mode"], preview["same_title_count"]), ("new_copy", 2))
                 self.assertEqual((preview["story_branches"], preview["story_branch_versions"]), (2, 6))
                 self.assertNotIn("仅分支可见", json.dumps(preview, ensure_ascii=False))
@@ -419,7 +419,7 @@ class BranchBackupTests(unittest.TestCase):
 
     def test_v23_requires_arrays_and_blocks_downgrade_even_in_repacked_zip(self):
         empty = self.read(self.base + "/backup")
-        self.assertEqual(empty["version"], 23)
+        self.assertEqual(empty["version"], 24)
         for field in BRANCH_FIELDS:
             self.assertEqual(empty[field], [])
             self.assert_invalid({key: value for key, value in empty.items() if key != field})
@@ -433,7 +433,7 @@ class BranchBackupTests(unittest.TestCase):
         for field in BRANCH_FIELDS:
             self.assert_invalid(package | {"version": 22, field: []})
         self.assert_invalid(package | {"version": 22}, archive=True)
-        self.assert_invalid(package | {"version": 24})
+        self.assert_invalid(package | {"version": 25})
 
     def test_unknown_fields_invalid_values_and_incomplete_snapshots_are_rejected(self):
         self.populate()
@@ -593,7 +593,7 @@ class BranchBackupTests(unittest.TestCase):
 
     def test_missing_branch_migration_blocks_v23_but_not_v22(self):
         package = self.read(self.base + "/backup")
-        self.assertEqual(package["version"], 23)
+        self.assertEqual(package["version"], 24)
         legacy = {key: value for key, value in package.items() if key not in BRANCH_FIELDS} | {"version": 22}
         with database_connection(self.path) as connection:
             connection.execute("DROP TABLE story_branch_versions")
