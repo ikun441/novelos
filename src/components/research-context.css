@@ -1,0 +1,54 @@
+.research-context {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+}
+
+.research-context summary span { color: var(--muted); font-weight: 500; }
+.research-context .agent-context-error { color: color-mix(in srgb, var(--ink) 42%, #d75050); }
+.research-context .planning-secondary { min-height: 28px; padding: 0 9px; border-radius: 9px; font-size: 10px; }
+.research-context :is(summary, button, input[type="checkbox"]):focus-visible { outline: 2px solid var(--control-accent); outline-offset: 2px; }
+.research-context button:disabled,
+.research-context .agent-context-checklist > label:has(:disabled) { opacity: 0.55; cursor: not-allowed; }
+
+.research-context-selected { display: grid; gap: 6px; padding: 0 4px 7px; border-block: 1px solid var(--line); }
+.research-context-selected ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.research-context-selected li,
+.research-context-scope,
+.research-context .agent-context-list-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.research-context-selected li > span,
+.research-context-scope > span { flex: 1 1 128px; min-width: 0; }
+.research-context-selected li > span,
+.research-context-selected .agent-context-list-heading strong { color: var(--ink); font-size: 10px; }
+.research-context-selected small,
+.research-context-scope { font-size: 9px; }
+
+.research-context-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 105px auto;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 6px;
+}
+
+.research-context-filters input { min-width: 0; }
+.research-context .novel-glass-select[data-glass-density="compact"] [data-glass-host] { height: 31px; min-height: 31px; font-size: 10px; }
+.research-context .agent-context-checklist { grid-template-columns: minmax(0, 1fr); }
+.research-context .agent-context-checklist > label { min-width: 0; cursor: pointer; }
+.research-context .agent-context-checklist > label > small { max-width: 45%; }
+.research-context .agent-context-checklist span small { display: block; color: var(--muted); font-size: 9px; overflow: hidden; text-overflow: ellipsis; }
+.research-context .proposal-pager { border-top: 0; padding-top: 6px; }
+
+@container (max-width: 335px) {
+  .research-context-filters { grid-template-columns: minmax(0, 1fr) auto; }
+  .research-context-filters input { grid-column: 1 / -1; }
+  .research-context-selected li > span { flex-basis: 100%; }
+  .research-context-selected li > small { margin-right: auto; }
+  .research-context .agent-context-checklist > label > span { white-space: normal; }
+}
+
+@media (pointer: coarse) {
+  .research-context :is(.planning-secondary, .agent-context-search, .agent-context-checklist > label, summary),
+  .research-context .novel-glass-select[data-glass-density="compact"] [data-glass-host] { min-height: 44px; }
+}

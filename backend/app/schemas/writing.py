@@ -10,6 +10,7 @@ import warnings
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
+from backend.app.schemas.research import ResearchDocumentSelection
 from backend.app.schemas.story_context import StoryContextSelection
 
 class NovelCreate(BaseModel):
@@ -702,6 +703,15 @@ class RunContextSelection(StoryContextSelection):
     neighbor_count: int = Field(default=1, ge=1, le=5)
     entity_ids: list[str] = Field(default_factory=list, max_length=10000)
     decision_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=30)
+    research_documents: list[ResearchDocumentSelection] = Field(default_factory=list, max_length=8, strict=True)
+
+    @model_validator(mode="after")
+    def validate_research_selection(self) -> "RunContextSelection":
+        if len({document.id for document in self.research_documents}) != len(self.research_documents):
+            raise ValueError("研究资料不能重复选择。")
+        if self.research_documents and "mode" not in self.model_fields_set and self.anchor_chapter_id is None:
+            self.mode = "selected"
+        return self
 
     @field_validator("chapter_ids", "entity_ids", "decision_ids")
     @classmethod

@@ -24,6 +24,11 @@ class ResearchInput(BaseModel):
         return value
 
 
+class ResearchDocumentSelection(ResearchInput):
+    id: str = Field(min_length=1, max_length=120, pattern=r"\S")
+    revision: Revision
+
+
 class ResearchExtract(ResearchInput):
     filename: str = Field(min_length=1, max_length=500)
     data_base64: str = Field(min_length=1)

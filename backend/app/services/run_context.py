@@ -5,8 +5,10 @@ import math
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from backend.app.models import Chapter, DecisionRecord, Entity, Novel
+from backend.app.models import Chapter, DecisionRecord, Entity, Novel, ResearchDocument
+from backend.app.schemas.research import ResearchDocumentSelection
 from backend.app.services.story_context import story_candidates, story_options
 from backend.app.models.characters import (
     CharacterAppearance,
@@ -168,17 +170,44 @@ def run_context_options(session, novel_id, directory=None, chapter_ids=(), entit
     }
 
 
+def research_sources(session: Session, novel_id: str, documents: list[ResearchDocumentSelection]) -> list[dict]:
+    document_ids = [document.id for document in documents]
+    rows = session.execute(select(
+        ResearchDocument.id, ResearchDocument.title, ResearchDocument.category, ResearchDocument.source,
+        ResearchDocument.status, ResearchDocument.revision, ResearchDocument.content,
+    ).where(ResearchDocument.novel_id == novel_id, ResearchDocument.id.in_(document_ids))).mappings()
+    by_id = {row["id"]: dict(row) for row in rows}
+    if len(by_id) != len(documents):
+        raise HTTPException(422, "所选研究资料不存在或不属于当前作品，请取消后重新勾选。")
+    sources = []
+    for document in documents:
+        content = by_id[document.id]
+        if content["revision"] != document.revision:
+            raise HTTPException(409, "研究资料已变化，请取消选择并重新勾选最新修订。")
+        status = "外部参考" if content["status"] == "external" else "待确认"
+        sources.append({
+            "type": "research_document", "id": document.id, "title": content["title"],
+            "source": f"研究资料 · {status}（非正式设定） · {content['title']} · r{document.revision}",
+            "content": content,
+        })
+    return sources
+
+
 def resolve_run_context(session, novel_id, selection, *, for_run=False, character_id=None, review_suggestion=None):
     novel = session.get(Novel, novel_id)
     if novel is None:
         raise HTTPException(404, "作品不存在，或已被删除。")
     if review_suggestion is not None and selection.has_story_selection:
         raise HTTPException(422, "提案复核不能附加剧情线或时间段。")
+    if review_suggestion is not None and selection.research_documents:
+        raise HTTPException(422, "提案复核不能附加研究资料。")
+    research = research_sources(session, novel_id, selection.research_documents) if selection.research_documents else []
     chapters, entities = _directory(session, novel_id)
     chapter_by_id = {chapter.id: chapter for chapter in chapters}
     entity_by_id = {entity.id: entity for entity in entities}
     anchor_id = selection.anchor_chapter_id
-    if anchor_id is None and not (selection.has_story_selection and selection.mode in ("selected", "full_book")):
+    explicit_sources = selection.has_story_selection or bool(selection.research_documents)
+    if anchor_id is None and not (explicit_sources and selection.mode in ("selected", "full_book")):
         anchor = next((chapter for chapter in reversed(chapters) if chapter.status == "写作中"), chapters[-1] if chapters else None)
         anchor_id = anchor.id if anchor else None
     if anchor_id and anchor_id not in chapter_by_id:
@@ -188,8 +217,8 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
     if selection.mode == "current":
         selected_chapters = [chapter_by_id[anchor_id]]
     elif selection.mode == "selected":
-        if not (selection.chapter_ids or selection.entity_ids or selection.decision_ids or selection.has_story_selection):
-            raise HTTPException(422, "请至少选择章节、设定、剧情线、时间段或决策中的一项。")
+        if not (selection.chapter_ids or selection.entity_ids or selection.decision_ids or explicit_sources):
+            raise HTTPException(422, "请至少选择章节、设定、剧情线、时间段、决策或研究资料中的一项。")
         if any(chapter_id not in chapter_by_id for chapter_id in selection.chapter_ids):
             raise HTTPException(422, "上下文包含不属于当前作品的章节。")
         chapter_ids = set(selection.chapter_ids)
@@ -269,6 +298,8 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
                 "source": f"决策摘要 · {item['title']} · r{item['revision']}", "content": item, "selected": True,
             })
 
+    candidates.extend(source | {"selected": True} for source in research)
+
     if review_suggestion is not None:
         candidates = [item for item in candidates if item["type"] == "chapter" and item["selected"]]
         if len(candidates) != 1:
@@ -302,7 +333,7 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         used_chars += item_chars
         used_tokens += item_tokens
 
-    preview_excluded = sorted(excluded, key=lambda item: item["reason"] == "未选择")
+    preview_excluded = sorted(excluded, key=lambda item: (item["reason"] == "未选择", item["type"] != "research_document"))
     preview = {
         "selected": [{key: item[key] for key in ("type", "id", "title", "source")} for item in included],
         "excluded": preview_excluded[:PREVIEW_EXCLUSION_LIMIT],
@@ -316,13 +347,14 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
             "chapter_ids": [chapter.id for chapter in selected_chapters],
             "entity_ids": [entity.id for entity in selected_entities],
             "decision_ids": selection.decision_ids,
+            "research_documents": [document.model_dump() for document in selection.research_documents],
             "plot_line_ids": selection.plot_line_ids,
             "time_range": selection.time_range.model_dump() if selection.time_range else None,
             "neighbor_count": selection.neighbor_count,
         },
     }
     if for_run and not preview["can_run"]:
-        raise HTTPException(413, "所选上下文超过安全容量，请减少章节、设定、剧情资料或决策后再启动。")
+        raise HTTPException(413, "所选上下文超过安全容量，请减少章节、设定、剧情资料、决策或研究资料后再启动。")
     if selection.has_story_selection and preview["can_run"]:
         encoded = json.dumps([novel_id, preview["selection"], included], ensure_ascii=False,
                              sort_keys=True, separators=(",", ":"), allow_nan=False)

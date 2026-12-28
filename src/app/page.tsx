@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import {
   ArrowRight,
@@ -48,8 +48,10 @@ import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
 import { DecisionContext } from "@/components/decision-context";
+import { ResearchContext } from "@/components/research-context";
 import { StoryContext } from "@/components/story-context";
 import { ContextPreview, useContextPreview } from "@/components/run-context-preview";
+import { researchSelectionProblem, runContextSelection, type RunContextDraft } from "@/lib/research-context";
 import { emptyStorySelection, storySelectionProblem } from "@/lib/story-context";
 import { PlanningPage, PlanningView } from "@/components/planning-pages";
 import { BackupPanel } from "@/components/backup-panel";
@@ -1192,10 +1194,10 @@ function LibraryView({
   );
 }
 
-function initialRunSelection(anchor: string | null): RunContextSelection {
+function initialRunSelection(anchor: string | null): RunContextDraft {
   return {
     mode: "current", anchor_chapter_id: anchor,
-    chapter_ids: [], neighbor_count: 1, entity_ids: [], decision_ids: [],
+    chapter_ids: [], neighbor_count: 1, entity_ids: [], decision_ids: [], researchChoices: [],
     ...emptyStorySelection(),
   };
 }
@@ -1240,7 +1242,8 @@ function AgentWorkspace({
   const [monitoredRun, setMonitoredRun] = useState<Run | null>(null);
   const [historyRunId, setHistoryRunId] = useState<string | null>(null);
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
-  const [contextSelection, setContextSelection] = useState(() => initialRunSelection(initialChapterId || null));
+  const [contextDraft, setContextSelection] = useState(() => initialRunSelection(initialChapterId || null));
+  const contextSelection = useMemo(() => runContextSelection(novelId, contextDraft), [novelId, contextDraft]);
   const { available, preview, loading: contextLoading, issue: previewIssue } = useContextPreview(novelId, contextSelection);
   const chapters = available?.chapters || [];
   const currentAnchor = contextSelection.anchor_chapter_id || preview?.selection.anchor_chapter_id ||
@@ -1281,6 +1284,8 @@ function AgentWorkspace({
   const recipients = (capability: string) => modelProfiles.flatMap(profile =>
     profile?.enabled && profile.capabilities.includes(capability) ? [profile.name] : []);
   const decisionRecipients = recipients("read_decisions");
+  const researchRecipients = recipients("read_research_documents");
+  const researchIssue = researchSelectionProblem(novelId, contextDraft, researchRecipients, preview);
   const storyRecipients = recipients("read_story_graph");
   const storyIssue = storySelectionProblem(contextSelection, available?.story, storyRecipients);
   const effectiveImageRecipientNames = resolveImageRecipientNames(
@@ -1446,6 +1451,7 @@ function AgentWorkspace({
       throw new Error("当前所选 Agent 档案都未获准读取图片，请在 Agent 工作室开启“本次运行附带图片”权限。");
     if (contextSelection.decision_ids.length && !decisionRecipients.length)
       throw new Error("请为参与角色选择可读取创作决策的模型档案，或清空已选决策。");
+    if (researchIssue) throw new Error(researchIssue);
     if (storyIssue || previewIssue) throw new Error(storyIssue || previewIssue);
     if (contextLoading || !preview || novel.id !== novelId)
       throw new Error("正在核对上下文，请稍候再启动。");
@@ -1471,6 +1477,9 @@ function AgentWorkspace({
         method: "POST",
         body: JSON.stringify(request),
       });
+      if (contextDraft.researchChoices.length) setContextSelection(current => ({
+        ...current, researchChoices: current.researchChoices.filter(choice => !contextDraft.researchChoices.includes(choice)),
+      }));
       setImages([]);
       setMonitoredRun(created);
       setHistoryRunId(null);
@@ -1481,7 +1490,7 @@ function AgentWorkspace({
           : "Agent 团队已开始工作。",
       );
     } catch (error) {
-      if (preview.story_snapshot) refreshPreview();
+      if (preview.story_snapshot || contextSelection.research_documents.length) refreshPreview();
       throw error;
     }
   }
@@ -1534,7 +1543,7 @@ function AgentWorkspace({
   function chooseContextMode(mode: RunContextSelection["mode"]) {
     setContextSelection(current => {
       const anchor = current.anchor_chapter_id || currentAnchor;
-      const chapterIds = mode === "selected"
+      const chapterIds = mode === "selected" && !current.researchChoices.length
         ? current.chapter_ids.length ? current.chapter_ids : anchor ? [anchor] : []
         : current.chapter_ids;
       return { ...current, mode, anchor_chapter_id: anchor, chapter_ids: chapterIds };
@@ -1754,7 +1763,7 @@ function AgentWorkspace({
           <div className="agent-context-mode-grid">
             {[
               ["current", "当前章节", "只读取所选章节"],
-              ["selected", "手动选择", "章节、设定或剧情资料"],
+              ["selected", "手动选择", "章节、设定或参考资料"],
               ["adjacent", "前后章节", "读取邻近章节范围"],
               ["full_book", "整本作品", "尝试读取全书与设定"],
             ].map(([mode, title, description]) => <label key={mode} className={contextSelection.mode === mode ? "selected" : ""}>
@@ -1783,7 +1792,9 @@ function AgentWorkspace({
             onChange={selection => setContextSelection(current => ({ ...current, ...selection }))} />
           <DecisionContext novelId={novelId} recipients={decisionRecipients} selected={contextSelection.decision_ids}
             onChange={decision_ids => setContextSelection(current => ({ ...current, decision_ids }))} />
-          <ContextPreview preview={preview} issue={previewIssue || storyIssue} refresh={refreshPreview}
+          <ResearchContext key={novelId} novelId={novelId} recipients={researchRecipients} draft={contextDraft} setDraft={setContextSelection}
+            issue={researchIssue || (previewIssue?.includes("研究资料") ? previewIssue : undefined)} />
+          <ContextPreview preview={preview} issue={researchIssue || previewIssue || storyIssue} refresh={refreshPreview}
             reset={() => { setContextSelection(initialRunSelection(null)); setContextEntityQuery(""); }} />
         </section>
         <div className="agent-console-footer">
@@ -1810,7 +1821,7 @@ function AgentWorkspace({
               errorLabel="请检查后重试"
               resetAfter={1800}
               resetKey={`${novelId}:${contextSelection.mode}:${contextSelection.anchor_chapter_id || ""}`}
-              disabled={readingImages || !preview?.can_run || !!storyIssue}
+              disabled={readingImages || !preview?.can_run || !!storyIssue || !!researchIssue}
               onActionError={(error) =>
                 notify(
                   error instanceof Error

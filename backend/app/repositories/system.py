@@ -9,8 +9,10 @@ from sqlalchemy.orm import selectinload
 from backend.app.models import AgentProfile, AgentProvider, AgentTeam, AgentTeamMember, Chapter, Entity, Novel, Run, Setting, Task, WritingLog
 from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import record_values
+from backend.app.schemas.writing import RunContextSelection
+from backend.app.services.agent_capabilities import profile_capabilities
 from backend.app.services.profile import DEFAULT_PROFILE
-from backend.app.services.run_context import resolve_run_context
+from backend.app.services.run_context import research_sources, resolve_run_context
 
 
 class SettingsRepository:
@@ -134,7 +136,8 @@ class RunRepository:
         )
         return [self.view(run) for run in runs]
 
-    def create(self, payload, mode, model_settings=None, *, review_suggestion=None, review_reason=None):
+    def create(self, payload, mode, model_settings=None, *, review_suggestion=None, review_reason=None,
+               available_provider_ids=frozenset()):
         character_id = getattr(payload, "character_id", None)
         if character_id:
             character = self.session.get(Entity, character_id)
@@ -275,6 +278,16 @@ class RunRepository:
             "read_story_graph" in snapshot["capabilities"] for snapshot in profile_snapshots.values()
         )):
             raise HTTPException(403, "请先选择已授权读取剧情图的 Agent 档案。")
+        if payload.context.research_documents:
+            for snapshot in profile_snapshots.values():
+                provider_config = snapshot["provider"]
+                has_model = (provider_config["id"] in available_provider_ids if provider_config
+                             else bool((model_settings or {}).get("api_key")))
+                snapshot["research_recipient"] = (
+                    mode == "model" and has_model and "read_research_documents" in profile_capabilities(snapshot)
+                )
+            if not any(snapshot["research_recipient"] for snapshot in profile_snapshots.values()):
+                raise HTTPException(403, "未发送研究资料：没有同时配置可用模型密钥且获准读取研究资料的参与角色。")
         if context["preview"].get("story_snapshot") != payload.expected_story_snapshot:
             raise HTTPException(409, "剧情线、时间段或所选材料已变化，请重新核对上下文预览。")
         if payload.images and not any(
@@ -459,6 +472,24 @@ class RunRepository:
             raise HTTPException(409, "协作缺少任务记录，请重新创建。")
         if original.mode == "model" and not original_view.get("_workspace_model_config"):
             raise HTTPException(409, "协作缺少冻结模型配置，请重新创建。")
+        selection = (original_view["context"] or {}).get("selection")
+        documents = selection.get("research_documents", []) if isinstance(selection, dict) else []
+        frozen_research = [
+            source for source in original_view["_context_payload"] or []
+            if isinstance(source, dict) and source.get("type") == "research_document"
+        ]
+        if documents or frozen_research:
+            if original.mode != "model" or original_view["is_proposal_review"] or not any(
+                (task.get("_agent_profile_config") or {}).get("research_recipient") is True
+                for task in original_view["tasks"]
+            ):
+                raise HTTPException(409, "此协作不支持携带研究资料续跑。")
+            try:
+                references = RunContextSelection(research_documents=documents).research_documents
+            except ValueError as error:
+                raise HTTPException(409, "研究资料选择已失效，请重新勾选后新建协作。") from error
+            if frozen_research != research_sources(self.session, novel_id, references):
+                raise HTTPException(409, "研究资料快照已变化，请重新勾选后新建协作。")
         for task in original_view["tasks"]:
             profile_snapshot = task.get("_agent_profile_config")
             if profile_snapshot:
@@ -467,6 +498,12 @@ class RunRepository:
                         or profile.novel_id not in (None, novel_id)
                         or profile.revision != profile_snapshot["revision"]):
                     raise HTTPException(409, "Agent 档案已修改、停用或删除，请使用当前配置新建协作。")
+                if profile_snapshot.get("research_recipient") is True:
+                    current_grants = profile_capabilities({"capabilities": json.loads(profile.capabilities_json)})
+                    if not frozen_research or "read_research_documents" not in current_grants.intersection(
+                        profile_capabilities(profile_snapshot)
+                    ):
+                        raise HTTPException(409, "研究资料或 Agent 读取权限已变化，请重新核对后新建协作。")
                 provider_snapshot = profile_snapshot.get("provider")
                 if provider_snapshot:
                     provider = self.session.get(AgentProvider, provider_snapshot["id"])

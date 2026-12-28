@@ -535,6 +535,7 @@ export type ProposalCreateRequest = {
   evidence: ProposalEvidence[];
 };
 export type RunContextMode = "current" | "selected" | "adjacent" | "full_book";
+export type ResearchDocumentSelection = { id: string; revision: number };
 export type RunContextSelection = StorySelection & {
   mode: RunContextMode;
   anchor_chapter_id: string | null;
@@ -542,6 +543,7 @@ export type RunContextSelection = StorySelection & {
   neighbor_count: number;
   entity_ids: string[];
   decision_ids: string[];
+  research_documents: ResearchDocumentSelection[];
 };
 export type RunCreateRequest = {
   novel_id: string;
@@ -555,7 +557,7 @@ export type RunCreateRequest = {
   team_parallel?: boolean;
 };
 export type RunContextItem = {
-  type: "project" | "chapter" | "entity" | "character_domain" | "decision" | "plot_line" | "plot_node" | "plot_edge" | "story_event";
+  type: "project" | "chapter" | "entity" | "character_domain" | "decision" | "research_document" | "plot_line" | "plot_node" | "plot_edge" | "story_event";
   id: string;
   title: string;
   source: string;

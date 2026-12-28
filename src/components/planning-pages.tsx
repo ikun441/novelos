@@ -130,6 +130,7 @@ type AgentCapability =
   | "read_story_graph"
   | "read_branches"
   | "read_decisions"
+  | "read_research_documents"
   | "read_images";
 
 const agentCapabilityOptions: { id: AgentCapability; label: string; detail: string }[] = [
@@ -143,6 +144,7 @@ const agentCapabilityOptions: { id: AgentCapability; label: string; detail: stri
   { id: "read_branches", label: "实验分支", detail: "只分析已保存的实验稿，还需授予所含资料的读取权限" },
   { id: "read_images", label: "本次运行附带图片", detail: "协作消息中临时附加的图片" },
   { id: "read_decisions", label: "创作决策", detail: "仅限本轮手选的历史决策摘要，不含原稿与建议正文" },
+  { id: "read_research_documents", label: "研究资料正文", detail: "仅限作者本轮手选的外部参考或待确认资料，只读，不含引文关联和附件，不作为正式设定" },
 ];
 
 type AgentProfile = {

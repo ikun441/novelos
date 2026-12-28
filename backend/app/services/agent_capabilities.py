@@ -10,6 +10,7 @@ AGENT_CAPABILITY_CODES = (
     "read_story_graph",
     "read_branches",
     "read_decisions",
+    "read_research_documents",
     "read_images",
 )
 AGENT_CAPABILITY_DEPENDENCIES = {
@@ -55,6 +56,9 @@ def filter_agent_context(sources: list[dict], capabilities: set[str]) -> list[di
             filtered_content = content
         elif source_type == "decision":
             permitted = "read_decisions" in capabilities
+            filtered_content = content
+        elif source_type == "research_document":
+            permitted = "read_research_documents" in capabilities
             filtered_content = content
         elif source_type in STORY_CONTEXT_TYPES:
             permitted = "read_story_graph" in capabilities
@@ -106,6 +110,8 @@ def capabilities_for_context(sources: list[dict]) -> set[str]:
             capabilities.add("read_chapters")
         elif source_type == "decision":
             capabilities.add("read_decisions")
+        elif source_type == "research_document":
+            capabilities.add("read_research_documents")
         elif source_type in STORY_CONTEXT_TYPES:
             capabilities.add("read_story_graph")
         elif source_type == "entity":

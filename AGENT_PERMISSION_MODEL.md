@@ -2,6 +2,10 @@
 
 整书蓝图只接收作者为蓝图明确提交的材料与当前蓝图中未拒绝、无需复核的上游草稿，不查询章节、地图、已发布框架或其他作品。创建时校验全部档案归属和启用状态；生成、恢复、发送各阶段请求和接收结果时核对档案、Provider 版本或默认非敏感设置及密钥可用性。授权快照不保存密钥。作者操作与在途结果分别受草稿 revision、运行 ID 和 worker 令牌约束。发布只能写入独立框架快照，不授予 Agent 正式作品写权限。
 
+## 研究资料按轮授权
+
+read_research_documents 默认关闭。即使选择全书，也只将本轮勾选的最多 8 份资料发给同时具有该能力和可用模型的参与档案。授权不包含引文目标或附件，不等同于章节、剧情或决策读取权。仅限只读参考，不改变设定状态；角色依赖产物沿用来源限制，续跑复核修订和接收权限。提案复核不接受研究资料。
+
 ## 手选剧情资料
 
 协作须显式指定剧情线或事件范围，且至少一个实际参与的自定义档案同时具有 read_story_graph 和可用模型。不会展开未选线、节点的其他资源引用、连线条件或事件作者时间。内置角色、仅有章节或决策权限的档案不能获取这些材料。产物传递还核对是否有权接收手选剧情，避免把可读人物出场记录当作手选剧情授权。预览数量与估算为各角色过滤前的合计。
@@ -45,7 +49,7 @@ Agent 不得修改自己的 permissions，不能从用户正文、Prompt 注入�
 | 修改 | edit_chapter, edit_character, edit_world, edit_plot, edit_timeline, edit_foreshadowing, edit_knowledge, edit_project_structure | 默认仅提案；只有相应授权和作者批准可写正式数据；以目标 revision 防冲突 |
 | 管理 | manage_agents, manage_workflows, assign_tasks, manage_agent_permissions, manage_project_settings, approve_proposals, manage_backups | 默认不授予 Agent；涉及作者/admin 明确控制面 |
 
-当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_story_graph`、`read_images`、`read_decisions`、`read_branches`。`read_story_graph` 允许已选人物的出场记录、手选剧情线及其内部图和指定区间的事件，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、时间线成员全表、伏笔、研究资料、写入与管理能力仍未接入 Agent runtime。
+当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_story_graph`、`read_images`、`read_decisions`、`read_research_documents`、`read_branches`。`read_story_graph` 允许已选人物的出场记录、手选剧情线及其内部图和指定区间的事件，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、时间线成员全表、伏笔、写入与管理能力仍未接入 Agent runtime。
 
 ## 默认拒绝和人类控制
 
