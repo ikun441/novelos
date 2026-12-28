@@ -764,6 +764,13 @@ class RunResume(BaseModel):
     novel_id: str = Field(min_length=1, max_length=120)
     confirm_retry: Literal[True]
 
+    @field_validator("confirm_retry", mode="before")
+    @classmethod
+    def require_confirmation(cls, value: object) -> bool:
+        if value is not True:
+            raise ValueError("请明确确认重试尚未完成的步骤。")
+        return True
+
 
 class CharacterAnalysisRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")

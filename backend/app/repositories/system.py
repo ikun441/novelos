@@ -11,6 +11,7 @@ from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import record_values
 from backend.app.schemas.writing import RunContextSelection
 from backend.app.services.agent_capabilities import profile_capabilities
+from backend.app.services.agent_team_snapshot import team_dependencies, validate_team_recovery_state
 from backend.app.services.profile import DEFAULT_PROFILE
 from backend.app.services.run_context import research_sources, resolve_run_context
 
@@ -331,7 +332,7 @@ class RunRepository:
         run = Run(
             id=self.identifier("run"), novel_id=payload.novel_id, character_id=character_id,
             prompt=payload.prompt, mode=mode, status="queued", images_requested=bool(payload.images),
-            recovery_supported=team is None and not payload.images and (mode == "local" or model_settings is not None),
+            recovery_supported=not payload.images and (mode == "local" or model_settings is not None),
             created_at=stamp, updated_at=stamp,
             context_json=json.dumps(context_data, ensure_ascii=False, separators=(",", ":")),
             tasks=tasks,
@@ -459,8 +460,6 @@ class RunRepository:
         if locked != 1 or original.novel_id != novel_id:
             raise HTTPException(404, "当前作品中不存在此协作。")
         original_view = self.view(original, include_context_payload=True)
-        if original_view["agent_team"] is not None:
-            raise HTTPException(409, "Agent 团队协作暂不支持中断续跑，请使用当前团队配置重新创建。")
         if not original_view["can_resume"]:
             raise HTTPException(409, "此协作无法继续：仅支持本版新建、无图片且尚未续跑的中断记录。")
         active = self.session.scalar(select(Run.id).where(
@@ -472,6 +471,13 @@ class RunRepository:
             raise HTTPException(409, "协作缺少任务记录，请重新创建。")
         if original.mode == "model" and not original_view.get("_workspace_model_config"):
             raise HTTPException(409, "协作缺少冻结模型配置，请重新创建。")
+        try:
+            dependencies = team_dependencies(original_view)
+            if dependencies:
+                self._check_team_recovery(original_view)
+                validate_team_recovery_state(original_view, dependencies)
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            raise HTTPException(409, "团队成员、配置或任务依赖快照已失效，请重新创建协作。") from error
         selection = (original_view["context"] or {}).get("selection")
         documents = selection.get("research_documents", []) if isinstance(selection, dict) else []
         frozen_research = [
@@ -509,7 +515,7 @@ class RunRepository:
                     provider = self.session.get(AgentProvider, provider_snapshot["id"])
                     if provider is None or provider.revision != provider_snapshot["revision"]:
                         raise HTTPException(409, "Agent Provider 已修改或删除，请新建协作。")
-            if task["status"] not in ("completed", "interrupted", "failed"):
+            if task["status"] not in (("completed", "interrupted", "failed", "skipped") if dependencies else ("completed", "interrupted", "failed")):
                 raise HTTPException(409, "协作任务状态不支持恢复，请重新创建。")
             if task["status"] == "completed" and not task["output"]:
                 raise HTTPException(409, "已完成任务缺少产物，请重新创建。")
@@ -517,6 +523,14 @@ class RunRepository:
                 not profile_snapshot or profile_snapshot.get("failure_policy") != "continue"
             ):
                 raise HTTPException(409, "失败任务不支持中断恢复，请重新创建。")
+        task_ids = {task["id"]: self.identifier("task") for task in original_view["tasks"]}
+        profile_snapshots = {}
+        for task in original_view["tasks"]:
+            snapshot = task.get("_agent_profile_config")
+            if snapshot is not None:
+                if dependencies:
+                    snapshot["team_member"]["depends_on_task_ids"] = [task_ids[required] for required in dependencies[task["id"]]]
+                profile_snapshots[task["id"]] = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         stamp = self.now()
         resumed = Run(
             id=self.identifier("run"), novel_id=novel_id, character_id=original.character_id,
@@ -524,13 +538,13 @@ class RunRepository:
             images_requested=False, recovery_supported=True, resumed_from_id=original.id,
             context_json=original.context_json, created_at=stamp, updated_at=stamp,
             tasks=[Task(
-                id=self.identifier("task"), role=task.role, position=task.position,
+                id=task_ids[task.id], role=task.role, position=task.position,
                 status="queued" if task.status == "interrupted" else task.status,
                 output=task.output if task.status == "completed" else "",
-                error=task.error if task.status == "failed" else None,
-                started_at=task.started_at if task.status in ("completed", "failed") else None,
-                finished_at=task.finished_at if task.status in ("completed", "failed") else None,
-                agent_profile_snapshot_json=task.agent_profile_snapshot_json,
+                error=task.error if task.status in ("failed", "skipped") else None,
+                started_at=task.started_at if task.status in ("completed", "failed", "skipped") else None,
+                finished_at=task.finished_at if task.status in ("completed", "failed", "skipped") else None,
+                agent_profile_snapshot_json=profile_snapshots.get(task.id),
             ) for task in sorted(original.tasks, key=lambda item: item.position)],
         )
         self.session.add(resumed)
@@ -542,6 +556,37 @@ class RunRepository:
             "reused_tasks": sum(task.status == "completed" for task in resumed.tasks),
         })
         return self.view(resumed)
+
+    def _check_team_recovery(self, run):
+        snapshot = run["agent_team"]
+        team = self.session.scalar(select(AgentTeam).options(selectinload(AgentTeam.members)).where(
+            AgentTeam.id == snapshot["id"], AgentTeam.novel_id == run["novel_id"],
+        ))
+        if team is None or any(snapshot[key] != getattr(team, key) for key in ("name", "revision", "leader_profile_id")):
+            raise ValueError("团队已修改或删除。")
+        members = {member.profile_id: member for member in team.members}
+        if set(members) != {member["profile_id"] for member in snapshot["members"]}:
+            raise ValueError("团队成员已变化。")
+        for frozen in snapshot["members"]:
+            member = members[frozen["profile_id"]]
+            if (frozen["responsibility"] != member.responsibility or frozen["position"] != member.position
+                    or frozen["depends_on"] != json.loads(member.depends_on_json)):
+                raise ValueError("团队职责或依赖已变化。")
+        for task in run["tasks"]:
+            frozen = task["_agent_profile_config"]
+            profile = self.session.get(AgentProfile, frozen["id"])
+            if (profile is None or not profile.enabled or profile.novel_id not in (None, run["novel_id"])
+                    or any(frozen[key] != getattr(profile, key) for key in (
+                        "name", "role", "revision", "system_prompt", "model", "failure_policy",
+                    )) or frozen["capabilities"] != json.loads(profile.capabilities_json)
+                    or frozen["model_params"] != json.loads(profile.model_params_json)):
+                raise ValueError("Agent 档案与冻结配置不一致。")
+            provider = self.session.get(AgentProvider, profile.provider_id) if profile.provider_id else None
+            expected_provider = ({
+                key: getattr(provider, key) for key in ("id", "name", "base_url", "model", "api_format", "streaming", "revision")
+            } | {"secret_ref": f"agent-provider-{provider.id}"}) if provider is not None else None
+            if (profile.provider_id and provider is None) or frozen["provider"] != expected_provider:
+                raise ValueError("Agent Provider 与冻结配置不一致。")
 
     def interrupt(self, run_id):
         if self._transition(run_id, ("queued", "running"), "interrupted", "run.interrupted"):

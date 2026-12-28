@@ -8,6 +8,8 @@ from backend.app.services.agent_capabilities import (
     STORY_CONTEXT_TYPES, capabilities_for_context, filter_agent_context, profile_capabilities,
 )
 
+from backend.app.services.agent_team_snapshot import team_dependencies, validate_team_recovery_state
+
 MAX_TEAM_CONCURRENCY = 4
 
 
@@ -15,28 +17,6 @@ class CompletedTask(TypedDict):
     agent: str
     output: str
     capabilities: frozenset[str]
-
-
-def _team_dependencies(run):
-    team = run.get("agent_team")
-    if team is None:
-        if any("team_member" in (task.get("_agent_profile_config") or {}) for task in run["tasks"]):
-            raise ValueError("团队运行缺少快照。")
-        return {}
-    members = {member["profile_id"]: member for member in team["members"]}
-    task_ids: dict[str, str] = {}
-    dependencies = {}
-    for task in run["tasks"]:
-        profile = task["_agent_profile_config"]
-        member = members[profile["id"]]
-        required = [task_ids[profile_id] for profile_id in member["depends_on"]]
-        if required != profile["team_member"]["depends_on_task_ids"]:
-            raise ValueError("团队任务依赖与快照不一致。")
-        dependencies[task["id"]] = required
-        task_ids[profile["id"]] = task["id"]
-    if len(task_ids) != len(team["members"]) or len(task_ids) != len(run["tasks"]):
-        raise ValueError("团队成员与任务快照不一致。")
-    return dependencies
 
 
 async def _run_tasks(run, dependencies, resolved, execute_task, is_running, active):
@@ -82,7 +62,9 @@ async def execute_run(
             if workspace_model:
                 settings.update(workspace_model)
         try:
-            dependencies = _team_dependencies(run)
+            dependencies = team_dependencies(run)
+            if dependencies:
+                validate_team_recovery_state(run, dependencies)
         except (KeyError, TypeError, ValueError):
             with unit_of_work_factory() as work:
                 work.runs.fail_run(run_id)
@@ -118,6 +100,9 @@ async def execute_run(
                     "agent": profile.get("name") or roles[task["role"]]["name"],
                     "output": task["output"], "capabilities": frozenset(task_capabilities),
                 }
+                return True
+            if task["status"] == "skipped" and task["id"] in dependencies:
+                completed_by_task_id[task["id"]] = None
                 return True
             if task["status"] == "failed" and profile.get("failure_policy") == "continue":
                 completed_by_task_id[task["id"]] = None

@@ -380,7 +380,7 @@ class TeamParallelTests(unittest.IsolatedAsyncioTestCase):
         saved = main.get_run(run["id"])
         self.assertEqual(drained, {"one", "two"})
         self.assertEqual(saved["status"], "interrupted")
-        self.assertFalse(saved["can_resume"])
+        self.assertTrue(saved["can_resume"])
         self.assertTrue(all(task["status"] == "interrupted" and not task["output"] for task in saved["tasks"]))
 
     async def test_persisted_cancel_stops_all_blocked_calls_without_waiting_for_model_output(self):
