@@ -9,7 +9,7 @@ import { PlotLevelBadge, PlotLevelSelect, PlotLevelSettings } from "@/components
 import { PlotNodeNotesPanel } from "@/components/plot-node-notes";
 import type { PlotLevelConfig } from "@/lib/plot-levels";
 import { downloadPlotGraph } from "@/lib/plot-graph-export";
-import { clampPlotPosition, plotGraphCanvasSize } from "@/lib/plot-graph-layout";
+import { checkedPlotLayout, clampPlotPosition, plotGraphCanvasSize } from "@/lib/plot-graph-layout";
 import { requestPlotNodeCopy } from "@/lib/plot-node-copy";
 import { foreshadowingPlotLinks } from "@/lib/foreshadowing-links";
 import { describePlotNodeNotes, plotNodeNotesForSave, preserveLayoutNotes, readPlotNodeNotes } from "@/lib/plot-node-notes";
@@ -309,6 +309,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const historyRequestRef = useRef(0);
   const refreshRequestRef = useRef(0);
   const copyRequestRef = useRef<AbortController | null>(null);
+  const layoutRequestRef = useRef<AbortController | null>(null);
   const revealCopyRef = useRef("");
   const boardRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<PlotGraphWithLines | null>(null);
@@ -359,6 +360,12 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }, [novelId]);
 
   useEffect(() => {
+    dragRef.current = null;
+    setDragging(false);
+    if (layoutRequestRef.current?.signal.aborted) {
+      layoutRequestRef.current = null;
+      markSaving(false);
+    }
     if (copyRequestRef.current?.signal.aborted) {
       copyRequestRef.current = null;
       markSaving(false);
@@ -368,6 +375,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     return () => {
       refreshRequestRef.current += 1;
       copyRequestRef.current?.abort();
+      layoutRequestRef.current?.abort();
       revealCopyRef.current = "";
     };
   }, [refresh]);
@@ -502,44 +510,54 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     applyPositionResponse(before, saved); setLoadError("");
   }
 
+  async function persistLayout(before: PlotGraphWithLines, positions?: PositionSnapshot, direction?: "undo" | "redo") {
+    if (before.novel_id !== novelId || savingRef.current) return;
+    const controller = new AbortController();
+    layoutRequestRef.current = controller;
+    markSaving(true);
+    try {
+      const response = await api<PlotGraphWithLines>("/novels/" + encodeURIComponent(novelId) + "/plot-graph/" + (positions ? "positions" : "layout"), {
+        method: "PUT", signal: controller.signal,
+        body: JSON.stringify({ node_revisions: Object.fromEntries(before.nodes.map(node => [node.id, node.revision])),
+          ...(positions ? { positions } : { algorithm: "layered" }) }),
+      });
+      if (controller.signal.aborted || layoutRequestRef.current !== controller) return;
+      const saved = checkedPlotLayout(before, response, positions);
+      if (direction) {
+        const previous = graphPositions(before);
+        setLayoutHistory(history => direction === "undo"
+          ? { past: history.past.slice(0, -1), future: [...history.future, previous].slice(-50) }
+          : { past: [...history.past, previous].slice(-50), future: history.future.slice(0, -1) });
+        applyPositionResponse(before, saved);
+        onNotify(direction === "undo" ? "已撤销布局调整并保存。" : "已重做布局调整并保存。");
+      } else {
+        acceptPositionChange(before, saved);
+        if (!positions) onNotify("剧情图已自动布局并整批保存。");
+      }
+    } catch (error) {
+      if (controller.signal.aborted || layoutRequestRef.current !== controller) return;
+      onNotify(error instanceof Error ? error.message : "未确认布局保存结果，请重新载入核对，勿重复提交。");
+      await refresh();
+    } finally {
+      if (layoutRequestRef.current === controller && !controller.signal.aborted) {
+        layoutRequestRef.current = null;
+        markSaving(false);
+      }
+    }
+  }
+
   async function restoreLayout(direction: "undo" | "redo") {
     const current = graphRef.current;
     const entries = direction === "undo" ? layoutHistory.past : layoutHistory.future;
     const positions = entries.at(-1);
-    if (!current || !positions || loading || loadError || savingRef.current || dragRef.current || draft || edgeFormOpen) return;
-    markSaving(true);
-    try {
-      const saved = await api<PlotGraphWithLines>(`/novels/${encodeURIComponent(novelId)}/plot-graph/positions`, {
-        method: "PUT",
-        body: JSON.stringify({ node_revisions: Object.fromEntries(current.nodes.map((node) => [node.id, node.revision])), positions }),
-      });
-      const previous = graphPositions(current);
-      setLayoutHistory((history) => direction === "undo"
-        ? { past: history.past.slice(0, -1), future: [...history.future, previous].slice(-50) }
-        : { past: [...history.past, previous].slice(-50), future: history.future.slice(0, -1) });
-      applyPositionResponse(current, saved);
-      onNotify(direction === "undo" ? "已撤销布局调整并保存。" : "已重做布局调整并保存。");
-    } catch (error) {
-      onNotify(error instanceof Error ? error.message : "布局恢复失败，请重新加载。");
-      await refresh();
-    } finally { markSaving(false); }
+    if (!current || !positions || loading || loadError || savingRef.current || dragRef.current || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
+    await persistLayout(current, positions, direction);
   }
 
   async function applyLayout() {
     const current = graphRef.current;
-    if (!current || !current.nodes.length || loading || savingRef.current || dragRef.current || draft || edgeFormOpen) return;
-    markSaving(true);
-    try {
-      const saved = await api<PlotGraphWithLines>(`/novels/${encodeURIComponent(novelId)}/plot-graph/layout`, {
-        method: "PUT",
-        body: JSON.stringify({ algorithm: "layered", node_revisions: Object.fromEntries(current.nodes.map((node) => [node.id, node.revision])) }),
-      });
-      acceptPositionChange(current, saved);
-      onNotify("剧情图已自动布局并整批保存。");
-    } catch (error) {
-      onNotify(error instanceof Error ? error.message : "布局保存失败，原有位置已保留。");
-      await refresh();
-    } finally { markSaving(false); }
+    if (!current || !current.nodes.length || loading || loadError || savingRef.current || dragRef.current || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
+    await persistLayout(current);
   }
 
   function exportGraph(format: "json" | "svg") {
@@ -788,7 +806,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   function handleBoardPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || savingRef.current || dragRef.current || loading || loadError || draft || edgeFormOpen) return;
+    if (event.button !== 0 || savingRef.current || dragRef.current || loading || loadError || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
     const target = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-plot-node]");
     if (!target || !boardRef.current) return;
     const nodeId = target.dataset.plotNode;
@@ -828,17 +846,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     if (!gesture.moved) return;
     const node = currentGraph.nodes.find((item) => item.id === target.dataset.plotNode);
     if (!node) return;
-    markSaving(true);
-    try {
-      const before = { ...currentGraph, nodes: currentGraph.nodes.map((item) => item.id === node.id ? { ...item, position: gesture.position } : item) };
-      const saved = await api<PlotGraphWithLines>(`/novels/${encodeURIComponent(novelId)}/plot-graph/positions`, {
-        method: "PUT",
-        body: JSON.stringify({ node_revisions: Object.fromEntries(currentGraph.nodes.map((item) => [item.id, item.revision])), positions: graphPositions(currentGraph) }),
-      });
-      acceptPositionChange(before, saved);
-    }
-    catch (error) { onNotify(error instanceof Error ? error.message : "节点位置保存失败。"); await refresh(); }
-    finally { markSaving(false); }
+    const before = { ...currentGraph, nodes: currentGraph.nodes.map((item) => item.id === node.id ? { ...item, position: gesture.position } : item) };
+    await persistLayout(before, graphPositions(currentGraph));
   }
 
   function cancelDrag(event: ReactPointerEvent<HTMLDivElement>) {
@@ -867,9 +876,9 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
           <PlotLevelSettings key={novelId} novelId={novelId} saved={savedLevels} onSaved={setLevelConfig} />
           <CreateButton size="sm" disabled={busy || !!draft || edgeFormOpen} onClick={() => plotLineDraft ? (setPlotLineDraft(null), setPlotLineEditorId(null)) : openPlotLineEditor()}><Plus size={12} />{plotLineDraft ? "取消编辑" : "新增剧情线"}</CreateButton>
           {plotLineFilter !== "all" && (() => { const activeLine = plotLines.find((line) => line.id === plotLineFilter); return activeLine ? <><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen} onClick={() => openPlotLineEditor(activeLine)}><Pencil size={12} />编辑剧情线</button><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen} onClick={() => void deletePlotLine(activeLine)}><Trash2 size={12} />删除剧情线</button></> : null; })()}
-          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !layoutHistory.past.length || !!draft || edgeFormOpen} onClick={() => void restoreLayout("undo")} title="撤销本次会话中的拖动或自动布局（Ctrl / ⌘ Z）；编辑节点或连线后清空布局历史"><Undo2 size={12} />撤销布局</button>
-          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !layoutHistory.future.length || !!draft || edgeFormOpen} onClick={() => void restoreLayout("redo")} title="重做布局（Ctrl / ⌘ Shift Z）"><Redo2 size={12} />重做布局</button>
-          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !nodes.length || !!draft || edgeFormOpen} onClick={() => void applyLayout()}><LayoutGrid size={12} />自动布局</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !layoutHistory.past.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreLayout("undo")} title="撤销本次会话中的拖动或自动布局（Ctrl / ⌘ Z）；编辑节点或连线后清空布局历史"><Undo2 size={12} />撤销布局</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !layoutHistory.future.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreLayout("redo")} title="重做布局（Ctrl / ⌘ Shift Z）"><Redo2 size={12} />重做布局</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !nodes.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void applyLayout()}><LayoutGrid size={12} />自动布局</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("json")} title="导出当前已保存的剧情图数据，非完整作品备份"><Download size={12} />JSON</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("svg")} title="导出静态 SVG 剧情图"><Download size={12} />SVG</button>
           <button type="button" className="planning-secondary" disabled={busy || !selectedNode} onClick={() => selectedNode && void openHistory("node", selectedNode.id, selectedNode.title)}><History size={12} />节点历史</button>

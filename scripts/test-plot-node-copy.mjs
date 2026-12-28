@@ -31,7 +31,7 @@ const workspace = compile("components/plot-graph-workspace.tsx");
 const layout = compile("lib/plot-graph-layout.ts")();
 const notes = compile("lib/plot-node-notes.ts")();
 const foreshadowingLinks = compile("lib/foreshadowing-links.ts")();
-const lines = ["主线", "悬疑线"].map(name => ({ id: name, name, kind: name, node_count: 1 }));
+const lines = ["主线", "悬疑线"].map(name => ({ id: name, novel_id: "北/岸 ?", name, kind: name, node_count: 1 }));
 const source = {
   novel_id: "北/岸 ?", id: "节点/甲#", revision: 8, title: "归航", summary: "海上相遇", kind: "转折", level: "A", status: "草稿",
   position: { x: 30, y: 40 }, plot_lines: lines,
@@ -115,11 +115,16 @@ function mount(create) {
   return { render, unmount: () => slots.forEach(slot => { if (typeof slot?.current === "function") slot.current(); }) };
 }
 
-async function board(responses, graphs = [], history = []) {
-  const writes = [], reads = [], messages = [];
+async function board(responses, graphs = [], history = [], layoutResponses = []) {
+  const writes = [], reads = [], messages = [], layouts = [];
   const snapshots = [graph, ...graphs];
+  let novelId = source.novel_id;
   async function api(path, options) {
-    assert.equal(options, undefined);
+    if (options) {
+      assert.match(path, /plot-graph\/(layout|positions)$/);
+      layouts.push({ path, ...options });
+      return layoutResponses.shift();
+    }
     reads.push(path);
     if (path.endsWith("/plot-graph")) return snapshots.shift() ?? graph;
     if (path.endsWith("/analysis")) return { unreachable_node_ids: [], cycle_node_ids: [], conditional_edges_without_text: [], invalid_condition_edge_ids: [] };
@@ -138,7 +143,7 @@ async function board(responses, graphs = [], history = []) {
       "@/components/plot-levels": { PlotLevelSettings: "settings", PlotLevelBadge: "badge", PlotLevelSelect: "level" },
       "@/components/plot-node-notes": { PlotNodeNotesPanel: "notes" },
     });
-    return () => PlotGraphWorkspace({ novelId: source.novel_id, onNotify: message => messages.push(message) });
+    return () => PlotGraphWorkspace({ novelId, onNotify: message => messages.push(message) });
   });
   await flush();
   const find = label => view.render().find(({ type, props }) => props["aria-label"] === label ||
@@ -146,7 +151,10 @@ async function board(responses, graphs = [], history = []) {
   const checks = () => view.render().filter(item => item.props.type === "checkbox").map(item => item.props);
   const active = () => view.render().find(item => item.props.className === "plot-node plot-node-live active")?.props["data-plot-node"];
   const filter = () => find("按剧情线筛选");
-  return { ...view, find, checks, filter, active, writes, reads, messages, copyButton: () => find("复制节点") };
+  const canvas = () => view.render().find(item => item.props.className === "plot-canvas plot-canvas-live")?.props;
+  const node = identifier => view.render().find(item => item.props["data-plot-node"] === identifier)?.props;
+  return { ...view, find, checks, filter, active, canvas, node, writes, reads, messages,
+    changeBook: identifier => { novelId = identifier; view.render(); }, copyButton: () => find("复制节点"), layouts };
 }
 
 test("按源版本单次提交，等待整图与统计刷新，按 ID 选中多线副本且清除迟到的源历史", async () => {
@@ -315,4 +323,241 @@ test("切书卸载使复制和后续刷新失效，即使请求忽略中止也�
     assert.equal(view.active(), source.id);
     assert.doesNotMatch(words(view.render()[0]), /归航（副本）/);
   }
+});
+
+function positionsOf(snapshot) {
+  return Object.fromEntries(snapshot.nodes.map(node => [node.id, { ...node.position }]));
+}
+
+function layoutReceipt(snapshot, positions) {
+  return { ...snapshot, nodes: snapshot.nodes.map(node => {
+    const position = positions?.[node.id] ?? { x: node.position.x + 10, y: node.position.y + 10 };
+    const changed = !positions || position.x !== node.position.x || position.y !== node.position.y;
+    return { ...node, revision: node.revision + Number(changed), position };
+  }) };
+}
+
+test("自动布局即时互斥，撤销重做按最新版本整批保存并维护历史", async () => {
+  const pending = deferred();
+  const arranged = layoutReceipt(graph);
+  const undone = layoutReceipt(arranged, positionsOf(graph));
+  const redone = layoutReceipt(undone, positionsOf(arranged));
+  const view = await board([], [], [], [pending.promise, undone, redone]);
+  assert.equal(view.find("撤销布局").disabled, true);
+  const action = view.find("自动布局");
+  action.onClick(); action.onClick();
+  assert.equal(view.layouts.length, 1);
+  assert.equal(view.find("自动布局").disabled, true);
+  assert.equal(view.copyButton().disabled, true);
+  assert.ok(view.checks().every(item => item.disabled));
+  assert.equal(view.layouts[0].path, "/novels/" + encodeURIComponent(source.novel_id) + "/plot-graph/layout");
+  assert.equal(view.layouts[0].method, "PUT");
+  assert.equal(view.layouts[0].signal.aborted, false);
+  assert.deepEqual(JSON.parse(view.layouts[0].body), {
+    algorithm: "layered", node_revisions: Object.fromEntries(graph.nodes.map(node => [node.id, node.revision])),
+  });
+  pending.release(arranged);
+  await flush();
+  assert.equal(view.find("撤销布局").disabled, false);
+  assert.equal(view.find("重做布局").disabled, true);
+  view.find("撤销布局").onClick();
+  await flush();
+  assert.deepEqual(JSON.parse(view.layouts[1].body), {
+    positions: positionsOf(graph), node_revisions: Object.fromEntries(arranged.nodes.map(node => [node.id, node.revision])),
+  });
+  assert.equal(view.find("撤销布局").disabled, true);
+  assert.equal(view.find("重做布局").disabled, false);
+  view.find("重做布局").onClick();
+  await flush();
+  assert.deepEqual(JSON.parse(view.layouts[2].body), {
+    positions: positionsOf(arranged), node_revisions: Object.fromEntries(undone.nodes.map(node => [node.id, node.revision])),
+  });
+  assert.equal(view.find("撤销布局").disabled, false);
+  assert.equal(view.find("重做布局").disabled, true);
+  assert.equal(view.reads.filter(path => path.endsWith("/plot-graph")).length, 1);
+  assert.deepEqual(view.messages, ["剧情图已自动布局并整批保存。", "已撤销布局调整并保存。", "已重做布局调整并保存。"]);
+});
+
+test("异常布局回执只读刷新，不进入撤销历史或自动重发", async () => {
+  const arranged = layoutReceipt(graph);
+  for (const patch of [{ novel_id: "other" }, { nodes: [] }, { nodes: graph.nodes },
+    { nodes: [{ ...arranged.nodes[0], position: { x: NaN, y: 30 } }, arranged.nodes[1]] }]) {
+    const view = await board([], [graph], [], [{ ...arranged, ...patch }]);
+    view.find("自动布局").onClick();
+    await flush();
+    assert.equal(view.layouts.length, 1);
+    assert.equal(view.reads.filter(path => path.endsWith("/plot-graph")).length, 2);
+    assert.equal(view.find("撤销布局").disabled, true);
+    assert.equal(view.find("重做布局").disabled, true);
+    assert.equal(view.find("自动布局").disabled, false);
+    assert.match(view.messages[0], /回执.*勿重复提交/);
+  }
+});
+
+test("撤销冲突刷新期间保持互斥，失败读图禁止继续写入，重载后清空旧历史", async () => {
+  const pending = deferred(), reload = deferred();
+  const arranged = layoutReceipt(graph);
+  const view = await board([], [reload.promise, arranged], [], [arranged, pending.promise]);
+  view.find("自动布局").onClick();
+  await flush();
+  const undo = view.find("撤销布局");
+  undo.onClick();
+  pending.fail(new Error("409：节点已由其他窗口更新"));
+  await flush();
+  assert.equal(view.find("自动布局").disabled, true);
+  undo.onClick();
+  assert.equal(view.layouts.length, 2);
+  reload.fail(new Error("暂时无法读图"));
+  await flush();
+  assert.equal(view.find("撤销布局").disabled, true);
+  assert.equal(view.find("重做布局").disabled, true);
+  assert.equal(view.find("自动布局").disabled, true);
+  assert.match(view.messages[1], /409/);
+  view.find("重新载入").onClick();
+  await flush();
+  assert.equal(view.find("自动布局").disabled, false);
+  assert.equal(view.find("撤销布局").disabled, true);
+  assert.equal(view.layouts.length, 2);
+});
+
+test("剧情线草稿、未保存归属与连线草稿阻止布局和布局快捷键", async () => {
+  const arranged = layoutReceipt(graph);
+  const view = await board([], [], [], [arranged]);
+  view.find("自动布局").onClick();
+  await flush();
+  for (const label of ["新增剧情线", "添加连线", "编辑节点"]) {
+    view.find(label).onClick();
+    assert.equal(view.find("自动布局").disabled, true);
+    assert.equal(view.find("撤销布局").disabled, true);
+    view.find("自动布局").onClick();
+    view.find("撤销布局").onClick();
+    if (label === "编辑节点") view.find("关闭节点编辑").onClick();
+    else view.find("取消编辑").onClick();
+  }
+  view.checks()[0].onChange();
+  assert.equal(view.find("自动布局").disabled, true);
+  assert.equal(view.find("撤销布局").disabled, true);
+  view.find("自动布局").onClick();
+  view.find("撤销布局").onClick();
+  assert.equal(view.layouts.length, 1);
+  view.checks()[0].onChange();
+  assert.equal(view.find("自动布局").disabled, false);
+  assert.equal(view.find("撤销布局").disabled, false);
+});
+
+test("布局快捷键保留输入框原生撤销，画布支持撤销与重做", async () => {
+  const arranged = layoutReceipt(graph);
+  const undone = layoutReceipt(arranged, positionsOf(graph));
+  const view = await board([], [], [], [arranged, undone, layoutReceipt(undone, positionsOf(arranged))]);
+  view.find("自动布局").onClick();
+  await flush();
+  let prevented = 0;
+  const event = { ctrlKey: true, key: "z", preventDefault: () => prevented++ };
+  view.render()[0].props.onKeyDown({ ...event, target: { closest: () => ({}) } });
+  await flush();
+  assert.equal(prevented, 0);
+  assert.equal(view.layouts.length, 1);
+  view.render()[0].props.onKeyDown({ ...event, target: { closest: () => null } });
+  await flush();
+  assert.equal(prevented, 1);
+  assert.equal(view.layouts.length, 2);
+  view.render()[0].props.onKeyDown({ ...event, ctrlKey: false, metaKey: true, shiftKey: true, target: { closest: () => null } });
+  await flush();
+  assert.equal(view.layouts.length, 3);
+});
+
+test("自动布局、撤销与重做卸载会中止请求，忽略迟到成功或失败", async () => {
+  const arranged = layoutReceipt(graph);
+  const undone = layoutReceipt(arranged, positionsOf(graph));
+  const redone = layoutReceipt(undone, positionsOf(arranged));
+  for (const stage of ["自动布局", "撤销布局", "重做布局"]) {
+    for (const success of [true, false]) {
+      const pending = deferred();
+      const initial = stage === "自动布局" ? [] : stage === "撤销布局" ? [arranged] : [arranged, undone];
+      const view = await board([], [], [], [...initial, pending.promise]);
+      for (const label of ["自动布局", "撤销布局"].slice(0, initial.length)) {
+        view.find(label).onClick();
+        await flush();
+      }
+      view.find(stage).onClick();
+      const before = words(view.render()[0]);
+      const messages = [...view.messages], reads = view.reads.length;
+      view.unmount();
+      assert.equal(view.layouts.at(-1).signal.aborted, true);
+      if (success) pending.release(stage === "自动布局" ? arranged : stage === "撤销布局" ? undone : redone);
+      else pending.fail(new Error("迟到的写入错误"));
+      await flush();
+      assert.equal(words(view.render()[0]), before);
+      assert.equal(view.reads.length, reads);
+      assert.deepEqual(view.messages, messages);
+    }
+  }
+});
+
+test("拖动单节点仅推进该节点版本，撤销发送拖前快照", async () => {
+  const movedPositions = positionsOf(graph);
+  movedPositions[source.id] = { x: 50, y: 65 };
+  const moved = layoutReceipt(graph, movedPositions);
+  const view = await board([], [], [], [moved, layoutReceipt(moved, positionsOf(graph))]);
+  view.canvas().ref.current = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) };
+  const target = {
+    dataset: { plotNode: source.id }, closest: () => target,
+    setPointerCapture() {}, hasPointerCapture: () => true, releasePointerCapture() {},
+  };
+  const event = { button: 0, pointerId: 1, target, clientX: 50, clientY: 65 };
+  view.canvas().onPointerDown(event);
+  view.canvas().onPointerMove(event);
+  view.canvas().onPointerUp(event);
+  await flush();
+  assert.equal(view.layouts.length, 1);
+  assert.match(view.layouts[0].path, /positions$/);
+  assert.deepEqual(JSON.parse(view.layouts[0].body).positions, movedPositions);
+  assert.deepEqual(view.messages, []);
+  assert.equal(view.find("撤销布局").disabled, false);
+  view.find("撤销布局").onClick();
+  await flush();
+  assert.deepEqual(JSON.parse(view.layouts[1].body).positions, positionsOf(graph));
+  assert.deepEqual(JSON.parse(view.layouts[1].body).node_revisions, { [source.id]: 9, other: 8 });
+});
+
+test("切书终止旧布局，旧请求迟到不能覆盖或解锁新书在途保存", async () => {
+  const first = deferred(), second = deferred();
+  const newGraph = { ...graph, novel_id: "new-book", plot_lines: [],
+    nodes: [{ ...source, id: "new-node", novel_id: "new-book", plot_lines: [] }] };
+  const view = await board([], [newGraph], [], [first.promise, second.promise]);
+  view.find("自动布局").onClick();
+  view.changeBook("new-book");
+  await flush();
+  assert.equal(view.layouts[0].signal.aborted, true);
+  assert.equal(view.find("自动布局").disabled, false);
+  view.find("自动布局").onClick();
+  assert.match(view.layouts[1].path, /new-book/);
+  first.release(layoutReceipt(graph));
+  await flush();
+  assert.equal(view.find("自动布局").disabled, true);
+  assert.equal(view.active(), "new-node");
+  assert.deepEqual(view.messages, []);
+  second.release(layoutReceipt(newGraph));
+  await flush();
+  assert.equal(view.find("自动布局").disabled, false);
+  assert.equal(view.find("撤销布局").disabled, false);
+  assert.equal(view.messages.length, 1);
+});
+
+test("拖动中切书清理手势，松手不把旧位置写入新书", async () => {
+  const newGraph = { ...graph, novel_id: "new-book", plot_lines: [],
+    nodes: [{ ...source, id: "new-node", novel_id: "new-book", plot_lines: [] }] };
+  const view = await board([], [newGraph]);
+  view.canvas().ref.current = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) };
+  const target = { dataset: { plotNode: source.id }, closest: () => target, setPointerCapture() {} };
+  const event = { button: 0, pointerId: 1, target, clientX: 50, clientY: 65 };
+  view.canvas().onPointerDown(event);
+  view.canvas().onPointerMove(event);
+  view.changeBook("new-book");
+  await flush();
+  view.canvas().onPointerUp(event);
+  await flush();
+  assert.equal(view.active(), "new-node");
+  assert.equal(view.find("自动布局").disabled, false);
+  assert.deepEqual(view.layouts, []);
 });

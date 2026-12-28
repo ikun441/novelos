@@ -1,5 +1,9 @@
 # NovelOS 数据库结构与迁移
 
+## 布局生命周期加固（v1.7.10）
+
+本批仅加固客户端布局请求、回执和会话内位置历史，不新增表、迁移或持久化操作日志。迁移 head 保持 0046_foreshadow_plot_links，作品包保持 v28。布局继续复用节点 revision 与既有节点历史：自动布局推进全部节点一版，positions 仅为坐标变化节点记历史、推进版本；取消客户端等待不回滚已提交事务。
+
 ## 伏笔剧情目标迁移（v1.7.9）
 
 当前迁移 head 为 0046_foreshadow_plot_links（父级 0045_plot_node_notes）。在 foreshadowing_links 上批量重建 ck_foreshadowing_links_target_type，允许 entity、story_event、timeline、plot_node、plot_line；原主键、作品/伏笔外键、父项级联与已有链接保留，不新增表。多态目标由仓储和作品包验证同书存在性；不自动降级以免丢失剧情关联。
