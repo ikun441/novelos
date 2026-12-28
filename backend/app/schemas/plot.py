@@ -368,6 +368,10 @@ class PlotHistoryRestore(BaseModel):
     expected_revision: int | None = Field(default=None, ge=1, strict=True)
 
 
+class PlotLineHistoryRestore(PlotHistoryRestore):
+    expected_deleted_version_id: str | None = Field(default=None, min_length=1, max_length=120, strict=True)
+
+
 class PlotNodeVersionRecord(BaseModel):
     id: str
     node_id: str

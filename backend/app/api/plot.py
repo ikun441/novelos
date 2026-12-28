@@ -5,7 +5,7 @@ from fastapi.responses import Response
 from backend.app.schemas.plot import (
     PlotConsistencyReport, PlotEdgeCreate, PlotEdgeRecord, PlotEdgeUpdate, PlotGraphAnalysis, PlotGraphEvaluationReport, PlotGraphRecord,
     PlotGraphLayout, PlotGraphPositions, PlotLevelsRecord, PlotLevelsUpdate, PlotLineCreate, PlotLineRecord, PlotLineUpdate, PlotLineVersionRecord, PlotLineDeletedRecord,
-    PlotDeletedRecord, PlotHistoryRestore, PlotNodeCreate, PlotNodeDuplicate, PlotNodePlotLinesUpdate, PlotNodeRecord, PlotNodeUpdate,
+    PlotDeletedRecord, PlotHistoryRestore, PlotLineHistoryRestore, PlotNodeCreate, PlotNodeDuplicate, PlotNodePlotLinesUpdate, PlotNodeRecord, PlotNodeUpdate,
     PlotNodeVersionRecord, PlotEdgeVersionRecord,
 )
 
@@ -69,7 +69,7 @@ def plot_router(unit_of_work_factory):
             return work.plot.list_line_history(plot_line_id)
 
     @router.post("/api/plot-lines/{plot_line_id}/history/{version_id}/restore", response_model=PlotLineRecord)
-    def restore_plot_line(plot_line_id: str, version_id: str, payload: PlotHistoryRestore):
+    def restore_plot_line(plot_line_id: str, version_id: str, payload: PlotLineHistoryRestore):
         with unit_of_work_factory() as work:
             work.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             return work.plot.restore_line(plot_line_id, version_id, payload)

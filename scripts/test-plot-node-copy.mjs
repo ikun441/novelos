@@ -35,6 +35,7 @@ const operations = compile("lib/plot-graph-history.ts")({ "./plot-node-notes": n
 const edgeOperations = compile("lib/plot-edge-operations.ts")({ "./plot-graph-history": operations });
 const lineHistory = compile("lib/plot-line-history.ts")({ "./plot-edge-operations": edgeOperations });
 const lineOperations = compile("lib/plot-line-operations.ts")({ "./plot-edge-operations": edgeOperations, "./plot-line-history": lineHistory });
+const lineVersions = compile("lib/plot-line-versions.ts")({ "./plot-line-history": lineHistory, "./plot-line-operations": lineOperations });
 const nodeOperations = compile("lib/plot-node-operations.ts")({ "./plot-graph-history": operations, "./plot-edge-operations": edgeOperations });
 const foreshadowingLinks = compile("lib/foreshadowing-links.ts")();
 const lines = ["主线", "悬疑线"].map(name => ({ id: name, novel_id: "北/岸 ?", name, kind: name, description: "原说明", color: "#6B9B83", position: 0, created_at: "created", updated_at: "updated", node_count: 1, revision: 1 }));
@@ -690,8 +691,8 @@ test("节点结构在途切书不会污染新书或解锁新请求", async () =>
   assert.equal(view.find("自动布局").disabled, false);
 });
 
-async function board(responses, graphs = [], history = [], layoutResponses = [], nodeResponses = [], { initialGraph = graph, edgeResponses = [], structureResponses = [], nodeStructureResponses = [], lineResponses = [], lineStructureResponses = [] } = {}) {
-  const writes = [], reads = [], messages = [], layouts = [], edits = [], edgeEdits = [], structures = [], nodeStructures = [], lineEdits = [], lineStructures = [];
+async function board(responses, graphs = [], history = [], layoutResponses = [], nodeResponses = [], { initialGraph = graph, edgeResponses = [], structureResponses = [], nodeStructureResponses = [], lineResponses = [], lineStructureResponses = [], lineHistories = [], deletedLines = [], lineHistoryResponses = [] } = {}) {
+  const writes = [], reads = [], messages = [], layouts = [], edits = [], edgeEdits = [], structures = [], nodeStructures = [], lineEdits = [], lineStructures = [], lineRestores = [];
   const snapshots = [initialGraph, ...graphs];
   let novelId = source.novel_id;
   async function api(path, options) {
@@ -706,6 +707,7 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
         }
         return nodeStructureResponses.shift();
       }
+      if (path.startsWith("/plot-lines/") && path.endsWith("/restore")) { lineRestores.push({ path, ...options }); return lineHistoryResponses.shift(); }
       if (path.endsWith("/line-operations")) { lineStructures.push({ path, ...options }); return lineStructureResponses.shift(); }
       if (path.endsWith("/edge-operations")) { structures.push({ path, ...options }); return structureResponses.shift(); }
       if (path.startsWith("/plot-lines/") || (path.startsWith("/novels/") && path.endsWith("/plot-lines"))) { lineEdits.push({ path, ...options }); return lineResponses.shift(); }
@@ -718,13 +720,15 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
     reads.push(path);
     if (path.endsWith("/plot-graph")) return snapshots.shift() ?? initialGraph;
     if (path.endsWith("/analysis")) return { unreachable_node_ids: [], cycle_node_ids: [], conditional_edges_without_text: [], invalid_condition_edge_ids: [] };
+    if (path.startsWith("/plot-lines/") && path.endsWith("/history")) return lineHistories.shift() ?? [];
+    if (path.endsWith("/plot-lines/deleted-history")) return deletedLines;
     if (path.endsWith("/history")) return history;
     return [];
   }
   const view = mount(react => {
     const { PlotGraphWorkspace } = workspace({
       react, "react/jsx-runtime": jsxRuntime, "lucide-react": icons, "@/lib/api": { api },
-      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-graph-history": operations, "@/lib/plot-edge-operations": edgeOperations, "@/lib/plot-node-operations": nodeOperations, "@/lib/plot-line-history": lineHistory, "@/lib/plot-line-operations": lineOperations, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-viewport": viewport, "./plot-graph-viewport.css": {}, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
+      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-graph-history": operations, "@/lib/plot-edge-operations": edgeOperations, "@/lib/plot-node-operations": nodeOperations, "@/lib/plot-line-history": lineHistory, "@/lib/plot-line-operations": lineOperations, "@/lib/plot-line-versions": lineVersions, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-viewport": viewport, "./plot-graph-viewport.css": {}, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
       "@/components/create-button": { CreateButton: "button" }, "@/components/liquid-glass/glass-select": { GlassSelect: "select" },
       "@/components/plot-levels": { PlotLevelSettings: "settings", PlotLevelBadge: "badge", PlotLevelSelect: "level" },
       "@/components/plot-node-notes": { PlotNodeNotesPanel: "notes" },
@@ -739,7 +743,7 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
   const filter = () => find("按剧情线筛选");
   const canvas = () => view.render().find(item => item.props.className === "plot-canvas plot-canvas-live")?.props;
   const node = identifier => view.render().find(item => item.props["data-plot-node"] === identifier)?.props;
-  return { ...view, find, checks, filter, active, canvas, node, writes, reads, messages, edits, edgeEdits, structures, nodeStructures, lineEdits, lineStructures,
+  return { ...view, find, checks, filter, active, canvas, node, writes, reads, messages, edits, edgeEdits, structures, nodeStructures, lineEdits, lineStructures, lineRestores,
     changeBook: identifier => { novelId = identifier; view.render(); }, copyButton: () => find("复制节点"), layouts };
 }
 
@@ -1759,4 +1763,175 @@ test("缩放后的拖动使用画布实际屏幕边界还原模型位置", async
   await flush();
   assert.deepEqual(JSON.parse(view.layouts[0].body).positions, positions);
   assert.equal(view.find("撤销操作").disabled, false);
+});
+
+function lineVersionFixture() {
+  const current = { ...lines[0], name: "现在线", revision: 3 };
+  const version = { ...lineHistory.plotLineEditSnapshot(current), id: "历史/1 ?", line_id: current.id, novel_id: current.novel_id,
+    revision: 1, source: "update", created_at: "archived", name: "旧线", description: "历史说明" };
+  const saved = { ...current, ...lineHistory.plotLineEditSnapshot(version), revision: 4, updated_at: "restored" };
+  const initial = versionGraphWithLine(graph, current);
+  return { current, version, saved, initial, restored: versionGraphWithLine(initial, saved) };
+}
+function versionGraphWithLine(snapshot, saved) {
+  return { ...snapshot, plot_lines: snapshot.plot_lines.map(line => line.id === saved.id ? saved : line),
+    nodes: snapshot.nodes.map(node => ({ ...node, plot_lines: node.plot_lines.map(line => line.id === saved.id ? saved : line) })) };
+}
+async function openLineVersions(view) {
+  view.filter().onValueChange(lines[0].id);
+  view.find("剧情线历史").onClick();
+  await flush();
+}
+function requestLineRestore(view, name = "恢复剧情线旧线第1版", accepted = true) {
+  const previous = globalThis.window;
+  globalThis.window = { confirm: () => accepted };
+  try { view.find(name).onClick(); }
+  finally { globalThis.window = previous; }
+}
+
+test("剧情线持久历史可查看元数据并按打开时版本恢复，保留当前成员", async () => {
+  const { current, version, saved, initial, restored } = lineVersionFixture();
+  const view = await board([], [restored], [], [], [], { initialGraph: initial, lineHistories: [[version]], lineHistoryResponses: [saved] });
+  await openLineVersions(view);
+  assert.match(words(view.render()), /历史说明/);
+  assert.match(view.reads.at(-1), new RegExp("/plot-lines/" + encodeURIComponent(current.id) + "/history$"));
+  requestLineRestore(view); await flush();
+  assert.deepEqual(JSON.parse(view.lineRestores[0].body), { expected_revision: 3 });
+  assert.ok(view.lineRestores[0].path.includes(encodeURIComponent(version.id)));
+  assert.match(view.messages.at(-1), /归属不变/);
+  assert.equal(view.find("撤销操作").disabled, true);
+  assert.equal(view.checks()[0].checked, true);
+});
+
+test("已删除列表合并剧情线，以删除凭据恢复空线而不重连成员", async () => {
+  const { current, version, saved, initial } = lineVersionFixture();
+  const tombstone = { ...version, source: "delete", revision: 3 };
+  const empty = { ...saved, node_count: 0 };
+  const absent = { ...initial, plot_lines: initial.plot_lines.filter(line => line.id !== current.id),
+    nodes: initial.nodes.map(node => ({ ...node, plot_lines: node.plot_lines.filter(line => line.id !== current.id) })) };
+  const restored = { ...absent, plot_lines: [...absent.plot_lines, empty] };
+  const view = await board([], [restored], [], [], [], { initialGraph: absent, deletedLines: [tombstone], lineHistoryResponses: [empty] });
+  view.find("已删除").onClick(); await flush();
+  assert.ok(view.reads.some(path => path.endsWith("/plot-graph/deleted-history")));
+  assert.ok(view.reads.some(path => path.endsWith("/plot-lines/deleted-history")));
+  requestLineRestore(view, "恢复剧情线旧线第3版"); await flush();
+  assert.deepEqual(JSON.parse(view.lineRestores[0].body), { expected_revision: null, expected_deleted_version_id: version.id });
+  assert.equal(view.checks().at(-1).checked, false);
+  assert.equal(view.checks()[0].checked, true);
+  assert.match(view.messages.at(-1), /空剧情线.*未重连/);
+});
+
+test("取消持久历史恢复不发请求，草稿入口不会被历史按钮绕过", async () => {
+  const { version, initial } = lineVersionFixture();
+  const view = await board([], [], [], [], [], { initialGraph: initial, lineHistories: [[version]] });
+  await openLineVersions(view);
+  requestLineRestore(view, undefined, false); await flush();
+  assert.equal(view.lineRestores.length, 0);
+  view.find("编辑剧情线").onClick();
+  assert.equal(view.find("恢复剧情线旧线第1版").disabled, true);
+  requestLineRestore(view); await flush();
+  assert.equal(view.lineRestores.length, 0);
+});
+
+test("持久历史冻结整图基线，不使用之后自动布局的版本冒充确认", async () => {
+  const { version, initial } = lineVersionFixture();
+  const arranged = layoutReceipt(initial);
+  const view = await board([], [], [], [arranged], [], { initialGraph: initial, lineHistories: [[version]] });
+  await openLineVersions(view);
+  view.find("自动布局").onClick(); await flush();
+  requestLineRestore(view); await flush();
+  assert.equal(view.lineRestores.length, 0);
+  assert.match(words(view.render()), /剧情图已变化/);
+});
+
+test("迟到的剧情线历史不会覆盖后来打开的节点历史或其他作品", async () => {
+  const { version, initial } = lineVersionFixture();
+  const pending = deferred();
+  const view = await board([], [], [], [], [], { initialGraph: initial, lineHistories: [pending.promise] });
+  view.filter().onValueChange(lines[0].id);
+  view.find("剧情线历史").onClick();
+  view.find("节点历史").onClick(); await flush();
+  pending.release([version]); await flush();
+  assert.equal(view.find("恢复剧情线旧线第1版"), undefined);
+  assert.match(words(view.render()), /还没有可恢复/);
+  const anotherRead = deferred();
+  const anotherView = await board([], [], [], [], [], { initialGraph: initial, lineHistories: [anotherRead.promise] });
+  anotherView.filter().onValueChange(lines[0].id);
+  anotherView.find("剧情线历史").onClick();
+  anotherView.changeBook("another-book"); await flush();
+  anotherRead.release([version]); await flush();
+  assert.equal(anotherView.find("恢复剧情线旧线第1版"), undefined);
+  assert.equal(anotherView.find("关闭历史记录"), undefined);
+});
+
+test("持久历史恢复保存和刷新即时互斥，快速多击仅一次写入", async () => {
+  const { version, saved, initial, restored } = lineVersionFixture();
+  const pending = deferred(), reload = deferred();
+  const view = await board([], [reload.promise], [], [], [], { initialGraph: initial, lineHistories: [[version]], lineHistoryResponses: [pending.promise] });
+  await openLineVersions(view);
+  requestLineRestore(view); requestLineRestore(view);
+  assert.equal(view.lineRestores.length, 1);
+  assert.equal(view.find("自动布局").disabled, true);
+  pending.release(saved); await flush();
+  assert.equal(view.find("自动布局").disabled, true);
+  assert.equal(view.find("关闭历史记录"), undefined);
+  reload.release(restored); await flush();
+  assert.equal(view.find("自动布局").disabled, false);
+  assert.match(view.messages.at(-1), /元数据已恢复/);
+});
+
+test("异常恢复回执与 409 保留错误核对提示，不提供旧凭据重试", async () => {
+  for (const conflict of [false, true]) {
+    const { version, saved, initial } = lineVersionFixture();
+    const pending = deferred();
+    const view = await board([], [], [], [], [], { initialGraph: initial, lineHistories: [[version]], lineHistoryResponses: [pending.promise] });
+    await openLineVersions(view);
+    requestLineRestore(view);
+    if (conflict) pending.fail(new Error("409 版本已变化"));
+    else pending.release({ ...saved, novel_id: "other" });
+    await flush();
+    assert.equal(view.find("恢复剧情线旧线第1版"), undefined);
+    assert.match(words(view.render()), /重新载入核对/);
+    assert.equal(view.lineRestores.length, 1);
+    assert.equal(view.find("撤销操作").disabled, true);
+  }
+});
+
+test("已写持久恢复遇刷新失败提示已恢复，不重复提交", async () => {
+  const { version, saved, initial } = lineVersionFixture();
+  const pending = deferred();
+  const view = await board([], [pending.promise], [], [], [], { initialGraph: initial, lineHistories: [[version]], lineHistoryResponses: [saved] });
+  await openLineVersions(view);
+  requestLineRestore(view);
+  pending.fail(new Error("离线")); await flush();
+  assert.equal(view.find("恢复剧情线旧线第1版"), undefined);
+  assert.match(view.messages.at(-1), /已恢复.*刷新失败/);
+  assert.equal(view.lineRestores.length, 1);
+});
+
+test("切书或卸载取消持久历史写入和刷新，迟到回调不污染新页面", async () => {
+  for (const phase of ["write", "refresh"]) {
+    for (const unmount of [false, true]) {
+      const { version, saved, initial, restored } = lineVersionFixture();
+      const pending = deferred();
+      const view = await board([], phase === "refresh" ? [pending.promise] : [], [], [], [], { initialGraph: initial, lineHistories: [[version]], lineHistoryResponses: [phase === "write" ? pending.promise : saved] });
+      await openLineVersions(view);
+      requestLineRestore(view); await flush();
+      if (unmount) view.unmount(); else view.changeBook("another");
+      assert.equal(view.lineRestores[0].signal.aborted, true);
+      pending.release(phase === "write" ? saved : restored); await flush();
+      assert.deepEqual(view.messages, []);
+    }
+  }
+});
+
+test("剧情线历史没有记录时保留说明，异常记录不可恢复", async () => {
+  const { version, initial } = lineVersionFixture();
+  for (const records of [[], [{ ...version, novel_id: "foreign" }]]) {
+    const view = await board([], [], [], [], [], { initialGraph: initial, lineHistories: [records] });
+    await openLineVersions(view);
+    assert.equal(view.find("恢复剧情线旧线第1版"), undefined);
+    assert.match(words(view.render()), records.length ? /本书.*版本不符/ : /还没有可恢复/);
+    assert.equal(view.lineRestores.length, 0);
+  }
 });

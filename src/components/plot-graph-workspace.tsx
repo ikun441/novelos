@@ -15,6 +15,7 @@ import { clampPlotZoom, fitPlotZoom, plotZoomMaximum, plotZoomMinimum, plotZoomS
 import { canRetainPlotLineHistory, checkedPlotLineSave, plotLineEditSnapshot, type PlotLineEdit, type PlotLineRecord } from "@/lib/plot-line-history";
 import { checkedPlotNodeStructure, type PlotNodeCommand, type PlotNodeStructureResult } from "@/lib/plot-node-operations";
 import { checkedPlotLineStructure, samePlotLineStructureGraph, type PlotLineCommand, type PlotLineStructureResult } from "@/lib/plot-line-operations";
+import { checkedPlotLineVersions, checkedPlotLineVersionRestore, type PlotLineVersion } from "@/lib/plot-line-versions";
 import { checkedPlotEdgeStructure, plotGraphRevisions, samePlotStructureGraph, type PlotEdgeCommand, type PlotEdgeStructureResult } from "@/lib/plot-edge-operations";
 import { advancePlotHistory, canRetainPlotHistory, canRetainPlotEdgeHistory, canRetainPlotMembershipHistory, checkedPlotMembership, plotMembershipIds, checkedPlotEdgeEdit, checkedPlotNodeEdit, plotEdgeEditSnapshot, plotNodeEditSnapshot, type PlotEdgeEdit, type PlotNodeEdit, type PlotOperationHistory } from "@/lib/plot-graph-history";
 import { foreshadowingPlotLinks } from "@/lib/foreshadowing-links";
@@ -64,7 +65,8 @@ type PlotLineDraft = Pick<PlotLineRecord, "name" | "kind" | "description" | "col
 type PlotHistoryEntry = {
   entityId: string;
   versionId: string;
-  kind: "node" | "edge";
+  kind: "node" | "edge" | "line";
+  lineVersion?: PlotLineVersion;
   revision: number;
   source: "update" | "delete" | "restore";
   title?: string;
@@ -83,7 +85,7 @@ type DeletedPlotEntry = {
   target_node?: string | null;
   created_at: string;
 };
-type PlotHistoryPanel = { title: string; deleted: boolean; entries: PlotHistoryEntry[]; loading: boolean; error: string };
+type PlotHistoryPanel = { title: string; deleted: boolean; entries: PlotHistoryEntry[]; loading: boolean; error: string; lineGraph?: PlotGraphWithLines };
 
 const nodeActionStyle = { minHeight: 29, paddingInline: 6, gap: 4, fontSize: 10, whiteSpace: "nowrap" } as const;
 
@@ -313,6 +315,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const [historyPanel, setHistoryPanel] = useState<PlotHistoryPanel | null>(null);
   const [historyEdgeSelection, setHistoryEdgeSelection] = useState("");
   const historyRequestRef = useRef(0);
+  const lineHistoryRestoreRef = useRef<AbortController | null>(null);
   const refreshRequestRef = useRef(0);
   const layoutRequestRef = useRef<AbortController | null>(null);
   const nodeEditRequestRef = useRef<AbortController | null>(null);
@@ -393,6 +396,10 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       edgeEditRequestRef.current = null;
       markSaving(false);
     }
+    if (lineHistoryRestoreRef.current?.signal.aborted) {
+      lineHistoryRestoreRef.current = null;
+      markSaving(false);
+    }
     if (plotLineRequestRef.current?.signal.aborted) {
       plotLineRequestRef.current = null;
       markSaving(false);
@@ -420,6 +427,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       edgeStructureRequestRef.current?.abort();
       nodeStructureRequestRef.current?.abort();
       plotLineRequestRef.current?.abort();
+      lineHistoryRestoreRef.current?.abort();
       revealCopyRef.current = "";
     };
   }, [refresh]);
@@ -496,6 +504,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   function markSaving(value: boolean) { savingRef.current = value; setSaving(value); }
 
   async function openHistory(kind: "node" | "edge", id: string, title: string) {
+    if (savingRef.current || dragRef.current || loading || loadError || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
     const request = ++historyRequestRef.current;
     setHistoryPanel({ title, deleted: false, entries: [], loading: true, error: "" });
     try {
@@ -521,20 +530,99 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     }
   }
 
+  async function openLineHistory(line: PlotLineRecord) {
+    const before = graphRef.current;
+    if (!before || line.novel_id !== novelId || savingRef.current || dragRef.current || loading || loadError || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
+    const lineGraph = structuredClone(before);
+    const request = ++historyRequestRef.current;
+    const panel = { title: line.name, deleted: false, entries: [], lineGraph, loading: true, error: "" };
+    setHistoryPanel(panel);
+    try {
+      const records = await api<unknown>("/plot-lines/" + encodeURIComponent(line.id) + "/history");
+      if (request !== historyRequestRef.current) return;
+      const versions = checkedPlotLineVersions(novelId, records, line);
+      setHistoryPanel({ ...panel, loading: false, entries: versions.map(version => ({
+        entityId: line.id, versionId: version.id, kind: "line", revision: version.revision,
+        source: version.source, title: version.name, createdAt: version.created_at, lineVersion: version,
+      })) });
+    } catch (error) {
+      if (request !== historyRequestRef.current) return;
+      setHistoryPanel({ ...panel, loading: false, error: error instanceof Error ? error.message : "剧情线历史载入失败。" });
+    }
+  }
+
+  async function restoreLineHistory(entry: PlotHistoryEntry) {
+    const panel = historyPanel, before = graphRef.current, version = entry.lineVersion;
+    if (!panel || panel.error || !version || !before || !panel.lineGraph || savingRef.current || dragRef.current || loading || loadError
+        || draft || edgeFormOpen || plotLineDraft || assignmentChanged || !panel.entries.some(candidate => candidate === entry)) return;
+    if (!samePlotLineStructureGraph(panel.lineGraph, before)) {
+      setHistoryPanel({ ...panel, error: "剧情图已变化，请关闭后重新打开历史记录，再确认恢复。" }); return;
+    }
+    const original = panel.lineGraph.plot_lines.find(line => line.id === entry.entityId);
+    if (panel.deleted === !!original) return;
+    if (!window.confirm(panel.deleted ? "恢复为空剧情线？只恢复元数据，不重连节点；会清空会话撤销栈。"
+      : "恢复这版剧情线元数据？当前节点内容和归属不变；会清空会话撤销栈。")) return;
+    const controller = new AbortController();
+    lineHistoryRestoreRef.current = controller;
+    historyRequestRef.current += 1;
+    markSaving(true);
+    let confirmed = false;
+    try {
+      const saved = await api<PlotLineRecord>("/plot-lines/" + encodeURIComponent(entry.entityId) + "/history/" + encodeURIComponent(entry.versionId) + "/restore", {
+        method: "POST", signal: controller.signal, body: JSON.stringify(original ? { expected_revision: original.revision }
+          : { expected_revision: null, expected_deleted_version_id: version.id }),
+      });
+      if (controller.signal.aborted || lineHistoryRestoreRef.current !== controller) return;
+      const expected = checkedPlotLineVersionRestore(before, version, saved);
+      confirmed = true;
+      setHistoryPanel(null);
+      const reloaded = await refresh();
+      if (controller.signal.aborted || lineHistoryRestoreRef.current !== controller) return;
+      if (reloaded) setPlotLineFilter(saved.id);
+      onNotify(!reloaded ? "剧情线元数据已恢复，但刷新失败。请重新载入核对，无需再次提交。"
+        : !samePlotLineStructureGraph(expected, graphRef.current) ? "剧情线元数据已恢复，剧情图另有变化，请核对当前数据。"
+        : original ? "剧情线元数据已恢复，当前成员归属不变，会话撤销栈已清空。" : "已恢复为空剧情线，未重连节点，会话撤销栈已清空。");
+    } catch (error) {
+      if (controller.signal.aborted || lineHistoryRestoreRef.current !== controller) return;
+      const message = confirmed ? "剧情线元数据已恢复，请重新载入核对，无需再次提交。"
+        : (error instanceof Error ? error.message : "无法确认恢复结果。") + " 请关闭后重新载入核对，勿重复提交。";
+      setHistoryPanel({ ...panel, error: message });
+      onNotify(message);
+      await refresh();
+    } finally {
+      if (lineHistoryRestoreRef.current === controller && !controller.signal.aborted) {
+        lineHistoryRestoreRef.current = null;
+        markSaving(false);
+      }
+    }
+  }
+
   async function openDeletedHistory() {
+    const before = graphRef.current;
+    if (!before || before.novel_id !== novelId || savingRef.current || dragRef.current || loading || loadError || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
+    const lineGraph = structuredClone(before);
     const request = ++historyRequestRef.current;
     setHistoryPanel({ title: "已删除的剧情内容", deleted: true, entries: [], loading: true, error: "" });
     try {
-      const records = await api<DeletedPlotEntry[]>("/novels/" + encodeURIComponent(novelId) + "/plot-graph/deleted-history");
+      const base = "/novels/" + encodeURIComponent(novelId);
+      const [records, lineRecords] = await Promise.all([
+        api<DeletedPlotEntry[]>(base + "/plot-graph/deleted-history"),
+        api<unknown>(base + "/plot-lines/deleted-history"),
+      ]);
       if (request !== historyRequestRef.current) return;
+      const versions = checkedPlotLineVersions(novelId, lineRecords);
+      if (versions.some(version => lineGraph.plot_lines.some(line => line.id === version.line_id))) throw new Error("已删除剧情线列表已变化，请重新打开核对。");
       setHistoryPanel({
         title: "已删除的剧情内容", deleted: true,
-        entries: records.map((record) => ({
+        lineGraph, entries: [...records.map((record): PlotHistoryEntry => ({
           entityId: record.id, versionId: record.version_id, kind: record.kind, revision: record.revision,
           source: "delete", title: record.title ?? undefined,
           sourceNode: record.source_node ?? undefined, targetNode: record.target_node ?? undefined,
           createdAt: record.created_at,
-        })),
+        })), ...versions.map((version): PlotHistoryEntry => ({
+          entityId: version.line_id, versionId: version.id, kind: "line", revision: version.revision,
+          source: version.source, title: version.name, createdAt: version.created_at, lineVersion: version,
+        }))].sort((first, second) => second.createdAt.localeCompare(first.createdAt)),
         loading: false,
         error: "",
       });
@@ -545,7 +633,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   async function restoreHistory(entry: PlotHistoryEntry) {
-    if (!historyPanel || savingRef.current || draft || assignmentChanged) return;
+    if (entry.kind === "line") { await restoreLineHistory(entry); return; }
+    if (!historyPanel || savingRef.current || dragRef.current || loading || loadError || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
     const isDeletedList = historyPanel.deleted;
     const currentNode = entry.kind === "node" ? nodes.find((node) => node.id === entry.entityId) : undefined;
     const currentEdge = entry.kind === "edge" ? edges.find((edge) => edge.id === entry.entityId) : undefined;
@@ -1199,9 +1288,9 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
           <GlassSelect label={<span className="sr-only">按剧情线筛选</span>} value={plotLineFilter} onValueChange={changePlotLineFilter} options={[{ value: "all", label: "全部剧情线" }, ...plotLines.map((line) => ({ value: line.id, label: line.name }))]} density="compact" disabled={busy || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} className="novel-glass-select plot-line-filter" />
           <PlotLevelSettings key={novelId} novelId={novelId} saved={savedLevels} onSaved={setLevelConfig} />
           <CreateButton size="sm" disabled={busy || !!draft || edgeFormOpen || assignmentChanged} onClick={() => plotLineDraft ? closePlotLineEditor() : openPlotLineEditor()}><Plus size={12} />{plotLineDraft ? "取消编辑" : "新增剧情线"}</CreateButton>
-          {plotLineFilter !== "all" && (() => { const activeLine = plotLines.find((line) => line.id === plotLineFilter); return activeLine ? <><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => openPlotLineEditor(activeLine)}><Pencil size={12} />编辑剧情线</button><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void deletePlotLine(activeLine)}><Trash2 size={12} />删除剧情线</button></> : null; })()}
-          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.past.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("undo")} title="撤销本次会话中的节点编辑/新建/复制/删除、连线编辑/新建/删除、剧情线编辑/归属、拖动或自动布局（Ctrl / ⌘ Z）；剧情线新建/删除等尚未支持的操作会清空历史"><Undo2 size={12} />撤销操作</button>
-          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.future.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("redo")} title="重做节点编辑、连线操作、归属或布局（Ctrl / ⌘ Shift Z）"><Redo2 size={12} />重做操作</button>
+          {plotLineFilter !== "all" && (() => { const activeLine = plotLines.find((line) => line.id === plotLineFilter); return activeLine ? <><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => openPlotLineEditor(activeLine)}><Pencil size={12} />编辑剧情线</button><button type="button" className="planning-secondary" disabled={busy || !!loadError || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void openLineHistory(activeLine)}><History size={12} />剧情线历史</button><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void deletePlotLine(activeLine)}><Trash2 size={12} />删除剧情线</button></> : null; })()}
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.past.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("undo")} title="撤销本次会话中的节点编辑/新建/复制/删除、连线编辑/新建/删除、剧情线编辑/新建/删除/归属、拖动或自动布局（Ctrl / ⌘ Z）；持久历史恢复会清空会话栈"><Undo2 size={12} />撤销操作</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.future.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("redo")} title="重做节点、连线、剧情线结构/编辑/归属或布局（Ctrl / ⌘ Shift Z）"><Redo2 size={12} />重做操作</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !nodes.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void applyLayout()}><LayoutGrid size={12} />自动布局</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("json")} title="导出当前已保存的剧情图数据，非完整作品备份"><Download size={12} />JSON</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("svg")} title="导出静态 SVG 剧情图"><Download size={12} />SVG</button>
@@ -1249,14 +1338,15 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       {selectedNode && <section className="plot-line-assignment"><div className="plot-edge-list-heading"><span>所属剧情线</span><small>{selectedPlotLineIds.length} 项</small></div>{plotLines.length ? <div className="plot-line-assignment-list">{plotLines.map((line) => <label className="plot-line-assignment-option" key={line.id}><input type="checkbox" checked={selectedPlotLineIds.includes(line.id)} disabled={busy || !!draft || edgeFormOpen || !!plotLineDraft} onChange={() => toggleNodePlotLine(line.id)} /><span className="plot-line-color-dot" style={{ backgroundColor: line.color }} /><span className="plot-line-assignment-copy"><strong>{line.name}</strong><small>{line.kind}{line.description ? ` · ${line.description}` : ""}</small></span><i>{line.node_count} 节点</i></label>)}</div> : <small className="plot-live-muted">还没有剧情线。可从画布上方新增剧情线，再为节点设置归属。</small>}<button type="button" className="planning-secondary plot-line-assignment-save" disabled={busy || !!draft || edgeFormOpen || !!plotLineDraft || !assignmentChanged || !selectedNode} onClick={() => void saveNodePlotLines()}><Check size={12} />{saving && !copying ? "保存中…" : "保存剧情线归属"}</button>{assignmentChanged && <button type="button" className="planning-secondary plot-line-assignment-save" disabled={busy} onClick={() => setAssignmentDraft(null)}><RotateCcw size={12} />还原剧情线勾选</button>}</section>}
       <PlotConsistencyPanel report={consistency} />
       <PlotCrossDomainPanel nodes={nodes} timelines={timelines} foreshadowings={foreshadowings} selectedId={selectedId} onSelectNode={selectNode} />
-      {historyPanel && <section className="plot-history-panel" aria-live="polite">
-        <div className="plot-edge-list-heading"><span><History size={13} />{historyPanel.deleted ? historyPanel.title : historyPanel.title + " · 历史"}</span><button type="button" className="planning-icon-button" aria-label="关闭历史记录" onClick={() => { historyRequestRef.current += 1; setHistoryPanel(null); }}><X size={12} /></button></div>
+      {historyPanel && <section className="plot-history-panel" aria-label="剧情内容历史" aria-live="polite">
+        <div className="plot-edge-list-heading"><span><History size={13} />{historyPanel.deleted ? historyPanel.title : historyPanel.title + " · 历史"}</span><button type="button" className="planning-icon-button" aria-label="关闭历史记录" disabled={saving} onClick={() => { historyRequestRef.current += 1; setHistoryPanel(null); }}><X size={12} /></button></div>
+        {historyPanel.lineGraph && <small className="plot-live-muted">剧情线只恢复名称、类型、说明、颜色和排序；活动线保留当前成员，已删除线恢复为空线，不重连节点。恢复后清空会话撤销栈。</small>}
         {historyPanel.entries.some(entry => entry.kind === "node") && <small className="plot-live-muted">恢复节点会同时恢复备注。旧版本没有备注时，恢复后四项为空。</small>}
         {historyPanel.loading ? <small className="plot-live-muted">正在载入历史记录…</small> : historyPanel.error ? <small className="plot-history-error">{historyPanel.error}</small> : historyPanel.entries.length ? <div className="plot-history-list">{historyPanel.entries.map((entry) => {
           const edgeTitle = [nodeById.get(entry.sourceNode ?? "")?.title ?? entry.sourceNode, nodeById.get(entry.targetNode ?? "")?.title ?? entry.targetNode].filter(Boolean).join(" → ");
-          const label = entry.kind === "node" ? entry.title || "剧情节点" : edgeTitle || "剧情连线";
+          const label = entry.kind === "line" ? "剧情线 · " + entry.title : entry.kind === "node" ? entry.title || "剧情节点" : edgeTitle || "剧情连线";
           const action = entry.source === "delete" ? "删除前" : entry.source === "restore" ? "恢复前" : "修改前";
-          return <div className="plot-history-row" key={entry.versionId}><span><strong>{label}</strong><small>第 {entry.revision} 版 · {action} · {new Date(entry.createdAt).toLocaleString()}</small></span><button type="button" className="planning-secondary" disabled={busy || !!draft} onClick={() => void restoreHistory(entry)}><RotateCcw size={11} />恢复</button></div>;
+          return <div className="plot-history-row" key={entry.versionId}><span><strong title={label}>{label}</strong><small>第 {entry.revision} 版 · {action} · {new Date(entry.createdAt).toLocaleString()}</small>{entry.lineVersion && <details className="plot-line-version-preview"><summary>查看元数据</summary><small>{entry.lineVersion.kind} · {entry.lineVersion.color} · 排序 {entry.lineVersion.position}</small><p>{entry.lineVersion.description || "无说明"}</p></details>}</span><button type="button" className="planning-secondary" aria-label={entry.kind === "line" ? "恢复剧情线" + entry.title + "第" + entry.revision + "版" : undefined} disabled={busy || !!loadError || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreHistory(entry)}><RotateCcw size={11} />恢复</button></div>;
         })}</div> : <small className="plot-live-muted">还没有可恢复的历史记录。</small>}
       </section>}
     </aside>

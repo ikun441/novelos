@@ -18,6 +18,8 @@ const edges = compile("plot-edge-operations", { "./plot-graph-history": history 
 const lines = compile("plot-line-history", { "./plot-edge-operations": edges });
 const { checkedPlotLineStructure, samePlotLineStructureGraph } = compile("plot-line-operations", { "./plot-edge-operations": edges, "./plot-line-history": lines });
 
+const versions = compile("plot-line-versions", { "./plot-line-history": lines, "./plot-line-operations": { samePlotLineStructureGraph } });
+
 function sample() {
   const line = { id: "line", novel_id: "book", name: "归航", kind: "主线", description: "航路", color: "#6B9B83", position: 2, node_count: 2, revision: 3, created_at: "line-created", updated_at: "line-updated" };
   const other = { ...line, id: "other-line", name: "支线", node_count: 1, revision: 4 };
@@ -172,4 +174,73 @@ test("回执命令和有界混合历史深拷贝成员凭据", () => {
   for (let index = 0; index < 55; index++) stack = history.advancePlotHistory(stack, { kind: "line-structure", command });
   assert.equal(stack.past.length, 50);
   assert.equal(stack.future.length, 0);
+});
+
+function versionSample() {
+  const { before, line, deleted } = sample();
+  const version = { ...lines.plotLineEditSnapshot(line), novel_id: line.novel_id, created_at: "archived", id: "history", line_id: line.id, revision: 2, name: "旧名称", source: "update" };
+  return { before, line, version, deleted, saved: { ...line, name: version.name, revision: 4, updated_at: "restored" } };
+}
+
+test("持久剧情线历史按版本排序、深拷贝且不接受越书和异常身份", () => {
+  const { line, version } = versionSample();
+  const older = { ...version, id: "older", revision: 1 };
+  const result = versions.checkedPlotLineVersions("book", [older, version], line);
+  assert.deepEqual(result.map(item => item.revision), [2, 1]);
+  result[0].name = "local";
+  assert.equal(version.name, "旧名称");
+  for (const change of [{ novel_id: "other" }, { line_id: "unknown" }, { revision: 3 }, { revision: true }, { source: "unknown" }, { members: [] }]) {
+    assert.throws(() => versions.checkedPlotLineVersions("book", [{ ...version, ...change }], line), /历史/);
+  }
+});
+
+test("持久剧情线历史拒绝重复版本、非法元数据与不完整记录", () => {
+  const { line, version } = versionSample();
+  assert.throws(() => versions.checkedPlotLineVersions("book", [version, version], line), /历史/);
+  assert.throws(() => versions.checkedPlotLineVersions("book", [version, { ...version, id: "another" }], line), /历史/);
+  for (const change of [{ name: " " }, { kind: "bogus" }, { color: "red" }, { position: -1 }, { position: 0.5 }, { description: null }, { created_at: "" }]) {
+    assert.throws(() => versions.checkedPlotLineVersions("book", [{ ...version, ...change }], line), /历史/);
+  }
+  assert.throws(() => versions.checkedPlotLineVersions("book", [null], line), /历史/);
+  assert.throws(() => versions.checkedPlotLineVersions("book", {}), /历史/);
+});
+
+test("已删剧情线列表只接受唯一剧情线的删除版本", () => {
+  const { version } = versionSample();
+  const deleted = { ...version, source: "delete" };
+  assert.deepEqual(versions.checkedPlotLineVersions("book", [deleted]), [deleted]);
+  assert.throws(() => versions.checkedPlotLineVersions("book", [version]), /历史/);
+  assert.throws(() => versions.checkedPlotLineVersions("book", [deleted, { ...deleted, id: "other", revision: 1 }]), /历史/);
+});
+
+test("恢复活动剧情线只改变元数据，保持全部节点和当前多线归属", () => {
+  const { before, version, saved } = versionSample();
+  const expected = versions.checkedPlotLineVersionRestore(before, version, saved);
+  assert.equal(expected.plot_lines[0].name, "旧名称");
+  assert.equal(expected.nodes[0].plot_lines[0].name, "旧名称");
+  assert.equal(expected.nodes[0].revision, before.nodes[0].revision);
+  assert.equal(expected.nodes[0].author_notes, before.nodes[0].author_notes);
+  assert.equal(expected.nodes[0].plot_lines.length, 2);
+  assert.equal(before.plot_lines[0].name, "归航");
+});
+
+test("恢复已删剧情线为空线，不能混入成员或假修订", () => {
+  const { deleted, version, line } = versionSample();
+  const tombstone = { ...version, source: "delete", revision: 3 };
+  const saved = { ...line, name: version.name, revision: 4, node_count: 0 };
+  const expected = versions.checkedPlotLineVersionRestore(deleted.graph, tombstone, saved);
+  assert.deepEqual(expected.nodes, deleted.graph.nodes);
+  for (const change of [{ revision: 3 }, { revision: 5 }, { node_count: 1 }, { id: "other" }, { novel_id: "other" }]) {
+    assert.throws(() => versions.checkedPlotLineVersionRestore(deleted.graph, tombstone, { ...saved, ...change }), /回执/);
+  }
+});
+
+test("持久恢复核对当前创建时间、元数据、计数和完整图", () => {
+  const { before, version, saved } = versionSample();
+  for (const change of [{ name: "意外修改" }, { kind: "人物线" }, { description: "其他说明" }, { color: "#abcdef" }, { position: 99 }, { node_count: 0 }, { created_at: "other" }, { updated_at: "" }]) {
+    assert.throws(() => versions.checkedPlotLineVersionRestore(before, version, { ...saved, ...change }), /回执/);
+  }
+  const invalid = structuredClone(before);
+  invalid.nodes[0].plot_lines[0].name = "未同步名称";
+  assert.throws(() => versions.checkedPlotLineVersionRestore(invalid, version, saved), /回执/);
 });

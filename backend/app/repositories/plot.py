@@ -19,7 +19,7 @@ from backend.app.repositories.foreshadowing import TARGET_MODELS as _LINK_MODELS
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.plot import (
     DEFAULT_PLOT_LEVELS, PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions,
-    PlotHistoryRestore, PlotLevelDefinition, PlotLevelsRecord, PlotLevelsUpdate, PlotLineCreate, PlotLineDeletionIndex, PlotLineSnapshot, PlotLineUpdate,
+    PlotHistoryRestore, PlotLineHistoryRestore, PlotLevelDefinition, PlotLevelsRecord, PlotLevelsUpdate, PlotLineCreate, PlotLineDeletionIndex, PlotLineSnapshot, PlotLineUpdate,
     PlotNodeCreate, PlotNodeNotes, PlotNodePlotLinesUpdate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate,
 )
 
@@ -664,7 +664,7 @@ class StoryPlotRepository:
             self._line_version_view(version) for version in latest.values() if version.source == "delete"
         ], key=lambda item: (item["created_at"], item["id"]), reverse=True)
 
-    def restore_line(self, plot_line_id: str, version_id: str, payload: PlotHistoryRestore, *, metadata_only: bool = True) -> dict:
+    def restore_line(self, plot_line_id: str, version_id: str, payload: PlotHistoryRestore | PlotLineHistoryRestore, *, metadata_only: bool = True) -> dict:
         version = self.session.scalar(select(StoryPlotLineVersion).where(
             StoryPlotLineVersion.id == version_id, StoryPlotLineVersion.line_id == plot_line_id,
         ))
@@ -673,6 +673,9 @@ class StoryPlotRepository:
         self._require_novel(version.novel_id)
         snapshot = self._line_snapshot(version)
         plot_line = self.session.get(StoryPlotLine, plot_line_id)
+        deleted_version_id = payload.expected_deleted_version_id if isinstance(payload, PlotLineHistoryRestore) else None
+        if plot_line is not None and deleted_version_id is not None:
+            raise HTTPException(409, "剧情线已恢复，请重新载入历史后再操作。")
         values = snapshot.model_dump(exclude={"id", "novel_id", "revision", "created_at", "updated_at"})
         values["color"] = snapshot.color.upper()
         if plot_line is not None:
@@ -700,6 +703,8 @@ class StoryPlotRepository:
             ).order_by(StoryPlotLineVersion.revision.desc()).limit(1))
             if latest is None or latest.source != "delete" or latest.revision >= 2**53 - 1:
                 raise HTTPException(409, "剧情线没有可用删除记录或修订号达到上限，无法恢复。")
+            if deleted_version_id is not None and latest.id != deleted_version_id:
+                raise HTTPException(409, "剧情线删除版本已变化，请重新载入已删除列表后再恢复。")
             self._line_snapshot(latest)
             plot_line = StoryPlotLine(
                 id=plot_line_id, novel_id=version.novel_id, **values,
