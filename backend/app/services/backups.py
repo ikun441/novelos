@@ -20,7 +20,7 @@ from backend.app.schemas.legacy_project_types import LegacyProjectType
 from backend.app.schemas.writing import (
     BaziProfile, CharacterProfile, CharacterStateSuggestionChanges, JungProfile, OceanProfile, WorldMapDocument,
 )
-from backend.app.schemas.plot import PlotCondition
+from backend.app.schemas.plot import PlotCondition, PlotLevelsRecord
 from backend.app.services.backup_branches import (
     BRANCH_TABLES, BackupBranch, BackupBranchVersion, alias_archived_characters, branch_references, check_branch_owners,
     read_branches, remap_branch_references, restore_branches, validate_branches,
@@ -35,7 +35,7 @@ from backend.app.services.backup_research_volumes import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 24
+BACKUP_VERSION = 25
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -559,6 +559,18 @@ class BackupWorldRuleEvidence(StrictModel):
         return self
 
 
+class BackupPlotLevels(PlotLevelsRecord):
+    revision: int = Field(ge=1, le=2**53 - 1)
+    updated_at: str = Field(min_length=1, max_length=64, pattern=r"\S")
+
+    @field_validator("updated_at")
+    @classmethod
+    def validate_stamp(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("invalid plot level timestamp")
+        return value
+
+
 class BackupPackage(StrictModel):
     format: Literal["novelos-project-backup"]
     version: StrictInt = Field(ge=1, le=BACKUP_VERSION)
@@ -601,6 +613,7 @@ class BackupPackage(StrictModel):
     story_branch_versions: list[BackupBranchVersion] = Field(default_factory=list, max_length=500_000)
     decision_records: list[BackupDecision] = Field(default_factory=list, max_length=100_000)
     decision_links: list[BackupDecisionLink] = Field(default_factory=list, max_length=500_000)
+    plot_levels: BackupPlotLevels | None = None
 
     @model_validator(mode="after")
     def validate_version_fields(self):
@@ -620,6 +633,10 @@ class BackupPackage(StrictModel):
                 raise ValueError("incomplete decision backup")
         elif self.decision_records or self.decision_links:
             raise ValueError("decisions exceed declared version")
+        if self.version >= 25 and "plot_levels" not in self.model_fields_set:
+            raise ValueError("missing plot level configuration")
+        if self.plot_levels and (self.version < 25 or self.plot_levels.novel_id != self.novel.id):
+            raise ValueError("invalid plot level version or ownership")
         return self
 
 
@@ -739,6 +756,18 @@ def build_backup(connection, novel_id):
         raise HTTPException(503, "实验分支迁移尚未完成，暂时无法完整备份。")
     if any(not _table_exists(connection, table) for table in DECISION_TABLES):
         raise HTTPException(503, "创作决策迁移尚未完成，暂时无法完整备份。")
+    if not _table_exists(connection, "story_plot_levels"):
+        raise HTTPException(503, "剧情等级迁移尚未完成，暂时无法完整备份。")
+    plot_levels = None
+    config = connection.execute(
+        "SELECT novel_id,revision,levels_json,updated_at FROM story_plot_levels WHERE novel_id=?", (novel_id,),
+    ).fetchone()
+    if config is not None:
+        plot_levels = dict(config)
+        try:
+            plot_levels["levels"] = json.loads(plot_levels.pop("levels_json"), object_pairs_hook=_unique_json_object)
+        except (ValueError, TypeError, RecursionError) as error:
+            raise HTTPException(409, "剧情等级配置损坏，无法创建完整备份。") from error
     chapters = [dict(row) for row in connection.execute(
         "SELECT id,novel_id,title,content,status,position,revision,created_at,updated_at FROM chapters WHERE novel_id=? ORDER BY position,id",
         (novel_id,),
@@ -1077,6 +1106,7 @@ def build_backup(connection, novel_id):
         **read_research_volumes(connection, novel_id),
         **read_branches(connection, novel_id, MAX_BACKUP_BYTES, _unique_json_object),
         **read_decisions(connection, novel_id, MAX_BACKUP_BYTES, _unique_json_object),
+        "plot_levels": plot_levels,
     }
     try:
         package, _, _, _ = _validated_package(data, export_connection=connection)
@@ -1108,6 +1138,7 @@ def build_backup(connection, novel_id):
         "story_branch_versions": len(package.story_branch_versions),
         "decision_records": len(package.decision_records),
         "decision_links": len(package.decision_links),
+        "plot_levels": len(package.plot_levels.levels) if package.plot_levels else 0,
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
     return document
@@ -2157,6 +2188,8 @@ def restore_backup(connection, document):
         raise HTTPException(503, "实验分支迁移尚未完成，暂时无法恢复此备份。")
     if package.version >= 24 and any(not _table_exists(connection, table) for table in DECISION_TABLES):
         raise HTTPException(503, "创作决策迁移尚未完成，暂时无法恢复此备份。")
+    if package.version >= 25 and not _table_exists(connection, "story_plot_levels"):
+        raise HTTPException(503, "剧情等级迁移尚未完成，暂时无法恢复此备份。")
     novel_columns = _columns(connection, "novels")
     if type_data is not None and (
         not {"project_type_id", "custom_fields"}.issubset(novel_columns)
@@ -2625,6 +2658,13 @@ def restore_backup(connection, document):
             restore_branches(connection, package, novel_id, id_map)
         if package.decision_records:
             restore_decisions(connection, package, novel_id, id_map)
+        if package.plot_levels:
+            config = package.plot_levels
+            connection.execute(
+                "INSERT INTO story_plot_levels (novel_id,revision,levels_json,updated_at) VALUES (?,?,?,?)",
+                (novel_id, config.revision, json.dumps(config.model_dump()["levels"], ensure_ascii=False,
+                                                      separators=(",", ":")), config.updated_at),
+            )
         _audit(connection, "backup.restored", novel_id, {
             "source_novel_id": package.novel.id,
             "project_type_id": type_id,
@@ -2652,6 +2692,7 @@ def restore_backup(connection, document):
             "story_branch_versions": len(package.story_branch_versions),
             "decision_records": len(package.decision_records),
             "decision_links": len(package.decision_links),
+            "plot_levels": len(package.plot_levels.levels) if package.plot_levels else 0,
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),
         })
@@ -2876,6 +2917,7 @@ def _text_import_package(raw_body, format_name):
         "volumes": [], "research_documents": [], "research_citations": [],
         "story_branches": [], "story_branch_versions": [],
         "decision_records": [], "decision_links": [],
+        "plot_levels": None,
     }
 
 

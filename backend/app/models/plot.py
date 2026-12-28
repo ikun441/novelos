@@ -5,6 +5,22 @@ from sqlalchemy.orm import Mapped, mapped_column
 from backend.app.models import Base
 
 
+class StoryPlotLevels(Base):
+    __tablename__ = "story_plot_levels"
+    __table_args__ = (
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_story_plot_levels_revision"),
+        CheckConstraint(
+            "json_valid(levels_json) AND json_type(levels_json) = 'array' AND json_array_length(levels_json) = 5",
+            name="ck_story_plot_levels_array",
+        ),
+    )
+
+    novel_id: Mapped[str] = mapped_column(Text, ForeignKey("novels.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    levels_json: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class StoryPlotNode(Base):
     __tablename__ = "story_plot_nodes"
     __table_args__ = (

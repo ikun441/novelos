@@ -568,7 +568,7 @@ class ProjectJourneyTests(unittest.TestCase):
             root, edge, hero = self.assert_project(novel_id, PROJECT["title"])
             exports = {kind: self.download(novel_id, kind) for kind in ("json", "zip")}
             project = json.loads(exports["json"])
-            self.assert_fields(project, format="novelos-project-backup", version=24)
+            self.assert_fields(project, format="novelos-project-backup", version=25)
             self.assert_fields(project["novel"], id=novel_id, title=PROJECT["title"])
             self.check_archive(exports["zip"], project)
             for excluded in (other_id, OTHER_TITLE, "另一位测绘员", "仅用于离线分工", "作者分章："):
@@ -588,7 +588,7 @@ class ProjectJourneyTests(unittest.TestCase):
                 self.assert_database()
                 options = {"content": raw, "headers": {"Content-Type": "application/" + kind}}
                 preview = self.request("POST", "/backups/preview", **options)
-                self.assert_fields(preview, **counts, title=PROJECT["title"], version=24, same_title_count=0,
+                self.assert_fields(preview, **counts, title=PROJECT["title"], version=25, same_title_count=0,
                                    same_title_projects=[], restore_mode="new_copy")
                 self.assert_database()
                 restored = self.request("POST", "/backups/restore", 201, **options)

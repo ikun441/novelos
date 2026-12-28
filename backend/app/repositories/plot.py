@@ -5,16 +5,21 @@ from typing import TypeVar
 
 from fastapi import HTTPException
 from pydantic import TypeAdapter
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import Insert, Update, delete, func, literal, select, update
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from backend.app.models import (
     Chapter, Entity, Foreshadowing, ForeshadowingLink, Novel, StoryEvent, StoryEventReference,
-    StoryPlotEdge, StoryPlotEdgeVersion, StoryPlotLine, StoryPlotNode, StoryPlotNodePlotLine, StoryPlotNodeReference, StoryPlotNodeVersion, StoryTimeline, StoryTimelineEvent,
+    StoryPlotEdge, StoryPlotEdgeVersion, StoryPlotLevels, StoryPlotLine, StoryPlotNode, StoryPlotNodePlotLine, StoryPlotNodeReference, StoryPlotNodeVersion, StoryTimeline, StoryTimelineEvent,
 )
 from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository, record_values
-from backend.app.schemas.plot import PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions, PlotHistoryRestore, PlotLineCreate, PlotLineUpdate, PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate
+from backend.app.schemas.plot import (
+    DEFAULT_PLOT_LEVELS, PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions,
+    PlotHistoryRestore, PlotLevelDefinition, PlotLevelsRecord, PlotLevelsUpdate, PlotLineCreate, PlotLineUpdate,
+    PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodePosition, PlotNodeReferenceInput, PlotNodeUpdate,
+)
 
 
 _ReferenceTarget = Entity | Chapter | StoryEvent | StoryTimeline | Foreshadowing
@@ -116,6 +121,50 @@ class StoryPlotRepository:
     def _require_novel(self, novel_id: str) -> None:
         if self.session.get(Novel, novel_id) is None:
             raise HTTPException(404, "作品不存在，或已被删除。")
+
+    def get_plot_levels(self, novel_id: str) -> PlotLevelsRecord:
+        row = self.session.execute(select(
+            StoryPlotLevels.revision, StoryPlotLevels.levels_json,
+        ).select_from(Novel).outerjoin(StoryPlotLevels).where(Novel.id == novel_id)).one_or_none()
+        if row is None:
+            raise HTTPException(404, "作品不存在，或已被删除。")
+        if row.revision is None:
+            return PlotLevelsRecord(novel_id=novel_id, revision=0, levels=[
+                PlotLevelDefinition(code=code, name=name, style="plain") for code, name in DEFAULT_PLOT_LEVELS.items()
+            ])
+        try:
+            return PlotLevelsRecord(novel_id=novel_id, revision=row.revision, levels=json.loads(row.levels_json))
+        except (ValueError, TypeError, RecursionError) as error:
+            raise HTTPException(422, "剧情等级配置损坏，无法读取。") from error
+
+    def save_plot_levels(self, novel_id: str, payload: PlotLevelsUpdate) -> PlotLevelsRecord:
+        if payload.revision == 2**53 - 1:
+            current = self.get_plot_levels(novel_id)
+            if current.revision == payload.revision and current.levels == payload.levels:
+                return current
+            raise HTTPException(409, "等级配置已变化或修订号达到上限，无法保存。")
+        levels_json = json.dumps(payload.model_dump(mode="json")["levels"], ensure_ascii=False, separators=(",", ":"))
+        revision = payload.revision + 1
+        statement: Insert | Update
+        if payload.revision == 0:
+            statement = insert(StoryPlotLevels).from_select(
+                ["novel_id", "revision", "levels_json", "updated_at"],
+                select(Novel.id, literal(revision), literal(levels_json), literal(self.now())).where(Novel.id == novel_id),
+            ).on_conflict_do_nothing(index_elements=[StoryPlotLevels.novel_id])
+        else:
+            statement = update(StoryPlotLevels).where(
+                StoryPlotLevels.novel_id == novel_id, StoryPlotLevels.revision == payload.revision,
+                StoryPlotLevels.levels_json != levels_json,
+            ).values(revision=revision, levels_json=levels_json, updated_at=self.now())
+        if affected_rows(self.session.execute(statement)) != 1:
+            current = self.get_plot_levels(novel_id)
+            if current.revision == payload.revision and current.levels == payload.levels:
+                return current
+            raise HTTPException(409, "剧情等级已在其他窗口变更，请刷新后重试。")
+        self.audit.record("story_plot_levels.updated", "story_plot_levels", novel_id, {
+            "novel_id": novel_id, "revision": revision,
+        })
+        return PlotLevelsRecord(novel_id=novel_id, revision=revision, levels=payload.levels)
 
     def _node_snapshot(self, node: StoryPlotNode) -> dict:
         references = self.session.scalars(select(StoryPlotNodeReference).where(

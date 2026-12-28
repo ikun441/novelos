@@ -1,5 +1,6 @@
 """Request and response contracts for the directed story plot graph."""
 from typing import Annotated, Literal, Union
+from unicodedata import category
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -16,6 +17,46 @@ PlotConditionField = Literal[
     "story_event.world_time", "story_event.narrative_time",
 ]
 PlotConditionValue = str | int | float | bool
+
+
+DEFAULT_PLOT_LEVELS: dict[PlotNodeLevel, str] = {
+    "S": "决定全书走向", "A": "重大转折", "B": "重要剧情", "C": "普通剧情", "D": "补充内容",
+}
+
+
+class PlotLevelDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    code: PlotNodeLevel
+    name: str = Field(min_length=1, max_length=16)
+    style: Literal["plain", "tinted", "outline"]
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def normalize_name(cls, value: object) -> str:
+        if not isinstance(value, str) or any(category(char) in {"Cc", "Cs"} for char in value):
+            raise ValueError("剧情等级名称必须是无控制字符的文本。")
+        return value.strip()
+
+
+class PlotLevelsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    revision: int = Field(ge=0, le=2**53 - 1)
+    levels: list[PlotLevelDefinition] = Field(min_length=5, max_length=5)
+
+    @field_validator("levels")
+    @classmethod
+    def validate_levels(cls, levels: list[PlotLevelDefinition]) -> list[PlotLevelDefinition]:
+        if {level.code for level in levels} != DEFAULT_PLOT_LEVELS.keys():
+            raise ValueError("必须各配置一次 S、A、B、C、D 级。")
+        if len({level.name.casefold() for level in levels}) != len(levels):
+            raise ValueError("同一作品内剧情等级名称不能重复。")
+        return levels
+
+
+class PlotLevelsRecord(PlotLevelsUpdate):
+    novel_id: str
 
 
 class PlotNodePosition(BaseModel):

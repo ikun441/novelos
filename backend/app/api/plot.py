@@ -4,7 +4,7 @@ from fastapi.responses import Response
 
 from backend.app.schemas.plot import (
     PlotConsistencyReport, PlotEdgeCreate, PlotEdgeRecord, PlotEdgeUpdate, PlotGraphAnalysis, PlotGraphEvaluationReport, PlotGraphRecord,
-    PlotGraphLayout, PlotGraphPositions, PlotLineCreate, PlotLineRecord, PlotLineUpdate,
+    PlotGraphLayout, PlotGraphPositions, PlotLevelsRecord, PlotLevelsUpdate, PlotLineCreate, PlotLineRecord, PlotLineUpdate,
     PlotDeletedRecord, PlotHistoryRestore, PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodeRecord, PlotNodeUpdate,
     PlotNodeVersionRecord, PlotEdgeVersionRecord,
 )
@@ -12,6 +12,16 @@ from backend.app.schemas.plot import (
 
 def plot_router(unit_of_work_factory):
     router = APIRouter(tags=["Story plot graph"])
+
+    @router.get("/api/novels/{novel_id}/plot-levels", response_model=PlotLevelsRecord)
+    def get_plot_levels(novel_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.get_plot_levels(novel_id)
+
+    @router.put("/api/novels/{novel_id}/plot-levels", response_model=PlotLevelsRecord)
+    def save_plot_levels(novel_id: str, payload: PlotLevelsUpdate):
+        with unit_of_work_factory() as work:
+            return work.plot.save_plot_levels(novel_id, payload)
 
     @router.get("/api/novels/{novel_id}/plot-graph", response_model=PlotGraphRecord)
     def get_plot_graph(novel_id: str):

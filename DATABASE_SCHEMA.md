@@ -2,11 +2,15 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义），新建、作品设置、书架及编辑器共用；默认玄幻，保留已有作品题材。作品模板按最新用户指示撤销，既有模板表/列仅为旧备份兼容保留。
 
-文档同步至 v1.6.12：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，`0029_run_recovery` 为 run 增加图片请求、受限恢复标记及唯一续跑来源关系，`0030_agent_teams` 新增作品级团队及成员职责/依赖数据，`0031_proposals` 新增章节提案与逐项审批，`0032_proposal_reanalysis` 关联复核运行，`0033_workflow_engine` 新增工作流定义、运行、节点任务与日志，`0034_book_blueprints`、`0035_blueprint_grants` 增加蓝图与运行授权快照，`0036_research_library` 新增研究资料与引文，`0037_decision_log` 新增决策记录与关联，`0038_chapter_volumes` 增加卷和章节归属，`0039_analysis_reports` 增加分析报告，`0040_knowledge_search` 安装实体与决策全文索引，`0041_story_branches` 增加实验分支与版本，`0042_branch_reports` 允许报告关联实验分支，`0043_story_search` 为当前章节、剧情节点与剧情线增加本地全文索引；密钥只存于本机 `.env.local`，不进入数据库。作品备份为 v24，已包含决策、关联、实验分支与修订，尚未包含 Agent 档案、Provider、团队、Proposal、工作流、蓝图或分析报告。图片只在当前请求中转发，不存入 run/task。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案/Provider/团队和 Proposal 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+文档同步至 v1.6.13：`0026_agent_profile_novel_scope` 为 Agent 档案增加可空作品外键，`0027_agent_context_capabilities` 增加默认拒绝的只读能力配置，`0028_agent_providers` 新增命名 Provider，`0029_run_recovery` 为 run 增加图片请求、受限恢复标记及唯一续跑来源关系，`0030_agent_teams` 新增作品级团队及成员职责/依赖数据，`0031_proposals` 新增章节提案与逐项审批，`0032_proposal_reanalysis` 关联复核运行，`0033_workflow_engine` 新增工作流定义、运行、节点任务与日志，`0034_book_blueprints`、`0035_blueprint_grants` 增加蓝图与运行授权快照，`0036_research_library` 新增研究资料与引文，`0037_decision_log` 新增决策记录与关联，`0038_chapter_volumes` 增加卷和章节归属，`0039_analysis_reports` 增加分析报告，`0040_knowledge_search` 安装实体与决策全文索引，`0041_story_branches` 增加实验分支与版本，`0042_branch_reports` 允许报告关联实验分支，`0043_story_search` 为当前章节、剧情节点与剧情线增加本地全文索引，`0044_plot_levels` 保存本书剧情等级；密钥只存于本机 `.env.local`，不进入数据库。作品备份为 v25，已包含剧情等级、决策、关联、实验分支与修订，尚未包含 Agent 档案、Provider、团队、Proposal、工作流、蓝图或分析报告。图片只在当前请求中转发，不存入 run/task。Phase 0 文档基线之外仍为部分实现、待开发或待验收。写作、世界设定、人物领域、地图 CRUD/历史恢复、规则证据、故事事件/时间线、伏笔、剧情图、Agent 档案/Provider/团队和 Proposal 使用 ORM/repository/UnitOfWork，其他 API 仍部分使用 raw SQL。
+
+## 剧情等级配置
+
+当前 head 为 `0044_plot_levels`。story_plot_levels 的 novel_id 是主键，随作品级联删除。revision 从 1 开始，levels_json 依优先级保存五个 code/name/style，updated_at 为最后变更时间。无记录时读取默认等级，旧库不做全书回填。修改配置不写节点历史。
 
 ## 协作取材快照
 
-沿用 0043，无新增表。runs.context_json 内的 preview.selection 增加 plot_line_ids、time_range；手选剧情时 preview.story_snapshot 记录选择与纳入材料的摘要，included 固定剧情线、节点、内部连线和区间事件。手选研究资料时，preview.selection.research_documents 保留 ID 与修订号；运行私有材料固定资料正文及元数据，角色档案快照记录 research_recipient。历史记录不回填，作品包不包含运行记录。
+协作取材沿用运行记录，无新增表。runs.context_json 内的 preview.selection 增加 plot_line_ids、time_range；手选剧情时 preview.story_snapshot 记录选择与纳入材料的摘要，included 固定剧情线、节点、内部连线和区间事件。手选研究资料时，preview.selection.research_documents 保留 ID 与修订号；运行私有材料固定资料正文及元数据，角色档案快照记录 research_recipient。历史记录不回填，作品包不包含运行记录。
 
 ## 分支分析记录
 
@@ -18,7 +22,7 @@
 
 ## 跨库检索索引
 
-当前 head 为 `0043_story_search`。为 chapters、story_plot_nodes 和 story_plot_lines 分别回填同名后缀 `_fts` 索引和 `_fts_keys` 映射表，按源表安装新增、删除和字段变化触发器。按当前作品和业务状态读取，不索引历史及分支。状态由源表实时判断，不作为检索文本。缺少 FTS5/trigram 时回退到子串检索。
+`0043_story_search` 为 chapters、story_plot_nodes 和 story_plot_lines 分别回填同名后缀 `_fts` 索引和 `_fts_keys` 映射表，按源表安装新增、删除和字段变化触发器。按当前作品和业务状态读取，不索引历史及分支。状态由源表实时判断，不作为检索文本。缺少 FTS5/trigram 时回退到子串检索。
 
 `0040_knowledge_search`：entities_fts 和 decision_records_fts 使用 FTS5 trigram，无内容索引经独立的 *_fts_keys 整数键映射原始 ID 与作品，避免 VACUUM 改变物理行号造成错配。升级回填已有数据，增删改触发器与业务事务一同生效。无 FTS5 时使用逐字段子串检索；索引不进入作品包。
 
@@ -108,7 +112,7 @@ Alembic `0016_story_plot_graph` 新增 `story_plot_nodes` 与 `story_plot_edges`
 | proposals | 作品级章节提案，绑定来源任务、Agent、目标章节和 base revision；保留原文、建议正文、证据、审批结果及重新分析计数 | API 校验同作品来源与 revision；逐项批准通过章节版本服务落新 revision；不进作品包；多份建议仍逐项审批 |
 | proposal_reanalyses | run_id 主键、proposal_id、target_revision、唯一可空 replacement_id、创建时间 | 复核与替代稿关联，不保存密钥；替代仍须审批 |
 | workflows / workflow_runs / workflow_tasks / workflow_logs | 作品级工作流定义、运行快照、节点状态/输出/来源 revision、执行日志 | DAG 与权限在启动/恢复/审批时校验；运行只产生草稿/报告，不进入正文、世界库或作品备份；活动运行有唯一约束 |
-| book_blueprints | 作品、输入、阶段档案分配、模块草稿/决策/复核状态、正式框架快照、revision 与时间戳 | 作品删除级联；作者选择发布，不改其他领域；不进入 v24 作品包 |
+| book_blueprints | 作品、输入、阶段档案分配、模块草稿/决策/复核状态、正式框架快照、revision 与时间戳 | 作品删除级联；作者选择发布，不改其他领域；不进入 v25 作品包 |
 | book_blueprint_runs | 蓝图与作品联合外键、草稿版本、请求阶段、当前游标、状态、worker、非敏感授权快照和时间戳 | SQLite 部分唯一索引限制每份蓝图最多一个活动运行；阶段保存与游标推进在同一事务完成 |
 | alembic_version | 当前迁移版本 | 0001–0032；0007–0010 人物领域，0011 世界地图，0012 地图历史，0013 规则正文证据，0014 事件/时间线，0015 伏笔，0016 剧情图，0017 节点跨域关联，0018 声明式条件，0019 时间线/伏笔目标，0020 故事时间语义，0021 章节删除归档，0022 剧情线和节点多线归属，0023 Agent 档案，0024 run 任务档案快照，0025 剧情节点/连线历史，0026 Agent 档案作品范围，0027 Agent 只读上下文能力，0028 命名 Agent Provider，0029 受限 run 续跑，0030 Agent 团队配置，0031 章节提案，0032 提案复核 |
 
@@ -144,7 +148,7 @@ v1.2.0 的 7 种内置模板、自定义 typed schema 及字段值属于历史�
 
 ## 项目 JSON 备份
 
-当前项目备份格式为 v24，兼容 v1–v23，新增 `decision_records` 和 `decision_links`；保留 `story_branches` 和 `story_branch_versions`。保留分卷、研究资料与引文，保留 `plot_node_versions` 和 `plot_edge_versions`，包括已删除节点/连线的历史；旧包缺失字段按空列表处理，不补造历史。章节归档继续包含正文、快照、完整版本记录与受影响的引用记录。
+当前项目备份格式为 v25，兼容 v1–v24，新增 `plot_levels`，保留 `decision_records` 和 `decision_links`；保留 `story_branches` 和 `story_branch_versions`。保留分卷、研究资料与引文，保留 `plot_node_versions` 和 `plot_edge_versions`，包括已删除节点/连线的历史；旧包缺失字段按空列表处理，不补造历史。章节归档继续包含正文、快照、完整版本记录与受影响的引用记录。
 
 `novelos-project-backup` version 21 包含当前已建模的作品、章节及历史、章节删除归档、实体及历史、作品笔记、人物状态/认知/出场/关系/历史/状态建议、`world_maps`、`world_map_versions`、`world_rule_evidence`、`story_events`、`story_event_references`、`story_timelines`、`story_timeline_events`、`plot_nodes`、`plot_lines`、`plot_node_lines`、`plot_edges`、`plot_node_references`、两类剧情历史、连线 `condition_json` 和 `foreshadowings`。JSON/ZIP/Markdown/TXT 导入上限 10 MiB；ZIP manifest 校验长度和 SHA-256。历史快照须与外层身份/作品/revision 一致，历史 ID 和对象/revision 不重复，活动记录历史早于当前 revision；校验位置边界、端点及已知关联类型，并拒绝跨类型 ID 碰撞。导出也执行完整性校验，损坏或跨域错误数据不作为有效备份输出。
 
@@ -152,7 +156,7 @@ v1.2.0 的 7 种内置模板、自定义 typed schema 及字段值属于历史�
 
 导入重建作品、地图、版本及绑定目标 ID；同一地图当前文档与所有历史共享 layer/object ID 映射，保持跨版本稳定，不同地图独立映射。当前地图绑定必须在包内按 entity/chapter 类型有效；历史允许目标已删除，对包内仍存在的目标映射到新副本记录，对缺失目标按 `(target_type, target_id)` 生成类型独立、实际不存在的 `archived-map-entity`/`archived-map-chapter` 引用。此类引用只保留历史，不创建实体/章节、不误连源作品或其他旧项目；以后恢复该地图历史仍须有效绑定校验，失败返回 422。
 
-项目包不包含 API key/settings、author profile、Agent 档案（包括全局和作品级）、全局笔记、runs/tasks，也不包含提案原件、蓝图、工作流、分析报告、未来领域和媒体附件；v24 已覆盖当前已建模的剧情线、剧情图及历史、时间线、伏笔和章节删除归档，但不代表完整产品数据或全域 round-trip 验收已完成。作品级 Agent 档案的导入/导出仍待完成。它不是整库迁移备份；迁移备份可能含全部原库敏感数据。
+项目包不包含 API key/settings、author profile、Agent 档案（包括全局和作品级）、全局笔记、runs/tasks，也不包含提案原件、蓝图、工作流、分析报告、未来领域和媒体附件；v25 已覆盖当前已建模的剧情线、剧情图及历史、时间线、伏笔和章节删除归档，但不代表完整产品数据或全域 round-trip 验收已完成。作品级 Agent 档案的导入/导出仍待完成。它不是整库迁移备份；迁移备份可能含全部原库敏感数据。
 
 ## SVG 导入与存储边界
 
@@ -164,4 +168,4 @@ v1.2.0 的 7 种内置模板、自定义 typed schema 及字段值属于历史�
 
 已有白名单 AND/OR/NOT 只读评估、结构/一致性报告、结构化时间冲突分析、自动布局、会话位置撤销/重做、剧情历史恢复，以及伏笔网络/章节时间线；不再将这些写成未建模。全图操作级撤销、自定义等级、人物/地点完整时间约束、Agent 伏笔建议、规则自动语义一致性和完整跨域影响图仍未完成。
 
-Agent 档案 CRUD、全局/作品范围、Provider 绑定/密钥引用、运行前跨作品校验、固定角色运行快照和部分成功成果采用已有实现；受限只读上下文 capability 已接入 runtime，但尚非通用工具授权。v1.5.6 增加受限、显式 run 续跑；v1.5.7 增加团队/成员职责/依赖配置与 API 环校验，v1.5.14 已支持团队顺序和并行调度；完整身份/所有者边界、逐工具授权、分层记忆和完整团队任务恢复仍待完成。Phase 7 章节提案已支持逐项审批与模型复核；持久 DAG 与整书蓝图已接入，决策及研究全文检索已接入，分支快照、独立分析及显式合并已接入。外部语义检索、全域备份和最终验收仍保留。实体删除入口保护已知关联，事件/时间线/伏笔删除会清理节点引用，章节删除提供保护与归档，但多态目标 ID 没有全部数据库外键。按 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) 继续开发和验收，不以局部实现宣称 Phase 完成。应用为 `1.6.12`，与备份 v24 独立。
+Agent 档案 CRUD、全局/作品范围、Provider 绑定/密钥引用、运行前跨作品校验、固定角色运行快照和部分成功成果采用已有实现；受限只读上下文 capability 已接入 runtime，但尚非通用工具授权。v1.5.6 增加受限、显式 run 续跑；v1.5.7 增加团队/成员职责/依赖配置与 API 环校验，v1.5.14 已支持团队顺序和并行调度；完整身份/所有者边界、逐工具授权、分层记忆和完整团队任务恢复仍待完成。Phase 7 章节提案已支持逐项审批与模型复核；持久 DAG 与整书蓝图已接入，决策及研究全文检索已接入，分支快照、独立分析及显式合并已接入。外部语义检索、全域备份和最终验收仍保留。实体删除入口保护已知关联，事件/时间线/伏笔删除会清理节点引用，章节删除提供保护与归档，但多态目标 ID 没有全部数据库外键。按 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) 继续开发和验收，不以局部实现宣称 Phase 完成。应用为 `1.6.13`，与备份 v25 独立。

@@ -1,0 +1,136 @@
+.plot-level-badge, .plot-level-sample, .plot-level-option,
+.plot-level-select [data-slot="select-value"] {
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  line-height: 1.35;
+}
+.plot-level-badge, .plot-level-sample {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--control-accent);
+}
+.plot-level-badge > b { flex: none; }
+.plot-level-badge > span, .plot-level-option {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+:is(.plot-level-badge, .plot-level-sample, .plot-level-option)[data-style="tinted"],
+.plot-level-select[data-style="tinted"] [data-slot="select-value"] {
+  color: var(--control-text);
+  background: color-mix(in srgb, var(--control-color) 24%, transparent);
+}
+:is(.plot-level-badge, .plot-level-sample, .plot-level-option)[data-style="outline"],
+.plot-level-select[data-style="outline"] [data-slot="select-value"] {
+  border-color: color-mix(in srgb, var(--control-accent) 70%, transparent);
+}
+.plot-node-live, .plot-live-inspector { grid-template-columns: minmax(0, 1fr); }
+.plot-level-node, .plot-level-inspector {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+}
+.plot-level-node { padding-inline-end: 26px; font-size: 8px; }
+.plot-level-node > :first-child { flex: none; }
+.plot-level-node .plot-level-badge { padding: 1px 3px; gap: 3px; }
+.plot-level-inspector { flex-wrap: wrap; gap: 6px; font-size: 10px; }
+.plot-level-inspector .plot-level-badge > span { white-space: normal; overflow-wrap: anywhere; }
+.plot-live-field-grid.plot-level-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.plot-level-select { grid-column: 1 / -1; min-width: 0; }
+
+.plot-level-dialog {
+  width: min(472px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  gap: 10px;
+  border-radius: 22px;
+  color: var(--control-text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.plot-level-bar, .plot-level-actions, .plot-level-arrows, .plot-level-latest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.plot-level-bar, .plot-level-actions, .plot-level-latest { flex-wrap: wrap; }
+.plot-level-dialog .plot-level-title { font-size: 14px; font-weight: 620; }
+.plot-level-dialog .plot-level-help, .plot-level-bar > span, .plot-level-rank {
+  color: color-mix(in srgb, var(--muted) 65%, var(--control-text));
+  font-size: 11px;
+  line-height: 1.55;
+  opacity: 1;
+}
+.plot-level-scroll {
+  container-type: inline-size;
+  min-height: 0;
+  padding: 3px 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.plot-level-dialog p, .plot-level-dialog ol { margin: 0; }
+.plot-level-list { list-style: none; padding: 7px 0 0; }
+.plot-level-row {
+  display: grid;
+  grid-template-columns: 12px 24px minmax(0, 1fr) 76px auto;
+  align-items: center;
+  gap: 7px;
+  padding-block: 6px;
+}
+.plot-level-row + .plot-level-row { border-top: 1px solid var(--line); }
+.plot-level-row input { height: 28px; padding: 4px 8px; font-size: 11px; color: var(--control-text); }
+.plot-level-row input[aria-invalid="true"] { border-color: light-dark(#ab3045, #ffadba); }
+.plot-level-actions { justify-content: flex-end; }
+.plot-level-arrows { gap: 3px; }
+.plot-level-dialog button:not([data-glass-host]) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-raised) 64%, transparent);
+  color: var(--control-text);
+  font: inherit;
+  font-weight: 520;
+}
+.plot-level-dialog .plot-level-arrows button, .plot-level-dialog button.plot-level-close {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.plot-level-dialog .plot-level-close { margin-inline-start: auto; }
+.plot-level-dialog button.plot-level-save { color: var(--control-ink); background: var(--control-color); }
+.plot-level-dialog button:not(:disabled, [aria-disabled="true"]):hover { border-color: var(--control-accent); }
+.plot-level-dialog :is(:disabled, [aria-disabled="true"]) { opacity: .48; cursor: not-allowed; }
+.plot-level-dialog :is(button, input):focus-visible, .plot-level-trigger:focus-visible {
+  outline: 2px solid var(--control-accent);
+  outline-offset: 1px;
+}
+.plot-level-dialog p:not(:empty):is([role="alert"], [role="status"]) { margin-block: 6px; }
+.plot-level-dialog [role="alert"] { color: light-dark(#982839, #ffb5be); }
+.plot-level-conflict { padding: 4px 9px 9px; border-radius: 10px; background: var(--surface-panel); }
+.plot-level-latest { margin-bottom: 8px; gap: 3px 9px; }
+
+@container (max-width: 350px) {
+  .plot-level-row { grid-template-columns: 12px 24px minmax(0, 1fr) auto; }
+  .plot-level-row input { grid-column: 3 / -1; }
+  .plot-level-row .novel-glass-select { grid-column: 3; }
+}
+@media (max-width: 760px) {
+  .plot-layout.plot-graph-live { grid-template-columns: minmax(0, 1fr); }
+  .plot-graph-live .plot-board-toolbar > div { min-width: 0; max-width: 100%; }
+  .plot-graph-live .plot-board-footer { flex-wrap: wrap; gap: 7px; }
+}

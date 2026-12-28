@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -94,7 +95,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count FROM writing_log").fetchone()[0], 127)
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0043_story_search",
+                "0044_plot_levels",
             )
             versions = connection.execute(
                 "SELECT revision,title,content,source FROM chapter_versions WHERE chapter_id='legacy-chapter' ORDER BY revision"
@@ -187,7 +188,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0043_story_search",
+                "0044_plot_levels",
             )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
         backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
@@ -228,7 +229,7 @@ class DatabaseMigrations(unittest.TestCase):
                 "character_relationships", "character_domain_versions",
                 "character_state_suggestions",
                 "world_maps", "world_map_versions", "world_rule_evidence",
-                "story_plot_lines", "story_plot_node_lines", "agent_profiles",
+                "story_plot_lines", "story_plot_node_lines", "story_plot_levels", "agent_profiles",
                 "story_plot_node_versions", "story_plot_edge_versions",
                 "agent_teams", "agent_team_members",
                 "proposals", "proposal_reanalyses",
@@ -260,7 +261,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertIn("character_id", run_columns)
             run_foreign_keys = {row[3]: row[2] for row in connection.execute("PRAGMA foreign_key_list(runs)")}
             self.assertEqual(run_foreign_keys.get("character_id"), "entities")
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0043_story_search")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0044_plot_levels")
         self.assertFalse((self.database_path.parent / "backups").exists())
 
     def test_character_profile_database_upgrades_without_rewriting_existing_data(self):
@@ -299,7 +300,7 @@ class DatabaseMigrations(unittest.TestCase):
             )
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0043_story_search",
+                "0044_plot_levels",
             )
 
     def test_run_recovery_migration_repairs_partial_schema_safely(self):
@@ -330,7 +331,47 @@ class DatabaseMigrations(unittest.TestCase):
                 connection.execute("SELECT id,prompt,images_requested,recovery_supported,resumed_from_id FROM runs").fetchone(),
                 ("partial-run", "保留记录", 0, 0, None),
             )
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0043_story_search")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0044_plot_levels")
+
+    def test_plot_levels_upgrade_preserves_old_nodes_and_repeated_upgrade_keeps_configuration(self):
+        self.create_legacy_database()
+        configuration = Config(str(BACKEND_DIRECTORY / "alembic.ini"))
+        configuration.set_main_option("sqlalchemy.url", f"sqlite:///{self.database_path}")
+        command.upgrade(configuration, "0043_story_search")
+        with sqlite3.connect(self.database_path) as connection:
+            self.assertFalse(connection.execute("PRAGMA table_info(story_plot_levels)").fetchall())
+            connection.execute("""
+                INSERT INTO story_plot_nodes(id,novel_id,title,level,revision,created_at,updated_at)
+                VALUES ('node','legacy-novel','转折','B',7,'created','updated')
+            """)
+            original = connection.execute("SELECT * FROM story_plot_nodes").fetchall()
+
+        upgrade_database(self.database_path)
+        levels = json.dumps([{"code": code, "name": f"等级{code}", "style": "outline"} for code in "DABCS"])
+        with sqlite3.connect(self.database_path) as connection:
+            connection.execute("PRAGMA foreign_keys = ON")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone(), ("0044_plot_levels",))
+            self.assertEqual(connection.execute("SELECT * FROM story_plot_nodes").fetchall(), original)
+            self.assertEqual(connection.execute("SELECT * FROM story_plot_levels").fetchall(), [])
+            insert = "INSERT INTO story_plot_levels(novel_id,revision,levels_json,updated_at) VALUES (?,?,?,'saved')"
+            for invalid in (("absent", 1, levels), ("legacy-novel", 0, levels), ("legacy-novel", 1, "[]")):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    connection.execute(insert, invalid)
+            connection.execute(insert, ("legacy-novel", 3, levels))
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(insert, ("legacy-novel", 4, levels))
+
+        command.stamp(configuration, "0043_story_search")
+        upgrade_database(self.database_path)
+        with self.assertRaisesRegex(RuntimeError, "downgrade is disabled"):
+            command.downgrade(configuration, "0043_story_search")
+        with sqlite3.connect(self.database_path) as connection:
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone(), ("0044_plot_levels",))
+            self.assertEqual(connection.execute("SELECT * FROM story_plot_nodes").fetchall(), original)
+            self.assertEqual(connection.execute(
+                "SELECT novel_id,revision,levels_json,updated_at FROM story_plot_levels"
+            ).fetchall(), [("legacy-novel", 3, levels, "saved")])
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_concurrent_upgrade_calls_are_serialized(self):
         self.create_legacy_database()
@@ -343,7 +384,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0043_story_search",
+                "0044_plot_levels",
             )
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
@@ -357,7 +398,7 @@ class DatabaseMigrations(unittest.TestCase):
             command.downgrade(configuration, "0001_initial_schema")
 
         with sqlite3.connect(self.database_path) as connection:
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0043_story_search")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0044_plot_levels")
             columns = {row[1] for row in connection.execute("PRAGMA table_info(entities)")}
             self.assertIn("tags_json", columns)
             self.assertTrue(connection.execute("SELECT 1 FROM sqlite_master WHERE name='entity_versions'").fetchone())
