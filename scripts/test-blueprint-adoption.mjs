@@ -82,6 +82,16 @@ function addNode({ source, preview }, lines, blocked = null) {
   return item;
 }
 
+function addEdge({ source, preview }, type = "条件", blocked = null) {
+  const fields = { 起点: "灯塔熄灭", 终点: "探索航道" };
+  if (type === "条件") fields.条件说明 = "船队选择沿岸前进";
+  const content = Object.entries(fields).map(([label, value]) => label + "：" + value).join("\n");
+  source.published.modules.plot += "\n## 剧情连线｜" + type + "\n" + content;
+  const item = { key: "edge-" + "d".repeat(64), stage: "plot", kind: "剧情连线", name: type, content, blocked, fields };
+  preview.items.push(item);
+  return item;
+}
+
 function renderChoices(preview, locked = false) {
   return renderToStaticMarkup(React.createElement(AdoptionChoices, {
     preview, locked, onRequest: () => assert.fail("no automatic writes"),
@@ -340,6 +350,66 @@ test("blocked plot nodes cannot be mixed with lines and refreshed nodes need fre
   change.keys = ["plot-1", item.key];
   assert.throws(() => prepareAdoption(source, change, true));
   const current = { ...item, key: "node-" + "c".repeat(64), blocked: null };
+  change.preview = { ...preview, items: [current] };
+  change.keys = [item.key];
+  assert.throws(() => prepareAdoption(source, change, true));
+  change.keys = [current.key];
+  assert.deepEqual(prepareAdoption(source, change, true).body.keys, change.keys);
+});
+
+test("directed plot edges show endpoints and optional text before explicit key-only adoption", () => {
+  for (const type of ["普通", "条件", "互斥", "平行", "自定义"]) {
+    const fixture = sample();
+    const { source, preview, change, result } = fixture;
+    const item = addEdge(fixture, type);
+    const html = renderChoices(checkAdoptionPreview(preview, source));
+    assert.ok(html.includes("<strong>灯塔熄灭 → 探索航道</strong><small>" + type));
+    assert.equal(html.includes("<dt>条件说明</dt><dd>船队选择沿岸前进</dd>"), type === "条件");
+    assert.doesNotMatch(html, /<dt>起点|<dt>终点|edge-dddd|checked=/);
+    assert.doesNotMatch(adoptionConfirmation(change).text, /条件说明/);
+    change.keys = [item.key];
+    const dialog = adoptionConfirmation(change);
+    assert.ok(dialog.text.includes("剧情连线｜灯塔熄灭 → 探索航道 · " + type));
+    assert.match(dialog.text, /条件说明只保存文字，不会执行/);
+    assert.doesNotMatch(dialog.text, /船队选择沿岸前进|edge-dddd/);
+    assert.throws(() => prepareAdoption(source, change, false));
+    assert.deepEqual(prepareAdoption(source, change, true).body, {
+      revision: 9, published_revision: 5, keys: [item.key], confirm_create: true,
+    });
+    result.created = [{ key: item.key, name: type, kind: item.kind, id: "route" }];
+    assert.equal(checkAdoptionResult(result, source, change), result);
+    result.created[0].name = "支线";
+    assert.throws(() => checkAdoptionResult(result, source, change));
+  }
+});
+
+test("plot edge previews reject invalid directions, unsafe expression fields and misplaced sources", () => {
+  const fixture = sample();
+  const { source, preview } = fixture;
+  const item = addEdge(fixture);
+  const check = patch => checkAdoptionPreview({ ...preview, items: [{ ...item, ...patch }] }, source);
+  for (const fields of [{}, { 起点: "甲" }, { 终点: "乙" }, { 起点: "One", 终点: "ONE" }]) {
+    assert.throws(() => check({ fields }));
+  }
+  for (const patch of [{ 起点: " " }, { 终点: " 甲" }, { 起点: "甲\n乙" }, { 终点: "名".repeat(161) },
+    { 条件说明: "" }, { 条件说明: "文".repeat(4001) }, { condition_expression: "{}" }, { 类型: "普通" }]) {
+    assert.throws(() => check({ fields: { ...item.fields, ...patch } }));
+  }
+  assert.throws(() => check({ name: "主线" }));
+  assert.throws(() => check({ kind: "剧情节点" }));
+  assert.throws(() => check({ stage: "world", content: preview.items[0].content }));
+});
+
+test("unavailable edges cannot be submitted with valid entries or by reusing stale keys", () => {
+  const fixture = sample();
+  const { source, preview, change } = fixture;
+  const item = addEdge(fixture, "普通", "本书缺少起点节点，请先建档，再刷新预览。");
+  const html = renderChoices(checkAdoptionPreview(preview, source));
+  assert.match(html, /不可建档：本书缺少起点节点/);
+  assert.equal(html.match(/<input[^>]*disabled/g)?.length, 2);
+  change.keys.push(item.key);
+  assert.throws(() => prepareAdoption(source, change, true));
+  const current = { ...item, key: "edge-" + "a".repeat(64), blocked: null };
   change.preview = { ...preview, items: [current] };
   change.keys = [item.key];
   assert.throws(() => prepareAdoption(source, change, true));

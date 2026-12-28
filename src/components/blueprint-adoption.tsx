@@ -4,7 +4,7 @@ import { BookCheck, ChevronDown, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
 import {
-  ADOPTION_LIMIT, ADOPTION_POLICY, MAP_POLICY, NODE_POLICY, RELATION_DETAILS, RELATION_POLICY, AdoptionConflict, adoptionHeading, readAdoption,
+  ADOPTION_LIMIT, ADOPTION_POLICY, EDGE_POLICY, MAP_POLICY, NODE_POLICY, RELATION_DETAILS, RELATION_POLICY, AdoptionConflict, adoptionHeading, readAdoption,
   type AdoptionChange, type AdoptionItem, type AdoptionPreview,
 } from "@/lib/blueprint-adoption";
 import type { Blueprint } from "@/lib/blueprint-draft";
@@ -98,8 +98,9 @@ export function AdoptionChoices({ preview, locked, onRequest }: Pick<Props, "loc
       双方姓名须在本书中各对应一人。请先完成人物建档或处理重名，刷新建档列表后再勾选并确认关系。{RELATION_POLICY}
     </small>}
     {kinds.has("剧情节点") && <small>{NODE_POLICY}</small>}
+    {kinds.has("剧情连线") && <small>{EDGE_POLICY}</small>}
     {!preview.items.length ? <p className="bp-banner" role="status">
-      正式快照中没有可建档条目。请用「## 分类｜名称」分隔世界观、地图、人物、剧情线或剧情节点，填写正文后重新发布。
+      正式快照中没有可建档条目。请用「## 分类｜名称」分隔世界观、地图、人物、剧情线、节点或连线，填写正文后重新发布。
     </p> : <>
       <div className="bp-adoption-list" role="group" aria-label="选择要新增的条目">
         {preview.items.map(entry => {
@@ -128,6 +129,7 @@ export function AdoptionChoices({ preview, locked, onRequest }: Pick<Props, "loc
 
 function detailFields(entry: AdoptionItem) {
   if (entry.kind === "地图" || entry.kind === "剧情节点") return [];
+  if (entry.kind === "剧情连线") return entry.fields.条件说明 ? [["条件说明", entry.fields.条件说明]] : [];
   if (entry.kind !== "人物关系") return Object.entries(entry.fields);
   return RELATION_DETAILS.filter(field => Object.hasOwn(entry.fields, field)).map(field => [field, entry.fields[field]]);
 }

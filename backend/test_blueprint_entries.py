@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from typing import get_args
 
 from backend.app.schemas.blueprints import MODULE_LIMIT, STAGES
-from backend.app.schemas.plot import PlotLineCreate, PlotLineKind
+from backend.app.schemas.plot import PlotEdgeKind, PlotLineCreate, PlotLineKind
 from backend.app.schemas.writing import CharacterProfile, EntityCreate, JungProfile, OceanProfile
 from backend.app.services.blueprint_entries import MAX_MODULE_ENTRIES, MAX_MODULE_LINES, parse_entries
 from backend.app.services.blueprint_runtime import stage_prompt
@@ -182,7 +182,8 @@ class BlueprintEntryTests(unittest.TestCase):
         for stage, heading, labels in (
             ("world", "## 分类｜名称", ("世界规则", "地点", "势力", "历史", "设定", "组织", "## 地图｜", "区域：", "地点：", "绑定地点：")),
             ("characters", "## 姓名", ("身份：", "职业：", "核心目标：", "恐惧：", "人物弧光：", "荣格八维：", "大五人格：")),
-            ("plot", "## 分类｜线名", (*get_args(PlotLineKind), "## 剧情节点｜", "节点类型：", "等级：", "说明：", "剧情线：")),
+            ("plot", "## 分类｜线名", (*get_args(PlotLineKind), "## 剧情节点｜", "节点类型：", "等级：", "说明：", "剧情线：",
+                                    "## 剧情连线｜", *get_args(PlotEdgeKind), "起点：", "终点：", "条件说明：")),
         ):
             with self.subTest(stage=stage):
                 prompt = stage_prompt(blueprint, stage)
