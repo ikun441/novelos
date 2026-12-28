@@ -36,6 +36,7 @@ const layout = (await compile("lib/plot-graph-layout.ts"))();
 const copy = (await compile("lib/plot-node-copy.ts"))();
 const notes = (await compile("lib/plot-node-notes.ts"))();
 const operations = (await compile("lib/plot-graph-history.ts"))({ "./plot-node-notes": notes });
+const edgeOperations = (await compile("lib/plot-edge-operations.ts"))({ "./plot-graph-history": operations });
 const foreshadowingLinks = (await compile("lib/foreshadowing-links.ts"))();
 const glass = (await compile("components/liquid-glass/glass-select.tsx"))({
   "@ui-sdk/react/select": select,
@@ -332,7 +333,7 @@ test("剧情图和检查器仅显示同书配置，换等级不重置节点草�
   const board = mount(react => {
     const { PlotGraphWorkspace } = workspace({
       ...dependencies, react, "@/lib/api": { api }, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-viewport": viewport, "./plot-graph-viewport.css": {}, "@/lib/plot-graph-export": {},
-      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-node-copy": copy, "@/lib/plot-graph-history": operations,
+      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-node-copy": copy, "@/lib/plot-graph-history": operations, "@/lib/plot-edge-operations": edgeOperations,
       "@/lib/plot-node-notes": notes, "@/components/plot-node-notes": { PlotNodeNotesPanel: "details" },
       "@/components/plot-levels": views, "@/components/create-button": { CreateButton: "button" },
     });

@@ -1,5 +1,11 @@
 # NovelOS 系统架构
 
+## 连线结构命令与删除凭据
+
+plot_operations 定义严格的整图版本清单与 create/delete/restore 联合；edge-operations 路由以 BEGIN IMMEDIATE 串行写入。仓储复用现有创建、删除和历史恢复，只返回已验证的逆操作；删除凭据绑定版本历史 ID、内容和修订，当前缺失并不足以允许恢复，还须为最新删除，避免外窗恢复/再删除后的 ABA 误恢复。
+
+plot-edge-operations 在客户端只接受预期单条边的增减、正确下一版本与逆操作，按 ID 规范化其他节点、备注、引用、归属、线计数及连线进行整图对比。persistEdgeStructure 统一写入/刷新互斥、取消和混合栈。创建基线冻结于打开表单，不因失败刷新而更新；已确认写入和未知结果分别提示。现有节点新建/删除尚未进入结构命令。
+
 ## 剧情线归属命令与草稿基线
 
 plot-graph-history 将 assignment 作为第四类逆操作，只复制节点 ID 与排序归属 ID。checkedPlotMembership 复用节点可写回执核验并验证同书成员集合；canRetainPlotMembershipHistory 核验整图集合、版本、其他节点归属与各线计数，仅预期变化才能保留历史。

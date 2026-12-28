@@ -9,6 +9,8 @@ from backend.app.schemas.plot import (
     PlotNodeVersionRecord, PlotEdgeVersionRecord,
 )
 
+from backend.app.schemas.plot_operations import PlotEdgeOperationRequest, PlotEdgeOperationResult
+
 
 def plot_router(unit_of_work_factory):
     router = APIRouter(tags=["Story plot graph"])
@@ -27,6 +29,12 @@ def plot_router(unit_of_work_factory):
     def get_plot_graph(novel_id: str):
         with unit_of_work_factory() as work:
             return work.plot.graph(novel_id)
+
+    @router.post("/api/novels/{novel_id}/plot-graph/edge-operations", response_model=PlotEdgeOperationResult)
+    def apply_plot_edge_operation(novel_id: str, payload: PlotEdgeOperationRequest):
+        with unit_of_work_factory() as work:
+            work.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            return work.plot.apply_edge_operation(novel_id, payload)
 
     @router.get("/api/novels/{novel_id}/plot-graph/deleted-history", response_model=list[PlotDeletedRecord])
     def list_deleted_plot_history(novel_id: str):

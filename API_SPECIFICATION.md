@@ -1,5 +1,13 @@
 # NovelOS API 规范与现状
 
+## 连线结构命令（v1.7.15）
+
+POST /api/novels/{novel_id}/plot-graph/edge-operations 接收 expected（node_revisions、edge_revisions、plot_line_revisions 的完整 ID→revision 清单）与 operation。operation.action=create 时接收白名单 value；delete 接收 edge_id；restore 接收 edge_id、version_id、deleted_revision 与白名单 value。请求严格拒绝额外字段、布尔/非整数/越界版本。事务使用 BEGIN IMMEDIATE，清单不符整批 409、零写入。
+
+响应包含完整 graph 和 inverse。创建/恢复的逆操作为 delete；删除的逆操作为 restore，绑定本次删除历史 ID、删除前版本及内容。恢复仅允许同书、当前缺失、最新历史恰为该删除且字段一致的目标；拒绝外窗恢复后再次删除的旧凭据。恢复保留 ID 与 created_at、推进 revision，不创建节点、不修改归属。现有 CRUD、历史接口和权限语义保持不变；会话命令不写入作品包。
+
+客户端核对完整图仅有预期一条边变化、响应逆操作及嵌套条件；只读刷新再匹配才保留最多 50 项混合历史。首次打开创建表单冻结整图基线，冲突或未知回执后不自动用新图重发；取消后才能重新创建。切书/卸载取消等待不等于撤销已提交事务。
+
 ## 剧情线归属逆操作（v1.7.14）
 
 复用 PUT /api/plot-nodes/{id}/plot-lines，仅发送当前 revision 与去重排序的 plot_line_ids。撤销/重做是新的版本化写入，不回退修订号或跳过既有同书校验。回执须保持节点其他可写内容与引用不变、精确推进一版且成员集合与请求相符；整图刷新再核对其他节点/边/线的集合和版本，以及各剧情线 node_count 的预期增减。
