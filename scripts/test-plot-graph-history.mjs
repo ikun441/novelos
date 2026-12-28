@@ -16,7 +16,7 @@ function compile(name, dependencies = {}) {
 }
 
 const notes = compile("plot-node-notes.ts");
-const { plotNodeEditSnapshot, checkedPlotNodeEdit, plotEdgeEditSnapshot, checkedPlotEdgeEdit, canRetainPlotEdgeHistory, advancePlotHistory, canRetainPlotHistory } = compile("plot-graph-history.ts", { "./plot-node-notes": notes });
+const { plotNodeEditSnapshot, checkedPlotNodeEdit, plotEdgeEditSnapshot, checkedPlotEdgeEdit, canRetainPlotEdgeHistory, checkedPlotMembership, plotMembershipIds, canRetainPlotMembershipHistory, advancePlotHistory, canRetainPlotHistory } = compile("plot-graph-history.ts", { "./plot-node-notes": notes });
 const original = {
   id: "node", novel_id: "book", revision: 4, title: "归航", summary: "旧摘要", kind: "转折", level: "A", status: "草稿",
   position: { x: 20, y: 30 }, author_notes: "私有备注", agent_notes: "", plot_logic: "旧因果", creative_intent: "留白",
@@ -77,6 +77,32 @@ test("连线、节点和布局按同一栈顺序往返，条件快照不被外�
   assert.equal(history.future.at(-1).kind, "edge");
   history = advancePlotHistory(history, { kind: "layout", positions: {} });
   assert.deepEqual(history.future, []);
+});
+
+test("归属回执完整核对节点内容和下一版，只接受同书且恰好匹配的剧情线集合", () => {
+  const node = { ...original, plot_lines: [{ id: "main", novel_id: "book" }, { id: "side", novel_id: "book" }] };
+  const assigned = { ...node, revision: 5, plot_lines: [node.plot_lines[1]] };
+  assert.deepEqual(plotMembershipIds(node), ["main", "side"]);
+  assert.equal(checkedPlotMembership(node, assigned, ["side"]), assigned);
+  for (const patch of [{ plot_lines: null }, { plot_lines: [] }, { plot_lines: [node.plot_lines[1], node.plot_lines[1]] },
+    { plot_lines: [{ id: "side", novel_id: "other" }] }, { revision: 4 }, { author_notes: "不应改备注" }]) {
+    assert.throws(() => checkedPlotMembership(node, { ...assigned, ...patch }, ["side"]));
+  }
+});
+
+test("归属历史只容许目标成员与相应计数变化，其他节点归属或统计异常清空历史", () => {
+  const main = { id: "main", novel_id: "book", revision: 2, node_count: 1 };
+  const side = { id: "side", novel_id: "book", revision: 3, node_count: 0 };
+  const node = { ...original, plot_lines: [main] };
+  const another = { ...original, id: "other", plot_lines: [] };
+  const before = { ...graph, nodes: [node, another], plot_lines: [main, side] };
+  const assigned = { ...node, revision: 5, plot_lines: [side] };
+  const current = { ...before, nodes: [assigned, another], plot_lines: [{ ...main, node_count: 0 }, { ...side, node_count: 1 }] };
+  assert.equal(canRetainPlotMembershipHistory(before, current, assigned), true);
+  for (const patch of [{ nodes: [assigned, { ...another, plot_lines: [main] }] }, { nodes: [node, another] },
+    { plot_lines: [main, side] }, { plot_lines: [{ ...main, node_count: 0 }, { ...side, node_count: 2 }] }]) {
+    assert.equal(canRetainPlotMembershipHistory(before, { ...current, ...patch }, assigned), false);
+  }
 });
 
 test("节点操作快照只复制可写字段，四项备注、坐标与关联独立保留", () => {

@@ -223,6 +223,173 @@ test("连线草稿发生冲突后保持原 revision，不用只读刷新抬升�
   assert.match(view.messages.at(-1), /版本已变化/);
 });
 
+function membershipGraph(snapshot, ids) {
+  const original = snapshot.nodes.find(node => node.id === source.id);
+  const previous = new Set(original.plot_lines.map(line => line.id));
+  const next = new Set(ids);
+  const saved = { ...original, revision: original.revision + 1, plot_lines: snapshot.plot_lines.filter(line => next.has(line.id)) };
+  return { ...replaceNode(snapshot, saved), plot_lines: snapshot.plot_lines.map(line => ({ ...line,
+    node_count: line.node_count + Number(next.has(line.id)) - Number(previous.has(line.id)) })) };
+}
+
+test("剧情线归属撤销重做使用最新节点版本，新的勾选保存清空重做", async () => {
+  const saved = membershipGraph(graph, [lines[1].id]);
+  const undone = membershipGraph(saved, lines.map(line => line.id));
+  const redone = membershipGraph(undone, [lines[1].id]);
+  const back = membershipGraph(redone, lines.map(line => line.id));
+  const fork = membershipGraph(back, [lines[0].id]);
+  const snapshots = [saved, undone, redone, back, fork];
+  const view = await board([], [...snapshots], [], [], snapshots.map(snapshot => snapshot.nodes.find(node => node.id === source.id)));
+  view.checks()[0].onChange(); view.find("保存剧情线归属").onClick(); await flush();
+  view.find("撤销操作").onClick(); await flush();
+  view.find("重做操作").onClick(); await flush();
+  assert.deepEqual(JSON.parse(view.edits[2].body), { revision: 10, plot_line_ids: [lines[1].id] });
+  view.find("撤销操作").onClick(); await flush();
+  view.checks()[1].onChange(); view.find("保存剧情线归属").onClick(); await flush();
+  assert.deepEqual(JSON.parse(view.edits[4].body), { revision: 12, plot_line_ids: [lines[0].id] });
+  assert.equal(view.find("重做操作").disabled, true);
+  assert.deepEqual(view.checks().map(check => check.checked), [true, false]);
+});
+
+test("归属保存即时互斥并核对整图刷新，在途请求锁住选择、布局和还原", async () => {
+  const pending = deferred(), reload = deferred();
+  const saved = membershipGraph(graph, [lines[1].id]);
+  const view = await board([], [reload.promise], [], [], [pending.promise]);
+  view.checks()[0].onChange();
+  const action = view.find("保存剧情线归属"); action.onClick(); action.onClick();
+  assert.equal(view.edits.length, 1);
+  assert.ok(view.checks().every(check => check.disabled));
+  assert.equal(view.find("还原剧情线勾选").disabled, true);
+  assert.equal(view.find("自动布局").disabled, true);
+  pending.release(saved.nodes.find(node => node.id === source.id)); await flush();
+  action.onClick(); assert.equal(view.edits.length, 1);
+  assert.deepEqual(view.messages, []);
+  reload.release(saved); await flush();
+  assert.equal(view.find("撤销操作").disabled, false);
+  assert.equal(view.find("还原剧情线勾选"), undefined);
+});
+
+test("归属异常回执保留勾选与基线，不重发、不创建逆操作", async () => {
+  const saved = membershipGraph(graph, [lines[1].id]).nodes.find(node => node.id === source.id);
+  for (const patch of [{ novel_id: "foreign" }, { revision: 8 }, { plot_lines: [] }, { author_notes: "被改写" }]) {
+    const view = await board([], [graph], [], [], [{ ...saved, ...patch }]);
+    view.checks()[0].onChange(); view.find("保存剧情线归属").onClick(); await flush();
+    assert.deepEqual(view.checks().map(check => check.checked), [false, true]);
+    assert.equal(view.find("还原剧情线勾选").disabled, false);
+    assert.equal(view.find("撤销操作").disabled, true);
+    assert.equal(view.edits.length, 1);
+    assert.match(view.messages.at(-1), /回执/);
+  }
+});
+
+test("归属 409 后刷新不抬升草稿基线，明确还原后才使用新节点版本", async () => {
+  const pending = deferred();
+  const newer = replaceNode(graph, { ...source, title: "外窗改名", revision: 9 });
+  const saved = membershipGraph(newer, [lines[1].id]);
+  const view = await board([], [newer, saved], [], [], [pending.promise, saved.nodes.find(node => node.id === source.id)]);
+  view.checks()[0].onChange(); view.find("保存剧情线归属").onClick();
+  pending.fail(new Error("409 节点版本冲突")); await flush();
+  assert.deepEqual(view.checks().map(check => check.checked), [false, true]);
+  view.find("保存剧情线归属").onClick(); await flush();
+  assert.equal(view.edits.length, 1);
+  assert.match(view.messages.at(-1), /版本已变化.*还原/);
+  view.find("还原剧情线勾选").onClick();
+  assert.deepEqual(view.checks().map(check => check.checked), [true, true]);
+  view.checks()[0].onChange(); view.find("保存剧情线归属").onClick(); await flush();
+  assert.equal(JSON.parse(view.edits[1].body).revision, 9);
+  assert.equal(view.find("撤销操作").disabled, false);
+});
+
+test("归属确认写入但刷新失败明确已保存，不把旧数据显示为可撤销", async () => {
+  const reload = deferred();
+  const saved = membershipGraph(graph, [lines[1].id]).nodes.find(node => node.id === source.id);
+  const view = await board([], [reload.promise], [], [], [saved]);
+  view.checks()[0].onChange(); view.find("保存剧情线归属").onClick(); await flush();
+  reload.fail(new Error("刷新失败")); await flush();
+  assert.match(view.messages.at(-1), /归属已保存.*刷新失败.*无需再次提交/);
+  assert.equal(view.edits.length, 1);
+  assert.equal(view.find("撤销操作").disabled, true);
+});
+
+test("归属保存及刷新中卸载，取消请求并忽略迟到回调", async () => {
+  const saved = membershipGraph(graph, [lines[1].id]);
+  for (const stage of ["write", "refresh"]) {
+    const pending = deferred();
+    const view = await board([], stage === "refresh" ? [pending.promise] : [], [], [], [stage === "write" ? pending.promise : saved.nodes.find(node => node.id === source.id)]);
+    view.checks()[0].onChange(); view.find("保存剧情线归属").onClick(); await flush();
+    const signal = view.edits[0].signal;
+    view.unmount(); assert.equal(signal.aborted, true);
+    pending.release(stage === "write" ? saved.nodes.find(node => node.id === source.id) : saved); await flush();
+    assert.deepEqual(view.messages, []);
+  }
+});
+
+test("归属旧请求迟到不能解锁新书在途布局，切书清理原勾选草稿", async () => {
+  const first = deferred(), second = deferred();
+  const nextGraph = { ...graph, novel_id: "next", plot_lines: [], nodes: [{ ...other, novel_id: "next", plot_lines: [] }] };
+  const view = await board([], [nextGraph], [], [second.promise], [first.promise]);
+  view.checks()[0].onChange(); view.find("保存剧情线归属").onClick();
+  const signal = view.edits[0].signal;
+  view.changeBook("next"); await flush();
+  assert.equal(signal.aborted, true);
+  assert.equal(view.find("还原剧情线勾选"), undefined);
+  view.find("自动布局").onClick();
+  first.release(membershipGraph(graph, [lines[1].id]).nodes.find(node => node.id === source.id)); await flush();
+  assert.equal(view.find("自动布局").disabled, true);
+  assert.deepEqual(view.messages, []);
+  second.release(layoutReceipt(nextGraph)); await flush();
+  assert.equal(view.find("自动布局").disabled, false);
+  assert.equal(view.messages.length, 1);
+});
+
+test("未保存归属阻止切节点和筛选，显式还原或往返勾选不写 API", async () => {
+  const view = await board([]);
+  view.checks()[0].onChange();
+  view.node(other.id).onClick(); view.filter().onValueChange("悬疑线");
+  assert.equal(view.active(), source.id);
+  assert.equal(view.filter().value, "all");
+  view.find("还原剧情线勾选").onClick();
+  view.checks()[0].onChange(); view.checks()[0].onChange();
+  assert.equal(view.find("还原剧情线勾选"), undefined);
+  assert.equal(view.find("保存剧情线归属").disabled, true);
+  assert.deepEqual(view.edits, []);
+});
+
+test("未保存归属阻止剧情线编辑和删除图结构，显式还原后恢复入口", async () => {
+  const view = await board([], [], [], [], [], { initialGraph: graphWithEdge });
+  view.filter().onValueChange("主线");
+  view.checks()[0].onChange();
+  const labels = ["新增剧情线", "编辑剧情线", "删除剧情线", "删除节点", "删除剧情连线", "编辑剧情连线"];
+  for (const label of labels) {
+    assert.equal(view.find(label).disabled, true, label);
+    view.find(label).onClick();
+  }
+  await flush();
+  assert.equal(view.find("取消编辑"), undefined);
+  assert.equal(view.active(), source.id);
+  assert.deepEqual(view.edits, []);
+  assert.deepEqual(view.edgeEdits, []);
+  assert.equal(view.find("还原剧情线勾选").disabled, false);
+  view.find("还原剧情线勾选").onClick();
+  for (const label of labels) assert.equal(view.find(label).disabled, false, label);
+});
+
+test("归属撤销遇到外窗版本冲突，只读刷新后清空两个方向的旧历史", async () => {
+  const pending = deferred();
+  const saved = membershipGraph(graph, [lines[1].id]);
+  const node = saved.nodes.find(node => node.id === source.id);
+  const newer = replaceNode(saved, { ...node, revision: node.revision + 1, title: "外窗改稿" });
+  const view = await board([], [saved, newer], [], [], [node, pending.promise]);
+  view.checks()[0].onChange(); view.find("保存剧情线归属").onClick(); await flush();
+  view.find("撤销操作").onClick();
+  pending.fail(new Error("409 节点版本冲突")); await flush();
+  assert.deepEqual(JSON.parse(view.edits[1].body), { revision: 9, plot_line_ids: operations.plotMembershipIds(source) });
+  assert.equal(view.find("撤销操作").disabled, true);
+  assert.equal(view.find("重做操作").disabled, true);
+  assert.equal(view.edits.length, 2);
+  assert.match(view.messages.at(-1), /409/);
+});
+
 test("仅对同书已保存节点发起请求，校验路径与版本；不采信串书、原 ID 或残缺回执", async () => {
   let requests = 0;
   const client = library({}, async () => { requests++; return created(); });
@@ -925,10 +1092,13 @@ test("撤销后新的节点编辑清空重做，草稿改动不写入只读显�
   assert.equal(payload.references[0].id, undefined);
 });
 
-test("修改节点剧情线归属清空不包含归属的旧操作历史", async () => {
+test("节点编辑和归属加入同一历史，撤销归属后仍可撤销此前节点编辑", async () => {
   const edited = { ...source, title: "返航", revision: 9 };
   const assigned = { ...edited, revision: 10, plot_lines: [lines[1]] };
-  const view = await board([], [replaceNode(graph, edited)], [], [], [edited, assigned]);
+  const assignedGraph = { ...replaceNode(graph, assigned), plot_lines: lines.map((line, index) => ({ ...line, node_count: index ? 1 : 0 })) };
+  const unassigned = { ...edited, revision: 11 };
+  const undone = { ...source, revision: 12 };
+  const view = await board([], [replaceNode(graph, edited), assignedGraph, replaceNode(graph, unassigned), replaceNode(graph, undone)], [], [], [edited, assigned, unassigned, undone]);
   changeTitle(view, "返航");
   view.find("保存节点").onClick();
   await flush();
@@ -936,9 +1106,16 @@ test("修改节点剧情线归属清空不包含归属的旧操作历史", async
   view.checks()[0].onChange();
   view.find("保存剧情线归属").onClick();
   await flush();
-  assert.equal(view.find("撤销操作").disabled, true);
+  assert.equal(view.find("撤销操作").disabled, false);
   assert.equal(view.find("重做操作").disabled, true);
   assert.deepEqual(view.checks().map(check => check.checked), [false, true]);
+  view.find("撤销操作").onClick(); await flush();
+  assert.deepEqual(JSON.parse(view.edits[2].body), { revision: 10, plot_line_ids: operations.plotMembershipIds(source) });
+  assert.equal(view.find("撤销操作").disabled, false);
+  view.find("撤销操作").onClick(); await flush();
+  assert.equal(JSON.parse(view.edits[3].body).revision, 11);
+  assert.equal(JSON.parse(view.edits[3].body).title, source.title);
+  assert.equal(view.find("撤销操作").disabled, true);
 });
 
 function attachViewport(view) {

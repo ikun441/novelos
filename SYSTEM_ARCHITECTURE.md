@@ -1,5 +1,11 @@
 # NovelOS 系统架构
 
+## 剧情线归属命令与草稿基线
+
+plot-graph-history 将 assignment 作为第四类逆操作，只复制节点 ID 与排序归属 ID。checkedPlotMembership 复用节点可写回执核验并验证同书成员集合；canRetainPlotMembershipHistory 核验整图集合、版本、其他节点归属与各线计数，仅预期变化才能保留历史。
+
+persistNodePlotLines 使用共享 savingRef 和独立 AbortController，覆盖写入、完整图刷新、逆操作入栈及迟到回调屏蔽。assignmentDraft 在第一处勾选冻结原节点和 revision，刷新不改基线，勾回原集合或显式还原才清理。未保存草稿阻止切节点、筛选及图结构修改，按钮与函数双层保护删除入口；冲突只刷新，确认已写但刷新失败独立提示。节点/连线新建删除仍未纳入逆操作。
+
 ## 连线编辑命令与条件快照
 
 plot-graph-history 将连线编辑作为第三类逆操作，显式复制端点、类型、文字条件及递归条件树；exists 不复制无意义的可空 value，从而兼容服务器回执并保持嵌套结构及子项顺序。只读显示名、ID、时间戳和 revision 不进入可写快照。

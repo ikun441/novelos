@@ -6,7 +6,7 @@ export type PlotNodeEdit = Pick<PlotNodeRecord, "title" | "summary" | "kind" | "
   references: PlotNodeReferenceInput[];
 };
 export type PlotEdgeEdit = Pick<PlotEdgeRecord, "source" | "target" | "kind" | "condition" | "condition_expression">;
-export type PlotOperation = { kind: "layout"; positions: PlotPositions } | { kind: "node"; nodeId: string; value: PlotNodeEdit } | { kind: "edge"; edgeId: string; value: PlotEdgeEdit };
+export type PlotOperation = { kind: "layout"; positions: PlotPositions } | { kind: "node"; nodeId: string; value: PlotNodeEdit } | { kind: "edge"; edgeId: string; value: PlotEdgeEdit } | { kind: "assignment"; nodeId: string; plotLineIds: string[] };
 export type PlotOperationHistory = { past: PlotOperation[]; future: PlotOperation[] };
 
 export function plotNodeEditSnapshot(node: PlotNodeEdit | PlotNodeRecord): PlotNodeEdit {
@@ -68,7 +68,39 @@ export function advancePlotHistory(history: PlotOperationHistory, inverse: PlotO
     : { past: [...history.past, saved].slice(-50), future: direction === "redo" ? history.future.slice(0, -1) : [] };
 }
 
-type HistoryGraph = PlotGraphRecord & { plot_lines?: { id: string; revision: number }[] };
+type HistoryGraph = PlotGraphRecord & { plot_lines?: { id: string; revision: number; node_count?: number }[] };
+type MembershipNode = PlotNodeRecord & { plot_lines: { id: string; novel_id: string }[] };
+type MembershipGraph = Omit<HistoryGraph, "nodes"> & { nodes: MembershipNode[] };
+
+export function plotMembershipIds(node: MembershipNode): string[] {
+  return node.plot_lines.map(line => line.id).sort();
+}
+
+export function checkedPlotMembership<Node extends MembershipNode>(before: Node, saved: Node, requested: string[]): Node {
+  checkedPlotNodeEdit(before, saved, plotNodeEditSnapshot(before));
+  if (!Array.isArray(saved.plot_lines) || saved.plot_lines.some(line => !line || line.novel_id !== before.novel_id)
+      || JSON.stringify(plotMembershipIds(saved)) !== JSON.stringify([...new Set(requested)].sort())) {
+    throw new Error("剧情线归属回执与本书或所选内容不符，请重新载入核对，勿重复提交。");
+  }
+  return saved;
+}
+
+export function canRetainPlotMembershipHistory(before: MembershipGraph, current: MembershipGraph | null, saved: MembershipNode): boolean {
+  if (!canRetainPlotHistory(before, current, saved) || !current) return false;
+  const originals = new Map(before.nodes.map(node => [node.id, node]));
+  for (const node of current.nodes) {
+    const expected = node.id === saved.id ? saved : originals.get(node.id)!;
+    if (!Array.isArray(node.plot_lines) || node.plot_lines.some(line => !line || line.novel_id !== before.novel_id)
+        || JSON.stringify(plotMembershipIds(node)) !== JSON.stringify(plotMembershipIds(expected))) return false;
+  }
+  const previous = new Set(plotMembershipIds(originals.get(saved.id)!));
+  const next = new Set(plotMembershipIds(saved));
+  const lines = new Map((before.plot_lines ?? []).map(line => [line.id, line]));
+  return (current.plot_lines ?? []).every(line => {
+    const original = lines.get(line.id)!;
+    return line.node_count === (original.node_count ?? 0) + Number(next.has(line.id)) - Number(previous.has(line.id));
+  });
+}
 
 export function canRetainPlotEdgeHistory(before: HistoryGraph, current: HistoryGraph | null, saved: PlotEdgeRecord): boolean {
   if (!current || saved.novel_id !== before.novel_id || current.novel_id !== before.novel_id || !Array.isArray(current.nodes) || !Array.isArray(current.edges)
