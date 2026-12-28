@@ -110,8 +110,8 @@ async def execute_blueprint(run_id, work_factory, settings_data, secrets, genera
                 async with httpx.AsyncClient(timeout=900) as client:
                     output = await generate_text(client, settings, system, prompt,
                                                  params.get("max_output_tokens") or 4000, params)
-            if not isinstance(output, str) or not output.strip() or len(output) > MODULE_LIMIT:
-                stop_run(work_factory, run_id, token, "failed", "模型输出为空或超过模块字数上限，请检查后重试。")
+            if not isinstance(output, str) or not output.strip() or "\x00" in output or len(output) > MODULE_LIMIT:
+                stop_run(work_factory, run_id, token, "failed", "模型输出为空、含无效字符或超过模块字数上限，请检查后重试。")
                 return
             with work_factory() as work:
                 run = work.blueprints.owned(run_id, token)

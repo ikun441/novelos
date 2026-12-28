@@ -47,7 +47,7 @@ export function blankBlueprint(): BlueprintInput {
 }
 
 export function availableProfiles(profiles: Profile[], novelId: string) {
-  return profiles.filter(profile => profile.enabled === true && profile.id.trim() &&
+  return profiles.filter(profile => profile.enabled === true && typeof profile.id === "string" && profile.id.trim() &&
     (profile.novel_id === null || profile.novel_id === novelId));
 }
 
@@ -95,6 +95,64 @@ export function shouldPoll(run: Blueprint["run"]) {
 
 export function outdatedRun({ run, revision }: Blueprint) {
   return !!run && (run.status === "failed" || run.status === "paused" || run.status === "interrupted") && run.blueprint_revision !== revision;
+}
+
+type Assignments = BlueprintInput["profiles"];
+export type AssignmentEdit = Pick<Blueprint, "novel_id" | "id" | "revision" | "profiles"> & {
+  kind: "profiles";
+  original: Assignments;
+};
+
+function stageAssignments(values: Assignments): Assignments {
+  return Object.fromEntries(STAGES.map(stage => [stage, values[stage]])) as Assignments;
+}
+
+export function editAssignments({ novel_id, id, revision, profiles }: Blueprint): AssignmentEdit {
+  const original = stageAssignments(profiles);
+  return { kind: "profiles", novel_id, id, revision, original, profiles: { ...original } };
+}
+
+export function sameAssignments(first: Assignments, second: Assignments) {
+  return STAGES.every(stage => first[stage] === second[stage]);
+}
+
+export function assignmentConflict(item: Blueprint, edit: AssignmentEdit) {
+  return item.novel_id !== edit.novel_id || item.id !== edit.id || item.revision !== edit.revision ||
+    !sameAssignments(item.profiles, edit.original);
+}
+
+export function rebaseAssignments(edit: AssignmentEdit, latest: Blueprint) {
+  if (latest.novel_id !== edit.novel_id || latest.id !== edit.id) throw new Error("请先选择原蓝图。");
+  if (runActions(latest.run).includes("cancel")) throw new Error("请先结束当前生成任务。");
+  const next = editAssignments(latest);
+  for (const stage of STAGES) {
+    if (edit.profiles[stage] !== edit.original[stage]) next.profiles[stage] = edit.profiles[stage];
+  }
+  return next;
+}
+
+export function assignmentUpdateProblem(item: Blueprint, edit: AssignmentEdit, agents: Profile[] | null) {
+  if (runActions(item.run).includes("cancel")) return "请先结束当前生成任务。";
+  if (assignmentConflict(item, edit)) return "蓝图已变化，请先核对最新分工。";
+  if (!agents) return "Agent 档案加载失败，请刷新蓝图与档案。";
+  return assignmentProblem(edit.profiles, availableProfiles(agents, item.novel_id)) ||
+    (sameAssignments(item.profiles, edit.profiles) ? "分工未变化。" : "");
+}
+
+export function prepareAssignments(item: Blueprint, edit: AssignmentEdit, agents: Profile[] | null, confirmed: boolean) {
+  if (confirmed !== true) throw new Error("请先确认保存分工。");
+  const problem = assignmentUpdateProblem(item, edit, agents);
+  if (problem) throw new Error(problem);
+  return { path: "/profiles", method: "PUT", body: {
+    revision: edit.revision, profiles: stageAssignments(edit.profiles), confirm_update: true,
+  } };
+}
+
+export function checkAssignmentResult(result: Blueprint, edit: AssignmentEdit, status: number) {
+  checkBlueprint(result, edit.novel_id, edit.id);
+  if (status !== 200 || result.revision !== edit.revision + 1 || !sameAssignments(result.profiles, edit.profiles)) {
+    throw new Error("分工保存结果不符，请刷新核对。");
+  }
 }
 
 export type TextBlock = { start: number; end: number };

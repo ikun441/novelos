@@ -77,7 +77,7 @@ class AuditRepository:
         "plot_node_lines", "plot_node_references", "plot_edges", "plot_node_versions",
         "plot_edge_versions", "character_records", "chapter_versions", "chapter_archives", "foreshadowings",
         "volumes", "research_documents", "research_citations",
-        "plot_levels", "decision_records", "decision_links", "story_branches", "story_branch_versions",
+        "plot_levels", "decision_records", "decision_links", "story_branches", "story_branch_versions", "blueprints",
     }
 
     def __init__(self, session: Session, identifier, now):

@@ -2,10 +2,11 @@
 
 import {
   ArrowRight, BookCheck, Check, CheckCheck, ChevronLeft, ChevronRight, CircleAlert, FileText,
-  Pause, Pencil, Play, RefreshCw, RotateCcw, Save, ShieldCheck, Square, Wand2, X,
+  Pause, Pencil, Play, RefreshCw, RotateCcw, Save, ShieldCheck, Square, Users, Wand2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { BlueprintAdoption } from "@/components/blueprint-adoption";
+import { AssignmentFields, AssignmentPanel, assignmentSummary } from "@/components/blueprint-assignments";
 import { CreateButton } from "@/components/create-button";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
 import {
@@ -19,11 +20,12 @@ import {
   adoptionConfirmation, checkAdoptionResult, prepareAdoption, type AdoptionChange,
 } from "@/lib/blueprint-adoption";
 import {
-  BRIEF_LIMIT, MODULE_LIMIT, NAME_LIMIT, STAGES, assignmentProblem, availableProfiles, blankBlueprint,
-  briefFields, briefProblem, checkBlueprint, editedContent, moduleBlocks, outdatedRun, prepareChange, publishableStages,
-  rebaseEdit, reviewableStages, runActions, runLabels, shouldPoll, stageLabels,
-  type Blueprint, type BlueprintChange, type BlueprintInput, type Decision, type ModuleEdit, type Profile,
-  type Stage,
+  BRIEF_LIMIT, MODULE_LIMIT, NAME_LIMIT, STAGES, assignmentProblem, assignmentUpdateProblem, availableProfiles,
+  blankBlueprint, briefFields, briefProblem, checkAssignmentResult, checkBlueprint, editAssignments, editedContent,
+  moduleBlocks, outdatedRun, prepareAssignments, prepareChange, publishableStages, rebaseEdit, reviewableStages,
+  runActions, runLabels, sameAssignments, shouldPoll, stageLabels,
+  type AssignmentEdit, type Blueprint, type BlueprintChange, type BlueprintInput, type Decision, type ModuleEdit,
+  type Profile, type Stage,
 } from "@/lib/blueprint-draft";
 import "./blueprint-studio.css";
 
@@ -34,8 +36,8 @@ type Props = {
   guard?: RefObject<(() => boolean) | null>;
 };
 type Step = Stage | "author";
-type WorkspaceChange = BlueprintChange | AdoptionChange;
-type Draft = { kind: "new"; input: BlueprintInput } | ModuleEdit;
+type WorkspaceChange = BlueprintChange | AdoptionChange | AssignmentEdit;
+type Draft = { kind: "new"; input: BlueprintInput } | ModuleEdit | AssignmentEdit;
 type Issue = { message: string; refresh?: boolean; poll?: boolean };
 type PanelProps = {
   item: Blueprint;
@@ -61,6 +63,7 @@ const hints: Record<Stage, string> = {
 function hasChanges(draft: Draft | null) {
   if (!draft) return false;
   if (draft.kind === "edit") return editedContent(draft) !== draft.original;
+  if (draft.kind === "profiles") return !sameAssignments(draft.profiles, draft.original);
   const { profiles, ...fields } = draft.input;
   return Object.values(fields).some(Boolean) || Object.values(profiles).some(Boolean);
 }
@@ -82,10 +85,15 @@ function stageState(item: Blueprint, stage: Stage) {
   return entry.stale ? "待复核" : decisions[entry.decision];
 }
 
-function confirmation(item: Blueprint, change: WorkspaceChange) {
+function confirmation(item: Blueprint, change: WorkspaceChange, profiles: Profile[] | null) {
   const cost = "将调用模型，可能产生费用。生成结果仅作为草稿，不会改动正文或世界库。";
   switch (change.kind) {
     case "adoption": return adoptionConfirmation(change);
+    case "profiles": return {
+      title: "确认重新分配 Agent？",
+      text: "仅保存以下分工，不改动草稿、审阅结果或正式框架，不会自动生成或调用模型。\n" + assignmentSummary(change.profiles, profiles),
+      submit: "确认保存分工",
+    };
     case "generate": {
       const stage = change.stage;
       const label = stage ? stageLabels[stage] : "全部六个阶段";
@@ -128,9 +136,10 @@ function confirmation(item: Blueprint, change: WorkspaceChange) {
   }
 }
 
-function notice(change: BlueprintChange | null) {
+function notice(change: BlueprintChange | AssignmentEdit | null) {
   if (!change) return "已创建蓝图草稿，尚未调用模型。";
   switch (change.kind) {
+    case "profiles": return "已保存 Agent 分工，未启动生成。";
     case "actions": return "已提交「" + actions[change.action].name + "」操作。";
     case "generate": return "已提交生成任务，结果将保存为草稿。";
     case "modules": return stageLabels[change.stage] + "已保存 · " + decisions[change.decision];
@@ -140,11 +149,12 @@ function notice(change: BlueprintChange | null) {
 }
 
 function workspaceRequest(base: string, current: Blueprint | null, input: BlueprintInput | null,
-  change: WorkspaceChange | null, pending: WorkspaceChange | null) {
+  change: WorkspaceChange | null, pending: WorkspaceChange | null, profiles: Profile[] | null) {
   if (!change) return { path: base, method: "POST", body: input };
   if (!current) throw new Error("请先选择蓝图。");
   if (change.kind === "adoption") return prepareAdoption(current, change, pending === change);
-  const request = prepareChange(current, change);
+  const request = change.kind === "profiles" ? prepareAssignments(current, change, profiles, pending === change)
+    : prepareChange(current, change);
   return { ...request, path: base + "/" + encodeURIComponent(current.id) + request.path };
 }
 
@@ -159,7 +169,9 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
   const [profiles, setProfiles] = useState<Profile[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(() => pendingDrafts.get(novelId) ?? null);
   const edit = draft?.kind === "edit" ? draft : null;
-  const [selectedId, setSelectedId] = useState(edit?.id ?? "");
+  const assignment = draft?.kind === "profiles" ? draft : null;
+  const boundDraft = edit ?? assignment;
+  const [selectedId, setSelectedId] = useState(boundDraft?.id ?? "");
   const [step, setStep] = useState<Step>(edit?.stage ?? "concept");
   const [busy, setBusy] = useState<"load" | "write" | null>("load");
   const [issue, setIssue] = useState<Issue | null>(null);
@@ -167,13 +179,13 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
   const [adoptionRefresh, setAdoptionRefresh] = useState(0);
   const reading = useRef<AbortController | null>(null);
   const writing = useRef<AbortController | null>(null);
-  const current = items?.find(entry => entry.id === (edit?.id ?? selectedId)) ?? (edit ? null : items?.[0] ?? null);
-  const input = draft?.kind === "new" ? draft.input : !edit && !current && items ? blankBlueprint() : null;
+  const current = items?.find(entry => entry.id === (boundDraft?.id ?? selectedId)) ?? (boundDraft ? null : items?.[0] ?? null);
+  const input = draft?.kind === "new" ? draft.input : !boundDraft && !current && items ? blankBlueprint() : null;
   const dirty = hasChanges(draft);
   const locked = !!busy || !!pending || !!issue?.refresh || !!issue?.poll;
   const active = !!current && runActions(current.run).includes("cancel");
   const watching = !input && current && shouldPoll(current.run) && !pending && !busy && !issue?.refresh;
-  const dialog = current && pending && confirmation(current, pending);
+  const dialog = current && pending && confirmation(current, pending, profiles);
   const profileProblem = !profiles ? "Agent 档案加载失败，请刷新。" : current ? assignmentProblem(current.profiles, profiles) : "";
 
   function remember(next: Draft | null) {
@@ -189,7 +201,10 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
     const controller = new AbortController();
     const { signal } = controller;
     reading.current = controller;
-    if (!poll) setBusy("load");
+    if (!poll) {
+      setPending(null);
+      setBusy("load");
+    }
     try {
       if (mode === "list") {
         const [list, agents] = await Promise.all([
@@ -283,6 +298,7 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
     if (busy || writing.current || issue?.refresh || issue?.poll) return;
     if (change ? !current || input : !input || !profiles || briefProblem(input) || assignmentProblem(input.profiles, profiles)) return;
     if (change?.kind === "modules" && edit && edit.revision !== current?.revision) return;
+    if (change?.kind === "profiles" && (pending !== change || assignment !== change || active || reading.current)) return;
     const adopting = change?.kind === "adoption";
     if (adopting && (active || pending !== change)) return;
     let reload = false;
@@ -295,7 +311,7 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
     setBusy("write");
     setIssue(null);
     try {
-      const request = workspaceRequest(base, current, input, change, pending);
+      const request = workspaceRequest(base, current, input, change, pending, profiles);
       const response = await fetch("/api" + request.path, {
         method: request.method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(request.body), signal,
       });
@@ -311,7 +327,8 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
             (typeof message === "string" ? message : ""));
           return;
         }
-        const hint = conflict ? "版本或任务状态冲突，草稿已保留。请刷新后核对。" : refresh ? "请刷新核对操作结果。" : "";
+        const hint = conflict && change?.kind === "profiles" ? "分工未保存，版本、分工或任务状态有冲突。已保留本地选择，请刷新并核对。"
+          : conflict ? "版本或任务状态冲突，草稿已保留。请刷新后核对。" : refresh ? "请刷新核对操作结果。" : "";
         setIssue({ message: hint + (typeof message === "string" ? message : "提交失败，请检查填写内容。"), refresh });
         return;
       }
@@ -321,10 +338,11 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
         onNotify("已从正式快照 r" + change.preview.published_revision + " 新增 " + created.length + " 项，已有档案未改动。");
         return;
       }
-      checkBlueprint(result, novelId, change ? current?.id : undefined);
+      if (change?.kind === "profiles") checkAssignmentResult(result, change, response.status);
+      else checkBlueprint(result, novelId, change ? current?.id : undefined);
       setItems(previous => [result, ...(previous ?? []).filter(record => record.id !== result.id)]);
       setSelectedId(result.id);
-      if (!change || change.kind === "modules") remember(null);
+      if (!change || change.kind === "modules" || change.kind === "profiles") remember(null);
       if (!change) setStep("concept");
       onNotify(notice(change));
     } catch {
@@ -347,14 +365,15 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
 
   function requestChange(change: WorkspaceChange) {
     if (!current || locked || writing.current || (change.kind === "adoption" && active)) return;
-    if (confirmation(current, change)) {
+    if (change.kind === "profiles" && (assignment !== change || assignmentUpdateProblem(current, change, profiles))) return;
+    if (confirmation(current, change, profiles)) {
       reading.current?.abort();
       reading.current = null;
       setPending(change);
     } else void submit(change);
   }
 
-  const missing = edit && !current;
+  const missing = boundDraft && !current;
   return <section className="bp-studio" aria-label="整书蓝图工作台" aria-busy={!!busy}>
     <div className="bp-bar">
       <div className="bp-tools bp-catalog">
@@ -367,7 +386,7 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
         <span role="status">{busy === "load" ? "正在加载蓝图…" : busy === "write" ? "正在提交…" : dirty ? "有未保存的修改" : ""}</span>
       </div>
       <div className="bp-tools">
-        <button type="button" className="bp-btn" disabled={!!busy} onClick={reloadBlueprints}><RefreshCw size={13} />刷新蓝图与档案</button>
+        <button type="button" className="bp-btn" disabled={!!busy || !!pending} onClick={reloadBlueprints}><RefreshCw size={13} />刷新蓝图与档案</button>
         {current && !input && <CreateButton size="sm" disabled={!!busy} onClick={() => {
           if (!leaveDraft()) return;
           reading.current?.abort();
@@ -384,15 +403,21 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
       cancel={items.length ? () => { if (leaveDraft() && currentId) void load("select", currentId); } : undefined} />
       : missing ? <div className="bp-card" role="alert">
         <strong>原蓝图已不存在，请复制保留的本地修改。</strong>
-        <textarea className="bp-editor" readOnly aria-label="保留的本地草稿" value={editedContent(edit)} />
+        <textarea className="bp-editor" readOnly aria-label="保留的本地草稿"
+          value={boundDraft.kind === "profiles" ? assignmentSummary(boundDraft.profiles, profiles) : editedContent(boundDraft)} />
         <button className="bp-btn" type="button" onClick={leaveDraft}>放弃修改并返回</button>
       </div> : current && <>
-        <RunBar item={current} locked={locked} editing={!!edit} profileProblem={profileProblem} change={requestChange} />
+        <RunBar item={current} locked={locked} editing={!!boundDraft} profileProblem={profileProblem} change={requestChange}
+          reassign={assignment ? null : () => {
+            if (!locked && !active && !draft && !writing.current) remember(editAssignments(current));
+          }} />
+        {assignment && <AssignmentPanel item={current} edit={assignment} profiles={profiles} locked={locked} active={active}
+          update={remember} cancel={leaveDraft} onRequest={requestChange} />}
         <div className="bp-layout">
           <StageList item={current} profiles={profiles ?? []} step={step} navigate={navigate} />
-          {step === "author" ? <AuthorPanel key={current.id} item={current} change={requestChange} locked={locked || active} navigate={navigate} />
+          {step === "author" ? <AuthorPanel key={current.id} item={current} change={requestChange} locked={locked || active || !!assignment} navigate={navigate} />
             : <ModulePanel key={current.id + ":" + step} item={current} stage={step} edit={edit} update={remember} cancel={leaveDraft}
-              change={requestChange} locked={locked || active} disabled={!!busy || active} canGenerate={!profileProblem} navigate={navigate} />}
+              change={requestChange} locked={locked || active || !!assignment} disabled={!!busy || active} canGenerate={!profileProblem} navigate={navigate} />}
         </div>
         <Sources item={current} />
         {current.published && <Snapshot published={current.published} />}
@@ -402,7 +427,7 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
     {dialog && pending && current && <GlassDialog alert open onOpenChange={open => { if (!open) setPending(null); }}>
       <GlassDialogContent className="bp-dialog">
         <GlassDialogTitle>{dialog.title}</GlassDialogTitle>
-        <GlassDialogDescription>《{novelTitle}》 · {current.name}（r{current.revision}）<br />
+        <GlassDialogDescription tabIndex={pending.kind === "profiles" ? 0 : undefined}>《{novelTitle}》 · {current.name}（r{current.revision}）<br />
           {pending.kind === "adoption" ? <span className="bp-adoption-confirmation" tabIndex={0}>{dialog.text}</span> : dialog.text}
         </GlassDialogDescription>
         <GlassDialogFooter>
@@ -426,10 +451,6 @@ function CreateForm({ input, profiles, disabled, locked, onChange, onCreate, can
 }) {
   const briefError = briefProblem(input);
   const error = profiles ? assignmentProblem(input.profiles, profiles) : "档案加载失败，请刷新蓝图与档案。";
-  const options = (profiles ?? []).map(profile => ({
-    value: profile.id, label: option(profile.name + (profile.novel_id === null ? " · 全局" : " · 本书")),
-  }));
-  const count = new Set(Object.values(input.profiles).filter(Boolean)).size;
   const invalid = locked || !!briefError || !!error;
   return <form className="bp-create bp-card" onSubmit={event => { event.preventDefault(); if (!invalid) onCreate(); }}>
     <div className="bp-bar">
@@ -455,19 +476,9 @@ function CreateForm({ input, profiles, disabled, locked, onChange, onCreate, can
           </label>;
         })}
       </div>
-      <div className="bp-assignments">
-        <div className="bp-bar bp-wide"><strong>阶段分工</strong><small>已选 {count} 位 · 至少 2 位</small></div>
-        {STAGES.map((stage, index) => {
-          const assigned = input.profiles[stage];
-          const missing = !!assigned && !options.some(entry => entry.value === assigned);
-          return <GlassSelect key={stage} density="compact" className="novel-glass-select"
-            label={(index + 1) + " · " + stageLabels[stage] + (stage === "concept" ? "（主编）" : "")}
-            options={options} value={missing ? null : assigned || null} disabled={disabled || !options.length}
-            placeholder={missing ? "档案已不可用，请重新选择" : options.length ? "选择已启用档案" : "暂无可用档案"}
-            onValueChange={value => onChange({ ...input, profiles: { ...input.profiles, [stage]: value ?? "" } })} />;
-        })}
-        <small className="bp-wide" role="status">{error || "主编负责创意分析，各阶段会依次使用此前可用的草稿。"}</small>
-      </div>
+      <AssignmentFields values={input.profiles} profiles={profiles} disabled={disabled}
+        onChange={values => onChange({ ...input, profiles: values })}
+        hint={error || "主编负责创意分析，各阶段会依次使用此前可用的草稿。"} />
     </div>
     <div className="bp-rule bp-bar">
       <small>{briefError || "仅使用你填写的材料和前序可用模块，不会自动读取作品。"}</small>
@@ -479,7 +490,9 @@ function CreateForm({ input, profiles, disabled, locked, onChange, onCreate, can
   </form>;
 }
 
-function RunBar({ item, locked, change, editing, profileProblem }: PanelProps & { editing: boolean; profileProblem: string }) {
+function RunBar({ item, locked, change, editing, profileProblem, reassign }: PanelProps & {
+  editing: boolean; profileProblem: string; reassign: (() => void) | null;
+}) {
   const { run } = item;
   const commands = runActions(run);
   const active = commands.includes("cancel");
@@ -495,6 +508,9 @@ function RunBar({ item, locked, change, editing, profileProblem }: PanelProps & 
         {run && shouldPoll(run) && <small>自动刷新中</small>}
       </div>
       <div className="bp-tools">
+        {reassign && <button type="button" className="bp-btn" disabled={locked || active || editing} onClick={reassign}>
+          <Users size={14} />重新分配 Agent
+        </button>}
         {commands.map(action => {
           const { name, icon: Icon } = actions[action];
           const invokesModel = action === "resume" || action === "retry";
@@ -511,7 +527,9 @@ function RunBar({ item, locked, change, editing, profileProblem }: PanelProps & 
     {run?.status === "paused" && run.in_flight && <p className="bp-banner">当前请求仍在执行。可以现在恢复，不会重复发送这次请求。</p>}
     {run?.error && <p className={run.status === "cancelled" ? "bp-muted" : "bp-danger"} role="status">{run.error}</p>}
     {outdated && <p className="bp-warning">任务基于 r{run?.blueprint_revision}，草稿已变为 r{item.revision}。{active ? "请取消当前任务后重新生成。" : "不能重试旧任务，请重新生成。"}</p>}
-    {profileProblem && <p className="bp-warning">{profileProblem} 仍可查看草稿和正式框架。</p>}
+    {active && <small>生成任务结束或取消后才能调整分工。</small>}
+    {!active && editing && reassign && <small>请先保存或取消模块修订，再调整分工。</small>}
+    {profileProblem && reassign && <p className="bp-warning" role="status">{profileProblem} 可通过「重新分配 Agent」修改分工，不影响手动审阅、发布和逐项建档。</p>}
     <small>生成只使用创作材料和此前未拒绝、无需复核的模块，不自动读取原作品。模型调用可能产生费用。</small>
   </div>;
 }
@@ -526,7 +544,8 @@ function StageList({ item, step, profiles, navigate }: {
       options={stages.map((stage, index) => {
         const author = stage === "author";
         const title = author ? "作者确认" : stageLabels[stage];
-        const agent = author ? "" : profiles.find(profile => profile.id === item.profiles[stage])?.name ?? "档案不可用";
+        const agent = author ? "" : !item.profiles[stage] ? "未分配 Agent"
+          : profiles.find(profile => profile.id === item.profiles[stage])?.name ?? "档案不可用";
         const running = !author && item.run?.stage === stage && shouldPoll(item.run);
         const state = author ? (item.published ? "已发布 r" + item.published.revision : "未发布") : stageState(item, stage);
         const caption = author ? "选择发布模块" : (stage === "concept" ? "主编 · " : "") + agent;

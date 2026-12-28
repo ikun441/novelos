@@ -54,7 +54,7 @@ const actions = new Map(Object.entries({
   "workflow_run.paused": "暂停工作流", "workflow_run.resumed": "恢复工作流", "workflow_run.retried": "重试工作流",
   "workflow_run.failed": "工作流失败", "workflow_run.interrupted": "工作流中断",
   "blueprint.module_updated": "保存蓝图模块", "blueprint.accepted_all": "批量接受蓝图模块",
-  "blueprint.adopted": "按正式蓝图建档",
+  "blueprint.adopted": "按正式蓝图建档", "blueprint.profiles_updated": "更新蓝图 Agent 分工",
   "blueprint.published": "发布正式框架", "blueprint_run.paused": "暂停蓝图生成",
   "blueprint_run.queued": "重新调度蓝图生成", "blueprint_run.running": "恢复蓝图生成",
   "blueprint_run.failed": "蓝图生成失败", "blueprint_run.interrupted": "蓝图生成中断",

@@ -2,7 +2,8 @@ from fastapi import APIRouter, HTTPException
 
 from backend.app.schemas.blueprints import (
     BlueprintAction, BlueprintAdoptionPreview, BlueprintAdoptionRequest, BlueprintAdoptionResult,
-    BlueprintCreate, BlueprintGenerate, BlueprintModuleUpdate, BlueprintPublish, BlueprintRevision, Stage,
+    BlueprintCreate, BlueprintGenerate, BlueprintModuleUpdate, BlueprintProfilesUpdate,
+    BlueprintPublish, BlueprintRevision, Stage,
 )
 from backend.app.services.blueprint_access import assigned_profiles
 from backend.app.services.blueprint_actions import act, start_generation
@@ -27,6 +28,16 @@ def blueprints_router(work_factory, settings_data, secrets, schedule):
     def get_blueprint(novel_id: str, blueprint_id: str):
         with work_factory() as work:
             return work.blueprints.view(work.blueprints.get(novel_id, blueprint_id))
+
+    @router.put("/{blueprint_id}/profiles")
+    def update_profiles(novel_id: str, blueprint_id: str, payload: BlueprintProfilesUpdate):
+        if not payload.confirm_update:
+            raise HTTPException(422, "请确认保存六个阶段的 Agent 分工。")
+        with work_factory() as work:
+            blueprint = work.blueprints.get(novel_id, blueprint_id, payload.revision, idle=True)
+            assigned_profiles(work, novel_id, payload.profiles)
+            work.blueprints.update_profiles(blueprint, payload.profiles)
+            return work.blueprints.view(blueprint)
 
     @router.post("/{blueprint_id}/generate", status_code=202)
     async def generate(novel_id: str, blueprint_id: str, payload: BlueprintGenerate):

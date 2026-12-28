@@ -84,6 +84,16 @@ class BlueprintRepository:
         self.audit.record("blueprint.created", "book_blueprint", blueprint.id, {"novel_id": novel_id})
         return self.view(blueprint)
 
+    def update_profiles(self, blueprint, profiles):
+        if json.loads(blueprint.profiles_json) == profiles:
+            raise HTTPException(409, "阶段分工没有变化。")
+        blueprint.profiles_json = json.dumps(profiles, ensure_ascii=False, sort_keys=True)
+        blueprint.revision += 1
+        blueprint.updated_at = self.now()
+        self.audit.record("blueprint.profiles_updated", "book_blueprint", blueprint.id, {
+            "novel_id": blueprint.novel_id, "revision": blueprint.revision,
+        })
+
     def create_run(self, blueprint, stage, grants):
         stamp = self.now()
         blueprint.revision += 1

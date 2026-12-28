@@ -21,6 +21,9 @@ from backend.app.schemas.writing import (
     BaziProfile, CharacterProfile, CharacterStateSuggestionChanges, JungProfile, OceanProfile, WorldMapDocument,
 )
 from backend.app.schemas.plot import PlotCondition, PlotLevelsRecord, PlotNodeNotes
+from backend.app.services.backup_blueprints import (
+    BackupBlueprint, read_blueprints, restore_blueprints, validate_blueprints,
+)
 from backend.app.services.backup_branches import (
     BRANCH_TABLES, BackupBranch, BackupBranchVersion, alias_archived_characters, branch_references, check_branch_owners,
     read_branches, remap_branch_references, restore_branches, validate_branches,
@@ -35,7 +38,7 @@ from backend.app.services.backup_research_volumes import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 26
+BACKUP_VERSION = 27
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -614,6 +617,7 @@ class BackupPackage(StrictModel):
     decision_records: list[BackupDecision] = Field(default_factory=list, max_length=100_000)
     decision_links: list[BackupDecisionLink] = Field(default_factory=list, max_length=500_000)
     plot_levels: BackupPlotLevels | None = None
+    blueprints: list[BackupBlueprint] = Field(default_factory=list, max_length=10_000)
 
     @model_validator(mode="after")
     def validate_version_fields(self):
@@ -637,6 +641,10 @@ class BackupPackage(StrictModel):
             raise ValueError("missing plot level configuration")
         if self.plot_levels and (self.version < 25 or self.plot_levels.novel_id != self.novel.id):
             raise ValueError("invalid plot level version or ownership")
+        if self.version >= 27 and "blueprints" not in self.model_fields_set:
+            raise ValueError("missing blueprint data")
+        if self.version < 27 and self.blueprints:
+            raise ValueError("blueprints exceed declared version")
         for node in self.plot_nodes:
             node.validate_stored_notes(required=self.version >= 26, legacy=self.version < 26)
         return self
@@ -762,6 +770,8 @@ def build_backup(connection, novel_id):
         raise HTTPException(503, "创作决策迁移尚未完成，暂时无法完整备份。")
     if not _table_exists(connection, "story_plot_levels"):
         raise HTTPException(503, "剧情等级迁移尚未完成，暂时无法完整备份。")
+    if not _table_exists(connection, "book_blueprints"):
+        raise HTTPException(503, "整书蓝图迁移尚未完成，暂时无法完整备份。")
     plot_levels = None
     config = connection.execute(
         "SELECT novel_id,revision,levels_json,updated_at FROM story_plot_levels WHERE novel_id=?", (novel_id,),
@@ -1112,6 +1122,7 @@ def build_backup(connection, novel_id):
         **read_branches(connection, novel_id, MAX_BACKUP_BYTES, _unique_json_object),
         **read_decisions(connection, novel_id, MAX_BACKUP_BYTES, _unique_json_object),
         "plot_levels": plot_levels,
+        "blueprints": read_blueprints(connection, novel_id),
     }
     try:
         package, _, _, _ = _validated_package(data, export_connection=connection)
@@ -1143,6 +1154,7 @@ def build_backup(connection, novel_id):
         "story_branch_versions": len(package.story_branch_versions),
         "decision_records": len(package.decision_records),
         "decision_links": len(package.decision_links),
+        "blueprints": len(package.blueprints),
         "plot_levels": len(package.plot_levels.levels) if package.plot_levels else 0,
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
@@ -2099,6 +2111,7 @@ def _validated_package(document, *, export_connection=None):
         ids.extend(item.id for item in package.research_citations)
         ids.extend(item.id for item in package.story_branches)
         ids.extend(item.id for item in package.decision_records)
+        ids.extend(item.id for item in package.blueprints)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
         record_types = _history_target_types(package, ids)
@@ -2110,6 +2123,7 @@ def _validated_package(document, *, export_connection=None):
             validate_branches(package, record_types)
         if package.decision_records or package.decision_links:
             validate_decisions(package, record_types, export_connection)
+        validate_blueprints(package.blueprints, source_id)
         if package.novel.custom_fields and type_data is None:
             raise ValueError("missing project type schema")
         clean_custom_fields = {}
@@ -2201,6 +2215,8 @@ def restore_backup(connection, document):
         raise HTTPException(503, "创作决策迁移尚未完成，暂时无法恢复此备份。")
     if package.version >= 25 and not _table_exists(connection, "story_plot_levels"):
         raise HTTPException(503, "剧情等级迁移尚未完成，暂时无法恢复此备份。")
+    if package.version >= 27 and not _table_exists(connection, "book_blueprints"):
+        raise HTTPException(503, "整书蓝图迁移尚未完成，暂时无法恢复此备份。")
     if (package.version >= 26 or package.plot_nodes or package.plot_node_versions) and not (
         PlotNodeNotes.model_fields.keys() <= _columns(connection, "story_plot_nodes")
     ):
@@ -2240,6 +2256,7 @@ def restore_backup(connection, document):
     id_map.update({item.id: _new_id("citation") for item in package.research_citations})
     id_map.update({item.id: _new_id("branch") for item in package.story_branches})
     id_map.update({item.id: _new_id("decision") for item in package.decision_records})
+    id_map.update({item.id: _new_id("blueprint") for item in package.blueprints})
     for version in package.plot_node_versions:
         id_map.setdefault(version.node_id, _new_id("plot-node"))
         id_map[version.id] = _new_id("plot-node-version")
@@ -2674,6 +2691,7 @@ def restore_backup(connection, document):
             restore_branches(connection, package, novel_id, id_map)
         if package.decision_records:
             restore_decisions(connection, package, novel_id, id_map)
+        restore_blueprints(connection, package.blueprints, novel_id, id_map)
         if package.plot_levels:
             config = package.plot_levels
             connection.execute(
@@ -2708,6 +2726,7 @@ def restore_backup(connection, document):
             "story_branch_versions": len(package.story_branch_versions),
             "decision_records": len(package.decision_records),
             "decision_links": len(package.decision_links),
+            "blueprints": len(package.blueprints),
             "plot_levels": len(package.plot_levels.levels) if package.plot_levels else 0,
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),
@@ -2934,6 +2953,7 @@ def _text_import_package(raw_body, format_name):
         "story_branches": [], "story_branch_versions": [],
         "decision_records": [], "decision_links": [],
         "plot_levels": None,
+        "blueprints": [],
     }
 
 

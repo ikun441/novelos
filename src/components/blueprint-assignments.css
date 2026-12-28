@@ -1,0 +1,16 @@
+.bp-reassign .bp-assignments { padding: 0; border: 0; }
+.bp-reassign .bp-assignment-summary {
+  flex-basis: 100%;
+  min-width: 0;
+  max-height: min(36dvh, 240px);
+  overflow: auto;
+  scrollbar-width: thin;
+  white-space: pre-line;
+}
+@container (min-width: 751px) {
+  .bp-reassign .bp-assignments { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 490px) {
+  .bp-reassign .bp-tools { width: 100%; }
+  .bp-reassign .bp-tools > button { flex: 1; }
+}

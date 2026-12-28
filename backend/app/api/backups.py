@@ -68,6 +68,7 @@ def backups_router(database_factory):
             "story_branch_versions": len(package.story_branch_versions),
             "decision_records": len(package.decision_records),
             "decision_links": len(package.decision_links),
+            "blueprints": len(package.blueprints),
             "plot_levels": len(package.plot_levels.levels) if package.plot_levels else 0,
             "chapter_versions": len(package.chapter_versions),
             "chapter_archives": len(package.chapter_archives),

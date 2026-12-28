@@ -1,10 +1,21 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 Stage = Literal["concept", "world", "characters", "plot", "chapters", "review"]
 STAGES = ("concept", "world", "characters", "plot", "chapters", "review")
 MODULE_LIMIT = 32000
+
+
+def _validate_profiles(profiles: dict[Stage, str]) -> dict[Stage, str]:
+    if set(profiles) != set(STAGES) or any(not value.strip() for value in profiles.values()):
+        raise ValueError("六个蓝图阶段都必须指定 Agent 档案。")
+    if len(set(profiles.values())) < 2:
+        raise ValueError("六个阶段至少需要两位不同的 Agent。")
+    return profiles
+
+
+Assignments = Annotated[dict[Stage, str], AfterValidator(_validate_profiles)]
 
 
 class BlueprintCreate(BaseModel):
@@ -15,7 +26,14 @@ class BlueprintCreate(BaseModel):
     world: str = Field(default="", max_length=3000)
     characters: str = Field(default="", max_length=3000)
     requirements: str = Field(default="", max_length=3000)
-    profiles: dict[Stage, str]
+    profiles: Assignments
+
+    @field_validator("name", "idea", "synopsis", "world", "characters", "requirements")
+    @classmethod
+    def valid_text(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("蓝图输入含无效字符。")
+        return value
 
     @field_validator("name", "idea")
     @classmethod
@@ -24,18 +42,15 @@ class BlueprintCreate(BaseModel):
             raise ValueError("请填写蓝图名称和核心创意。")
         return value.strip()
 
-    @model_validator(mode="after")
-    def validate_profiles(self):
-        if set(self.profiles) != set(STAGES) or any(not value.strip() for value in self.profiles.values()):
-            raise ValueError("六个蓝图阶段都必须指定 Agent 档案。")
-        if len(set(self.profiles.values())) < 2:
-            raise ValueError("六个阶段至少需要两位不同的 Agent。")
-        return self
-
 
 class BlueprintRevision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    revision: int = Field(ge=1)
+    revision: int = Field(ge=1, le=2**53 - 1)
+
+
+class BlueprintProfilesUpdate(BlueprintRevision):
+    profiles: Assignments
+    confirm_update: bool
 
 
 class BlueprintGenerate(BlueprintRevision):
@@ -56,7 +71,7 @@ class BlueprintModuleUpdate(BlueprintRevision):
     @field_validator("content")
     @classmethod
     def nonempty(cls, value):
-        if not value.strip():
+        if not value.strip() or "\x00" in value:
             raise ValueError("模块不能为空。")
         return value
 

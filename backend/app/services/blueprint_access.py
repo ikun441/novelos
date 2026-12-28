@@ -1,8 +1,10 @@
-import json
-
 from fastapi import HTTPException
+from pydantic import TypeAdapter, ValidationError
 
+from backend.app.schemas.blueprints import Assignments
 from backend.app.services.workflow_access import CONNECTION_FIELDS
+
+_assignments = TypeAdapter(Assignments)
 
 
 def assigned_profiles(work, novel_id, assignments):
@@ -16,7 +18,10 @@ def assigned_profiles(work, novel_id, assignments):
 
 
 def resolve_profiles(work, blueprint, settings_data, secrets, *, expected=None):
-    assignments = json.loads(blueprint.profiles_json)
+    try:
+        assignments = _assignments.validate_json(blueprint.profiles_json, strict=True)
+    except ValidationError:
+        raise HTTPException(409, "请先为蓝图的六个阶段重新分配 Agent，再确认生成。") from None
     profiles = assigned_profiles(work, blueprint.novel_id, assignments)
     connections = {}
     snapshots = {}

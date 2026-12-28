@@ -13,6 +13,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from backend import main
+from backend.app.schemas.blueprints import STAGES
 
 
 PROJECT = {
@@ -563,7 +564,7 @@ class ProjectJourneyTests(unittest.TestCase):
 
     def test_project_journey_from_blank_book_to_independent_json_and_zip_restores(self):
         counts = {
-            "chapters": 3, "chapter_versions": 6, "entities": 3, "entity_versions": 1,
+            "blueprints": 1, "chapters": 3, "chapter_versions": 6, "entities": 3, "entity_versions": 1,
             "world_maps": 1, "world_map_versions": 1, "story_events": 2, "story_timelines": 1,
             "plot_nodes": 4, "plot_lines": 3, "plot_node_lines": 6, "plot_node_references": 8,
             "plot_edges": 4, "plot_node_versions": 5, "plot_edge_versions": 1, "foreshadowings": 1,
@@ -574,10 +575,10 @@ class ProjectJourneyTests(unittest.TestCase):
             root, edge, hero = self.assert_project(novel_id, PROJECT["title"])
             exports = {kind: self.download(novel_id, kind) for kind in ("json", "zip")}
             project = json.loads(exports["json"])
-            self.assert_fields(project, format="novelos-project-backup", version=26)
+            self.assert_fields(project, format="novelos-project-backup", version=27)
             self.assert_fields(project["novel"], id=novel_id, title=PROJECT["title"])
             self.check_archive(exports["zip"], project)
-            for excluded in (other_id, OTHER_TITLE, "另一位测绘员", "仅用于离线分工", "作者分章："):
+            for excluded in (other_id, OTHER_TITLE, "另一位测绘员", "仅用于离线分工", "profiles_json", "grants_json"):
                 self.assertNotIn(excluded.encode(), exports["json"])
             sizes = {key: len(value) for key, value in project.items() if isinstance(value, list)}
             self.assert_fields(sizes, **counts, character_states=1, character_knowledge=1, character_appearances=1,
@@ -594,7 +595,7 @@ class ProjectJourneyTests(unittest.TestCase):
                 self.assert_database()
                 options = {"content": raw, "headers": {"Content-Type": "application/" + kind}}
                 preview = self.request("POST", "/backups/preview", **options)
-                self.assert_fields(preview, **counts, title=PROJECT["title"], version=26, same_title_count=0,
+                self.assert_fields(preview, **counts, title=PROJECT["title"], version=27, same_title_count=0,
                                    same_title_projects=[], restore_mode="new_copy")
                 self.assert_database()
                 restored = self.request("POST", "/backups/restore", 201, **options)
@@ -606,7 +607,15 @@ class ProjectJourneyTests(unittest.TestCase):
                              f"/characters/{hero['id']}/workspace", f"/maps/{project['world_maps'][0]['id']}"):
                     self.request("GET", path, 404)
                 book = f"/novels/{copy_id}"
-                self.assertEqual(self.get(book + "/blueprints"), [])
+                draft, = self.get(book + "/blueprints")
+                original, = project["blueprints"]
+                self.assertNotIn(draft["id"], used_ids)
+                self.assertEqual(draft, original | {
+                    "id": draft["id"], "novel_id": copy_id, "profiles": dict.fromkeys(STAGES, ""), "run": None,
+                })
+                self.assertTrue(draft["published"]["modules"]["chapters"].startswith("作者分章："))
+                self.request("POST", f"{book}/blueprints/{draft['id']}/generate", 409,
+                             json={"revision": draft["revision"], "confirm_run": True})
                 self.assertEqual(self.get("/agent-studio/teams", novel_id=copy_id), [])
                 imported, = self.get("/audit-events", novel_id=copy_id)
                 self.assert_fields(imported, action="backup.restored", target_id=copy_id)

@@ -26,6 +26,7 @@ type BackupPreview = {
   decision_records: number;
   decision_links: number;
   plot_levels: number;
+  blueprints: number;
   notes: number;
   same_title_count: number;
 };
@@ -150,7 +151,7 @@ export function BackupPanel({ novels, notify, onRestored }: {
 
   return <div className="backup-panel">
     <section className="backup-section">
-      <div className="backup-section-heading"><Download size={18}/><div><strong>导出作品</strong><p>JSON 和 ZIP 含分卷、章节与历史、人物和世界设定、剧情、节点等级及私有备注和历史、实验分支与修订、灵感、研究资料及引文、创作决策与证据摘录。不含模型配置、Agent、任务、提案原件、报告、工作流或蓝图。请妥善保管备份。</p></div></div>
+      <div className="backup-section-heading"><Download size={18}/><div><strong>导出作品</strong><p>JSON 和 ZIP 含分卷、章节与历史、人物和世界设定、剧情、节点等级及私有备注和历史、实验分支与修订、灵感、研究资料及引文、创作决策与证据摘录，以及整书蓝图的创意、草稿和正式框架。不含模型配置、Agent 分工与档案、任务、提案原件、报告或工作流。请妥善保管备份。</p></div></div>
       <GlassSelect label="选择作品" value={novelId || null} onValueChange={value => setNovelId(value || "")} disabled={!novels.length} options={novels.map(novel => ({ value: novel.id, label: `${novel.title}${novel.archived ? " · 已归档" : ""}` }))} className="novel-glass-select" />
       <GlassSelect label="文件格式" value={exportFormat} onValueChange={value => value && setExportFormat(value as ImportFormat)} options={[{ value: "json", label: "JSON 作品包" }, { value: "zip", label: "ZIP 作品包" }, { value: "markdown", label: "Markdown 正文" }, { value: "txt", label: "TXT 正文" }]} className="novel-glass-select" />
       <button type="button" className="outline-button" disabled={busy || !novelId} onClick={() => void download()}>{busy ? <Loader2 size={14} className="spin"/> : exportFormat === "zip" ? <FileArchive size={14}/> : exportFormat === "markdown" || exportFormat === "txt" ? <FileText size={14}/> : <FileJson size={14}/>}下载文件</button>
@@ -171,6 +172,7 @@ export function BackupPanel({ novels, notify, onRestored }: {
         {preview.story_branches > 0 && <span>{preview.story_branches} 个实验分支 · {preview.story_branch_versions} 次分支修订，实验稿与正式稿分开恢复</span>}
         {preview.decision_records > 0 && <span>{preview.decision_records} 条创作决策 · {preview.decision_links} 个关联，原提案和任务仅保留归档引用</span>}
         {preview.plot_levels > 0 && <span>{preview.plot_levels} 个剧情节点等级，保留本书的名称、顺序和样式</span>}
+        {preview.blueprints > 0 && <span>{preview.blueprints} 份整书蓝图，保留草稿、审阅结果和正式框架。恢复后需重新分配 Agent 才能生成。</span>}
         {preview.same_title_count > 0 && <p role="status">书架中已有 {preview.same_title_count} 本同名作品；导入仍会创建独立副本。</p>}
         <button type="button" className="outline-button" disabled={busy} onClick={() => void restore()}>{busy ? <Loader2 size={14} className="spin"/> : <ArchiveRestore size={14}/>}确认恢复为新副本</button>
       </div>}

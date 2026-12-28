@@ -1,12 +1,14 @@
 import asyncio
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 from unittest.mock import patch
 
 import httpx
@@ -16,6 +18,7 @@ from sqlalchemy import select
 from backend import main
 from backend.app.models import AgentProfile, BookBlueprintRun, Chapter, Entity
 from backend.app.schemas.blueprints import STAGES
+from backend.app.services.backups import restore_backup
 from backend.app.services.blueprint_runtime import execute_blueprint
 
 
@@ -41,7 +44,7 @@ class BlueprintApiTests(unittest.TestCase):
         self.base = f"/api/novels/{self.novel}/blueprints"
         self.editor = self.profile(None)
         self.writer = self.profile(self.novel)
-        self.input = {
+        self.input: dict[str, Any] = {
             "name": "海上的灯塔", "idea": "最后的灯塔看守人收到一封失踪者的信。",
             "synopsis": "码头调查", "world": "大雾中的港口", "characters": "阿水", "requirements": "第一人称",
             "profiles": {stage: self.editor if stage in ("concept", "review") else self.writer for stage in STAGES},
@@ -101,6 +104,7 @@ class BlueprintApiTests(unittest.TestCase):
         self.assertEqual(set(self.draft["modules"]), set(STAGES))
         self.assertEqual(self.client.get(self.url.replace(self.novel, self.other)).status_code, 404)
         self.assertEqual(self.client.get(self.base.replace(self.novel, self.other)).json(), [])
+        invalid: dict[str, Any]
         for invalid in ({"name": " "}, {"idea": "\n"}, {"idea": "字" * 3001}, {"profiles": {}},
                         {"profiles": dict.fromkeys(STAGES, self.editor)}, {"published": {}}):
             with self.subTest(invalid=list(invalid)):
@@ -116,6 +120,159 @@ class BlueprintApiTests(unittest.TestCase):
         self.start(409)
         self.assertEqual(self.get(), self.draft)
         self.scheduled.assert_not_called()
+
+    def test_reassignment_requires_confirmation_complete_enabled_profiles_and_an_idle_draft(self):
+        profiles = self.input["profiles"] | {"plot": self.editor}
+        payload = {"revision": 1, "profiles": profiles, "confirm_update": True}
+        path = self.url + "/profiles"
+        change: dict[str, Any]
+        for change in ({"confirm_update": False}, {"confirm_update": 1}, {"profiles": {}}, {"run": None},
+                       {"profiles": dict.fromkeys(STAGES, self.editor)}, {"profiles": profiles | {"review": " "}},
+                       {"revision": 2**63}, {"revision": True}, {"profiles": profiles | {"extra": self.editor}}):
+            with self.subTest(fields=list(change)):
+                self.assertEqual(self.client.put(path, json=payload | change).status_code, 422)
+        self.assertEqual(self.client.put(path, json={"profiles": profiles, "revision": 1}).status_code, 422)
+        self.assertEqual(self.client.put(path.replace(self.novel, self.other), json=payload).status_code, 404)
+        for candidate, expected in ((self.profile(self.other), 404), (self.profile(None, enabled=False), 409)):
+            response = self.client.put(path, json=payload | {"profiles": profiles | {"review": candidate}})
+            self.assertEqual(response.status_code, expected)
+        self.assertEqual(self.client.put(path, json=payload | {"profiles": self.draft["profiles"]}).status_code, 409)
+        self.assertEqual(self.get(), self.draft)
+        current = self.start()
+        busy = payload | {"revision": current["revision"]}
+        self.assertEqual(self.client.put(path, json=busy).status_code, 409)
+        paused = self.action("pause")
+        self.assertEqual(self.client.put(path, json=busy).status_code, 409)
+        self.assertEqual(self.get(), paused)
+        stopped = self.action("cancel")
+        changed = self.client.put(path, json=busy)
+        self.assertEqual(changed.status_code, 200)
+        self.assertEqual(changed.json()["run"], stopped["run"])
+        self.assertEqual(changed.json()["profiles"], profiles)
+        self.model.assert_not_called()
+
+    def test_only_one_concurrent_reassignment_wins_without_touching_publication_or_content(self):
+        self.edit("world", "不可改的规则", "accepted")
+        self.publish(["world"])
+        before = self.edit("concept", "修订中的核心创意")
+        self.assertTrue(before["modules"]["world"]["stale"])
+        barrier = Barrier(2)
+
+        def assign(stage):
+            barrier.wait(timeout=5)
+            return self.client.put(self.url + "/profiles", json={
+                "revision": before["revision"], "confirm_update": True,
+                "profiles": before["profiles"] | {stage: self.editor},
+            })
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(assign, ("plot", "characters")))
+        self.assertCountEqual([response.status_code for response in responses], [200, 409])
+        updated, = [response.json() for response in responses if response.is_success]
+        self.assertEqual(self.get(), updated)
+        self.assertNotEqual(updated["profiles"], before["profiles"])
+        self.assertEqual(updated, before | {
+            "revision": before["revision"] + 1, "updated_at": updated["updated_at"], "profiles": updated["profiles"],
+        })
+        with main.database() as connection:
+            row, = connection.execute("SELECT target_id, details FROM audit_events WHERE action='blueprint.profiles_updated'")
+            self.assertEqual(row[0], updated["id"])
+            self.assertEqual(json.loads(row[1]), {"novel_id": self.novel, "revision": updated["revision"]})
+        self.scheduled.assert_not_called()
+        self.model.assert_not_called()
+
+    def test_import_requires_new_assignments_and_preserves_independent_draft_and_publication(self):
+        self.start(stage="world")
+        self.execute()
+        self.edit("world", "## 地点｜雾港\n老码头", "accepted")
+        self.publish(["world"])
+        source = self.edit("concept", "上游草稿变更")
+        self.scheduled.reset_mock()
+        self.secret.reset_mock()
+        self.model.reset_mock()
+        package = self.client.get(f"/api/novels/{self.novel}/backup").json()
+        portable, = package["blueprints"]
+        self.assertEqual(portable, {key: value for key, value in source.items() if key not in ("run", "profiles")})
+        for excluded in (self.editor, self.writer, source["run"]["id"], "内部创作指令", "local-test-only", "grants_json"):
+            self.assertNotIn(excluded, json.dumps(package, ensure_ascii=False))
+        preview = self.post("/api/backups/preview", package)
+        self.assertEqual(preview["blueprints"], 1)
+        self.assertNotIn("上游草稿变更", json.dumps(preview, ensure_ascii=False))
+        restored = self.post("/api/backups/restore", package, 201)
+        book = "/api/novels/" + restored["id"]
+        copied, = self.client.get(book + "/blueprints").json()
+        self.assertNotEqual(copied["id"], source["id"])
+        path = book + "/blueprints/" + copied["id"]
+        self.assertEqual(copied, source | {"id": copied["id"], "novel_id": restored["id"],
+                                          "run": None, "profiles": dict.fromkeys(STAGES, "")})
+        self.assertEqual(self.client.get(path + "/adoption").json()["items"][0]["name"], "雾港")
+        generation = {"revision": copied["revision"], "confirm_run": True, "stage": "world"}
+        self.post(path + "/generate", generation, 409)
+        self.assertEqual(self.client.get(path).json(), copied)
+        rebind = {"revision": copied["revision"], "profiles": self.input["profiles"], "confirm_update": True}
+        self.assertEqual(self.client.put(path + "/profiles", json=rebind).status_code, 404)
+        writer = self.profile(restored["id"])
+        rebind["profiles"] = {stage: self.editor if stage == "review" else writer for stage in STAGES}
+        response = self.client.put(path + "/profiles", json=rebind)
+        self.assertEqual(response.status_code, 200, response.text)
+        updated = response.json()
+        self.assertEqual(updated["modules"], source["modules"])
+        self.assertEqual(updated["published"], source["published"])
+        self.assertEqual(updated["revision"], source["revision"] + 1)
+        self.assertEqual(self.get(), source)
+        self.scheduled.assert_not_called()
+        self.secret.assert_not_called()
+        self.model.assert_not_called()
+        self.post(path + "/generate", generation, 409)
+        started = self.post(path + "/generate", generation | {"revision": updated["revision"]}, 202)
+        self.assertEqual(started["run"]["status"], "queued")
+        self.assertNotEqual(started["run"]["id"], source["run"]["id"])
+        self.scheduled.assert_called_once()
+
+    def test_backup_rejects_forged_bindings_cross_book_collisions_and_rolls_back_the_entire_copy(self):
+        path = f"/api/novels/{self.novel}/backup"
+        package = self.client.get(path).json()
+        original, = package["blueprints"]
+        without = {key: value for key, value in package.items() if key != "blueprints"}
+        def record_counts():
+            with main.database() as connection:
+                return tuple(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                             for table in ("novels", "chapters", "book_blueprints", "audit_events"))
+
+        before = record_counts()
+        variants = [without, package | {"version": 26}, package | {"blueprints": [original, original]}]
+        for overrides in ({"id": package["chapters"][0]["id"]}, {"novel_id": self.other},
+                          {"profiles": self.input["profiles"]}, {"grants_json": "{}"}, {"run": None},
+                          {"published": {"revision": 2, "created_at": "today", "modules": {"world": "无效"}}}):
+            variants.append(package | {"blueprints": [original | overrides]})
+        for index, forged in enumerate(variants):
+            with self.subTest(index=index):
+                self.post("/api/backups/preview", forged, 422)
+                self.post("/api/backups/restore", forged, 422)
+        with main.database() as connection:
+            connection.execute("CREATE TEMP TRIGGER abort_blueprint BEFORE INSERT ON book_blueprints "
+                               "BEGIN SELECT RAISE(ABORT, 'stop'); END")
+            with self.assertRaises(sqlite3.IntegrityError):
+                restore_backup(connection, package)
+            self.assertFalse(connection.execute("SELECT 1 FROM audit_events WHERE action='backup.restored'").fetchall())
+        self.assertEqual(record_counts(), before)
+        legacy = without | {"version": 26}
+        self.assertEqual(self.post("/api/backups/preview", legacy)["blueprints"], 0)
+        copy = self.post("/api/backups/restore", legacy, 201)
+        self.assertEqual(self.client.get(f"/api/novels/{copy['id']}/blueprints").json(), [])
+        with main.database() as connection:
+            connection.execute("UPDATE book_blueprints SET modules_json='{}' WHERE id=?", (original["id"],))
+        self.assertEqual(self.client.get(path).status_code, 409)
+
+    def test_disallow_invalid_blueprint_text_before_it_can_break_export(self):
+        self.post(self.base, self.input | {"world": "港\x00口"}, 422)
+        self.edit("concept", "灯\x00塔", expected=422)
+        self.model.return_value = "海\x00港"
+        self.start(stage="concept")
+        draft = self.execute()
+        self.assertEqual(draft["run"]["status"], "failed")
+        self.assertEqual(draft["modules"], self.draft["modules"])
+        self.assertEqual(self.client.get(f"/api/novels/{self.novel}/backup").status_code, 200)
 
     def test_six_stage_draft_partial_publish_and_rejected_material_exclusion(self):
         with main.unit_of_work() as work:
@@ -157,8 +314,8 @@ class BlueprintApiTests(unittest.TestCase):
         latest = self.execute()
         self.assertEqual(latest["published"], saved)
         self.assertEqual(latest["modules"]["plot"]["content"], "新剧情")
-        self.assertNotIn("已否决的旧规则", self.model.await_args.args[3])
-        self.assertNotIn("稿件·characters", self.model.await_args.args[3])
+        self.assertNotIn("已否决的旧规则", self.model.await_args_list[-1].args[3])
+        self.assertNotIn("稿件·characters", self.model.await_args_list[-1].args[3])
         self.assertEqual(self.model.await_count, 7)
         with main.unit_of_work() as work:
             self.assertEqual(list(work.session.execute(select(Chapter.id, Chapter.content, Chapter.revision))), before)
@@ -310,9 +467,9 @@ class BlueprintApiTests(unittest.TestCase):
         self.secret.side_effect = lambda reference: "named-test" if reference.startswith("agent-provider-") else "default-test"
         self.start(stage="world")
         self.assertEqual(self.execute()["run"]["status"], "completed")
-        self.assertEqual(self.model.await_args.args[1]["model"], "stage-model")
-        self.assertEqual(self.model.await_args.args[1]["api_key"], "named-test")
-        self.assertEqual(self.model.await_args.args[4], 832)
+        self.assertEqual(self.model.await_args_list[-1].args[1]["model"], "stage-model")
+        self.assertEqual(self.model.await_args_list[-1].args[1]["api_key"], "named-test")
+        self.assertEqual(self.model.await_args_list[-1].args[4], 832)
         self.edit("concept", "字" * 18000)
         self.start(stage="world")
         self.assertIn("上下文预算", self.execute()["run"]["error"])
