@@ -53,9 +53,14 @@ BLUEPRINT = {
         "## 时间线｜双门之夜\n类型：全局\n事件：北门交接、抵达南门\n"
         "## 时间线｜信使行程\n类型：人物\n范围：小岚\n事件：北门交接、抵达南门\n"
         "## 伏笔｜钥匙上的缺口\n描述：钥匙缺了半齿。\n表层含义：年久磨损\n真实含义：失踪守卫的识别印记\n重要程度：5\n"
-        "关联人物：小岚\n关联事件：北门交接\n关联时间线：信使行程",
+        "关联人物：小岚\n关联事件：北门交接\n关联时间线：信使行程\n埋设章节：第二章 交钥匙\n计划回收章节：第三章 南门",
     ),
-    "chapters": ("planner", "第一章 接信\n第二章 交钥匙\n第三章 南门"),
+    "chapters": (
+        "planner", "## 分卷｜双门夜信\n摘要：送信人与失踪的守卫。\n"
+        "## 章节｜第一章 · 故事的开始\n所属卷：双门夜信\n摘要：接下委托。\n"
+        "## 章节｜第二章 交钥匙\n所属卷：双门夜信\n摘要：小岚在北门交还钥匙。\n"
+        "## 章节｜第三章 南门\n所属卷：双门夜信\n摘要：信使赶到南门，听见鼓声。",
+    ),
     "review": ("editor", "建议复核第三章开门方式。"),
 }
 PRIVATE = "林岚暗中替守卫保管家书。"
@@ -280,6 +285,9 @@ class AgentJourneyTests(unittest.TestCase):
         self.assert_fields(clue, title="钥匙上的缺口", revision=1, status="open", importance=5, notes="",
                            description="钥匙缺了半齿。", surface_meaning="年久磨损", true_meaning="失踪守卫的识别印记",
                            actual_resolution_chapter_id=None)
+        _, setup, resolution = self.get(book)["chapters"]
+        self.assert_fields(clue, setup_chapter_id=setup["id"], planned_resolution_chapter_id=resolution["id"],
+                           setup_chapter_title="第二章 交钥匙", planned_resolution_chapter_title="第三章 南门")
         event, = [row for row in self.get(book + "/story-events") if row["title"] == "北门交接"]
         line, = [row for row in self.get(book + "/timelines") if row["name"] == "信使行程"]
         self.assertCountEqual(clue["links"], [
@@ -289,15 +297,30 @@ class AgentJourneyTests(unittest.TestCase):
         ])
         return clue["id"]
 
+    def assert_outline(self, book):
+        directory = self.get(book + "/volumes")
+        first, second, third = directory["chapters"]
+        volume, = directory["volumes"]
+        self.assert_fields(volume, title="双门夜信", summary="送信人与失踪的守卫。", chapter_ids=[second["id"], third["id"]])
+        for chapter, title, summary in ((second, "第二章 交钥匙", "小岚在北门交还钥匙。"),
+                                        (third, "第三章 南门", "信使赶到南门，听见鼓声。")):
+            version = self.get("/chapters/" + chapter["id"] + "/history")[-1]
+            self.assert_fields(version, title=title, revision=1, summary=summary, content="", status="草稿", source="manual")
+        self.assertNotIn(first["id"], volume["chapter_ids"])
+        return volume
+
     def adopt_blueprint(self, blueprint):
         path = self.book + "/blueprints/" + blueprint["id"] + "/adoption"
         preview = self.get(path)
-        self.assertEqual(preview["warnings"], [])
+        self.assertEqual(len(preview["warnings"]), 1)
+        self.assertIn("不写入正文", preview["warnings"][0])
+        original, = self.get(self.book)["chapters"]
         initial = [item for item in preview["items"] if item["kind"] != "剧情连线"]
         self.assertEqual([item["name"] for item in initial if not item["blocked"]],
-                         ["南门", "小岚", "沈默", "双门送信", "守卫的信", "南门的鼓"])
+                         ["南门", "小岚", "沈默", "双门送信", "守卫的信", "南门的鼓", "双门夜信"])
         blocked = {item["name"]: item["key"] for item in initial if item["blocked"]}
-        self.assertEqual(set(blocked), {"双门城", "委托", *MEMBERSHIPS, "北门交接", "抵达南门", "双门之夜", "信使行程", "钥匙上的缺口"})
+        self.assertEqual(set(blocked), {"双门城", "委托", *MEMBERSHIPS, "北门交接", "抵达南门", "双门之夜", "信使行程",
+                                        "钥匙上的缺口", original["title"], "第二章 交钥匙", "第三章 南门"})
         blocked_edges = [item for item in preview["items"] if item["kind"] == "剧情连线"]
         self.assertEqual(len(blocked_edges), len(ROUTES))
         self.assertTrue(all(item["blocked"] for item in blocked_edges))
@@ -320,16 +343,24 @@ class AgentJourneyTests(unittest.TestCase):
         self.assertEqual(len(lines), 3)
         for name in ("双门送信", "守卫的信", "南门的鼓"):
             self.assert_fields(lines[name], id=created[name], kind="主线" if name == "双门送信" else "支线")
+        volume, = self.get(self.book + "/volumes")["volumes"]
+        self.assert_fields(volume, id=created["双门夜信"], chapter_ids=[])
+        self.assertEqual(self.get(self.book)["chapters"], [original])
         network = self.book + "/character-relationships"
         self.assertEqual(self.get(network), [])
         available = [item for item in self.get(path)["items"] if not item["blocked"]]
-        self.assertCountEqual([item["kind"] for item in available], ["地图", "人物关系", "故事事件", "故事事件",
+        self.assertCountEqual([item["kind"] for item in available], ["地图", "人物关系", "故事事件", "故事事件", "章节", "章节",
                                                                   *(["剧情节点"] * len(MEMBERSHIPS))])
         for item in available:
             self.assertNotEqual(item["key"], blocked[item["name"]])
         confirmed = self.request("POST", path, json=payload | {"keys": [item["key"] for item in available]})
         by_name = {row["name"]: row for row in confirmed["created"]}
         created_map, created_relation = by_name["双门城"], by_name["委托"]
+        first, second, third = self.get(self.book)["chapters"]
+        self.assertEqual(first, original)
+        self.assertEqual(self.assert_outline(self.book)["id"], volume["id"])
+        for chapter in (second, third):
+            self.assert_fields(chapter, id=by_name[chapter["title"]]["id"], status="草稿", revision=1, content="")
         created_nodes = [by_name[name] for name in MEMBERSHIPS]
         self.assertEqual(self.get(self.book + "/timelines"), [])
         self.assertCountEqual([event["id"] for event in self.get(self.book + "/story-events")],
@@ -405,14 +436,13 @@ class AgentJourneyTests(unittest.TestCase):
 
     def write_manuscript(self, blueprint):
         gate, hero, event = self.adopt_blueprint(blueprint)
-        modules = blueprint["published"]["modules"]
-        initial, = self.get(self.book)["chapters"]
-        titles = modules["chapters"].splitlines()
+        initial, middle, ending = self.get(self.book)["chapters"]
         first = self.request("PATCH", "/chapters/" + initial["id"], json={
-            "revision": initial["revision"], "title": titles[0], "content": FIRST, "status": "已完成",
+            "revision": initial["revision"], "title": "第一章 接信", "content": FIRST, "status": "已完成",
         })
-        second = self.create(self.book + "/chapters", title=titles[1], content=SECOND, source="manual")
-        third = self.create(self.book + "/chapters", title=titles[2], content=ORIGINAL, source="manual")
+        second, third = [self.request("PATCH", "/chapters/" + draft["id"], json={
+            "revision": draft["revision"], "title": draft["title"], "content": text, "source": "manual",
+        }) for draft, text in ((middle, SECOND), (ending, ORIGINAL))]
         self.assertEqual([chapter["id"] for chapter in self.get(self.book)["chapters"]],
                          [first["id"], second["id"], third["id"]])
         return first, second, third, gate, hero, event
@@ -524,8 +554,8 @@ class AgentJourneyTests(unittest.TestCase):
         detail = self.get(self.book + detail_path)
         self.assert_fields(detail, chapter_id=third["id"], chapter_title=third["title"], task_id=writer["id"],
                            agent_profile_id=self.profiles["writer"]["id"], reason=REVIEW, evidence=evidence,
-                           original_content=ORIGINAL, suggested_content=SUGGESTED, base_revision=1,
-                           current_revision=1, status="pending", is_stale=False)
+                           original_content=ORIGINAL, suggested_content=SUGGESTED, base_revision=2,
+                           current_revision=2, status="pending", is_stale=False)
         difference = unified_diff(detail["original_content"].splitlines(keepends=True),
                                   detail["suggested_content"].splitlines(keepends=True), n=0)
         self.assertEqual(list(difference)[2:], [
@@ -551,7 +581,7 @@ class AgentJourneyTests(unittest.TestCase):
         self.assertEqual(len(adoptions), 4)
         summaries = {entry["id"] for entry in adoptions}
         batches = [event for event in self.get("/audit-events", limit=200) if event["id"] in summaries]
-        self.assertCountEqual([entry["details"]["count"] for entry in batches], [6, 8, 6, 1])
+        self.assertCountEqual([entry["details"]["count"] for entry in batches], [7, 10, 6, 1])
         for entry in adoptions:
             self.assertNotIn("count", entry["details"])
             self.assertEqual(entry["target_id"], blueprint["id"])
@@ -564,9 +594,9 @@ class AgentJourneyTests(unittest.TestCase):
             ("blueprint.accepted_all", blueprint, {"revision": generated_revision + 2}),
             ("blueprint.published", blueprint, {"revision": blueprint["revision"]}),
             ("run.created", run, {}), ("run.completed", run, {}),
-            ("proposal.created", proposal, {"base_revision": 1}), ("proposal.applied", chapter, {"revision": 2}),
-            ("proposal.approve", proposal, {"base_revision": 1, "result_revision": 2}),
-            ("decision.proposal_recorded", decision, {"revision": 1}), ("chapter.restored", chapter, {"revision": 3}),
+            ("proposal.created", proposal, {"base_revision": 2}), ("proposal.applied", chapter, {"revision": 3}),
+            ("proposal.approve", proposal, {"base_revision": 2, "result_revision": 3}),
+            ("decision.proposal_recorded", decision, {"revision": 1}), ("chapter.restored", chapter, {"revision": 4}),
         ):
             with self.subTest(action=action):
                 matches = [event for event in events if event["action"] == action]
@@ -584,15 +614,16 @@ class AgentJourneyTests(unittest.TestCase):
         manuscript = self.write_manuscript(blueprint)
         second, third = manuscript[1:3]
         history = "/chapters/" + third["id"] + "/history"
-        original, = self.get(history)
-        self.assert_fields(original, source="manual", revision=1, content=ORIGINAL)
+        original, outline = self.get(history)
+        self.assert_fields(original, source="manual", revision=2, content=ORIGINAL)
+        self.assert_fields(outline, revision=1, content="", summary="信使赶到南门，听见鼓声。")
         before = self.get(self.book)
         run = self.run_review(*manuscript)
         self.assertEqual(self.get(self.book)["chapters"], before["chapters"])
         proposal = self.submit_proposal(run, second, third)
-        self.assertEqual(self.get(history), [original])
+        self.assertEqual(self.get(history), [original, outline])
         self.assert_fields(self.get(self.book), chapters=before["chapters"], entities=before["entities"])
-        return blueprint, run, proposal, before, original
+        return blueprint, run, proposal, before, original, outline
 
     def assert_restored_story(self, book, blueprint, copied):
         restored = self.get(book)
@@ -602,10 +633,11 @@ class AgentJourneyTests(unittest.TestCase):
         self.assertEqual(self.get(book + "/proposals"), [])
         self.assertEqual(self.get("/agent-studio/teams", novel_id=restored["id"]), [])
         first, second, third = restored["chapters"]
+        self.assert_outline(book)
         self.assertEqual([first["content"], second["content"], third["content"]], [FIRST, SECOND, ORIGINAL])
         versions = self.get("/chapters/" + third["id"] + "/history")
         self.assertEqual([(item["revision"], item["source"], item["content"]) for item in versions], [
-            (3, "restore", ORIGINAL), (2, "agent", SUGGESTED), (1, "manual", ORIGINAL),
+            (4, "restore", ORIGINAL), (3, "agent", SUGGESTED), (2, "manual", ORIGINAL), (1, "manual", ""),
         ])
         summary, = self.get(book + "/decisions")["items"]
         decision = self.get(book + "/decisions/" + summary["id"])
@@ -665,7 +697,7 @@ class AgentJourneyTests(unittest.TestCase):
                 self.client = stack.enter_context(TestClient(main.app))
                 options = {"content": raw, "headers": {"Content-Type": "application/" + kind}}
                 preview = self.request("POST", "/backups/preview", **options)
-                self.assert_fields(preview, blueprints=1, chapters=3, chapter_versions=6, entities=3, world_maps=1,
+                self.assert_fields(preview, blueprints=1, chapters=3, chapter_versions=8, volumes=1, entities=3, world_maps=1,
                                    world_map_versions=1, plot_nodes=4, plot_edges=4, plot_lines=3, plot_node_lines=6,
                                    story_events=2, story_timelines=2, foreshadowings=1,
                                    plot_node_versions=1, decision_records=1, decision_links=2, same_title_count=0)
@@ -687,29 +719,29 @@ class AgentJourneyTests(unittest.TestCase):
                     self.assertEqual([row[0] for row in connection.execute("SELECT id FROM novels")], [copy_id])
 
     def test_author_reviews_blueprint_then_approves_and_restores_third_chapter(self):
-        blueprint, run, proposal, before, original = self.pending_review()
+        blueprint, run, proposal, before, original, outline = self.pending_review()
         third = before["chapters"][2]
         history = "/chapters/" + third["id"] + "/history"
         approval = {"decision": "approve", "target_revision": proposal["base_revision"], "reason": APPROVAL}
         path = "/proposals/" + proposal["id"]
-        self.request("POST", path + "/decision", 409, json=approval | {"target_revision": 2})
+        self.request("POST", path + "/decision", 409, json=approval | {"target_revision": 1})
         self.request("POST", path + "/decision", 422, json=approval | {"content": "未审阅的另一份稿件"})
         self.assertEqual(self.get(self.book + "/decisions")["total"], 0)
         self.assertEqual(self.get(self.book + path), proposal)
-        self.assertEqual(self.get(history), [original])
+        self.assertEqual(self.get(history), [original, outline])
         self.assert_fields(self.get(self.book), chapters=before["chapters"], entities=before["entities"])
         approved = self.request("POST", path + "/decision", json=approval)
         self.assert_fields(approved, status="approved", decision_type="approve", decision_reason=APPROVAL,
-                           accepted_content=SUGGESTED, current_revision=2)
+                           accepted_content=SUGGESTED, current_revision=3)
         self.request("POST", path + "/decision", 409, json=approval)
         self.assert_fields(self.get(self.book + "/proposal-inbox"), pending_count=0, total=1)
         chapters = self.get(self.book)["chapters"]
         self.assertEqual(chapters[:2], before["chapters"][:2])
-        self.assert_fields(chapters[2], id=third["id"], revision=2, content=SUGGESTED,
+        self.assert_fields(chapters[2], id=third["id"], revision=3, content=SUGGESTED,
                            title=third["title"], status=third["status"])
-        applied, previous = self.get(history)
-        self.assertEqual(previous, original)
-        self.assert_fields(applied, source="agent", revision=2, content=SUGGESTED)
+        applied, previous, plan = self.get(history)
+        self.assertEqual([previous, plan], [original, outline])
+        self.assert_fields(applied, source="agent", revision=3, content=SUGGESTED)
         decisions = self.get(self.book + "/decisions", target_type="proposal", target_id=proposal["id"])
         self.assertEqual(decisions["total"], 1)
         decision_path = self.book + "/decisions/" + decisions["items"][0]["id"]
@@ -719,24 +751,24 @@ class AgentJourneyTests(unittest.TestCase):
         self.assertCountEqual([(link["target_type"], link["target_id"]) for link in decision["links"]],
                               [("chapter", third["id"]), ("proposal", proposal["id"])])
         restore = f"/chapters/{third['id']}/versions/{original['id']}/restore"
-        self.request("POST", restore, 409, json={"revision": 1})
-        restored = self.request("POST", restore, json={"revision": 2})
-        self.assert_fields(restored, content=ORIGINAL, revision=3, id=third["id"])
+        self.request("POST", restore, 409, json={"revision": 2})
+        restored = self.request("POST", restore, json={"revision": 3})
+        self.assert_fields(restored, content=ORIGINAL, revision=4, id=third["id"])
         self.assertFalse(main.WORKERS)
         self.lifespan.close()
         self.client = self.lifespan.enter_context(TestClient(main.app))
         self.assertEqual(self.get(self.book + "/blueprints"), [blueprint])
         self.assertEqual(self.get("/runs/" + run["id"]), run)
-        current, accepted, initial = self.get(history)
-        self.assert_fields(current, source="restore", revision=3, content=ORIGINAL)
-        self.assertEqual([accepted, initial], [applied, original])
-        self.assertEqual(len({current["id"], accepted["id"], initial["id"]}), 3)
+        current, accepted, initial, plan = self.get(history)
+        self.assert_fields(current, source="restore", revision=4, content=ORIGINAL)
+        self.assertEqual([accepted, initial, plan], [applied, original, outline])
+        self.assertEqual(len({current["id"], accepted["id"], initial["id"], plan["id"]}), 4)
         self.assert_fields(self.get(self.book + path), status="approved", accepted_content=SUGGESTED,
-                           current_revision=3, evidence=proposal["evidence"], decision_reason=APPROVAL)
+                           current_revision=4, evidence=proposal["evidence"], decision_reason=APPROVAL)
         self.assertEqual(self.get(decision_path), decision)
         final = self.get(self.book)
         self.assertEqual(final["chapters"][:2], before["chapters"][:2])
-        self.assert_fields(final["chapters"][2], revision=3, content=ORIGINAL)
+        self.assert_fields(final["chapters"][2], revision=4, content=ORIGINAL)
         self.assertEqual(final["entities"], before["entities"])
         self.assertEqual(self.get(self.other_book), self.other_before)
         self.assertEqual(self.get(self.other_book + "/decisions")["total"], 0)
@@ -748,16 +780,16 @@ class AgentJourneyTests(unittest.TestCase):
         self.assertFalse(main.REPORT_WORKERS)
 
     def test_new_author_text_blocks_stale_approval_and_review_stays_a_proposal(self):
-        blueprint, run, proposal, before, original = self.pending_review()
+        blueprint, run, proposal, before, original, outline = self.pending_review()
         chapter = before["chapters"][2]
         chapter_path = "/chapters/" + chapter["id"]
         path = "/proposals/" + proposal["id"]
         edited = self.request("PATCH", chapter_path, json={
             "title": chapter["title"], "revision": chapter["revision"], "content": AUTHOR_EDIT, "source": "manual",
         })
-        self.assert_fields(edited, content=AUTHOR_EDIT, revision=2)
+        self.assert_fields(edited, content=AUTHOR_EDIT, revision=3)
         stale = self.get(self.book + path)
-        self.assert_fields(stale, status="pending", is_stale=True, base_revision=1, current_revision=2,
+        self.assert_fields(stale, status="pending", is_stale=True, base_revision=2, current_revision=3,
                            original_content=ORIGINAL, suggested_content=SUGGESTED, current_content=AUTHOR_EDIT)
         for revision in (stale["base_revision"], stale["current_revision"]):
             self.request("POST", path + "/decision", 409, json={"decision": "approve", "target_revision": revision})
@@ -780,14 +812,14 @@ class AgentJourneyTests(unittest.TestCase):
         self.assert_fields(source, type="chapter", id=chapter["id"])
         self.assert_fields(source["content"], content=AUTHOR_EDIT, previous_suggestion=SUGGESTED)
         self.assert_fields(self.get(self.book + path)["reanalysis"], run_id=review["id"], status="completed",
-                           target_revision=2, output=REANALYSED, replacement_id=None)
+                           target_revision=3, output=REANALYSED, replacement_id=None)
         self.assert_fields(self.get(self.book + "/proposal-inbox"), pending_count=1, total=1)
         self.assertEqual(self.get(self.book + "/decisions")["total"], 0)
         self.assertEqual([item["run_id"] for item in self.get(self.book + "/proposal-sources")], [run["id"]])
         promote = review_path + "/" + review["id"] + "/replacement"
         new_proposal = self.create(promote, **target)
         self.request("POST", promote, 409, json=target)
-        self.assert_fields(new_proposal, status="pending", task_id=task["id"], base_revision=2,
+        self.assert_fields(new_proposal, status="pending", task_id=task["id"], base_revision=3,
                            original_content=AUTHOR_EDIT, suggested_content=REANALYSED, reason=reason)
         replaced = self.get(self.book + path)
         self.assert_fields(replaced, status="superseded", original_content=ORIGINAL, suggested_content=SUGGESTED)
@@ -800,10 +832,11 @@ class AgentJourneyTests(unittest.TestCase):
         self.assert_fields(self.get(self.book + "/proposal-inbox"), pending_count=0, total=2)
         self.assertCountEqual([item["status"] for item in self.get(self.book + "/decisions")["items"]],
                               ["superseded", "rejected"])
-        latest, initial = self.get(chapter_path + "/history")
-        self.assert_fields(latest, source="manual", revision=2, content=AUTHOR_EDIT)
+        latest, initial, plan = self.get(chapter_path + "/history")
+        self.assertEqual(plan, outline)
+        self.assert_fields(latest, source="manual", revision=3, content=AUTHOR_EDIT)
         self.assertEqual(initial, original)
-        self.assert_fields(self.get(self.book)["chapters"][2], revision=2, content=AUTHOR_EDIT)
+        self.assert_fields(self.get(self.book)["chapters"][2], revision=3, content=AUTHOR_EDIT)
         self.assertEqual(self.get(self.book + "/blueprints"), [blueprint])
         actions = [event["action"] for event in self.get("/audit-events", novel_id=self.novel_id, limit=200)]
         self.assertNotIn("proposal.applied", actions)

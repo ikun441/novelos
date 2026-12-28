@@ -7,6 +7,8 @@ export const RELATION_POLICY = "关系项只新增当前关系，不会自动创
 export const NODE_POLICY = "剧情节点以草稿新建，不自动连线。若有归属，请先建立对应剧情线，再刷新列表勾选节点。";
 export const EDGE_POLICY = "请先为起点和终点建档，再勾选连线。条件说明只保存文字，不会执行。";
 const timePolicy = "请先建立相关人物和地点，再创建故事事件。时间线按所列顺序关联已有事件，不改变事件的世界时间。";
+const volumePolicy = "分卷按蓝图顺序追加到目录末尾，不会移动已有章节。请先建立所属卷，再勾选对应章节。";
+const chapterPolicy = "新章节按蓝图顺序追加为空白草稿。摘要仅保存在首个版本，不写入正文。";
 const cluePolicy = "请先建立关联的人物、事件、时间线和章节。伏笔一律以「未回收」建档，正式回收须由作者另行确认。";
 const clueLinks = new Map([["关联人物", 80], ["关联事件", 160], ["关联时间线", 120]]);
 const clueText = new Map([["描述", 12000], ["表层含义", 4000], ["真实含义", 4000], ["埋设章节", 120], ["计划回收章节", 120]]);
@@ -20,11 +22,12 @@ const nodeKinds = new Set(["开端", "转折", "冲突", "揭示", "高潮", "�
 const nodeFields = new Set(["节点类型", "等级", "说明", "剧情线"]);
 export const RELATION_DETAILS = ["甲方认知", "乙方认知", "开始时间", "变化原因"] as const;
 const relationFields = new Set(["人物甲", "人物乙", "关系强度", "是否公开", ...RELATION_DETAILS]);
-export const adoptionLabels = { world: "世界观", characters: "人物", plot: "剧情线" } as const;
+export const adoptionLabels = { world: "世界观", characters: "人物", plot: "剧情线", chapters: "章节规划" } as const;
 type AdoptionStage = keyof typeof adoptionLabels;
 const kinds: Record<AdoptionStage, string[]> = {
   world: ["世界规则", "地点", "势力", "历史", "设定", "组织", "地图"],
   characters: ["角色", "人物关系"],
+  chapters: ["分卷", "章节"],
   plot: ["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义", "剧情节点", "剧情连线", "故事事件", "时间线", "伏笔"],
 };
 
@@ -116,6 +119,20 @@ function validClue({ name, fields }: AdoptionItem) {
   return links <= 100;
 }
 
+function validChapterItem({ stage, kind, name, fields, content }: AdoptionItem) {
+  if (stage !== "chapters") return true;
+  const { 摘要, 所属卷 } = fields;
+  if (kind === "分卷") {
+    if (!fits(name, 100) || Object.keys(fields).some(label => label !== "摘要")) return false;
+    if (摘要 !== undefined) return fits(摘要, 4000) && content.includes(摘要);
+    const heading = content.trim().replace(/[ \t]+#+$/, "").match(/^##[ \t]+分卷[ \t]*[｜|](.*)$/u);
+    return heading?.[1].trim() === name;
+  }
+  return kind === "章节" && fits(name, 120) && fits(摘要, 500) && content.includes(摘要) &&
+    (所属卷 === undefined || (fits(所属卷, 100) && content.includes(所属卷))) &&
+    Object.keys(fields).every(label => label === "摘要" || label === "所属卷");
+}
+
 function validPlotItem(item: AdoptionItem) {
   const { stage, kind, name, fields } = item;
   if (stage !== "plot") return true;
@@ -151,6 +168,8 @@ function validCharacterItem({ stage, kind, name, content, fields }: AdoptionItem
 }
 
 export function adoptionHeading({ stage, kind, name, fields }: AdoptionItem) {
+  if (kind === "分卷") return { label: kind, title: name, detail: "新增空卷" };
+  if (kind === "章节") return { label: kind, title: name, detail: (fields.所属卷 || "未分卷") + " · 空白草稿" };
   if (kind === "伏笔") {
     const plan = fields.计划回收章节 ? " · 计划回收：" + fields.计划回收章节 : "";
     return { label: kind, title: name, detail: "未回收 · 重要度 " + fields.重要程度 + "/5" + plan };
@@ -187,6 +206,8 @@ export function adoptionGuidance(entries: AdoptionItem[]) {
   if (kinds.has("剧情节点")) rules.push(NODE_POLICY);
   if (kinds.has("剧情连线")) rules.push(EDGE_POLICY);
   if (kinds.has("故事事件") || kinds.has("时间线")) rules.push(timePolicy);
+  if (kinds.has("分卷") || entries.some(item => item.kind === "章节" && item.fields.所属卷)) rules.push(volumePolicy);
+  if (kinds.has("章节")) rules.push(chapterPolicy);
   if (kinds.has("伏笔")) rules.push(cluePolicy);
   return rules;
 }
@@ -236,7 +257,7 @@ export function checkAdoptionPreview(preview: AdoptionPreview, source: Source) {
       !source.published.modules[item.stage]?.includes(item.content) || (item.blocked !== null && !nonblank(item.blocked)) ||
       !item.fields || typeof item.fields !== "object" || Array.isArray(item.fields) ||
       Object.entries(item.fields).some(([label, value]) => !nonblank(label) || typeof value !== "string") ||
-      !validWorldItem(item) || !validCharacterItem(item) || !validPlotItem(item)) {
+      !validWorldItem(item) || !validCharacterItem(item) || !validPlotItem(item) || !validChapterItem(item)) {
       throw new Error("建档条目重复、格式无效或不属于正式快照。");
     }
     keys.add(item.key);

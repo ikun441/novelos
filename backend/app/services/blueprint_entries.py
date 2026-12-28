@@ -6,16 +6,18 @@ from typing import get_args
 
 from backend.app.schemas.blueprints import MODULE_LIMIT
 from backend.app.schemas.plot import PlotEdgeKind, PlotLineKind, PlotNodeKind, PlotNodeLevel
+from backend.app.services.blueprint_chapter_fields import CHAPTER_KIND, CHAPTER_MARKUP, VOLUME_KIND, parse_chapter_fields
 from backend.app.services.blueprint_clue_fields import FORESHADOWING_KIND, foreshadowing_fields
 from backend.app.services.blueprint_time_fields import EVENT_KIND, TIMELINE_KINDS, timeline_fields
 
-STAGE_LABELS = {"world": "世界观", "characters": "人物", "plot": "剧情"}
+STAGE_LABELS = {"world": "世界观", "characters": "人物", "plot": "剧情", "chapters": "章节规划"}
 DEFAULT_KINDS = {"world": "设定", "characters": "角色", "plot": "支线"}
 RELATIONSHIP_KIND = "人物关系"
 MAP_KIND = "地图"
 NODE_KIND = "剧情节点"
 EDGE_KIND = "剧情连线"
 ALLOWED_KINDS = {
+    "chapters": (VOLUME_KIND, CHAPTER_KIND),
     "world": ("世界规则", "地点", "势力", "历史", "设定", "组织", MAP_KIND),
     "characters": ("角色", "人物", RELATIONSHIP_KIND),
     "plot": (*get_args(PlotLineKind), NODE_KIND, EDGE_KIND, FORESHADOWING_KIND, *TIMELINE_KINDS),
@@ -130,6 +132,8 @@ def _parse_title(stage: str, title: str) -> tuple[str, str]:
         raise ValueError("简介或说明不作为建档条目")
     parts = re.split(r"[｜|]", title)
     if len(parts) == 1:
+        if stage == "chapters":
+            raise ValueError("章节规划必须使用「## 分卷｜卷名」或「## 章节｜章节名」标题")
         if stage == "characters" and title.startswith(RELATIONSHIP_KIND):
             raise ValueError("人物关系必须使用「## 人物关系｜关系类型」标题")
         if stage == "world" and re.match(r"地图(?:$|\W)", title):
@@ -149,6 +153,8 @@ def _parse_title(stage: str, title: str) -> tuple[str, str]:
             raise ValueError("分类未知或不属于本阶段")
     else:
         raise ValueError("标题含多个分类分隔符")
+    if stage == "chapters":
+        return kind, name
     if kind == RELATIONSHIP_KIND:
         if not name or len(name) > 60 or "\x00" in name:
             raise ValueError("人物关系类型为空、无效或超过 60 字")
@@ -277,6 +283,8 @@ def parse_adoption_entries(modules: dict[str, str]) -> tuple[list[dict], list[st
         if len(source) > MODULE_LIMIT:
             warnings.append(f"{label}模块超过 {MODULE_LIMIT} 字，已跳过整个模块。")
             continue
+        if stage == "chapters" and not CHAPTER_MARKUP.search(source):
+            continue
         lines = source.splitlines(keepends=True)
         if len(lines) > MAX_MODULE_LINES:
             warnings.append(f"{label}模块超过 {MAX_MODULE_LINES} 行，已跳过整个模块。")
@@ -296,12 +304,16 @@ def parse_adoption_entries(modules: dict[str, str]) -> tuple[list[dict], list[st
                 content_limit = 4000 if stage == "plot" and kind != EDGE_KIND else 20000
                 if kind in (NODE_KIND, FORESHADOWING_KIND, *TIMELINE_KINDS):
                     content_limit = MODULE_LIMIT
-                if not content.strip() or len(content) > content_limit:
+                if (not content.strip() and kind != VOLUME_KIND) or len(content) > content_limit:
                     raise ValueError(f"正文为空或超过 {content_limit} 字")
                 key = f"{stage}-{ordinal}"
                 fields = {}
                 if stage == "characters":
                     fields = _relationship_fields(visible) if kind == RELATIONSHIP_KIND else _character_fields(visible)
+                elif stage == "chapters":
+                    fields = parse_chapter_fields(kind, name, visible)
+                    if kind == VOLUME_KIND and not fields:
+                        content = lines[line_number - 1].rstrip("\r\n")
                 elif stage == "plot":
                     fields = parse_plot_fields(kind, visible)
                 elif kind == MAP_KIND:

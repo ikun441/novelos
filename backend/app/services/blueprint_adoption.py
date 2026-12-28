@@ -15,6 +15,7 @@ from backend.app.schemas.plot import PlotEdgeCreate, PlotLineCreate
 from backend.app.schemas.writing import (
     CharacterProfile, CharacterRelationshipCreate, EntityCreate, JungProfile, OceanProfile, WorldMapCreate,
 )
+from backend.app.services.blueprint_chapters import CHAPTER_KEY, ChapterAdoption, create_chapters, plan_chapters
 from backend.app.services.blueprint_clue_fields import FORESHADOWING_KIND
 from backend.app.services.blueprint_edges import EDGE_KEY, plan_edges
 from backend.app.services.blueprint_entries import (
@@ -29,7 +30,7 @@ from backend.app.services.blueprint_timelines import TIMELINE_KEY, TimelineAdopt
 
 AdoptionRecord = (
     EntityCreate | PlotLineCreate | CharacterRelationshipCreate | WorldMapCreate
-    | NodeAdoption | PlotEdgeCreate | TimelineAdoption | ForeshadowingCreate
+    | NodeAdoption | PlotEdgeCreate | TimelineAdoption | ForeshadowingCreate | ChapterAdoption
 )
 
 
@@ -118,8 +119,9 @@ def _plan(work: UnitOfWork, blueprint: BookBlueprint, expected_revision: int | N
     records.update(plan_edges(work, preview))
     records.update(plan_timelines(work, preview))
     records.update(plan_foreshadowing(work, preview))
+    records.update(plan_chapters(work, preview))
     special = {RELATIONSHIP_KIND, MAP_KIND, NODE_KIND, EDGE_KIND, FORESHADOWING_KIND, *TIMELINE_KINDS}
-    ordinary = [item for item in preview.items if item.kind not in special]
+    ordinary = [item for item in preview.items if item.stage != "chapters" and item.kind not in special]
     existing = _existing_names(work, blueprint.novel_id, ordinary)
     counts = Counter(_identity(item) for item in ordinary)
     for item in ordinary:
@@ -159,16 +161,23 @@ def adopt_entries(work: UnitOfWork, blueprint: BookBlueprint, payload: Blueprint
         raise HTTPException(409, "故事事件或时间线预览已过期，请刷新后重新勾选。")
     if any(FORESHADOWING_KEY.fullmatch(key) for key in unknown):
         raise HTTPException(409, "伏笔预览已过期，请刷新后重新勾选。")
+    if any(CHAPTER_KEY.fullmatch(key) for key in unknown):
+        raise HTTPException(409, "卷章预览已过期，请刷新后核对目录和所属卷并重新勾选。")
     if unknown:
         raise HTTPException(422, "勾选项不属于本次发布的蓝图，请重新预览。")
     if any(key not in records for key in payload.keys):
         raise HTTPException(409, "勾选项存在重名或无法建档的条目，请重新预览。")
 
+    chapter_ids = create_chapters(work, blueprint.novel_id, {
+        key: record for key, record in records.items() if isinstance(record, ChapterAdoption) and key in payload.keys
+    })
     created = []
     positions = work.plot.new_node_positions(blueprint.novel_id)
     for key in payload.keys:
         record = records[key]
-        if isinstance(record, CharacterRelationshipCreate):
+        if isinstance(record, ChapterAdoption):
+            identifier = chapter_ids[key]
+        elif isinstance(record, CharacterRelationshipCreate):
             identifier = work.characters.create_relationship(blueprint.novel_id, record.model_dump())["id"]
         elif isinstance(record, WorldMapCreate):
             identifier = work.maps.create(blueprint.novel_id, record).id

@@ -620,7 +620,7 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
   const invalid = !fullText.trim() || size > MODULE_LIMIT;
   const conflict = !!edit && (edit.revision !== item.revision || edit.original !== content);
   const title = stageLabels[stage];
-  const group = stage === "characters" ? "人物或关系" : stage === "plot" ? "剧情条目" : stage === "world" ? "设定或地图" : "段落";
+  const group = stage === "characters" ? "人物或关系" : stage === "plot" ? "剧情条目" : stage === "world" ? "设定或地图" : stage === "chapters" ? "分卷或章节" : "段落";
   const downstream = STAGES.slice(index + 1).filter(key => item.modules[key].content.trim());
 
   function begin() {
@@ -664,6 +664,12 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
       <small>只需填写标题和描述。重要程度为 1 至 5，默认 3。多项关联用顿号分隔，章节写本书完整章名，未定可省略。</small>
       <small>新伏笔默认为未回收。实际回收章节、状态和作者备注请在「伏笔追踪」中编辑。</small>
     </details>}
+    {stage === "chapters" && edit && !preview && <details className="bp-fold">
+      <summary>分卷与章节格式示例</summary>
+      <p className="bp-plain">{"## 分卷｜潮汐\n摘要：寻找失踪的船队。\n\n## 章节｜第二章 夜航\n所属卷：潮汐\n摘要：叶舟起航后发现灯塔熄灭。"}</p>
+      <small>卷摘要可省略，章摘要必填，最多 500 字。每行一个字段，未分卷的章节不写所属卷。先确认分卷，再确认章节。</small>
+      <small>新章按蓝图顺序追加为空白草稿，摘要可在章节历史首版查看。不会覆盖初始章或已有正文。</small>
+    </details>}
     {stage === "world" && edit && !preview && <details className="bp-fold">
       <summary>地图格式示例</summary>
       <p className="bp-plain">{"## 地点｜雾港\n退潮时通航。\n\n## 地图｜海湾\n区域：北岸｜礁石密布\n地点：渡口｜摆渡人值守｜绑定地点：雾港\n地点：灯塔"}</p>
@@ -690,7 +696,8 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
       </div>
       {preview ? <Preview text={fullText} label={title + "修订预览"} /> : <textarea autoFocus className="bp-editor" rows={14}
         aria-label={title + (edit.block ? "单段修订" : "全文修订")} value={edit.text} readOnly={disabled} aria-invalid={invalid}
-        placeholder={stage === "characters" ? "用 ## 姓名 分隔人物档案" : stage === "plot" ? "用 ## 分类｜名称 分隔剧情条目" : "填写模块内容，支持 Markdown"}
+        placeholder={stage === "characters" ? "用 ## 姓名 分隔人物档案" : stage === "plot" ? "用 ## 分类｜名称 分隔剧情条目"
+          : stage === "chapters" ? "用 ## 分卷｜卷名 和 ## 章节｜章名 分隔大纲" : "填写模块内容，支持 Markdown"}
         onChange={event => update({ ...edit, text: event.target.value })} />}
       <small className={invalid ? "bp-danger" : ""} role="status">
         {invalid ? "模块全文须为 1 至 32000 字。" : (edit.block ? "仅替换选中段落。" : "") + "保存后本模块转为待审阅。"}

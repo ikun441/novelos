@@ -31,7 +31,10 @@ class TimelineEntryTests(unittest.TestCase):
             "plot": f"## 故事事件 | 灯灭 ###\r\n{body}\r\n## 时间线|回港\n类型: 平行线\n事件顺序：乙， 甲\n"
                     "## 主线｜回港\n普通剧情\n## 支线\n未分类剧情",
         })
-        self.assertEqual(len(warnings), 2)
+        self.assertCountEqual(warnings, [
+            f"{stage}模块第 1 行：分类未知或不属于本阶段，已跳过该条目。"
+            for stage in ("世界观", "人物", "章节规划")
+        ])
         self.assertEqual([(item["kind"], item["name"], item["key"]) for item in items], [
             ("故事事件", "灯灭", "plot-1"), ("时间线", "回港", "plot-2"),
             ("主线", "回港", "plot-3"), ("支线", "支线", "plot-4"),

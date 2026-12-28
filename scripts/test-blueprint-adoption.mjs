@@ -558,6 +558,78 @@ test("clue dependencies block mixed submissions and refreshed bindings require n
   assert.deepEqual(prepareAdoption(source, change, true).body.keys, ["clue-new"]);
 });
 
+function outlineSample() {
+  const fixture = sample();
+  const { source, preview } = fixture;
+  const volume = { key: "volume-a", stage: "chapters", kind: "分卷", name: "潮汐", blocked: null,
+    content: "  ## 分卷 | 潮汐 ###", fields: {} };
+  const chapter = { key: "chapter-b", stage: "chapters", kind: "章节", name: "第二章 夜航", blocked: null,
+    content: "所属卷：潮汐\n章节摘要：灯塔突然熄灭。", fields: { 所属卷: "潮汐", 摘要: "灯塔突然熄灭。" } };
+  source.published.modules.chapters = volume.content + "\n## 章节｜第二章 夜航\n" + chapter.content;
+  preview.items.push(volume, chapter);
+  return { ...fixture, volume, chapter };
+}
+
+test("volumes without summaries use the exact heading and chapters disclose their empty first draft", () => {
+  const { source, preview, volume, chapter, change, result } = outlineSample();
+  const html = renderChoices(checkAdoptionPreview(preview, source));
+  assert.match(html, /潮汐<\/strong><small>新增空卷/);
+  assert.match(html, /第二章 夜航<\/strong><small>潮汐 · 空白草稿/);
+  assert.match(html, /<dt>摘要<\/dt><dd>灯塔突然熄灭。/);
+  assert.doesNotMatch(adoptionConfirmation(change).text, /空白草稿|新增空卷/);
+  change.keys = [volume.key];
+  assert.match(adoptionConfirmation(change).text, /分卷｜潮汐 · 新增空卷/);
+  change.keys = [chapter.key];
+  const dialog = adoptionConfirmation(change);
+  assert.match(dialog.text, /首个版本，不写入正文/);
+  assert.match(dialog.text, /章节｜第二章 夜航 · 潮汐 · 空白草稿/);
+  assert.doesNotMatch(dialog.text, /灯塔突然熄灭|chapter-b/);
+  assert.throws(() => prepareAdoption(source, change, false));
+  assert.deepEqual(prepareAdoption(source, change, true).body, {
+    revision: 9, published_revision: 5, keys: [chapter.key], confirm_create: true,
+  });
+  result.created = [{ id: "chapter-id", key: chapter.key, kind: chapter.kind, name: chapter.name }];
+  assert.equal(checkAdoptionResult(result, source, change), result);
+});
+
+test("chapter and volume records reject unpublished, missing, overlong and non-outline fields", () => {
+  const { source, preview, volume, chapter } = outlineSample();
+  const check = item => checkAdoptionPreview({ ...preview, items: [item] }, source);
+  for (const invalid of [{ ...volume, name: "假卷" }, { ...volume, content: "" }, { ...volume, fields: { 所属卷: "潮汐" } },
+    { ...chapter, fields: {} }, { ...chapter, stage: "plot" }, { ...chapter, kind: "分卷" }, { ...chapter, name: "章".repeat(121) }]) {
+    assert.throws(() => check(invalid));
+  }
+  for (const patch of [{ 摘要: "假摘要" }, { 所属卷: "别卷" }, { 正文: "不应写入" }, { 状态: "已完成" },
+    { 剧情节点: "灯灭" }, { 所属卷: "\n" }]) assert.throws(() => check({ ...chapter, fields: { ...chapter.fields, ...patch } }));
+  for (const [item, limit] of [[volume, 4000], [chapter, 500]]) {
+    const summary = "文".repeat(limit);
+    const content = "摘要：" + summary + "字";
+    source.published.modules.chapters += "\n" + content;
+    assert.throws(() => check({ ...item, content, fields: { 摘要: summary + "字" } }));
+    check({ ...item, content: content.slice(0, -1), fields: { 摘要: summary } });
+  }
+  delete source.published.modules.chapters;
+  assert.throws(() => check(volume));
+});
+
+test("a missing volume or changed directory cancels prior chapter consent", () => {
+  const { source, preview, volume, chapter, change } = outlineSample();
+  chapter.blocked = "请先为所属卷建档。";
+  change.keys = [volume.key, chapter.key];
+  assert.throws(() => prepareAdoption(source, change, true));
+  change.keys = [volume.key];
+  assert.deepEqual(prepareAdoption(source, change, true).body.keys, [volume.key]);
+  change.keys = [chapter.key];
+  volume.blocked = "已有同名分卷。";
+  chapter.key = "chapter-updated";
+  chapter.blocked = null;
+  assert.throws(() => prepareAdoption(source, change, true));
+  change.keys = [chapter.key];
+  assert.deepEqual(prepareAdoption(source, change, true).body.keys, [chapter.key]);
+  const standalone = { ...chapter, fields: { 摘要: chapter.fields.摘要 }, content: "章节摘要：灯塔突然熄灭。" };
+  assert.match(renderChoices(checkAdoptionPreview({ ...preview, items: [standalone] }, source)), /未分卷 · 空白草稿/);
+});
+
 test("a fenced relationship example inside a normal character does not become an adoption candidate", () => {
   const { source, preview, change } = sample();
   const role = preview.items[1];

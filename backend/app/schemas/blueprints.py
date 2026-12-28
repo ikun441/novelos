@@ -112,7 +112,7 @@ class BlueprintAdoptionRequest(BlueprintRevision):
 class BlueprintAdoptionItem(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     key: str = Field(min_length=1)
-    stage: Literal["world", "characters", "plot"]
+    stage: Literal["world", "characters", "plot", "chapters"]
     kind: str
     name: str
     content: str
