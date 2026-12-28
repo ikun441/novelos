@@ -1,5 +1,13 @@
 # NovelOS API 规范与现状
 
+## 剧情线元数据历史（v1.8.0）
+
+- GET /api/plot-lines/{id}/history：返回该剧情线持久历史，按 revision 倒序；存在但尚无历史返回空数组，不存在且无历史 404。记录含版本 id、line_id、novel_id、revision、source（update/delete/restore）、五项元数据和归档 created_at。
+- GET /api/novels/{novel_id}/plot-lines/deleted-history：仅返回本书无活动记录且最新历史为 delete 的线；结构与版本记录相同，id 是版本 ID，不是 line_id。独立于既有 plot-graph/deleted-history，后者 node/edge 契约不变。
+- POST /api/plot-lines/{id}/history/{version_id}/restore：活动线必须发送严格整数 expected_revision，已删线必须省略或发送 null。活动线恢复只改名称、类型、说明、颜色、排序，不改创建时间和当前归属；已删线保留原 ID/创建时间，以最新删除版本 +1 建立空线，不恢复节点归属。
+- 历史与路径/作品不匹配、缺记录 404/409；当前版本过期、同名占用或不存在有效墓碑 409；损坏快照/身份/未来版本 422。成功返回 PlotLineRecord 并写 story_plot_line.restored 脱敏审计，metadata_only=true。更新、删除与恢复共用 BEGIN IMMEDIATE，任一故障整批回滚。
+- 作品包升级 v29，新增必填 plot_line_versions 及预览计数，旧版只能不含或含空历史。恢复重映射版本、线身份及节点历史中的剧情线 ID；导出遇损坏/跨书记录 409，导入非法包 422，迁移缺失 503。API 不会自动调用模型，前端历史入口和会话结构逆操作继续开发。
+
 ## 运行时授权变化（v1.7.20）
 
 不新增端点。固定角色/团队 run 在任务派发、completed 复用、每次重试、错误处理、结果落库与整轮完成前核对当前档案和完整 Provider 非敏感配置；团队复查 revision、负责人、成员职责/位置/依赖。配置必须与冻结快照一致，停用、范围变化、改版、删除、损坏或替换快照均停止整轮，不自动换用最新配置或内置角色。

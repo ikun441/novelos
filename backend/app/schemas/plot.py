@@ -1,4 +1,5 @@
 """Request and response contracts for the directed story plot graph."""
+import json
 from typing import Annotated, Literal, Union
 from unicodedata import category
 
@@ -121,6 +122,60 @@ class PlotLineRecord(BaseModel):
     created_at: str
     updated_at: str
     node_count: int = 0
+
+
+class PlotLineSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    id: str = Field(min_length=1, max_length=120)
+    novel_id: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=120)
+    kind: PlotLineKind
+    description: str = Field(max_length=4000)
+    color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+    position: int = Field(ge=0, le=100000)
+    revision: int = Field(ge=1, le=2**53 - 1)
+    created_at: str = Field(min_length=1, max_length=64)
+    updated_at: str = Field(min_length=1, max_length=64)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("剧情线名称不能为空。")
+        return value
+
+
+    @classmethod
+    def parse_snapshot(cls, value: str) -> "PlotLineSnapshot":
+        def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+            fields = dict(pairs)
+            if len(fields) != len(pairs):
+                raise ValueError("剧情线历史包含重复字段。")
+            return fields
+
+        try:
+            return cls.model_validate(json.loads(value, object_pairs_hook=unique_fields))
+        except RecursionError as error:
+            raise ValueError("剧情线历史嵌套过深。") from error
+
+
+class PlotLineVersionRecord(BaseModel):
+    id: str
+    line_id: str
+    novel_id: str
+    revision: int
+    source: Literal["update", "delete", "restore"]
+    name: str
+    kind: PlotLineKind
+    description: str
+    color: str
+    position: int
+    created_at: str
+
+
+class PlotLineDeletedRecord(PlotLineVersionRecord):
+    source: Literal["delete"]
 
 
 class PlotNodeDuplicate(BaseModel):

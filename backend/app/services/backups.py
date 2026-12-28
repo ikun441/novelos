@@ -20,7 +20,7 @@ from backend.app.schemas.legacy_project_types import LegacyProjectType
 from backend.app.schemas.writing import (
     BaziProfile, CharacterProfile, CharacterStateSuggestionChanges, JungProfile, OceanProfile, WorldMapDocument,
 )
-from backend.app.schemas.plot import PlotCondition, PlotLevelsRecord, PlotNodeNotes
+from backend.app.schemas.plot import PlotCondition, PlotLevelsRecord, PlotLineSnapshot, PlotNodeNotes
 from backend.app.services.backup_blueprints import (
     BackupBlueprint, read_blueprints, restore_blueprints, validate_blueprints,
 )
@@ -38,7 +38,7 @@ from backend.app.services.backup_research_volumes import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 28
+BACKUP_VERSION = 29
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -471,6 +471,16 @@ class BackupPlotNodeVersion(StrictModel):
     created_at: StrictStr = Field(min_length=1, max_length=64)
 
 
+class BackupPlotLineVersion(StrictModel):
+    id: StrictStr = Field(min_length=1, max_length=120)
+    line_id: StrictStr = Field(min_length=1, max_length=120)
+    novel_id: StrictStr = Field(min_length=1, max_length=120)
+    revision: StrictInt = Field(ge=1, le=2**53 - 1)
+    snapshot_json: StrictStr = Field(min_length=2, max_length=100_000)
+    source: Literal["update", "delete", "restore"]
+    created_at: StrictStr = Field(min_length=1, max_length=64)
+
+
 class BackupPlotEdgeSnapshot(StrictModel):
     id: StrictStr = Field(min_length=1, max_length=120)
     novel_id: StrictStr = Field(min_length=1, max_length=120)
@@ -607,6 +617,7 @@ class BackupPackage(StrictModel):
     plot_edges: list[BackupPlotEdge] = Field(default_factory=list, max_length=200_000)
     plot_node_versions: list[BackupPlotNodeVersion] = Field(default_factory=list, max_length=500_000)
     plot_edge_versions: list[BackupPlotEdgeVersion] = Field(default_factory=list, max_length=500_000)
+    plot_line_versions: list[BackupPlotLineVersion] = Field(default_factory=list, max_length=100_000)
     foreshadowings: list[BackupForeshadowing] = Field(default_factory=list, max_length=100_000)
     foreshadowing_links: list[BackupForeshadowingLink] = Field(default_factory=list, max_length=500_000)
     volumes: list[BackupVolume] = Field(default_factory=list, max_length=500)
@@ -645,6 +656,10 @@ class BackupPackage(StrictModel):
             raise ValueError("missing blueprint data")
         if self.version < 27 and self.blueprints:
             raise ValueError("blueprints exceed declared version")
+        if self.version >= 29 and "plot_line_versions" not in self.model_fields_set:
+            raise ValueError("missing plot line history")
+        if self.version < 29 and self.plot_line_versions:
+            raise ValueError("plot line history exceeds declared version")
         for node in self.plot_nodes:
             node.validate_stored_notes(required=self.version >= 26, legacy=self.version < 26)
         return self
@@ -756,7 +771,7 @@ def build_backup(connection, novel_id):
     plot_tables = {
         "story_plot_nodes", "story_plot_edges", "story_plot_node_references",
         "story_plot_lines", "story_plot_node_lines",
-        "story_plot_node_versions", "story_plot_edge_versions",
+        "story_plot_node_versions", "story_plot_edge_versions", "story_plot_line_versions",
     }
     if any(not _table_exists(connection, table) for table in plot_tables):
         raise HTTPException(503, "剧情图迁移尚未完成，暂时无法完整备份。")
@@ -1043,6 +1058,11 @@ def build_backup(connection, novel_id):
         "FROM story_plot_lines WHERE novel_id=? ORDER BY position,name,id",
         (novel_id,),
     )]
+    plot_line_versions = [dict(row) for row in connection.execute(
+        "SELECT id,line_id,novel_id,revision,snapshot_json,source,created_at "
+        "FROM story_plot_line_versions WHERE novel_id=? ORDER BY line_id,revision,id",
+        (novel_id,),
+    )]
     plot_node_lines = [dict(row) for row in connection.execute(
         "SELECT node_id,plot_line_id,novel_id,created_at "
         "FROM story_plot_node_lines WHERE novel_id=? ORDER BY node_id,plot_line_id",
@@ -1121,6 +1141,7 @@ def build_backup(connection, novel_id):
         "plot_edges": plot_edges,
         "plot_node_versions": plot_node_versions,
         "plot_edge_versions": plot_edge_versions,
+        "plot_line_versions": plot_line_versions,
         "foreshadowings": foreshadowings,
         "foreshadowing_links": foreshadowing_links,
         **read_research_volumes(connection, novel_id),
@@ -1152,6 +1173,7 @@ def build_backup(connection, novel_id):
         "plot_edges": len(plot_edges),
         "plot_node_versions": len(plot_node_versions),
         "plot_edge_versions": len(plot_edge_versions),
+        "plot_line_versions": len(plot_line_versions),
         "volumes": len(package.volumes),
         "research_documents": len(package.research_documents),
         "research_citations": len(package.research_citations),
@@ -1192,8 +1214,11 @@ def _remap_plot_condition(condition, id_map):
 
 
 def _remap_plot_snapshot(snapshot_json, record_type, id_map, novel_id):
-    model = BackupPlotNodeSnapshot if record_type == "node" else BackupPlotEdgeSnapshot
-    snapshot = model.model_validate_json(snapshot_json).model_dump(mode="json")
+    if record_type == "line":
+        snapshot = PlotLineSnapshot.parse_snapshot(snapshot_json).model_dump(mode="json")
+    else:
+        model = BackupPlotNodeSnapshot if record_type == "node" else BackupPlotEdgeSnapshot
+        snapshot = model.model_validate_json(snapshot_json).model_dump(mode="json")
     snapshot["id"] = id_map[snapshot["id"]]
     snapshot["novel_id"] = novel_id
     if record_type == "node":
@@ -1205,7 +1230,7 @@ def _remap_plot_snapshot(snapshot_json, record_type, id_map, novel_id):
             _mapped_backup_reference(id_map, line_id, "archived-plot-line")
             for line_id in snapshot["plot_line_ids"]
         ]
-    else:
+    elif record_type == "edge":
         snapshot["source"] = id_map[snapshot["source"]]
         snapshot["target"] = id_map[snapshot["target"]]
         snapshot["condition_expression"] = _remap_plot_condition(snapshot["condition_expression"], id_map)
@@ -1386,6 +1411,25 @@ def _validate_plot_history(node_versions, edge_versions, nodes, edges, novel_id,
         edge_version_revisions.add(revision_key)
 
 
+def _validate_plot_line_history(versions, lines, novel_id):
+    current = {line.id: line.revision for line in lines}
+    revisions = set()
+    latest: dict[str, BackupPlotLineVersion] = {}
+    for version in versions:
+        key = (version.line_id, version.revision)
+        snapshot = PlotLineSnapshot.parse_snapshot(version.snapshot_json)
+        if (version.novel_id != novel_id or key in revisions
+                or (snapshot.id, snapshot.novel_id, snapshot.revision) != (version.line_id, novel_id, version.revision)):
+            raise ValueError("plot line history identity or revision mismatch")
+        if version.line_id in current and version.revision >= current[version.line_id]:
+            raise ValueError("plot line history revision exceeds the current record")
+        revisions.add(key)
+        if version.line_id not in latest or latest[version.line_id].revision < version.revision:
+            latest[version.line_id] = version
+    if any(version.line_id not in current and version.source != "delete" for version in latest.values()):
+        raise ValueError("deleted plot line history requires a tombstone")
+
+
 def _history_target_types(package, record_ids):
     types = {record_id: "other" for record_id in record_ids}
     for kind, records in (
@@ -1401,6 +1445,7 @@ def _history_target_types(package, record_ids):
     for kind, versions, identity in (
         ("node", package.plot_node_versions, "node_id"),
         ("edge", package.plot_edge_versions, "edge_id"),
+        ("plot_line", package.plot_line_versions, "line_id"),
     ):
         for version in versions:
             record_id = getattr(version, identity)
@@ -2084,6 +2129,7 @@ def _validated_package(document, *, export_connection=None):
             source_id, package.version,
         )
         _validate_plot_lines(package.plot_lines, package.plot_node_lines, package.plot_nodes, source_id)
+        _validate_plot_line_history(package.plot_line_versions, package.plot_lines, source_id)
         _validate_plot_node_references(
             package.plot_node_references, package.plot_nodes, package.entities,
             package.chapters, package.story_events, package.story_timelines,
@@ -2113,6 +2159,7 @@ def _validated_package(document, *, export_connection=None):
         ids.extend(item.id for item in package.plot_edges)
         ids.extend(version.id for version in package.plot_node_versions)
         ids.extend(version.id for version in package.plot_edge_versions)
+        ids.extend(version.id for version in package.plot_line_versions)
         ids.extend(item.id for item in package.foreshadowings)
         ids.extend(item.id for item in package.chapter_archives)
         ids.extend(item.id for item in package.volumes)
@@ -2216,6 +2263,8 @@ def restore_backup(connection, document):
         not _table_exists(connection, table) for table in ("story_plot_node_versions", "story_plot_edge_versions")
     ):
         raise HTTPException(503, "剧情图历史迁移尚未完成，暂时无法恢复此备份。")
+    if (package.version >= 29 or package.plot_line_versions) and not _table_exists(connection, "story_plot_line_versions"):
+        raise HTTPException(503, "剧情线历史迁移尚未完成，暂时无法恢复此备份。")
     if package.version >= 22 and any(not _table_exists(connection, table) for table in RESEARCH_VOLUME_TABLES):
         raise HTTPException(503, "分卷或研究资料迁移尚未完成，暂时无法恢复此备份。")
     if package.version >= 23 and any(not _table_exists(connection, table) for table in BRANCH_TABLES):
@@ -2272,6 +2321,9 @@ def restore_backup(connection, document):
     for version in package.plot_edge_versions:
         id_map.setdefault(version.edge_id, _new_id("plot-edge"))
         id_map[version.id] = _new_id("plot-edge-version")
+    for version in package.plot_line_versions:
+        id_map.setdefault(version.line_id, _new_id("plot-line"))
+        id_map[version.id] = _new_id("plot-line-version")
     for archive in package.chapter_archives:
         id_map.setdefault(archive.id, _new_id("chapter-archive"))
         id_map.setdefault(archive.original_chapter_id, _new_id("chapter"))
@@ -2644,7 +2696,10 @@ def restore_backup(connection, document):
                     item.revision, item.created_at, item.updated_at,
                 ),
             )
-        for record_type, versions in (("node", package.plot_node_versions), ("edge", package.plot_edge_versions)):
+        for record_type, versions in (
+            ("node", package.plot_node_versions), ("edge", package.plot_edge_versions),
+            ("line", package.plot_line_versions),
+        ):
             for version in versions:
                 connection.execute(
                     f"INSERT INTO story_plot_{record_type}_versions (id,{record_type}_id,novel_id,revision,snapshot_json,source,created_at) "
@@ -2727,6 +2782,7 @@ def restore_backup(connection, document):
             "plot_edges": len(package.plot_edges),
             "plot_node_versions": len(package.plot_node_versions),
             "plot_edge_versions": len(package.plot_edge_versions),
+            "plot_line_versions": len(package.plot_line_versions),
             "foreshadowings": len(package.foreshadowings),
             "volumes": len(package.volumes),
             "research_documents": len(package.research_documents),
@@ -2963,6 +3019,7 @@ def _text_import_package(raw_body, format_name):
         "decision_records": [], "decision_links": [],
         "plot_levels": None,
         "blueprints": [],
+        "plot_line_versions": [],
     }
 
 

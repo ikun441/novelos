@@ -1,5 +1,13 @@
 # NovelOS 数据库结构与迁移
 
+## 剧情线持久元数据历史（v1.8.0）
+
+0047_plot_line_history 在 0046 后新增 story_plot_line_versions：id 主键、line_id、novel_id、revision、snapshot_json、source、created_at。novel_id 外键随作品级联；line_id 不连接活动线外键，删除线后历史仍可读取。line_id/revision 唯一索引，另有作品索引；约束 revision 为正整数、snapshot 为 JSON 对象，source 限 update/delete/restore。旧记录不回填伪造历史，自动 downgrade 禁用。
+
+更新、删除和覆盖恢复前归档旧元数据；恢复已删线以最新删除修订号 +1 新建原 ID，不重连已解除的节点归属。活动线恢复不更新节点 revision 或归属。写锁覆盖检查、旧版入库、元数据写入和审计，不跨外部请求。
+
+作品包 v29 导出 plot_line_versions 并严格校验完整元数据和身份；归档版本、线身份和节点历史中的剧情线引用共同重映射。缺少当前线时必须有最新 delete 墓碑，禁止把孤儿 update 冒充删除记录。v1–v28 继续可导入但不允许夹带非空新历史；缺新表禁止完整导出与 v29 恢复。前端会话结构逆操作尚未实现，不能靠恢复空线冒充恢复归属。
+
 ## 协作授权复核事务（v1.7.20）
 
 复用 runs、tasks、Agent 档案/Provider/团队与 audit_events，无新表或迁移。每次 runtime 检查以运行中 run 的无值变更写入取得 SQLite 写锁，读取当前配置并比对冻结快照；结果接收在同一事务完成，避免检查后被另一写者撤权再提交旧输出。锁不跨网络 await，不改变正常检查的更新时间。

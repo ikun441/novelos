@@ -74,6 +74,26 @@ class StoryPlotLine(Base):
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class StoryPlotLineVersion(Base):
+    __tablename__ = "story_plot_line_versions"
+    __table_args__ = (
+        ForeignKeyConstraint(["novel_id"], ["novels.id"], ondelete="CASCADE", name="fk_story_plot_line_versions_novel"),
+        CheckConstraint("source IN ('update', 'delete', 'restore')", name="ck_story_plot_line_versions_source"),
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_story_plot_line_versions_revision"),
+        CheckConstraint("json_valid(snapshot_json) AND json_type(snapshot_json) = 'object'", name="ck_story_plot_line_versions_snapshot"),
+        Index("ix_story_plot_line_versions_line_revision", "line_id", "revision", unique=True),
+        Index("ix_story_plot_line_versions_novel", "novel_id"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    line_id: Mapped[str] = mapped_column(Text, nullable=False)
+    novel_id: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class StoryPlotNodePlotLine(Base):
     __tablename__ = "story_plot_node_lines"
     __table_args__ = (

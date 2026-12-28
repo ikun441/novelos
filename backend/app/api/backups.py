@@ -86,6 +86,7 @@ def backups_router(database_factory):
             "plot_edges": len(package.plot_edges),
             "plot_node_versions": len(package.plot_node_versions),
             "plot_edge_versions": len(package.plot_edge_versions),
+            "plot_line_versions": len(package.plot_line_versions),
             "foreshadowings": len(package.foreshadowings),
             "notes": len(package.notes),
             "same_title_count": same_title_count,

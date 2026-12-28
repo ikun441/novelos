@@ -4,7 +4,7 @@ from fastapi.responses import Response
 
 from backend.app.schemas.plot import (
     PlotConsistencyReport, PlotEdgeCreate, PlotEdgeRecord, PlotEdgeUpdate, PlotGraphAnalysis, PlotGraphEvaluationReport, PlotGraphRecord,
-    PlotGraphLayout, PlotGraphPositions, PlotLevelsRecord, PlotLevelsUpdate, PlotLineCreate, PlotLineRecord, PlotLineUpdate,
+    PlotGraphLayout, PlotGraphPositions, PlotLevelsRecord, PlotLevelsUpdate, PlotLineCreate, PlotLineRecord, PlotLineUpdate, PlotLineVersionRecord, PlotLineDeletedRecord,
     PlotDeletedRecord, PlotHistoryRestore, PlotNodeCreate, PlotNodeDuplicate, PlotNodePlotLinesUpdate, PlotNodeRecord, PlotNodeUpdate,
     PlotNodeVersionRecord, PlotEdgeVersionRecord,
 )
@@ -52,6 +52,22 @@ def plot_router(unit_of_work_factory):
         with unit_of_work_factory() as work:
             return work.plot.list_plot_lines(novel_id)
 
+    @router.get("/api/novels/{novel_id}/plot-lines/deleted-history", response_model=list[PlotLineDeletedRecord])
+    def list_deleted_plot_lines(novel_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.list_deleted_lines(novel_id)
+
+    @router.get("/api/plot-lines/{plot_line_id}/history", response_model=list[PlotLineVersionRecord])
+    def list_plot_line_history(plot_line_id: str):
+        with unit_of_work_factory() as work:
+            return work.plot.list_line_history(plot_line_id)
+
+    @router.post("/api/plot-lines/{plot_line_id}/history/{version_id}/restore", response_model=PlotLineRecord)
+    def restore_plot_line(plot_line_id: str, version_id: str, payload: PlotHistoryRestore):
+        with unit_of_work_factory() as work:
+            work.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            return work.plot.restore_line(plot_line_id, version_id, payload)
+
     @router.post("/api/novels/{novel_id}/plot-lines", status_code=201, response_model=PlotLineRecord)
     def create_plot_line(novel_id: str, payload: PlotLineCreate):
         with unit_of_work_factory() as work:
@@ -60,11 +76,13 @@ def plot_router(unit_of_work_factory):
     @router.put("/api/plot-lines/{plot_line_id}", response_model=PlotLineRecord)
     def update_plot_line(plot_line_id: str, payload: PlotLineUpdate):
         with unit_of_work_factory() as work:
+            work.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             return work.plot.update_plot_line(plot_line_id, payload)
 
     @router.delete("/api/plot-lines/{plot_line_id}", status_code=204)
     def delete_plot_line(plot_line_id: str, revision: int = Query(ge=1)):
         with unit_of_work_factory() as work:
+            work.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             work.plot.delete_plot_line(plot_line_id, revision)
         return Response(status_code=204)
 

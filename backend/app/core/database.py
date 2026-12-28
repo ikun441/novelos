@@ -59,6 +59,7 @@ APPLICATION_TABLES = {
     "story_plot_nodes",
     "story_plot_edges",
     "story_plot_node_references",
+    "story_plot_line_versions",
     "story_plot_node_versions",
     "story_plot_edge_versions",
 }
