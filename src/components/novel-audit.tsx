@@ -71,6 +71,7 @@ const actions = new Map(Object.entries({
   "character.state_suggestion_accepted": "采纳角色状态建议", "character.state_suggestion_dismissed": "忽略角色状态建议",
   "story_plot_graph.layout": "整理情节图布局", "story_plot_graph.positions_restored": "恢复情节图布局",
   "story_plot_node.plot_lines_updated": "调整节点所属情节线", "story_plot_edge.deleted_with_node": "随节点删除连线",
+  "story_plot_node.duplicated": "复制剧情节点",
   "story_timeline.event_removed": "从时间线移除事件", "story_timeline.events_reordered": "调整时间线事件顺序",
 }));
 

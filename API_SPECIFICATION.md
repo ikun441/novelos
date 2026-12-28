@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.6.16。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。决策、实验分支、卷结构、研究资料及引文、剧情历史、节点备注与等级配置使用 v26 作品备份（兼容 v1–v25）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.6.17。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。决策、实验分支、卷结构、研究资料及引文、剧情历史、节点备注与等级配置使用 v26 作品备份（兼容 v1–v25）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 研究资料协作上下文
 
@@ -192,6 +192,7 @@ v25 起必须提供 `plot_levels`，未配置时为 null，否则为 `{novel_id,
 | GET `/api/novels/{novel_id}/plot-graph/consistency` | 只读检查节点关联目标、连线端点与条件、故事事件引用、时间线范围/成员和伏笔章节/关联目标；返回按 error、warning、info 分类的问题摘要与明细。 |
 | GET `/api/novels/{novel_id}/plot-graph/evaluation` | 只读执行已保存的声明式条件；`node.*` 读取连线起点，`reference.*` 读取起点节点关联，`story_event.*` 读取起点节点关联事件的时间字段，返回每条连线的 `satisfied` 与原因。文本条件返回未自动执行状态。 |
 | GET/POST `/api/novels/{novel_id}/plot-nodes` | 列出/创建节点；字段为 `title`、`summary`、`kind`、`level`、`position: {x, y}`、`status`、`references` 和四项可选备注，创建返回 201。 |
+| POST `/api/novels/{novel_id}/plot-nodes/{node_id}/duplicate` | 只接受 `{revision}`。同书复制源节点已保存字段、四项备注、引用及剧情线归属；生成不重名的副本标题与错开的位置，返回新节点（201、revision 1）。不复制历史和连线。跨作品或不存在返回 404，版本过期返回 409。 |
 | GET/PUT/DELETE `/api/plot-nodes/{node_id}` | 读取/更新/删除节点；PUT 需提交当前 `revision` 和完整 `references`，DELETE 通过 `?revision=` 提交。删除节点会级联移除相连边和节点关联。 |
 | GET `/api/plot-nodes/{node_id}/history` | 按 revision 倒序返回节点历史摘要，包含历史 ID、作品/节点 ID、revision、归档操作 source、标题/摘要/类型/等级/状态及归档时间；已删除节点的历史仍可查询。 |
 | POST `/api/plot-nodes/{node_id}/history/{version_id}/restore` | 恢复现有节点请求体须含当前 `expected_revision`；恢复已删除节点提交 `{}`。重新校验跨域关联和剧情线，成功返回新的节点记录，不自动恢复相连连线。 |

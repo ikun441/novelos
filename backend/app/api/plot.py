@@ -5,7 +5,7 @@ from fastapi.responses import Response
 from backend.app.schemas.plot import (
     PlotConsistencyReport, PlotEdgeCreate, PlotEdgeRecord, PlotEdgeUpdate, PlotGraphAnalysis, PlotGraphEvaluationReport, PlotGraphRecord,
     PlotGraphLayout, PlotGraphPositions, PlotLevelsRecord, PlotLevelsUpdate, PlotLineCreate, PlotLineRecord, PlotLineUpdate,
-    PlotDeletedRecord, PlotHistoryRestore, PlotNodeCreate, PlotNodePlotLinesUpdate, PlotNodeRecord, PlotNodeUpdate,
+    PlotDeletedRecord, PlotHistoryRestore, PlotNodeCreate, PlotNodeDuplicate, PlotNodePlotLinesUpdate, PlotNodeRecord, PlotNodeUpdate,
     PlotNodeVersionRecord, PlotEdgeVersionRecord,
 )
 
@@ -88,6 +88,12 @@ def plot_router(unit_of_work_factory):
     def create_plot_node(novel_id: str, payload: PlotNodeCreate):
         with unit_of_work_factory() as work:
             return work.plot.create_node(novel_id, payload)
+
+    @router.post("/api/novels/{novel_id}/plot-nodes/{node_id}/duplicate", status_code=201, response_model=PlotNodeRecord)
+    def duplicate_plot_node(novel_id: str, node_id: str, payload: PlotNodeDuplicate):
+        with unit_of_work_factory() as work:
+            work.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            return work.plot.duplicate_node(novel_id, node_id, payload.revision)
 
     @router.get("/api/plot-nodes/{node_id}", response_model=PlotNodeRecord)
     def get_plot_node(node_id: str):

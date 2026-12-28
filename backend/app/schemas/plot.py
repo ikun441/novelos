@@ -123,6 +123,12 @@ class PlotLineRecord(BaseModel):
     node_count: int = 0
 
 
+class PlotNodeDuplicate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    revision: int = Field(ge=1, le=2**53 - 1)
+
+
 class PlotNodePlotLinesUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

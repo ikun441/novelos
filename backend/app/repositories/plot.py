@@ -37,6 +37,31 @@ _LINK_MODELS: dict[str, type[Entity | StoryEvent | StoryTimeline]] = {
 }
 
 
+def _copy_position(source: PlotNodePosition, positions: list[PlotNodePosition]) -> PlotNodePosition:
+    def visible(value: float) -> float:
+        return min(88.0, max(12.0, value))
+
+    origin = visible(source.x), visible(source.y)
+    occupied = {(round(visible(point.x) * 2), round(visible(point.y) * 2)) for point in positions}
+    for step in (22, 11, 5, 2, 1, 0.5):
+        distance = int(76 / step)
+        offsets = range(-distance, distance + 1)
+        candidates = (
+            (origin[0] + horizontal * step, origin[1] + vertical * step)
+            for horizontal in offsets for vertical in offsets if horizontal or vertical
+        )
+        available = (
+            point for point in candidates if all(12 <= axis <= 88 for axis in point)
+            and (round(point[0] * 2), round(point[1] * 2)) not in occupied
+        )
+        nearest = min(available, key=lambda point: (
+            (point[0] - origin[0]) ** 2 + (point[1] - origin[1]) ** 2, -point[0], -point[1],
+        ), default=None)
+        if nearest:
+            return PlotNodePosition(x=nearest[0], y=nearest[1])
+    raise HTTPException(409, "剧情图过于密集，请先调整布局。")
+
+
 def _layered_plot_positions(node_ids: list[str], edges: list[tuple[str, str]]) -> dict[str, PlotNodePosition]:
     outgoing: dict[str, set[str]] = {node_id: set() for node_id in sorted(node_ids)}
     incoming: dict[str, set[str]] = {node_id: set() for node_id in sorted(node_ids)}
@@ -319,7 +344,7 @@ class StoryPlotRepository:
             StoryPlotLine.id.in_(plot_line_ids),
         ).order_by(StoryPlotLine.position, StoryPlotLine.name, StoryPlotLine.id))) if plot_line_ids else []
         if len(lines) != len(plot_line_ids):
-            raise HTTPException(409, "历史记录关联的剧情线已不存在，无法恢复该节点。")
+            raise HTTPException(409, "关联的剧情线已不存在或不属于当前作品，请检查节点归属。")
         self.session.execute(delete(StoryPlotNodePlotLine).where(
             StoryPlotNodePlotLine.node_id == node.id,
             StoryPlotNodePlotLine.novel_id == node.novel_id,
@@ -688,7 +713,25 @@ class StoryPlotRepository:
             "created_at": reference.created_at, "updated_at": reference.updated_at,
         }
 
-    def node_view(self, node: StoryPlotNode) -> dict:
+    def _line_memberships(self, novel_id: str, lines: list[dict], node_id: str | None = None) -> dict[str, list[dict]]:
+        if not lines:
+            return {}
+        by_id = {line["id"]: line for line in lines}
+        membership = StoryPlotNodePlotLine
+        statement = select(membership.node_id, membership.plot_line_id).join(
+            StoryPlotLine, membership.plot_line_id == StoryPlotLine.id,
+        ).where(membership.novel_id == novel_id, StoryPlotLine.novel_id == novel_id).order_by(
+            StoryPlotLine.position, StoryPlotLine.name, StoryPlotLine.id,
+        )
+        if node_id is not None:
+            statement = statement.where(membership.node_id == node_id)
+        groups: dict[str, list[dict]] = {}
+        for owner, line_id in self.session.execute(statement):
+            if line_id in by_id:
+                groups.setdefault(owner, []).append(by_id[line_id])
+        return groups
+
+    def node_view(self, node: StoryPlotNode, memberships: dict[str, list[dict]] | None = None) -> dict:
         result = record_values(node)
         result.pop("position_json")
         result["position"] = self._decode_position(node).model_dump(mode="json")
@@ -697,17 +740,9 @@ class StoryPlotRepository:
             StoryPlotNodeReference.novel_id == node.novel_id,
         ).order_by(StoryPlotNodeReference.target_type, StoryPlotNodeReference.target_id))
         result["references"] = [self._reference_view(reference) for reference in references]
-        plot_lines = self.session.scalars(
-            select(StoryPlotLine)
-            .join(StoryPlotNodePlotLine, StoryPlotNodePlotLine.plot_line_id == StoryPlotLine.id)
-            .where(
-                StoryPlotNodePlotLine.node_id == node.id,
-                StoryPlotNodePlotLine.novel_id == node.novel_id,
-                StoryPlotLine.novel_id == node.novel_id,
-            )
-            .order_by(StoryPlotLine.position, StoryPlotLine.name, StoryPlotLine.id)
-        )
-        result["plot_lines"] = [self.plot_line_view(plot_line) for plot_line in plot_lines]
+        if memberships is None:
+            memberships = self._line_memberships(node.novel_id, self.list_plot_lines(node.novel_id), node.id)
+        result["plot_lines"] = memberships.get(node.id, [])
         return result
 
     def edge_view(self, edge: StoryPlotEdge) -> dict:
@@ -732,10 +767,12 @@ class StoryPlotRepository:
         edges = self.session.scalars(select(StoryPlotEdge).where(
             StoryPlotEdge.novel_id == novel_id,
         ).order_by(StoryPlotEdge.updated_at, StoryPlotEdge.id))
+        lines = self.list_plot_lines(novel_id)
+        memberships = self._line_memberships(novel_id, lines)
         return {
             "novel_id": novel_id,
-            "plot_lines": self.list_plot_lines(novel_id),
-            "nodes": [self.node_view(node) for node in nodes],
+            "plot_lines": lines,
+            "nodes": [self.node_view(node, memberships) for node in nodes],
             "edges": [self.edge_view(edge) for edge in edges],
         }
 
@@ -812,7 +849,50 @@ class StoryPlotRepository:
 
     def create_node(self, novel_id: str, payload: PlotNodeCreate) -> dict:
         self._require_novel(novel_id)
-        self._validate_references(novel_id, payload.references)
+        node = self._insert_node(novel_id, payload)
+        self.audit.record("story_plot_node.created", "story_plot_node", node.id, {
+            "novel_id": novel_id, "revision": node.revision,
+        })
+        return self.node_view(node)
+
+    def duplicate_node(self, novel_id: str, node_id: str, revision: int) -> dict:
+        source = self.session.scalar(select(StoryPlotNode).where(
+            StoryPlotNode.id == node_id, StoryPlotNode.novel_id == novel_id,
+        ))
+        if source is None:
+            raise HTTPException(404, "本书中不存在该剧情节点。")
+        if source.revision != revision:
+            raise HTTPException(409, "源节点已更新，请重新载入并核对后再复制。")
+        snapshot = self._node_snapshot(source)
+        titles: set[str] = set()
+        positions = []
+        for title, encoded in self.session.execute(select(StoryPlotNode.title, StoryPlotNode.position_json).where(
+            StoryPlotNode.novel_id == novel_id,
+        )):
+            titles.add(title)
+            try:
+                positions.append(PlotNodePosition.model_validate_json(encoded))
+            except ValueError:
+                raise HTTPException(422, "已保存的剧情节点位置数据损坏，无法复制。") from None
+        for number in range(1, len(titles) + 2):
+            suffix = "（副本）" if number == 1 else f"（副本 {number}）"
+            name = source.title[:160 - len(suffix)].rstrip() + suffix
+            if name not in titles:
+                break
+        try:
+            payload = PlotNodeCreate.model_validate({field: snapshot[field] for field in PlotNodeCreate.model_fields})
+        except ValueError:
+            raise HTTPException(422, "源节点内容无效，请检查后再复制。") from None
+        payload.title = name
+        payload.position = _copy_position(payload.position, positions)
+        node = self._insert_node(novel_id, payload)
+        self._replace_plot_lines(node, snapshot["plot_line_ids"])
+        self.audit.record("story_plot_node.duplicated", "story_plot_node", node.id, {
+            "novel_id": novel_id, "node_id": node_id, "source_revision": revision, "revision": node.revision,
+        })
+        return self.node_view(node)
+
+    def _insert_node(self, novel_id: str, payload: PlotNodeCreate) -> StoryPlotNode:
         stamp = self.now()
         node = StoryPlotNode(
             id=self.identifier("plot-node"), novel_id=novel_id,
@@ -824,10 +904,7 @@ class StoryPlotRepository:
         self.session.add(node)
         self.session.flush()
         self._replace_references(node, payload.references)
-        self.audit.record("story_plot_node.created", "story_plot_node", node.id, {
-            "novel_id": novel_id, "revision": node.revision,
-        })
-        return self.node_view(node)
+        return node
 
     def update_node(self, node_id: str, payload: PlotNodeUpdate) -> dict:
         node = self.get_node(node_id)
