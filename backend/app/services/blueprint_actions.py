@@ -1,10 +1,8 @@
-import json
-
 from fastapi import HTTPException
 
 from backend.app.repositories.blueprints import ACTIVE
 from backend.app.schemas.blueprints import BlueprintAction, BlueprintGenerate
-from backend.app.services.blueprint_access import resolve_profiles
+from backend.app.services.blueprint_access import resolve_profiles, stored_grants
 
 
 def start_generation(work, blueprint, payload: BlueprintGenerate, settings_data, secrets):
@@ -37,7 +35,7 @@ def act(work, blueprint, payload: BlueprintAction, settings_data, secrets):
         raise HTTPException(422, "请确认继续生成可能重复产生模型费用。")
     if blueprint.revision != run.blueprint_revision:
         raise HTTPException(409, "草稿已编辑，请按最新版本重新生成。")
-    resolve_profiles(work, blueprint, settings_data, secrets, expected=json.loads(run.grants_json))
+    resolve_profiles(work, blueprint, settings_data, secrets, expected=stored_grants(run.grants_json))
     if run.worker_id:
         repo.save_run(run, status="running", error="")
         return False

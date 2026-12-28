@@ -18,14 +18,21 @@ FAILED = "分析未完成，请检查模型、输出长度与网络后重试。"
 def _inputs(work, report, settings_data, secrets):
     try:
         profile, settings, grants = resolve_profile(work, report.novel_id, report.profile_id, settings_data, secrets)
-        if grants != json.loads(report.grants_json):
+        if digest(grants) != digest(json.loads(report.grants_json)):
             raise ReportInputsChanged()
         material = report_materials(work.session, report.novel_id, report.scope, report.target_id, set(grants["capabilities"]))
-    except HTTPException:
+    except (HTTPException, ValueError, TypeError, KeyError, RecursionError):
         raise ReportInputsChanged() from None
     if digest(material) != report.source_digest:
         raise ReportInputsChanged()
     return profile, settings, material["materials"]
+
+
+def _identity(report):
+    return tuple(getattr(report, field) for field in (
+        "novel_id", "profile_id", "scope", "target_id", "focus", "grants_json",
+        "source_digest", "sources_json", "model",
+    ))
 
 
 async def execute_report(report_id, work_factory, settings_data, secrets, generate_text):
@@ -43,7 +50,7 @@ async def execute_report(report_id, work_factory, settings_data, secrets, genera
             profile, settings, materials = _inputs(work, report, settings_data, secrets)
             system = profile["system_prompt"] + INSTRUCTIONS
             prompts = prepare_report(materials, report.scope, report.focus, system)
-            return report.scope, report.focus, system, profile["model_params"], settings, prompts
+            return report.scope, report.focus, system, profile["model_params"], settings, prompts, _identity(report)
 
     def check(output=None):
         with work_factory() as work:
@@ -51,6 +58,8 @@ async def execute_report(report_id, work_factory, settings_data, secrets, genera
             report = work.reports.owned(report_id, worker_id)
             if not report:
                 return False
+            if _identity(report) != identity:
+                raise ReportInputsChanged()
             _, current, _ = _inputs(work, report, settings_data, secrets)
             if settings != current:
                 raise ReportInputsChanged()
@@ -66,7 +75,7 @@ async def execute_report(report_id, work_factory, settings_data, secrets, genera
         prepared = await asyncio.to_thread(load)
         if not prepared:
             return
-        scope, focus, system, params, settings, prompts = prepared
+        scope, focus, system, params, settings, prompts, identity = prepared
         async with httpx.AsyncClient(timeout=900) as client:
             async def request(prompt, intermediate):
                 if not await asyncio.to_thread(check):

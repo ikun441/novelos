@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 
 from backend.app.schemas.reports import ReportSummary
+from backend.app.services.agent_configuration import configuration_digest
 from backend.app.services.agent_capabilities import profile_capabilities
 from backend.app.services.report_prompts import prepare_report
 from backend.app.services.report_sources import report_materials, report_targets
@@ -63,6 +64,10 @@ def resolve_profile(work, novel_id, profile_id, settings_data, secrets):
         "profile_id": profile_id, "revision": profile["revision"], "provider_id": provider_id,
         "provider_revision": provider.get("revision"), "connection": digest(settings),
         "capabilities": sorted(profile_capabilities(profile)),
+        "profile_configuration": configuration_digest(profile),
+        "provider_configuration": configuration_digest({
+            key: provider[key] for key in ("id", "name", *CONNECTION_FIELDS, "revision", "created_at", "updated_at")
+        }) if provider_id else None,
     }
     if profile["model"]:
         settings["model"] = profile["model"]
@@ -110,7 +115,7 @@ def detail(work, report, *, created=False):
             capabilities = set(json.loads(report.grants_json)["capabilities"])
             current = report_materials(work.session, report.novel_id, report.scope, report.target_id, capabilities)
             stale = digest(current) != report.source_digest
-        except HTTPException:
+        except (HTTPException, ValueError, TypeError, KeyError, RecursionError):
             stale = True
     return ReportSummary.model_validate(report).model_dump() | {
         "content": report.content, "sources": json.loads(report.sources_json), "model": report.model, "stale": stale,
