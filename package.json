@@ -1,6 +1,6 @@
 {
   "name": "novelos",
-  "version": "1.8.6",
+  "version": "1.8.7",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
@@ -20,6 +20,7 @@
     "test:agent-team-draft": "node --test scripts/test-agent-team-draft.mjs",
     "test:plot-layout": "node --test scripts/test-plot-layout.mjs",
     "test:run-progress": "node --test scripts/test-run-progress.mjs",
+    "test:agent-avatar": "node --test scripts/test-agent-avatar.mjs",
     "test:agent-profile-draft": "node --test scripts/test-agent-profile-draft.mjs",
     "test:agent-image-access": "node --test scripts/test-agent-image-access.mjs"
   },

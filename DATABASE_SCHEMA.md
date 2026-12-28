@@ -1,5 +1,11 @@
 # NovelOS 数据库结构与迁移
 
+## Agent 头像（v1.8.7）
+
+0049_agent_avatars 在 0048_agent_behavior 后为 agent_profiles 新增可空 avatar_url TEXT，旧档案默认 null，不改变原配置、修订或时间。数据库约束只允许 null 或以 data:image/webp;base64, 开头且最多 500000 字符的文本，自动 downgrade 禁用。管理 API 在写事务外解码、限字节/像素、裁剪并重新编码，数据库约束不代替图片验证。
+
+专用头像更新用 revision 条件更新，图片与 agent_profile.avatar_updated 审计同事务；审计只含 revision 与 has_avatar，不含图片。普通档案更新不操作该列。Agent 档案不进入 v29 作品包；模型配置快照显式排除头像。
+
 ## 持久历史界面与删除基线（v1.8.3）
 
 继续使用 0047/v29，无新表或迁移。剧情线元数据历史及已删列表已开放前端；活动线恢复不改节点修订或归属，已删线恢复为原 ID 空线，原成员仍不重连。前端发送可选最新删除版本 ID，后端在既有 BEGIN IMMEDIATE 内比较最新墓碑再写入，拒绝读列表后发生恢复/再删除的陈旧凭据，不留下部分版本或审计。会话结构凭据仍不进入作品包。

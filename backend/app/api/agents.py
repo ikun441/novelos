@@ -2,7 +2,8 @@
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
-from backend.app.schemas.agents import AgentProfileCreate, AgentProfileRecord, AgentProfileUpdate
+from backend.app.schemas.agents import AgentAvatarUpdate, AgentProfileCreate, AgentProfileRecord, AgentProfileUpdate
+from backend.app.services.profile import normalize_avatar
 
 
 def agent_profiles_router(unit_of_work_factory):
@@ -34,6 +35,15 @@ def agent_profiles_router(unit_of_work_factory):
     ):
         with unit_of_work_factory() as work:
             return work.agents.update(profile_id, payload, novel_id)
+
+    @router.put("/{profile_id}/avatar", response_model=AgentProfileRecord)
+    def update_avatar(
+        profile_id: str, payload: AgentAvatarUpdate,
+        novel_id: str | None = Query(default=None, min_length=1, max_length=120),
+    ):
+        avatar = normalize_avatar(payload.avatar_data_url)
+        with unit_of_work_factory() as work:
+            return work.agents.update_avatar(profile_id, avatar, payload.revision, novel_id)
 
     @router.delete("/{profile_id}", status_code=204)
     def delete_profile(

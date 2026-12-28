@@ -19,8 +19,8 @@ class AgentProfileRepository:
         self.audit = audit
 
     @staticmethod
-    def view(profile: AgentProfile) -> dict:
-        return {
+    def view(profile: AgentProfile, *, include_avatar: bool = True) -> dict:
+        values = {
             "id": profile.id,
             "novel_id": profile.novel_id,
             "name": profile.name,
@@ -40,6 +40,9 @@ class AgentProfileRepository:
             "created_at": profile.created_at,
             "updated_at": profile.updated_at,
         }
+        if include_avatar:
+            values["avatar_url"] = profile.avatar_url
+        return values
 
     def get(self, profile_id: str, novel_id: str | None = None) -> AgentProfile:
         if novel_id is not None and self.session.get(Novel, novel_id) is None:
@@ -145,6 +148,22 @@ class AgentProfileRepository:
         self.audit.record("agent_profile.updated", "agent_profile", profile.id, {
             "role": profile.role, "capabilities": json.loads(profile.capabilities_json),
             "revision": profile.revision,
+        })
+        return self.view(profile)
+
+    def update_avatar(self, profile_id: str, avatar_url: str | None, revision: int, novel_id: str | None = None) -> dict:
+        profile = self.get(profile_id, novel_id)
+        changed = self.session.execute(update(AgentProfile).where(
+            AgentProfile.id == profile.id, AgentProfile.revision == revision,
+        ).values(
+            avatar_url=avatar_url, revision=AgentProfile.revision + 1, updated_at=self.now(),
+        ).execution_options(synchronize_session=False))
+        if affected_rows(changed) != 1:
+            raise HTTPException(409, "Agent 配置已在其他窗口更新，请重新加载后再更换头像。")
+        self.session.flush()
+        self.session.refresh(profile)
+        self.audit.record("agent_profile.avatar_updated", "agent_profile", profile.id, {
+            "revision": profile.revision, "has_avatar": avatar_url is not None,
         })
         return self.view(profile)
 

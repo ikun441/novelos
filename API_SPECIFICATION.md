@@ -1,5 +1,13 @@
 # NovelOS API 规范与现状
 
+## Agent 本地头像
+
+PUT /api/agent-studio/agents/{profile_id}/avatar?novel_id=... 接受必填严格正整数 revision 与必填 avatar_data_url（PNG/JPEG/WebP data URI 或 null 清除），拒绝未知字段和普通档案 POST/PUT 中的 avatar_url。原图最多 2 MiB、1200 万像素，规范化在写事务外执行，裁剪 256×256 WebP 并去除元数据。请求文本上限 280 万字符；数据库只接受有界本地 WebP。
+
+管理详情/列表返回只读 avatar_url；普通配置更新和启停保留头像。专用更新沿用全局/当前作品隔离，过期 revision 返回 409，头像与脱敏审计同事务，成功推进 revision。更换头像因此也会使未完成运行的档案授权失效；客户端结果未知时重新载入核对，不自动重复发送。
+
+头像不作为模型图片，不进入协作、蓝图、工作流或报告快照及请求，不进入审计或作品包。迁移 0049_agent_avatars；作品包仍为 v29。
+
 ## Agent 行为字段
 
 Agent 档案 POST/PUT 与详情增加 work_goal（最多 2000 字）、behavior_constraints（最多 4000 字）及 output_format（最多 2000 字），均为非 null 文本，首尾空白会移除；创建默认空字符串。PUT 省略这些字段保留旧值，明确传空字符串清除；保留 revision 冲突检查，不接收 id、created_at、updated_at 等只读字段。

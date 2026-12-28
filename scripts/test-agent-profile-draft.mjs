@@ -11,22 +11,23 @@ const profile = {
   id: "agent", novel_id: "book", name: "证据核对员", role: "writer", description: "描述", system_prompt: "原指令",
   work_goal: "寻找证据", behavior_constraints: "不推断", output_format: "Markdown",
   model: null, provider_id: null, model_params: { max_output_tokens: 200 }, capabilities: [],
-  failure_policy: "stop", enabled: true, revision: 7, created_at: "created", updated_at: "updated",
+  avatar_url: "data:image/webp;base64,AA==", failure_policy: "stop", enabled: true, revision: 7, created_at: "created", updated_at: "updated",
 };
 
 test("toggle payload excludes read-only timestamps, identity and unexpected server fields", () => {
   const payload = agentProfileUpdate({ ...profile, extra_server_field: "not-writable" }, false);
-  for (const field of ["id", "created_at", "updated_at", "extra_server_field"]) assert.equal(field in payload, false);
+  for (const field of ["id", "created_at", "updated_at", "avatar_url", "extra_server_field"]) assert.equal(field in payload, false);
   assert.equal(payload.enabled, false);
   assert.equal(payload.revision, 7);
 });
 
 test("all writable fields including separate behavior are retained without granting new capabilities", () => {
-  const { id, created_at, updated_at, ...expected } = profile;
+  const { id, created_at, updated_at, avatar_url, ...expected } = profile;
   assert.deepEqual(agentProfileUpdate(profile), expected);
   assert.equal(id, "agent");
   assert.equal(created_at, "created");
   assert.equal(updated_at, "updated");
+  assert.equal(avatar_url, profile.avatar_url);
   assert.deepEqual(agentProfileUpdate(profile).capabilities, []);
 });
 

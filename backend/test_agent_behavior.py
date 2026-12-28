@@ -28,7 +28,7 @@ BEHAVIOR = {"work_goal": "找出动机证据缺口", "behavior_constraints": "�
 
 
 def editable(profile):
-    return {key: value for key, value in profile.items() if key not in ("id", "created_at", "updated_at")}
+    return {key: value for key, value in profile.items() if key not in ("id", "avatar_url", "created_at", "updated_at")}
 
 
 def change_behavior(profile_id, **changes):

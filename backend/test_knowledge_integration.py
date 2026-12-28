@@ -90,7 +90,7 @@ class KnowledgeIntegrationTests(unittest.TestCase):
         })
         with main.database() as connection:
             revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-            self.assertEqual(revision, "0048_agent_behavior")
+            self.assertEqual(revision, "0049_agent_avatars")
             if indexed:
                 self.assertEqual(connection.execute(entity_key).fetchone()[0], existing)
             for table in STORY_TABLES:

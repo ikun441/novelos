@@ -26,7 +26,7 @@ def assigned_profiles(work, novel_id, assignments):
         profile = work.agents.get(profile_id, novel_id)
         if not profile.enabled:
             raise HTTPException(409, "蓝图使用的 Agent 已停用，请调整阶段分工。")
-        profiles[profile_id] = work.agents.view(profile)
+        profiles[profile_id] = work.agents.view(profile, include_avatar=False)
     return profiles
 
 

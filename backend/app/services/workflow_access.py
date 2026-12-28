@@ -39,7 +39,7 @@ def authorize(work, novel_id, draft, settings_data, secrets, *, expected=None):
         if not node.profile_id:
             continue
         if node.profile_id not in profiles:
-            profile = work.agents.view(work.agents.get(node.profile_id, novel_id))
+            profile = work.agents.view(work.agents.get(node.profile_id, novel_id), include_avatar=False)
             profiles[node.profile_id] = profile
             snapshots[node.profile_id] = {
                 "revision": profile["revision"], "provider_id": profile["provider_id"], "profile": profile,

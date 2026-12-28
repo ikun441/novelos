@@ -4820,6 +4820,8 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .agent-studio-avatar,
 .proposal-agent-icon,
 .provider-mark { display: grid; flex: 0 0 auto; place-items: center; width: 35px; height: 35px; color: #e1d2f1; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; background: linear-gradient(145deg, #655575, #403848); font-family: Georgia, "Songti SC", serif; font-size: 14px; }
+.agent-studio-avatar { overflow: hidden; }
+.agent-studio-avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .agent-studio-avatar.avatar-green { color: #d8e8dc; background: linear-gradient(145deg, #526b5c, #34443d); }
 .agent-studio-avatar.avatar-sand { color: #eadfc9; background: linear-gradient(145deg, #77654c, #4c4236); }
 .agent-studio-avatar.avatar-rose { color: #f0dce5; background: linear-gradient(145deg, #775264, #483743); }

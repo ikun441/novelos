@@ -47,7 +47,7 @@ def report_options(work, novel_id, settings_data, secrets):
 
 
 def resolve_profile(work, novel_id, profile_id, settings_data, secrets):
-    profile = work.agents.view(work.agents.get(profile_id, novel_id))
+    profile = work.agents.view(work.agents.get(profile_id, novel_id), include_avatar=False)
     if not profile["enabled"]:
         raise HTTPException(409, "分析档案已停用。")
     provider_id = profile["provider_id"]

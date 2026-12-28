@@ -32,6 +32,8 @@ import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { CreateButton } from "@/components/create-button";
 import { agentProfileUpdate } from "@/lib/agent-profile-draft";
+import { checkedAgentAvatar, readAgentAvatar } from "@/lib/agent-avatar";
+import { AgentAvatar } from "@/components/agent-avatar";
 import { AgentTeamManager } from "@/components/agent-team-manager";
 import { BlueprintStudio } from "@/components/blueprint-studio";
 import { InsightsWorkspace } from "@/components/insights-workspace";
@@ -156,6 +158,7 @@ type AgentProfile = {
   name: string;
   role: string;
   description: string;
+  avatar_url: string | null;
   system_prompt: string;
   work_goal: string;
   behavior_constraints: string;
@@ -178,7 +181,7 @@ type AgentProviderOption = {
   has_api_key: boolean;
 };
 
-type AgentProfileDraft = Omit<AgentProfile, "id" | "revision" | "created_at" | "updated_at"> & {
+type AgentProfileDraft = Omit<AgentProfile, "id" | "avatar_url" | "revision" | "created_at" | "updated_at"> & {
   id?: string;
   revision?: number;
 };
@@ -1362,6 +1365,15 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const active = agents.find((agent) => agent.id === selectedId);
+  const avatarInput = useRef<HTMLInputElement>(null);
+  const avatarRequest = useRef<AbortController | null>(null);
+  const avatarScope = useRef(novelId);
+  avatarScope.current = novelId;
+
+  useEffect(() => {
+    setSaving(false);
+    return () => { avatarRequest.current?.abort(); avatarRequest.current = null; };
+  }, [novelId]);
 
   useEffect(() => {
     let current = true;
@@ -1435,6 +1447,34 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
       setError((saveError as Error).message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function saveAvatar(file: File | null) {
+    if (!active || saving || avatarRequest.current) return;
+    const source = active;
+    const book = novelId;
+    const controller = new AbortController();
+    avatarRequest.current = controller;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = file ? await readAgentAvatar(file, controller.signal) : null;
+      if (controller.signal.aborted || avatarScope.current !== book) return;
+      const result = await api<unknown>(
+        `/agent-studio/agents/${encodeURIComponent(source.id)}/avatar?novel_id=${encodeURIComponent(book)}`,
+        { method: "PUT", signal: controller.signal, body: JSON.stringify({ revision: source.revision, avatar_data_url: data }) },
+      );
+      if (controller.signal.aborted || avatarScope.current !== book) return;
+      const saved = checkedAgentAvatar(source, result);
+      setAgents((items) => items.map((agent) => agent.id === source.id ? { ...agent, ...saved } : agent));
+      setNotice(file ? "Agent 头像已保存在本机。" : "已恢复名称首字头像。");
+    } catch (avatarError) {
+      if (!controller.signal.aborted && avatarScope.current === book) setError(avatarError instanceof Error ? avatarError.message : "头像保存未确认，请重新载入档案核对。");
+    } finally {
+      if (avatarRequest.current === controller) avatarRequest.current = null;
+      if (!controller.signal.aborted && avatarScope.current === book) setSaving(false);
     }
   }
 
@@ -1513,7 +1553,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
           {loading ? <p className="planning-empty">正在载入 Agent 档案…</p> : agents.length ? agents.map((agent) => (
             <div className="agent-studio-row" key={agent.id}>
               <button type="button" className={`agent-studio-card ${selectedId === agent.id ? "selected" : ""}`} onClick={() => { setSelectedId(agent.id); setDraft(null); }}>
-                <span className="agent-studio-avatar avatar-violet">{agent.name.slice(0, 1)}</span>
+                <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} />
                 <span className="agent-studio-card-copy"><strong>{agent.name}</strong><small>{agent.novel_id ? `《${novelTitle}》专属` : "全局共享"} · {agent.description || agent.role}</small></span>
               </button>
               <button type="button" className={`planning-switch ${agent.enabled ? "on" : ""}`} role="switch" aria-checked={agent.enabled} aria-label={`${agent.enabled ? "停用" : "启用"}${agent.name}`} disabled={saving} onClick={() => void toggleAgent(agent)} />
@@ -1524,7 +1564,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
         <div className="agent-studio-detail">
           <Surface className="agent-config-card">
             <div className="planning-panel-title"><div><span className="planning-eyebrow">ROLE CONFIGURATION</span><h3>{draft ? (draft.id ? "编辑 Agent" : "新建 Agent") : active?.name ?? "尚未选择 Agent"}</h3></div>
-              {draft ? <button type="button" className="planning-secondary" onClick={() => setDraft(null)}>取消编辑</button> : active && <div className="agent-profile-actions"><button type="button" className="planning-secondary" onClick={() => editDraft(active)}>编辑配置</button><button type="button" className="planning-secondary" disabled={saving} onClick={() => void deleteAgent(active)}><Trash2 size={13} />删除</button></div>}
+              {draft ? <button type="button" className="planning-secondary" onClick={() => setDraft(null)}>取消编辑</button> : active && <div className="agent-profile-actions"><button type="button" className="planning-secondary" disabled={saving} onClick={() => editDraft(active)}>编辑配置</button><button type="button" className="planning-secondary" disabled={saving} onClick={() => void deleteAgent(active)}><Trash2 size={13} />删除</button></div>}
             </div>
             {draft ? <form className="agent-profile-form" onSubmit={saveDraft}>
               {!draft.id && <label className="character-form-field"><span>所属范围</span><GlassSelect label={<span className="sr-only">选择 Agent 档案所属范围</span>} value={draft.novel_id ?? "__global__"} onValueChange={(value) => setDraft({ ...draft, novel_id: value === "__global__" ? null : value })} options={[{ value: "__global__", label: "全局共享" }, ...(novelId ? [{ value: novelId, label: `当前作品 · ${novelTitle}` }] : [])]} className="novel-glass-select agent-profile-scope-select" /></label>}
@@ -1561,6 +1601,8 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
               <label className="agent-profile-enabled"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} /><span>启用此 Agent 配置</span></label>
               <div className="agent-profile-form-actions"><button type="button" className="planning-secondary" onClick={() => setDraft(null)}>取消</button><button type="submit" className="planning-primary" disabled={saving}>{saving ? "正在保存…" : "保存配置"}</button></div>
             </form> : active ? <div className="agent-profile-readonly">
+              <div className="agent-profile-actions"><AgentAvatar name={active.name} avatarUrl={active.avatar_url} /><button type="button" className="planning-secondary" disabled={saving} onClick={() => avatarInput.current?.click()}>{saving ? "正在保存…" : "更换头像"}</button>{active.avatar_url && <button type="button" className="planning-secondary" disabled={saving} onClick={() => void saveAvatar(null)}>移除头像</button>}<input ref={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" aria-label="选择 Agent 头像图片" className="sr-only" tabIndex={-1} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void saveAvatar(file); }} /></div>
+              <p className="planning-footnote">PNG、JPEG、WebP · 最大 2 MB，最多 1200 万像素。自动裁剪为 256px 方形，仅本地保存，不作为模型图片。更换会推进档案版本，未完成运行须重新核对。</p>
               <div className="agent-role-field"><label>角色标识</label><div className="planning-input-like">{active.role}</div></div>
               <div className="agent-role-field"><label>角色描述</label><div className="planning-input-like">{active.description || "尚未填写"}</div></div>
               <div className="agent-role-field"><label>系统指令</label><div className="planning-textarea-like">{active.system_prompt}</div></div>

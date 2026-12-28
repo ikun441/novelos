@@ -15,6 +15,7 @@ class AgentProfile(Base):
         CheckConstraint("length(work_goal) <= 2000", name="ck_agent_profiles_work_goal"),
         CheckConstraint("length(behavior_constraints) <= 4000", name="ck_agent_profiles_behavior_constraints"),
         CheckConstraint("length(output_format) <= 2000", name="ck_agent_profiles_output_format"),
+        CheckConstraint("avatar_url IS NULL OR (length(avatar_url) <= 500000 AND substr(avatar_url, 1, 23) = 'data:image/webp;base64,')", name="ck_agent_profiles_avatar"),
         CheckConstraint("model IS NULL OR (length(model) BETWEEN 1 AND 120 AND length(trim(model)) >= 1)", name="ck_agent_profiles_model"),
         CheckConstraint("json_valid(model_params_json) AND json_type(model_params_json) = 'object'", name="ck_agent_profiles_model_params"),
         CheckConstraint("failure_policy IN ('stop', 'continue', 'retry')", name="ck_agent_profiles_failure_policy"),
@@ -44,6 +45,7 @@ class AgentProfile(Base):
     work_goal: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     behavior_constraints: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     output_format: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    avatar_url: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str | None] = mapped_column(Text)
     model_params_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
     capabilities_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")

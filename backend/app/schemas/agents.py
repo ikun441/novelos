@@ -80,12 +80,20 @@ class AgentProfileUpdate(AgentProfileCreate):
     revision: int = Field(ge=1, strict=True)
 
 
+class AgentAvatarUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=1, strict=True)
+    avatar_data_url: str | None = Field(max_length=2_800_000)
+
+
 class AgentProfileRecord(BaseModel):
     id: str
     novel_id: str | None
     name: str
     role: str
     description: str
+    avatar_url: str | None
     system_prompt: str
     work_goal: str
     behavior_constraints: str
