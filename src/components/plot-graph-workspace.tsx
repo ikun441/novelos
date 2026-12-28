@@ -14,6 +14,7 @@ import "./plot-graph-viewport.css";
 import { clampPlotZoom, fitPlotZoom, plotZoomMaximum, plotZoomMinimum, plotZoomScroll } from "@/lib/plot-graph-viewport";
 import { canRetainPlotLineHistory, checkedPlotLineSave, plotLineEditSnapshot, type PlotLineEdit, type PlotLineRecord } from "@/lib/plot-line-history";
 import { checkedPlotNodeStructure, type PlotNodeCommand, type PlotNodeStructureResult } from "@/lib/plot-node-operations";
+import { checkedPlotLineStructure, samePlotLineStructureGraph, type PlotLineCommand, type PlotLineStructureResult } from "@/lib/plot-line-operations";
 import { checkedPlotEdgeStructure, plotGraphRevisions, samePlotStructureGraph, type PlotEdgeCommand, type PlotEdgeStructureResult } from "@/lib/plot-edge-operations";
 import { advancePlotHistory, canRetainPlotHistory, canRetainPlotEdgeHistory, canRetainPlotMembershipHistory, checkedPlotMembership, plotMembershipIds, checkedPlotEdgeEdit, checkedPlotNodeEdit, plotEdgeEditSnapshot, plotNodeEditSnapshot, type PlotEdgeEdit, type PlotNodeEdit, type PlotOperationHistory } from "@/lib/plot-graph-history";
 import { foreshadowingPlotLinks } from "@/lib/foreshadowing-links";
@@ -617,7 +618,8 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     const entries = direction === "undo" ? operationHistory.past : operationHistory.future;
     const operation = entries.at(-1);
     if (!current || !operation || loading || loadError || savingRef.current || dragRef.current || draft || edgeFormOpen || plotLineDraft || assignmentChanged) return;
-    if (operation.kind === "node-structure") await persistNodeStructure(current, operation.command, direction);
+    if (operation.kind === "line-structure") await persistPlotLineStructure(current, operation.command, direction);
+    else if (operation.kind === "node-structure") await persistNodeStructure(current, operation.command, direction);
     else if (operation.kind === "edge-structure") await persistEdgeStructure(current, operation.command, direction);
     else if (operation.kind === "layout") await persistLayout(current, operation.positions, direction);
     else if (operation.kind === "line") {
@@ -687,40 +689,40 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     const name = plotLineDraft.name.trim();
     if (!name) { onNotify("请先填写剧情线名称。"); return; }
     const base = plotLineBaseRef.current, before = graphRef.current;
-    if (!base || !before || !samePlotStructureGraph(base.graph, before)) {
+    if (!base || !before || !samePlotLineStructureGraph(base.graph, before)) {
       onNotify("剧情图已变化，请先取消剧情线草稿，再重新打开核对，勿重复提交。"); return;
     }
-    await persistPlotLine(before, base.original, { ...plotLineDraft, name, position: base.original?.position ?? base.graph.plot_lines.length });
+    const value = plotLineEditSnapshot({ ...plotLineDraft, name, position: base.original?.position ?? base.graph.plot_lines.length });
+    if (base.original) await persistPlotLine(before, base.original, value);
+    else await persistPlotLineStructure(before, { action: "create", value });
   }
 
-  async function persistPlotLine(before: PlotGraphWithLines, original: PlotLineRecord | null, value: PlotLineEdit, direction?: "undo" | "redo") {
-    if (before.novel_id !== novelId || (original && original.novel_id !== novelId) || savingRef.current) return;
+  async function persistPlotLine(before: PlotGraphWithLines, original: PlotLineRecord, value: PlotLineEdit, direction?: "undo" | "redo") {
+    if (before.novel_id !== novelId || original.novel_id !== novelId || savingRef.current) return;
     const controller = new AbortController();
     const previousHistory = operationHistory;
     plotLineRequestRef.current = controller;
     markSaving(true);
     let confirmed = false;
     try {
-      const response = await api<PlotLineRecord>(original ? "/plot-lines/" + encodeURIComponent(original.id) : "/novels/" + encodeURIComponent(novelId) + "/plot-lines", {
-        method: original ? "PUT" : "POST", signal: controller.signal,
-        body: JSON.stringify(original ? { ...value, revision: original.revision } : value),
+      const response = await api<PlotLineRecord>("/plot-lines/" + encodeURIComponent(original.id), {
+        method: "PUT", signal: controller.signal, body: JSON.stringify({ ...value, revision: original.revision }),
       });
       if (controller.signal.aborted || plotLineRequestRef.current !== controller) return;
       const saved = checkedPlotLineSave(novelId, original, response, value);
-      if (!original && before.plot_lines.some(line => line.id === saved.id)) throw new Error("剧情线回执 ID 已存在，请重新载入核对，勿重复提交。");
       confirmed = true;
       closePlotLineEditor();
       historyRequestRef.current += 1;
       setHistoryPanel(null);
       const reloaded = await refresh();
       if (controller.signal.aborted || plotLineRequestRef.current !== controller) return;
-      const retained = original && reloaded && canRetainPlotLineHistory(before, graphRef.current, saved);
+      const retained = reloaded && canRetainPlotLineHistory(before, graphRef.current, saved);
       if (retained) setOperationHistory(advancePlotHistory(previousHistory, { kind: "line", lineId: saved.id, value: plotLineEditSnapshot(original) }, direction));
       setPlotLineFilter(saved.id);
       onNotify(!reloaded ? "剧情线已保存，但刷新失败。请重新载入核对，无需再次提交。"
-        : original && !retained ? "剧情线已保存，剧情图另有变化，本次操作历史已清空。"
+        : !retained ? "剧情线已保存，剧情图另有变化，本次操作历史已清空。"
         : direction === "undo" ? "已撤销剧情线编辑并保存。" : direction === "redo" ? "已重做剧情线编辑并保存。"
-        : original ? "剧情线已更新。" : "剧情线已创建。");
+        : "剧情线已更新。");
     } catch (error) {
       if (controller.signal.aborted || plotLineRequestRef.current !== controller) return;
       onNotify(confirmed ? "剧情线已保存，请重新载入核对，无需再次提交。"
@@ -735,15 +737,50 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   async function deletePlotLine(line: PlotLineRecord) {
-    if (savingRef.current || dragRef.current || plotLineDraft || draft || edgeFormOpen || assignmentChanged || !window.confirm(`删除“${line.name}”？关联节点将保留，但会移除这条剧情线的归属。`)) return;
+    if (savingRef.current || dragRef.current || loading || loadError || plotLineDraft || draft || edgeFormOpen || assignmentChanged) return;
+    if (!window.confirm(`删除“${line.name}”？节点保留并解除这条线的归属，可通过撤销一起恢复。`)) return;
+    const before = graphRef.current;
+    if (!before || line.novel_id !== novelId || before.plot_lines.find(current => current.id === line.id)?.revision !== line.revision) return;
+    await persistPlotLineStructure(before, { action: "delete", line_id: line.id });
+  }
+
+  async function persistPlotLineStructure(before: PlotGraphWithLines, command: PlotLineCommand, direction?: "undo" | "redo") {
+    if (before.novel_id !== novelId || savingRef.current) return;
+    const controller = new AbortController();
+    const previousHistory = operationHistory;
+    plotLineRequestRef.current = controller;
     markSaving(true);
+    let confirmed = false;
     try {
-      await api<void>(`/plot-lines/${encodeURIComponent(line.id)}?revision=${line.revision}`, { method: "DELETE" });
-      setPlotLineFilter("all"); setPlotLineDraft(null); setPlotLineEditorId(null);
+      const response = await api<PlotLineStructureResult>("/novels/" + encodeURIComponent(novelId) + "/plot-graph/line-operations", {
+        method: "POST", signal: controller.signal, body: JSON.stringify({ expected: plotGraphRevisions(before), operation: command }),
+      });
+      if (controller.signal.aborted || plotLineRequestRef.current !== controller) return;
+      const receipt = checkedPlotLineStructure(before, response, command);
+      confirmed = true;
+      closePlotLineEditor();
+      historyRequestRef.current += 1;
+      setHistoryPanel(null);
+      const reloaded = await refresh();
+      if (controller.signal.aborted || plotLineRequestRef.current !== controller) return;
+      const retained = reloaded && samePlotLineStructureGraph(receipt.graph, graphRef.current);
+      if (retained) setOperationHistory(advancePlotHistory(previousHistory, { kind: "line-structure", command: receipt.inverse }, direction));
+      if (reloaded) setPlotLineFilter(command.action === "delete" ? "all" : receipt.inverse.line_id);
+      onNotify(!reloaded ? "剧情线操作已保存，但刷新失败。请重新载入核对，无需再次提交。"
+        : !retained ? "剧情线操作已保存，剧情图另有变化，本次操作历史已清空。"
+        : direction === "undo" ? "已撤销剧情线结构操作并保存。" : direction === "redo" ? "已重做剧情线结构操作并保存。"
+        : command.action === "create" ? "剧情线已创建，可撤销或重做。" : "剧情线及其成员归属已解除，可撤销一起恢复。");
+    } catch (error) {
+      if (controller.signal.aborted || plotLineRequestRef.current !== controller) return;
+      onNotify(confirmed ? "剧情线操作已保存，请重新载入核对，无需再次提交。"
+        : error instanceof Error ? error.message : "无法确认剧情线操作结果，请重新载入核对，勿重复提交。");
       await refresh();
-      onNotify("剧情线已删除。");
-    } catch (error) { onNotify(error instanceof Error ? error.message : "剧情线删除失败。"); }
-    finally { markSaving(false); }
+    } finally {
+      if (plotLineRequestRef.current === controller && !controller.signal.aborted) {
+        plotLineRequestRef.current = null;
+        markSaving(false);
+      }
+    }
   }
 
   function toggleNodePlotLine(plotLineId: string) {

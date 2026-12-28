@@ -1,5 +1,11 @@
 # NovelOS API 规范与现状
 
+## 前端剧情线结构命令接入（v1.8.2）
+
+不新增端点。前端新建/删除及其撤销重做调用 line-operations，提交冻结整图修订清单，并严格核对 graph 与 inverse 的线身份、元数据、成员、计数、修订和时间；刷新后完整图一致才保留逆操作。元数据编辑仍使用原 PUT。
+
+写入和刷新共用即时互斥与取消信号；冲突或异常回执保留创建草稿、不抬升基线；已确认写入但刷新失败提示只读核对，结果未知不自动重发。切书/离页忽略迟到回调。持久历史 API 和元数据空线恢复契约不变，前端相应面板尚待下一批。
+
 ## 剧情线原子结构命令（v1.8.1）
 
 POST /api/novels/{novel_id}/plot-graph/line-operations 接收 expected（完整 node_revisions、edge_revisions、plot_line_revisions）及 operation。action=create 时发送 value（五项 PlotLineCreate 元数据）；delete 时发送 line_id；restore 时回传服务端 inverse 的 line_id、version_id、deleted_revision、value 和 members。成员项包含 node_id、version_id、created_at，不应手工拼接。
