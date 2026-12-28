@@ -5,9 +5,10 @@ import { samePlotStructureGraph, type PlotEdgeCommand, type PlotStructureGraph }
 type EdgeRecovery = Extract<PlotEdgeCommand, { action: "restore" }>;
 export type PlotNodeCommand =
   | { action: "create"; value: PlotNodeEdit; plot_line_ids: string[] }
+  | { action: "duplicate"; node_id: string }
   | { action: "delete"; node_id: string }
   | { action: "restore"; node_id: string; version_id: string; deleted_revision: number; value: PlotNodeEdit; plot_line_ids: string[]; edges: EdgeRecovery[] };
-export type PlotNodeStructureResult = { graph: PlotStructureGraph; inverse: Exclude<PlotNodeCommand, { action: "create" }> };
+export type PlotNodeStructureResult = { graph: PlotStructureGraph; inverse: Extract<PlotNodeCommand, { action: "delete" | "restore" }> };
 
 const validId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 120;
 const sameNode = (first: Parameters<typeof plotNodeEditSnapshot>[0], second: Parameters<typeof plotNodeEditSnapshot>[0]) => JSON.stringify(plotNodeEditSnapshot(first)) === JSON.stringify(plotNodeEditSnapshot(second));
@@ -40,9 +41,22 @@ export function checkedPlotNodeStructure(before: PlotStructureGraph, receipt: Pl
     } else {
       if (removed.length || added.length !== 1 || inverse.action !== "delete" || inverse.node_id !== node.id
           || Object.keys(inverse).sort().join() !== "action,node_id"
-          || node.revision !== (command.action === "create" ? 1 : command.deleted_revision + 1)
-          || (command.action === "restore" && node.id !== command.node_id)
-          || !sameNode(node, command.value) || !sameIds(command.plot_line_ids, plotMembershipIds(node))) throw new Error("invalid creation");
+          || node.revision !== (command.action === "restore" ? command.deleted_revision + 1 : 1)
+          || (command.action === "restore" && node.id !== command.node_id)) throw new Error("invalid creation");
+      if (command.action === "duplicate") {
+        const source = before.nodes.find(original => original.id === command.node_id);
+        if (!source || source.id === node.id || !sameIds(plotMembershipIds(source), plotMembershipIds(node))) throw new Error("invalid copy source");
+        const titles = new Set(before.nodes.map(original => original.title));
+        let title = "";
+        for (let number = 1; number <= titles.size + 1; number++) {
+          const suffix = number === 1 ? "（副本）" : "（副本 " + number + "）";
+          title = Array.from(source.title).slice(0, 160 - suffix.length).join("").trimEnd() + suffix;
+          if (!titles.has(title)) break;
+        }
+        if (![node.position.x, node.position.y].every(axis => Number.isFinite(axis) && axis >= 12 && axis <= 88)
+            || before.nodes.some(original => original.position.x === node.position.x && original.position.y === node.position.y)
+            || !sameNode(node, { ...plotNodeEditSnapshot(source), title, position: node.position })) throw new Error("invalid copy content");
+      } else if (!sameNode(node, command.value) || !sameIds(command.plot_line_ids, plotMembershipIds(node))) throw new Error("invalid creation content");
       if (!sameIds(recoveries.map(edge => edge.edge_id), recoveries.map(edge => edge.edge_id))) throw new Error("duplicate recovery");
       for (const recovery of recoveries) {
         const edge = after.edges.find(edge => edge.id === recovery.edge_id);

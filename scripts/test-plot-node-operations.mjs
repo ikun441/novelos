@@ -78,6 +78,34 @@ test("创建与删除不能改动无关节点、边、书籍、归属或剧情�
   assert.throws(() => checkedPlotNodeStructure(deleted, { graph: { ...graph, edges: [] }, inverse: { ...remove, node_id: "wrong" } }, insert), /回执/);
 });
 
+test("复制只增加一个独立节点并保留源备注、多线和引用，不夹带连线", () => {
+  const duplicate = { ...node, id: "copy", title: node.title + "（副本）", position: { x: 47, y: 50 } };
+  const after = { ...graph, nodes: [...graph.nodes, duplicate], plot_lines: [{ ...line, node_count: 2 }] };
+  const command = { action: "duplicate", node_id: node.id };
+  const inverse = { action: "delete", node_id: duplicate.id };
+  checkedPlotNodeStructure(graph, { graph: after, inverse }, command);
+  const invalid = [
+    { ...duplicate, author_notes: "泄漏替换" }, { ...duplicate, title: node.title }, { ...duplicate, plot_lines: [] },
+    { ...duplicate, revision: 2 }, { ...duplicate, position: node.position }, { ...duplicate, position: { x: 100, y: 30 } },
+    { ...duplicate, position: { x: NaN, y: 30 } }, { ...duplicate, id: node.id }, { ...duplicate, references: [{ target_type: "entity", target_id: "foreign", relation: "关联", evidence: "" }] },
+  ];
+  for (const invalidNode of invalid) assert.throws(() => checkedPlotNodeStructure(graph, { graph: { ...after, nodes: [...graph.nodes, invalidNode] }, inverse }, command), /回执/);
+  assert.throws(() => checkedPlotNodeStructure(graph, { graph: { ...after, edges: [...graph.edges, { ...edge, id: "extra", source: duplicate.id }] }, inverse }, command), /回执/);
+  assert.throws(() => checkedPlotNodeStructure(graph, { graph: after, inverse }, { ...command, node_id: "missing" }), /回执/);
+});
+
+test("副本命名跳过已有名称并按Unicode码点截断，不因emoji截断半字符", () => {
+  for (const title of ["归航", "🚢".repeat(160)]) {
+    const source = { ...node, title };
+    const prefix = Array.from(title).slice(0, 156).join("");
+    const occupied = { ...other, title: prefix + "（副本）" };
+    const before = { ...graph, nodes: [source, occupied] };
+    const copied = { ...source, id: "copy", title: Array.from(title).slice(0, 154).join("") + "（副本 2）", position: { x: 47, y: 50 } };
+    const after = { ...before, nodes: [...before.nodes, copied], plot_lines: [{ ...line, node_count: 2 }] };
+    checkedPlotNodeStructure(before, { graph: after, inverse: { action: "delete", node_id: copied.id } }, { action: "duplicate", node_id: node.id });
+  }
+});
+
 test("节点结构逆操作与编辑布局共享50项历史且复制墓碑和嵌套值", () => {
   let stack = history.advancePlotHistory({ past: [], future: [] }, { kind: "node-structure", command: recover });
   stack.past[0].command.value.position.x = 0;

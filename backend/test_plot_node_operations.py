@@ -32,6 +32,93 @@ class PlotNodeOperationsTests(unittest.TestCase):
     def create(self, **extra):
         return self.apply({"action": "create", "value": self.value, **extra})
 
+    def test_duplicate_undo_redo_preserves_copy_identity_and_source_history(self):
+        created, before = self.fixture_with_edges()
+        source_id = created["inverse"]["node_id"]
+        source = next(node for node in before["nodes"] if node["id"] == source_id)
+        duplicated = self.apply({"action": "duplicate", "node_id": source_id})
+        copy_id = duplicated["inverse"]["node_id"]
+        saved = next(node for node in duplicated["graph"]["nodes"] if node["id"] == copy_id)
+        self.assertNotEqual(copy_id, source_id)
+        self.assertEqual(saved["title"], source["title"] + "（副本）")
+        self.assertEqual(saved["revision"], 1)
+        self.assertNotEqual(saved["position"], source["position"])
+        for field in ["summary", "kind", "level", "status", "author_notes", "agent_notes", "plot_logic", "creative_intent"]:
+            self.assertEqual(saved[field], source[field])
+        self.assertEqual([line["id"] for line in saved["plot_lines"]], [line["id"] for line in source["plot_lines"]])
+        self.assertEqual(saved["plot_lines"][0]["node_count"], 2)
+        for original, reference in zip(source["references"], saved["references"], strict=True):
+            self.assertNotEqual(original["id"], reference["id"])
+            for field in ["target_type", "target_id", "relation", "evidence"]:
+                self.assertEqual(original[field], reference[field])
+        self.assertEqual(duplicated["graph"]["edges"], before["edges"])
+        for revision in range(2, 5):
+            deleted = self.apply(duplicated["inverse"])
+            self.assertEqual(deleted["inverse"]["edges"], [])
+            duplicated = self.apply(deleted["inverse"])
+            recovered = next(node for node in duplicated["graph"]["nodes"] if node["id"] == copy_id)
+            self.assertEqual(recovered["revision"], revision)
+            self.assertEqual(recovered["created_at"], saved["created_at"])
+            for field in [*PlotNodeCreate.model_fields, "plot_lines"]:
+                if field != "references":
+                    self.assertEqual(recovered[field], saved[field])
+            self.assertEqual(next(node for node in duplicated["graph"]["nodes"] if node["id"] == source_id),
+                             next(node for node in self.graph()["nodes"] if node["id"] == source_id))
+        with sqlite3.connect(self.database) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM story_plot_node_versions WHERE node_id=?", (source_id,)).fetchone()[0], 0)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM audit_events WHERE action='story_plot_node.duplicated' AND target_id=?", (copy_id,)).fetchone()[0], 1)
+
+    def test_duplicate_manifest_checks_all_collections_and_never_copies_a_foreign_source(self):
+        created, before = self.fixture_with_edges()
+        operation = {"action": "duplicate", "node_id": created["inverse"]["node_id"]}
+        for field in ["node_revisions", "edge_revisions", "plot_line_revisions"]:
+            request = self.request(operation)
+            request["expected"][field].clear()
+            response = self.client.post(f"/api/novels/{self.novel_id}/plot-graph/node-operations", json=request)
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(self.graph(), before)
+        other = self.client.post("/api/novels", json={"title": "其他作品"}).json()["id"]
+        self.apply(operation, novel_id=other, status=404)
+        self.apply({"action": "duplicate", "node_id": "missing"}, status=404)
+        for extra in [{"revision": 1}, {"value": self.value}, {"plot_line_ids": []}]:
+            self.apply({**operation, **extra}, status=422)
+        self.assertEqual(self.graph(), before)
+        self.assertEqual(self.graph(other)["nodes"], [])
+
+    def test_duplicate_rolls_back_insert_references_memberships_and_audit_after_late_failure(self):
+        created, before = self.fixture_with_edges()
+        original = StoryPlotRepository.duplicate_node
+        with sqlite3.connect(self.database) as connection:
+            counts = [connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in
+                      ["audit_events", "story_plot_nodes", "story_plot_node_references", "story_plot_node_lines"]]
+
+        def failing(repository, *args):
+            original(repository, *args)
+            from fastapi import HTTPException
+            raise HTTPException(409, "模拟复制末步失败")
+
+        with patch.object(StoryPlotRepository, "duplicate_node", failing):
+            self.apply({"action": "duplicate", "node_id": created["inverse"]["node_id"]}, status=409)
+        self.assertEqual(self.graph(), before)
+        with sqlite3.connect(self.database) as connection:
+            self.assertEqual(counts, [connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in
+                                    ["audit_events", "story_plot_nodes", "story_plot_node_references", "story_plot_node_lines"]])
+
+    def test_duplicate_race_has_one_copy_and_stale_baseline_cannot_repeat(self):
+        before = self.graph()
+        request = self.request({"action": "duplicate", "node_id": self.nodes[0]["id"]})
+        barrier = Barrier(2)
+
+        def submit():
+            barrier.wait(timeout=10)
+            return self.client.post(f"/api/novels/{self.novel_id}/plot-graph/node-operations", json=request).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(submit) for _ in range(2)]
+            self.assertCountEqual([job.result() for job in futures], [200, 409])
+        self.assertEqual(len(self.graph()["nodes"]), len(before["nodes"]) + 1)
+        self.assertEqual(self.client.post(f"/api/novels/{self.novel_id}/plot-graph/node-operations", json=request).status_code, 409)
+
     def fixture_with_edges(self):
         line = self.client.post(f"/api/novels/{self.novel_id}/plot-lines", json={"name": f"归航主线{len(self.graph()['plot_lines'])}"}).json()
         created = self.create(plot_line_ids=[line["id"]])

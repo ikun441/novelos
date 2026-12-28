@@ -14,7 +14,6 @@ import "./plot-graph-viewport.css";
 import { clampPlotZoom, fitPlotZoom, plotZoomMaximum, plotZoomMinimum, plotZoomScroll } from "@/lib/plot-graph-viewport";
 import { checkedPlotNodeStructure, type PlotNodeCommand, type PlotNodeStructureResult } from "@/lib/plot-node-operations";
 import { checkedPlotEdgeStructure, plotGraphRevisions, samePlotStructureGraph, type PlotEdgeCommand, type PlotEdgeStructureResult } from "@/lib/plot-edge-operations";
-import { requestPlotNodeCopy } from "@/lib/plot-node-copy";
 import { advancePlotHistory, canRetainPlotHistory, canRetainPlotEdgeHistory, canRetainPlotMembershipHistory, checkedPlotMembership, plotMembershipIds, checkedPlotEdgeEdit, checkedPlotNodeEdit, plotEdgeEditSnapshot, plotNodeEditSnapshot, type PlotEdgeEdit, type PlotNodeEdit, type PlotOperationHistory } from "@/lib/plot-graph-history";
 import { foreshadowingPlotLinks } from "@/lib/foreshadowing-links";
 import { describePlotNodeNotes, plotNodeNotesForSave, preserveLayoutNotes, readPlotNodeNotes } from "@/lib/plot-node-notes";
@@ -317,7 +316,6 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   const [historyEdgeSelection, setHistoryEdgeSelection] = useState("");
   const historyRequestRef = useRef(0);
   const refreshRequestRef = useRef(0);
-  const copyRequestRef = useRef<AbortController | null>(null);
   const layoutRequestRef = useRef<AbortController | null>(null);
   const nodeEditRequestRef = useRef<AbortController | null>(null);
   const edgeEditRequestRef = useRef<AbortController | null>(null);
@@ -397,6 +395,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     if (nodeStructureRequestRef.current?.signal.aborted) {
       nodeStructureRequestRef.current = null;
       markSaving(false);
+      setCopying(false);
     }
     if (edgeStructureRequestRef.current?.signal.aborted) {
       edgeStructureRequestRef.current = null;
@@ -406,15 +405,9 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       assignmentRequestRef.current = null;
       markSaving(false);
     }
-    if (copyRequestRef.current?.signal.aborted) {
-      copyRequestRef.current = null;
-      markSaving(false);
-      setCopying(false);
-    }
     void refresh();
     return () => {
       refreshRequestRef.current += 1;
-      copyRequestRef.current?.abort();
       layoutRequestRef.current?.abort();
       nodeEditRequestRef.current?.abort();
       edgeEditRequestRef.current?.abort();
@@ -869,40 +862,9 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
   }
 
   async function copyNode() {
-    if (!selectedNode || copyDisabled || savingRef.current || dragRef.current || graphRef.current !== graph) return;
-    const controller = new AbortController();
-    copyRequestRef.current = controller;
-    markSaving(true);
-    setCopying(true);
-    try {
-      const result = await requestPlotNodeCopy(novelId, selectedNode, controller.signal);
-      if (controller.signal.aborted) return;
-      const copyId = result.status === "created" && !nodeById.has(result.id) ? result.id : undefined;
-      const updated = await refresh(copyId);
-      if (controller.signal.aborted) return;
-      if (result.status === "conflict") {
-        onNotify(updated ? "源节点版本已变化，未复制。已刷新剧情图，请核对后再复制。" : "源节点版本已变化，未复制。请重新载入剧情图。");
-        return;
-      }
-      if (!copyId) {
-        onNotify("无法确认复制结果，请先核对剧情图，避免重复复制。");
-        return;
-      }
-      historyRequestRef.current += 1;
-      setHistoryPanel(null);
-      setHistoryEdgeSelection("");
-      revealCopyRef.current = copyId;
-      setSelectedId(copyId);
-      onNotify(updated ? "已复制节点并选中副本。" : "节点已复制，但刷新失败。请重新载入，无需再次复制。");
-    } catch (error) {
-      if (!controller.signal.aborted) onNotify(error instanceof Error ? error.message : "节点复制失败。");
-    } finally {
-      if (!controller.signal.aborted) {
-        copyRequestRef.current = null;
-        setCopying(false);
-        markSaving(false);
-      }
-    }
+    const before = graphRef.current;
+    if (!selectedNode || !before || copyDisabled || savingRef.current || dragRef.current || before !== graph) return;
+    await persistNodeStructure(before, { action: "duplicate", node_id: selectedNode.id });
   }
 
   function addReference() {
@@ -930,6 +892,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     const previousHistory = operationHistory;
     nodeStructureRequestRef.current = controller;
     markSaving(true);
+    setCopying(command.action === "duplicate");
     let confirmed = false;
     try {
       const response = await api<PlotNodeStructureResult>("/novels/" + encodeURIComponent(novelId) + "/plot-graph/node-operations", {
@@ -940,22 +903,25 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
       confirmed = true;
       historyRequestRef.current += 1;
       setHistoryPanel(null);
+      setHistoryEdgeSelection("");
       closeEditor();
-      const reloaded = await refresh();
+      const copyId = command.action === "duplicate" ? receipt.inverse.node_id : undefined;
+      if (copyId) revealCopyRef.current = copyId;
+      const reloaded = await refresh(copyId);
       if (controller.signal.aborted || nodeStructureRequestRef.current !== controller) return;
       const retained = reloaded && samePlotStructureGraph(receipt.graph, graphRef.current);
       if (retained) setOperationHistory(advancePlotHistory(previousHistory, { kind: "node-structure", command: receipt.inverse }, direction));
       if (command.action !== "delete") {
         const identifier = receipt.inverse.node_id;
-        if (graphRef.current?.nodes.some(node => node.id === identifier)) {
+        if (command.action === "duplicate" || graphRef.current?.nodes.some(node => node.id === identifier)) {
           revealCopyRef.current = identifier;
           setSelectedId(identifier);
         }
       }
-      onNotify(!reloaded ? "节点操作已保存，但刷新失败。请重新载入核对，无需再次提交。"
+      onNotify(!reloaded ? command.action === "duplicate" ? "节点已复制，但刷新失败。请重新载入核对，无需再次复制。" : "节点操作已保存，但刷新失败。请重新载入核对，无需再次提交。"
         : !retained ? "节点操作已保存，剧情图另有变化，本次操作历史已清空。"
         : direction === "undo" ? "已撤销节点结构操作并保存。" : direction === "redo" ? "已重做节点结构操作并保存。"
-        : command.action === "create" ? "剧情节点已创建。" : "剧情节点及其关联连线已删除，可撤销恢复。");
+        : command.action === "duplicate" ? "已复制节点并选中副本，可撤销或重做。" : command.action === "create" ? "剧情节点已创建。" : "剧情节点及其关联连线已删除，可撤销恢复。");
     } catch (error) {
       if (controller.signal.aborted || nodeStructureRequestRef.current !== controller) return;
       onNotify(confirmed ? "节点操作已保存，请重新载入核对，无需再次提交。"
@@ -964,6 +930,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
     } finally {
       if (nodeStructureRequestRef.current === controller && !controller.signal.aborted) {
         nodeStructureRequestRef.current = null;
+        setCopying(false);
         markSaving(false);
       }
     }
@@ -1146,7 +1113,7 @@ export function PlotGraphWorkspace({ novelId, onNotify }: { novelId: string; onN
           <PlotLevelSettings key={novelId} novelId={novelId} saved={savedLevels} onSaved={setLevelConfig} />
           <CreateButton size="sm" disabled={busy || !!draft || edgeFormOpen || assignmentChanged} onClick={() => plotLineDraft ? (setPlotLineDraft(null), setPlotLineEditorId(null)) : openPlotLineEditor()}><Plus size={12} />{plotLineDraft ? "取消编辑" : "新增剧情线"}</CreateButton>
           {plotLineFilter !== "all" && (() => { const activeLine = plotLines.find((line) => line.id === plotLineFilter); return activeLine ? <><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen || assignmentChanged} onClick={() => openPlotLineEditor(activeLine)}><Pencil size={12} />编辑剧情线</button><button type="button" className="planning-secondary" disabled={busy || !!draft || edgeFormOpen || assignmentChanged} onClick={() => void deletePlotLine(activeLine)}><Trash2 size={12} />删除剧情线</button></> : null; })()}
-          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.past.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("undo")} title="撤销本次会话中的节点编辑、连线编辑/新建/删除、剧情线归属、拖动或自动布局（Ctrl / ⌘ Z）；节点新建/删除及其他图结构修改后清空历史"><Undo2 size={12} />撤销操作</button>
+          <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.past.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("undo")} title="撤销本次会话中的节点编辑/新建/复制/删除、连线编辑/新建/删除、剧情线归属、拖动或自动布局（Ctrl / ⌘ Z）；剧情线新建/编辑/删除等尚未支持的操作会清空历史"><Undo2 size={12} />撤销操作</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !operationHistory.future.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void restoreOperation("redo")} title="重做节点编辑、连线操作、归属或布局（Ctrl / ⌘ Shift Z）"><Redo2 size={12} />重做操作</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !nodes.length || !!draft || edgeFormOpen || !!plotLineDraft || assignmentChanged} onClick={() => void applyLayout()}><LayoutGrid size={12} />自动布局</button>
           <button type="button" className="planning-secondary" disabled={busy || !!loadError || !graph || !!draft || edgeFormOpen} onClick={() => exportGraph("json")} title="导出当前已保存的剧情图数据，非完整作品备份"><Download size={12} />JSON</button>

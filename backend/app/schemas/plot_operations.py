@@ -74,6 +74,13 @@ class PlotNodeInsert(PlotNodeValue):
     action: Literal["create"]
 
 
+class PlotNodeDuplicate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    action: Literal["duplicate"]
+    node_id: PlotIdentifier
+
+
 class PlotNodeRemove(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -96,7 +103,7 @@ class PlotNodeRecover(PlotNodeValue):
         return values
 
 
-PlotNodeOperation = Annotated[PlotNodeInsert | PlotNodeRemove | PlotNodeRecover, Field(discriminator="action")]
+PlotNodeOperation = Annotated[PlotNodeInsert | PlotNodeDuplicate | PlotNodeRemove | PlotNodeRecover, Field(discriminator="action")]
 
 
 class PlotNodeOperationRequest(BaseModel):

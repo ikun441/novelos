@@ -1,5 +1,13 @@
 # NovelOS API 规范与现状
 
+## 原子节点复制（v1.7.17）
+
+POST /api/novels/{novel_id}/plot-graph/node-operations 新增 operation: {action: "duplicate", node_id}，expected 仍为完整三类 ID→revision 清单。不可附带 value、revision 或 plot_line_ids；事务首先校验全部清单，再使用其中源节点的当前版本调用同书复制逻辑。响应 graph 与 inverse: {action: "delete", node_id: 副本ID}。旧 POST duplicate 路由仍按原契约返回 201。
+
+复制保存独立副本的备注、引用、归属，重新生成引用 ID 并避让名称和位置，不复制连线与源历史。撤销后重做通过原副本的精确墓碑恢复，保留 ID 和创建时间、推进 revision，不再次 duplicate。并发旧清单返回 409、零写；任何末步异常回滚副本、引用、归属及审计。
+
+客户端核对完整回执、源内容不变、副本名称/可见不重叠坐标/可写内容/归属和各线计数；确认提交后刷新失败或读到旧图，仅只读重载定位副本。切书/离页取消等待而非撤销服务器提交。
+
 ## 节点结构命令（v1.7.16）
 
 POST /api/novels/{novel_id}/plot-graph/node-operations 接收 expected（与 edge-operations 相同的完整三类 ID→revision 清单）和 operation。create 接收白名单 value 与 plot_line_ids；delete 接收 node_id；restore 接收 node_id、version_id、deleted_revision、value、plot_line_ids、edges。edges 为每条关联连线的精确 restore 命令，不接受遗漏、重复、夹带或跨书目标。

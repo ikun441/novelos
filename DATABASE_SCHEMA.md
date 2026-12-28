@@ -1,5 +1,9 @@
 # NovelOS 数据库结构与迁移
 
+## 原子复制与同 ID 副本恢复（v1.7.17）
+
+复制命令复用现有 story_plot_nodes、story_plot_node_references、story_plot_node_lines 与审计，不新增表或迁移。BEGIN IMMEDIATE 覆盖完整图清单、源记录、命名/位置避让、独立引用及归属；失败整批回滚。撤销复用节点删除历史，重做恢复同 ID、created_at 和下一 revision，源记录与源历史不变。客户端命令栈不导出，数据库 head 0046、作品包 v28 保持兼容。
+
 ## 节点结构逆操作（v1.7.16）
 
 复用 story_plot_nodes、story_plot_edges 及现有版本/关联表，无新表或迁移。原子删除在节点删除快照增加私有 _deleted_edge_versions（本次关联边 ID 与删除版本 ID），用于阻止恢复命令漏边或夹带其他删除记录；不改变标准 CRUD 历史展示。

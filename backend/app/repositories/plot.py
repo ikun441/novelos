@@ -1449,6 +1449,12 @@ class StoryPlotRepository:
         if operation.action == "create":
             saved = self.create_node(novel_id, operation.value, plot_line_ids=operation.plot_line_ids)
             inverse = {"action": "delete", "node_id": saved["id"]}
+        elif operation.action == "duplicate":
+            source = next((node for node in before["nodes"] if node["id"] == operation.node_id), None)
+            if source is None:
+                raise HTTPException(404, "本书中不存在该剧情节点。")
+            saved = self.duplicate_node(novel_id, operation.node_id, source["revision"])
+            inverse = {"action": "delete", "node_id": saved["id"]}
         elif operation.action == "delete":
             current = next((node for node in before["nodes"] if node["id"] == operation.node_id), None)
             if current is None:

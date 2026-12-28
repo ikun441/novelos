@@ -47,6 +47,7 @@ const copy = { ...source, id: "copy", title: "归航（副本）", revision: 1, 
 const graph = { novel_id: source.novel_id, nodes: [source, other], edges: [], plot_lines: lines };
 const expanded = { ...graph, nodes: [other, copy, source], plot_lines: lines.map(line => ({ ...line, node_count: 2 })) };
 const created = () => Response.json(copy, { status: 201 });
+const copyReceipt = () => ({ graph: expanded, inverse: { action: "delete", node_id: copy.id } });
 const signal = new AbortController().signal;
 
 function deferred() {
@@ -693,7 +694,16 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
   let novelId = source.novel_id;
   async function api(path, options) {
     if (options) {
-      if (path.endsWith("/node-operations")) { nodeStructures.push({ path, ...options }); return nodeStructureResponses.shift(); }
+      if (path.endsWith("/node-operations")) {
+        nodeStructures.push({ path, ...options });
+        if (JSON.parse(options.body).operation.action === "duplicate") {
+          writes.push({ path, ...options });
+          const response = responses.shift();
+          if (response instanceof Error) throw response;
+          return response;
+        }
+        return nodeStructureResponses.shift();
+      }
       if (path.endsWith("/edge-operations")) { structures.push({ path, ...options }); return structureResponses.shift(); }
       if (path.startsWith("/plot-nodes/")) { edits.push({ path, ...options }); return nodeResponses.shift(); }
       if (path.startsWith("/plot-edges/")) { edgeEdits.push({ path, ...options }); return edgeResponses.shift(); }
@@ -707,14 +717,10 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
     if (path.endsWith("/history")) return history;
     return [];
   }
-  const client = library({}, async (path, options) => {
-    writes.push({ path, ...options });
-    return responses.shift();
-  });
   const view = mount(react => {
     const { PlotGraphWorkspace } = workspace({
       react, "react/jsx-runtime": jsxRuntime, "lucide-react": icons, "@/lib/api": { api },
-      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-graph-history": operations, "@/lib/plot-edge-operations": edgeOperations, "@/lib/plot-node-operations": nodeOperations, "@/lib/plot-node-copy": client, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-viewport": viewport, "./plot-graph-viewport.css": {}, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
+      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-graph-history": operations, "@/lib/plot-edge-operations": edgeOperations, "@/lib/plot-node-operations": nodeOperations, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-viewport": viewport, "./plot-graph-viewport.css": {}, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
       "@/components/create-button": { CreateButton: "button" }, "@/components/liquid-glass/glass-select": { GlassSelect: "select" },
       "@/components/plot-levels": { PlotLevelSettings: "settings", PlotLevelBadge: "badge", PlotLevelSelect: "level" },
       "@/components/plot-node-notes": { PlotNodeNotesPanel: "notes" },
@@ -733,6 +739,49 @@ async function board(responses, graphs = [], history = [], layoutResponses = [],
     changeBook: identifier => { novelId = identifier; view.render(); }, copyButton: () => find("复制节点"), layouts };
 }
 
+test("复制与节点编辑共享撤销顺序，重做恢复原副本而不是再次复制源节点", async () => {
+  const edited = { ...copy, title: "副本新标题", revision: 2 };
+  const editedGraph = { ...expanded, nodes: expanded.nodes.map(node => node.id === copy.id ? edited : node) };
+  const undone = { ...copy, revision: 3 };
+  const undoneGraph = { ...expanded, nodes: expanded.nodes.map(node => node.id === copy.id ? undone : node) };
+  const restored = { ...undone, revision: 4 };
+  const restoredGraph = { ...expanded, nodes: expanded.nodes.map(node => node.id === copy.id ? restored : node) };
+  const recovery = { action: "restore", node_id: copy.id, version_id: "copy-tombstone", deleted_revision: 3,
+    value: operations.plotNodeEditSnapshot(copy), plot_line_ids: lines.map(line => line.id), edges: [] };
+  const view = await board([copyReceipt()], [expanded, editedGraph, undoneGraph, graph, restoredGraph], [], [], [edited, undone], {
+    nodeStructureResponses: [{ graph, inverse: recovery }, { graph: restoredGraph, inverse: { action: "delete", node_id: copy.id } }],
+  });
+  view.copyButton().onClick({ detail: 1 }); await flush();
+  assert.equal(view.find("撤销操作").disabled, false);
+  changeTitle(view, edited.title); view.find("保存节点").onClick(); await flush();
+  view.find("撤销操作").onClick(); await flush();
+  assert.equal(JSON.parse(view.edits[1].body).revision, 2);
+  view.find("撤销操作").onClick(); await flush();
+  assert.deepEqual(JSON.parse(view.nodeStructures[1].body).operation, { action: "delete", node_id: copy.id });
+  assert.equal(view.active(), source.id);
+  view.find("重做操作").onClick(); await flush();
+  assert.deepEqual(JSON.parse(view.nodeStructures[2].body).operation, recovery);
+  assert.equal(view.active(), copy.id);
+  assert.equal(view.writes.length, 1);
+  assert.deepEqual(JSON.parse(view.nodeStructures[2].body).expected, edgeOperations.plotGraphRevisions(graph));
+  assert.equal(view.find("重做操作").disabled, false);
+});
+
+test("外窗写入后复制只清失效历史，不自动重发；切书迟到回执不能解锁新书", async () => {
+  const pending = deferred(), layoutPending = deferred();
+  const newGraph = { ...graph, novel_id: "new-book", plot_lines: [], nodes: [{ ...source, id: "new-node", novel_id: "new-book", plot_lines: [] }] };
+  const view = await board([pending.promise], [newGraph], [], [layoutPending.promise]);
+  view.copyButton().onClick({ detail: 1 });
+  view.changeBook("new-book"); await flush();
+  assert.equal(view.writes[0].signal.aborted, true);
+  view.find("自动布局").onClick();
+  pending.release(copyReceipt()); await flush();
+  assert.equal(view.find("自动布局").disabled, true);
+  assert.deepEqual(view.messages, []);
+  layoutPending.release(layoutReceipt(newGraph)); await flush();
+  assert.equal(view.find("自动布局").disabled, false);
+});
+
 test("按源版本单次提交，等待整图与统计刷新，按 ID 选中多线副本且清除迟到的源历史", async () => {
   const posting = deferred(), reload = deferred(), history = deferred();
   const view = await board([posting.promise], [reload.promise], history.promise);
@@ -746,14 +795,14 @@ test("按源版本单次提交，等待整图与统计刷新，按 ID 选中多�
   action.onClick({ detail: 1 });
   assert.equal(view.writes.length, 1);
   const request = view.writes[0];
-  assert.equal(request.path, "/api/novels/" + encodeURIComponent(source.novel_id) + "/plot-nodes/" + encodeURIComponent(source.id) + "/duplicate");
+  assert.equal(request.path, "/novels/" + encodeURIComponent(source.novel_id) + "/plot-graph/node-operations");
   assert.equal(request.method, "POST");
-  assert.equal(request.headers["Content-Type"], "application/json");
-  assert.deepEqual(JSON.parse(request.body), { revision: source.revision });
+  assert.equal(request.signal.aborted, false);
+  assert.deepEqual(JSON.parse(request.body), { expected: edgeOperations.plotGraphRevisions(graph), operation: { action: "duplicate", node_id: source.id } });
   assert.equal(view.copyButton().disabled, true);
   assert.ok(view.checks().every(item => item.disabled));
   assert.equal(view.filter().disabled, true);
-  posting.release(created());
+  posting.release(copyReceipt());
   await flush();
   assert.equal(view.copyButton()["aria-busy"], true);
   assert.equal(view.active(), source.id);
@@ -806,27 +855,27 @@ test("节点草稿中隐藏入口，剧情线或连线草稿及未保存勾选�
 
 test("409 不自动重发；刷新保留当前剧情线，用户再次复制只用新版本", async () => {
   const latest = { ...source, revision: 12, title: "最新标题" };
-  const view = await board([new Response(null, { status: 409 }), Response.json({ detail: "引用失效" }, { status: 422 })],
+  const view = await board([new Error("409 剧情图版本已变化"), new Error("引用失效")],
     [{ ...graph, nodes: [other, latest] }]);
   view.filter().onValueChange("主线");
   view.copyButton().onClick({ detail: 0 });
   await flush();
   assert.equal(view.writes.length, 1);
-  assert.match(view.messages[0], /版本.*未复制.*已刷新/);
+  assert.match(view.messages[0], /409.*版本/);
   assert.equal(view.active(), source.id);
   assert.equal(view.filter().value, "主线");
   assert.match(words(view.render()[0]), /最新标题/);
   view.copyButton().onClick({ detail: 0 });
   await flush();
-  assert.deepEqual(JSON.parse(view.writes[1].body), { revision: 12 });
+  assert.deepEqual(JSON.parse(view.writes[1].body).expected.node_revisions, { [source.id]: 12, [other.id]: other.revision });
   assert.equal(view.messages[1], "引用失效");
   assert.equal(view.copyButton().disabled, false);
   assert.equal(view.active(), source.id);
 });
 
-test("201 后刷新失败不会误报复制失败，重新载入只读并定位本次副本", async () => {
+test("复制确认后刷新失败不会误报复制失败，重新载入只读并定位本次副本", async () => {
   const reload = deferred();
-  const view = await board([created()], [reload.promise, expanded]);
+  const view = await board([copyReceipt()], [reload.promise, expanded]);
   view.filter().onValueChange("主线");
   view.copyButton().onClick({ detail: 1 });
   await flush();
@@ -840,8 +889,8 @@ test("201 后刷新失败不会误报复制失败，重新载入只读并定位�
   assert.equal(view.writes.length, 1);
 });
 
-test("201 后第一次读到旧图时不选错节点，允许只读重载找到副本", async () => {
-  const view = await board([created()], [graph, expanded]);
+test("复制确认后第一次读到旧图时不选错节点，允许只读重载找到副本", async () => {
+  const view = await board([copyReceipt()], [graph, expanded]);
   view.copyButton().onClick({ detail: 1 });
   await flush();
   assert.match(words(view.render()[0]), /暂未读到新副本/);
@@ -855,13 +904,13 @@ test("201 后第一次读到旧图时不选错节点，允许只读重载找到�
 test("409 后无法刷新时保留筛选并禁止再次复制，直到读到最新版本", async () => {
   const reload = deferred();
   const latest = { ...graph, nodes: [{ ...source, title: "新版本", revision: 9 }, other] };
-  const view = await board([new Response(null, { status: 409 })], [reload.promise, latest]);
+  const view = await board([new Error("409 剧情图版本已变化")], [reload.promise, latest]);
   view.filter().onValueChange("悬疑线");
   view.copyButton().onClick({ detail: 1 });
   await flush();
   reload.fail(new Error("暂不可读"));
   await flush();
-  assert.match(view.messages[0], /版本.*未复制.*重新载入/);
+  assert.match(view.messages[0], /409.*版本/);
   assert.equal(view.copyButton().disabled, true);
   view.find("重新载入").onClick();
   await flush();
@@ -872,13 +921,13 @@ test("409 后无法刷新时保留筛选并禁止再次复制，直到读到最�
 });
 
 test("无法核对回执时只刷新，不冒领已有节点，不触发第二次写入", async () => {
-  for (const response of [Response.json(other, { status: 201 }), new Response("not JSON", { status: 201 }), Response.json(copy)]) {
+  for (const response of [{ graph: expanded, inverse: { action: "delete", node_id: other.id } }, null, { graph: { ...expanded, novel_id: "foreign" }, inverse: { action: "delete", node_id: copy.id } }]) {
     const view = await board([response], [graph]);
     view.copyButton().onClick({ detail: 1 });
     await flush();
     assert.equal(view.active(), source.id);
     assert.equal(view.writes.length, 1);
-    assert.match(view.messages[0], /核对剧情图/);
+    assert.match(view.messages[0], /回执.*核对/);
     assert.equal(view.reads.filter(path => path.endsWith("/plot-graph")).length, 2);
   }
 });
@@ -886,13 +935,13 @@ test("无法核对回执时只刷新，不冒领已有节点，不触发第二�
 test("切书卸载使复制和后续刷新失效，即使请求忽略中止也不回写或通知", async () => {
   for (const stage of ["POST", "refresh"]) {
     const pending = deferred();
-    const view = await board([stage === "POST" ? pending.promise : created()], [pending.promise]);
+    const view = await board([stage === "POST" ? pending.promise : copyReceipt()], [pending.promise]);
     view.copyButton().onClick({ detail: 1 });
     await flush();
     const reads = view.reads.length;
     view.unmount();
     assert.equal(view.writes[0].signal.aborted, true);
-    pending.release(stage === "POST" ? created() : expanded);
+    pending.release(stage === "POST" ? copyReceipt() : expanded);
     await flush();
     assert.equal(view.reads.length, reads);
     assert.deepEqual(view.messages, []);
