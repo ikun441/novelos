@@ -7,14 +7,19 @@ from backend.app.schemas.plot import PlotLineKind
 
 STAGE_LABELS = {"world": "世界观", "characters": "人物", "plot": "剧情线"}
 DEFAULT_KINDS = {"world": "设定", "characters": "角色", "plot": "支线"}
+RELATIONSHIP_KIND = "人物关系"
 ALLOWED_KINDS = {
     "world": ("世界规则", "地点", "势力", "历史", "设定", "组织"),
-    "characters": ("角色", "人物"),
+    "characters": ("角色", "人物", RELATIONSHIP_KIND),
     "plot": get_args(PlotLineKind),
 }
 FIELD_LIMITS = {
     "身份": 80, "职业": 120, "核心目标": 1000, "恐惧": 1000,
     "人物弧光": 2000, "荣格八维": 6000, "大五人格": 6000,
+}
+RELATIONSHIP_LIMITS = {
+    "人物甲": 80, "人物乙": 80, "甲方认知": 1000, "乙方认知": 1000,
+    "关系强度": 3, "是否公开": 1, "开始时间": 120, "变化原因": 1500,
 }
 MAX_MODULE_LINES = 4000
 MAX_MODULE_ENTRIES = 50
@@ -23,6 +28,7 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 HEADING = re.compile(r"^ {0,3}(#{1,2})(?:[ \t]+(.*)|$)")
 INTRODUCTION = re.compile(r"(?:世界观?|人物|角色|剧情线?|故事|内容|模块)?(?:简介|前言|引言|概述|概览|总览|梗概|说明)")
 CHARACTER_FIELD = re.compile(r"^ {0,3}(?:[-*+][ \t]+)?(" + "|".join(FIELD_LIMITS) + r")[ \t]*[：:](.*)$")
+RELATIONSHIP_FIELD = re.compile(r" {0,3}(" + "|".join(RELATIONSHIP_LIMITS) + r")[ \t]*[：:](.*)$")
 
 
 def _sections(lines: list[str]) -> Iterator[tuple[int, str | None, str, list[str]]]:
@@ -59,6 +65,8 @@ def _parse_title(stage: str, title: str) -> tuple[str, str]:
         raise ValueError("简介或说明不作为建档条目")
     parts = re.split(r"[｜|]", title)
     if len(parts) == 1:
+        if stage == "characters" and title.startswith(RELATIONSHIP_KIND):
+            raise ValueError("人物关系必须使用「## 人物关系｜关系类型」标题")
         kind, name = DEFAULT_KINDS[stage], title
     elif len(parts) == 2:
         kind, name = (part.strip() for part in parts)
@@ -66,6 +74,10 @@ def _parse_title(stage: str, title: str) -> tuple[str, str]:
             raise ValueError("分类未知或不属于本阶段")
     else:
         raise ValueError("标题含多个分类分隔符")
+    if kind == RELATIONSHIP_KIND:
+        if not name or len(name) > 60 or "\x00" in name:
+            raise ValueError("人物关系类型为空、无效或超过 60 字")
+        return kind, name
     name_limit = 120 if stage == "plot" else 80
     if not name or len(name) > name_limit:
         raise ValueError(f"名称为空或超过 {name_limit} 字")
@@ -75,6 +87,8 @@ def _parse_title(stage: str, title: str) -> tuple[str, str]:
 def _character_fields(lines: list[str]) -> dict[str, str]:
     fields: dict[str, str] = {}
     for line in lines:
+        if RELATIONSHIP_FIELD.match(re.sub(r"^[-*+]\s+", "", line.lstrip())):
+            raise ValueError("关系字段只能写在「## 人物关系｜关系类型」下")
         match = CHARACTER_FIELD.fullmatch(line)
         if not match:
             continue
@@ -84,6 +98,36 @@ def _character_fields(lines: list[str]) -> dict[str, str]:
         if not value or len(value) > FIELD_LIMITS[label]:
             raise ValueError(f"「{label}」为空或超过 {FIELD_LIMITS[label]} 字")
         fields[label] = value
+    return fields
+
+
+def _relationship_fields(lines: list[str]) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for line in lines:
+        if not line.strip():
+            continue
+        match = RELATIONSHIP_FIELD.fullmatch(line)
+        if not match:
+            raise ValueError("人物关系正文只支持每行一个关系字段")
+        label, value = match[1], match[2].strip()
+        if label in fields:
+            raise ValueError(f"「{label}」重复，无法确定字段值")
+        if not value or len(value) > RELATIONSHIP_LIMITS[label] or "\x00" in value:
+            raise ValueError(f"「{label}」为空、无效或超过 {RELATIONSHIP_LIMITS[label]} 字")
+        if RELATIONSHIP_FIELD.search(value):
+            raise ValueError("人物关系每行只能填写一个字段")
+        fields[label] = value
+    if "人物甲" not in fields or "人物乙" not in fields:
+        raise ValueError("人物关系必须填写人物甲和人物乙")
+    if fields["人物甲"].casefold() == fields["人物乙"].casefold():
+        raise ValueError("人物甲和人物乙不能是同一人物")
+    strength = fields.get("关系强度", "50")
+    if not re.fullmatch(r"[0-9]{1,3}", strength) or int(strength) > 100:
+        raise ValueError("关系强度必须是 0 到 100 的整数")
+    fields["关系强度"] = str(int(strength))
+    fields.setdefault("是否公开", "否")
+    if fields["是否公开"] not in ("是", "否"):
+        raise ValueError("是否公开只能填写是或否")
     return fields
 
 
@@ -119,7 +163,9 @@ def parse_entries(modules: dict[str, str]) -> tuple[list[dict], list[str]]:
                 content_limit = 4000 if stage == "plot" else 20000
                 if not content.strip() or len(content) > content_limit:
                     raise ValueError(f"正文为空或超过 {content_limit} 字")
-                fields = _character_fields(visible) if stage == "characters" else {}
+                fields = {}
+                if stage == "characters":
+                    fields = _relationship_fields(visible) if kind == RELATIONSHIP_KIND else _character_fields(visible)
             except ValueError as error:
                 warnings.append(f"{label}模块第 {line_number} 行：{error}，已跳过该条目。")
                 continue

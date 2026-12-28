@@ -11,8 +11,11 @@ from backend.app.schemas.blueprints import (
     BlueprintAdoptionResult, BlueprintCreatedItem, Stage,
 )
 from backend.app.schemas.plot import PlotLineCreate
-from backend.app.schemas.writing import CharacterProfile, EntityCreate, JungProfile, OceanProfile
-from backend.app.services.blueprint_entries import ALLOWED_KINDS, parse_entries
+from backend.app.schemas.writing import CharacterProfile, CharacterRelationshipCreate, EntityCreate, JungProfile, OceanProfile
+from backend.app.services.blueprint_entries import ALLOWED_KINDS, RELATIONSHIP_KIND, parse_entries
+from backend.app.services.blueprint_relationships import RELATIONSHIP_KEY, plan_relationships
+
+AdoptionRecord = EntityCreate | PlotLineCreate | CharacterRelationshipCreate
 
 
 class _Publication(BaseModel):
@@ -66,7 +69,7 @@ def _record(item: BlueprintAdoptionItem) -> EntityCreate | PlotLineCreate:
 
 
 def _plan(work: UnitOfWork, blueprint: BookBlueprint, expected_revision: int | None = None) -> tuple[
-    BlueprintAdoptionPreview, dict[str, EntityCreate | PlotLineCreate],
+    BlueprintAdoptionPreview, dict[str, AdoptionRecord],
 ]:
     try:
         published = _Publication.model_validate_json(blueprint.published_json) if blueprint.published_json else None
@@ -81,7 +84,7 @@ def _plan(work: UnitOfWork, blueprint: BookBlueprint, expected_revision: int | N
         novel_id=blueprint.novel_id, blueprint_id=blueprint.id, revision=blueprint.revision,
         published_revision=revision, items=[], warnings=[],
     )
-    records: dict[str, EntityCreate | PlotLineCreate] = {}
+    records: dict[str, AdoptionRecord] = {}
     if published is None:
         return preview, records
 
@@ -94,9 +97,11 @@ def _plan(work: UnitOfWork, blueprint: BookBlueprint, expected_revision: int | N
         item.stage not in published.modules for item in preview.items
     ):
         raise HTTPException(422, "正式蓝图条目标识或来源无效，请重新发布。")
-    existing = _existing_names(work, blueprint.novel_id, preview.items)
-    counts = Counter(_identity(item) for item in preview.items)
-    for item in preview.items:
+    records.update(plan_relationships(work, preview))
+    ordinary = [item for item in preview.items if item.kind != RELATIONSHIP_KIND]
+    existing = _existing_names(work, blueprint.novel_id, ordinary)
+    counts = Counter(_identity(item) for item in ordinary)
+    for item in ordinary:
         if item.blocked is not None:
             continue
         identity = _identity(item)
@@ -119,7 +124,11 @@ def preview_adoption(work: UnitOfWork, blueprint: BookBlueprint) -> BlueprintAdo
 
 def adopt_entries(work: UnitOfWork, blueprint: BookBlueprint, payload: BlueprintAdoptionRequest) -> BlueprintAdoptionResult:
     preview, records = _plan(work, blueprint, payload.published_revision)
-    if set(payload.keys).difference(item.key for item in preview.items):
+    items = {item.key: item for item in preview.items}
+    unknown = set(payload.keys).difference(items)
+    if any(RELATIONSHIP_KEY.fullmatch(key) for key in unknown):
+        raise HTTPException(409, "人物关系预览已过期，请刷新后重新勾选。")
+    if unknown:
         raise HTTPException(422, "勾选项不属于本次发布的蓝图，请重新预览。")
     if any(key not in records for key in payload.keys):
         raise HTTPException(409, "勾选项存在重名或无法建档的条目，请重新预览。")
@@ -127,11 +136,14 @@ def adopt_entries(work: UnitOfWork, blueprint: BookBlueprint, payload: Blueprint
     created = []
     for key in payload.keys:
         record = records[key]
-        if isinstance(record, PlotLineCreate):
+        if isinstance(record, CharacterRelationshipCreate):
+            identifier = work.characters.create_relationship(blueprint.novel_id, record.model_dump())["id"]
+        elif isinstance(record, PlotLineCreate):
             identifier = work.plot.create_plot_line(blueprint.novel_id, record)["id"]
         else:
             identifier = work.entities.create(blueprint.novel_id, record).id
-        created.append(BlueprintCreatedItem(key=key, id=identifier, kind=record.kind, name=record.name))
+        item = items[key]
+        created.append(BlueprintCreatedItem(key=key, id=identifier, kind=item.kind, name=item.name))
     work.audit.record("blueprint.adopted", "book_blueprint", blueprint.id, {
         "novel_id": blueprint.novel_id, "revision": blueprint.revision,
         "published_revision": payload.published_revision, "count": len(created),

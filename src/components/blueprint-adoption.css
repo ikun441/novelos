@@ -46,6 +46,24 @@
 .bp-adoption-row label:has(:disabled) { cursor: not-allowed; }
 .bp-adoption-row input { width: 15px; height: 15px; margin: 0; accent-color: var(--control-color); }
 .bp-adoption-row .bp-state { justify-self: start; }
+.bp-adoption-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bp-adoption-heading small { color: var(--bp-muted); }
+.bp-adoption-confirmation {
+  display: block;
+  max-height: 42dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 .bp-adoption-row .bp-link[aria-expanded="true"] svg { transform: rotate(180deg); }
 .bp-adoption .bp-adoption-row > :is(p, dl) { grid-column: 1 / -1; margin: 0 0 3px 22px; font-size: 11px; }
 .bp-adoption-row dl {
@@ -58,7 +76,7 @@
 }
 .bp-adoption-row dl > div { display: grid; grid-template-columns: minmax(0, 5em) minmax(0, 1fr); gap: 7px; }
 .bp-adoption-row dt { color: var(--bp-muted); }
-.bp-adoption-row dd { margin: 0; white-space: pre-wrap; }
+.bp-adoption-row dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bp-adoption-row .bp-plain {
   padding: 9px 11px;
   border-radius: 9px;
@@ -69,7 +87,7 @@
 @container (max-width: 490px) {
   .bp-adoption-row { padding-inline: 7px; gap: 3px; }
   .bp-adoption-row label { grid-template-columns: auto minmax(0, 1fr); }
-  .bp-adoption-row label strong { grid-column: 2; }
+  .bp-adoption-heading { grid-column: 2; }
   .bp-adoption-row dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .bp-adoption-row dl { gap: 5px; }
 }

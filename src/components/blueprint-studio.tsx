@@ -16,7 +16,7 @@ import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { MarkdownContent } from "@/components/markdown-content";
 import { api } from "@/lib/api";
 import {
-  ADOPTION_POLICY, adoptionLabels, checkAdoptionResult, prepareAdoption, type AdoptionChange,
+  adoptionConfirmation, checkAdoptionResult, prepareAdoption, type AdoptionChange,
 } from "@/lib/blueprint-adoption";
 import {
   BRIEF_LIMIT, MODULE_LIMIT, NAME_LIMIT, STAGES, assignmentProblem, availableProfiles, blankBlueprint,
@@ -52,7 +52,7 @@ const actions = {
 const hints: Record<Stage, string> = {
   concept: "核对题材、主题、核心冲突、叙事视角、风格与创作约束。",
   world: "核对地理、历史、社会结构、势力与世界运转的规则。",
-  characters: "核对人物档案、心理、关系、动机和弧光。可定位单个人物修订。",
+  characters: "核对人物档案、心理、动机和弧光。用「## 人物关系｜师徒」（也可用 |）单列关系，人物甲、人物乙各写一行。",
   plot: "核对主支线、冲突、分支、转折、伏笔回收与结局。可单独修订一条剧情线。",
   chapters: "核对分卷、章节摘要、剧情节点、人物出场与事件分配。",
   review: "核对人物、世界观、因果、时间线、伏笔与角色的信息边界。",
@@ -85,15 +85,7 @@ function stageState(item: Blueprint, stage: Stage) {
 function confirmation(item: Blueprint, change: WorkspaceChange) {
   const cost = "将调用模型，可能产生费用。生成结果仅作为草稿，不会改动正文或世界库。";
   switch (change.kind) {
-    case "adoption": {
-      const entries = change.preview.items.filter(entry => change.keys.includes(entry.key));
-      const names = entries.map(entry => adoptionLabels[entry.stage] + " · " + entry.kind + "｜" + entry.name);
-      return {
-        title: "为所选 " + entries.length + " 项建档？",
-        text: "正式快照 r" + change.preview.published_revision + "。" + ADOPTION_POLICY + "\n\n" + names.join("\n"),
-        submit: "确认建档",
-      };
-    }
+    case "adoption": return adoptionConfirmation(change);
     case "generate": {
       const stage = change.stage;
       const label = stage ? stageLabels[stage] : "全部六个阶段";
@@ -315,7 +307,7 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
         const refresh = conflict || response.status === 404 || response.status >= 500;
         if (adopting && refresh) {
           reload = true;
-          onNotify((conflict ? "建档冲突，正在刷新蓝图和建档列表，请重新核对。" : "正在刷新，请核对建档结果。") +
+          onNotify((conflict ? "建档冲突，正在刷新蓝图和建档列表，请重新核对并勾选。" : "正在刷新，请核对建档结果。") +
             (typeof message === "string" ? message : ""));
           return;
         }
@@ -410,7 +402,9 @@ function BlueprintWorkspace({ novelId, novelTitle, guard, onNotify }: Props) {
     {dialog && pending && current && <GlassDialog alert open onOpenChange={open => { if (!open) setPending(null); }}>
       <GlassDialogContent className="bp-dialog">
         <GlassDialogTitle>{dialog.title}</GlassDialogTitle>
-        <GlassDialogDescription>《{novelTitle}》 · {current.name}（r{current.revision}）<br />{dialog.text}</GlassDialogDescription>
+        <GlassDialogDescription>《{novelTitle}》 · {current.name}（r{current.revision}）<br />
+          {pending.kind === "adoption" ? <span className="bp-adoption-confirmation" tabIndex={0}>{dialog.text}</span> : dialog.text}
+        </GlassDialogDescription>
         <GlassDialogFooter>
           <GlassDialogClose>返回</GlassDialogClose>
           <GlassDialogClose variant={pending.kind === "actions" && pending.action === "cancel" ? "destructive" : "solid"}
@@ -607,7 +601,7 @@ function ModulePanel({ item, stage, change, locked, edit, update, cancel, disabl
   const invalid = !fullText.trim() || size > MODULE_LIMIT;
   const conflict = !!edit && (edit.revision !== item.revision || edit.original !== content);
   const title = stageLabels[stage];
-  const group = stage === "characters" ? "人物" : stage === "plot" ? "剧情线" : "段落";
+  const group = stage === "characters" ? "人物或关系" : stage === "plot" ? "剧情线" : "段落";
   const downstream = STAGES.slice(index + 1).filter(key => item.modules[key].content.trim());
 
   function begin() {

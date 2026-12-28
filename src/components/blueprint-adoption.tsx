@@ -4,7 +4,7 @@ import { BookCheck, ChevronDown, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
 import {
-  ADOPTION_LIMIT, ADOPTION_POLICY, AdoptionConflict, adoptionLabels, readAdoption,
+  ADOPTION_LIMIT, ADOPTION_POLICY, RELATION_DETAILS, RELATION_POLICY, AdoptionConflict, adoptionHeading, readAdoption,
   type AdoptionChange, type AdoptionItem, type AdoptionPreview,
 } from "@/lib/blueprint-adoption";
 import type { Blueprint } from "@/lib/blueprint-draft";
@@ -92,6 +92,9 @@ export function AdoptionChoices({ preview, locked, onRequest }: Pick<Props, "loc
     {!!preview.warnings.length && <ul className="bp-banner bp-warning bp-adoption-warnings" aria-label="未导入内容">
       {preview.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
     </ul>}
+    {preview.items.some(entry => entry.kind === "人物关系") && <small>
+      双方姓名须在本书中各对应一人。请先完成人物建档或处理重名，刷新建档列表后再勾选并确认关系。{RELATION_POLICY}
+    </small>}
     {!preview.items.length ? <p className="bp-banner" role="status">
       正式快照中没有可建档条目。请用「## 分类｜名称」分隔世界观、人物或剧情线，填写正文后重新发布。
     </p> : <>
@@ -125,18 +128,21 @@ function AdoptionRow({ entry, checked, disabled, onCheck }: {
 }) {
   const id = useId();
   const [expanded, setExpanded] = useState(false);
-  const fields = Object.entries(entry.fields);
+  const { label, title, detail } = adoptionHeading(entry);
+  const fields = entry.kind === "人物关系"
+    ? RELATION_DETAILS.filter(field => Object.hasOwn(entry.fields, field)).map(field => [field, entry.fields[field]])
+    : Object.entries(entry.fields);
   return <div className="bp-adoption-row">
     <label>
       <input type="checkbox" disabled={disabled} checked={checked} aria-describedby={entry.blocked ? id + "-reason" : undefined}
         onChange={event => onCheck(event.target.checked)} />
-      <span className="bp-state">{adoptionLabels[entry.stage]} · {entry.kind}</span>
-      <strong>{entry.name}</strong>
+      <span className="bp-state">{label}</span>
+      <span className="bp-adoption-heading"><strong>{title}</strong>{detail && <small>{detail}</small>}</span>
     </label>
-    <button className="bp-link" type="button" aria-expanded={expanded} aria-controls={id} aria-label={"条目原文：" + entry.name}
+    <button className="bp-link" type="button" aria-expanded={expanded} aria-controls={id} aria-label={"条目原文：" + title}
       onClick={() => setExpanded(previous => !previous)}>条目原文<ChevronDown size={13} /></button>
     {entry.blocked !== null && <p id={id + "-reason"} className="bp-warning">不可建档：{entry.blocked}</p>}
-    {!!fields.length && <dl tabIndex={0} aria-label={entry.name + "的建档字段"}>{fields.map(([label, value]) => <div key={label}>
+    {!!fields.length && <dl tabIndex={0} aria-label={title + "的建档字段"}>{fields.map(([label, value]) => <div key={label}>
       <dt>{label}</dt><dd>{value}</dd>
     </div>)}</dl>}
     <p className="bp-plain" id={id} hidden={!expanded} tabIndex={0}>{entry.content}</p>

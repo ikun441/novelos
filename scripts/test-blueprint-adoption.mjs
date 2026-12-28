@@ -20,7 +20,8 @@ async function compile(fileName, dependencies = {}) {
 
 const library = await compile("lib/blueprint-adoption.ts");
 const {
-  ADOPTION_LIMIT, AdoptionConflict, adoptionPath, checkAdoptionPreview, checkAdoptionResult, prepareAdoption, readAdoption,
+  ADOPTION_LIMIT, AdoptionConflict, adoptionConfirmation, adoptionPath, checkAdoptionPreview, checkAdoptionResult,
+  prepareAdoption, readAdoption,
 } = library;
 const { BlueprintAdoption, AdoptionChoices } = await compile("components/blueprint-adoption.tsx", {
   react: React, "react/jsx-runtime": jsxRuntime, "@/lib/blueprint-adoption": library,
@@ -49,6 +50,23 @@ function sample() {
   const change = { kind: "adoption", preview, keys: ["characters-1", "world-2"] };
   const created = items.slice(0, 2).map(({ key, name, kind }, index) => ({ key, name, kind, id: "entry-" + index }));
   return { source, preview, change, result: { ...version, created } };
+}
+
+function addRelation({ source, preview }, key, fields, blocked = null, separator = "｜") {
+  const content = Object.entries(fields).map(([label, value]) => label + "：" + value).join("\n");
+  source.published.modules.characters += "\n\n## 人物关系" + separator + "师徒\n" + content;
+  const item = {
+    key, stage: "characters", kind: "人物关系", name: "师徒", content, blocked,
+    fields: { 关系强度: "50", 是否公开: "否", ...fields },
+  };
+  preview.items.push(item);
+  return item;
+}
+
+function renderChoices(preview, locked = false) {
+  return renderToStaticMarkup(React.createElement(AdoptionChoices, {
+    preview, locked, onRequest: () => assert.fail("no automatic writes"),
+  }));
 }
 
 test("GET uses encoded book and blueprint IDs and shows only untouched published text", async context => {
@@ -158,14 +176,13 @@ test("a late preview is discarded even if transport completes after abort; versi
 });
 
 test("collapsed panel identifies the snapshot, choices are opt-in and blocked entries stay readable", () => {
-  const { source, preview } = sample();
+  const { source, preview, change } = sample();
   const panel = renderToStaticMarkup(React.createElement(BlueprintAdoption, { item: source }));
   assert.match(panel, /逐项建档 · 正式快照 r5/);
   assert.doesNotMatch(panel, /<details[^>]*open|checkbox/);
-  const render = (locked = false) => renderToStaticMarkup(React.createElement(AdoptionChoices, {
-    preview, locked, onRequest: () => assert.fail("no automatic writes"),
-  }));
-  const html = render();
+  const html = renderChoices(preview);
+  assert.match(adoptionConfirmation(change).text, /人物 · 角色｜林舟/);
+  assert.doesNotMatch(html + adoptionConfirmation(change).text, /只新增当前关系/);
   assert.equal(html.match(/type="checkbox"/g)?.length, 3);
   assert.equal(html.match(/<input[^>]*disabled/g)?.length, 1);
   assert.equal(html.match(/aria-expanded="false"/g)?.length, 3);
@@ -179,10 +196,126 @@ test("collapsed panel identifies the snapshot, choices are opt-in and blocked en
   }
   assert.match(html, /不可建档：已有同名剧情线。/);
   assert.match(html, /简介已跳过。/);
-  assert.equal(render(true).match(/<input[^>]*disabled/g)?.length, 3);
+  assert.equal(renderChoices(preview, true).match(/<input[^>]*disabled/g)?.length, 3);
   preview.items = preview.items.slice(-1);
-  assert.match(render(), /所有条目均无法建档/);
+  assert.match(renderChoices(preview), /所有条目均无法建档/);
   preview.items = [];
-  assert.match(render(), /没有可建档条目/);
-  assert.match(render(), /简介已跳过。/);
+  assert.match(renderChoices(preview), /没有可建档条目/);
+  assert.match(renderChoices(preview), /简介已跳过。/);
+});
+
+test("a fenced relationship example inside a normal character does not become an adoption candidate", () => {
+  const { source, preview, change } = sample();
+  const role = preview.items[1];
+  const example = "\n~~~\n## 人物关系|师徒\n人物甲：叶舟\n人物乙：陈星\n~~~";
+  source.published.modules.characters += example;
+  role.content += example;
+  const html = renderChoices(checkAdoptionPreview(preview, source));
+  assert.equal(html.match(/type="checkbox"/g)?.length, 3);
+  assert.doesNotMatch(adoptionConfirmation(change).text, /叶舟|陈星|师徒/);
+  assert.deepEqual(prepareAdoption(source, change, true).body.keys, change.keys);
+});
+
+test("relations require two distinct people, valid strength and visibility, and never fall back to a role", () => {
+  const fixture = sample();
+  const { source, preview, change } = fixture;
+  const relation = addRelation(fixture, "opaque:pair", { 关系强度: "0", 人物甲: "叶舟", 人物乙: "陈星" });
+  change.keys = [relation.key];
+  assert.equal(checkAdoptionPreview(preview, source), preview);
+  const reject = patch => {
+    const invalid = { ...preview, items: [{ ...relation, ...patch }] };
+    assert.throws(() => checkAdoptionPreview(invalid, source));
+    assert.throws(() => prepareAdoption(source, { ...change, preview: invalid }, true));
+  };
+  for (const required of ["人物甲", "人物乙", "关系强度", "是否公开"]) {
+    const fields = { ...relation.fields };
+    delete fields[required];
+    reject({ fields });
+  }
+  for (const invalid of [
+    { 人物甲: " " }, { 人物乙: " 叶舟 " }, { 人物乙: "陈\n星" }, { 甲方认知: "" }, { 乙方认知: 1 },
+    { 开始时间: "今\0日" }, { 变化原因: "一\r二" }, { 身份: "学徒" },
+    ...["-1", "101", "1.5", " 50", "五十", "", 50].map(关系强度 => ({ 关系强度 })),
+    ...["公开", "隐藏", "true", "", false].map(是否公开 => ({ 是否公开 })),
+  ]) reject({ fields: { ...relation.fields, ...invalid } });
+  reject({ kind: "角色" });
+  reject({ kind: "角色", fields: {} });
+  for (const name of ["人物关系｜师徒", "人物关系|师徒"]) {
+    reject({ kind: "角色", name, fields: {}, content: preview.items[1].content });
+  }
+  reject({ key: "x".repeat(81) });
+});
+
+test("same-type pairs have distinct previews and confirmations and keep opaque keys through POST and receipt", async context => {
+  const fixture = sample();
+  const { source, preview, change, result } = fixture;
+  const first = addRelation(fixture, "opaque_A:".padEnd(80, "x"), {
+    人物甲: "叶舟", 人物乙: "陈星", 甲方认知: "视为恩师", 乙方认知: "只当棋子", 开始时间: "初春", 变化原因: "拜师",
+  });
+  const second = addRelation(fixture, "opaque_B:2", { 人物甲: "叶舟", 人物乙: "沈月", 关系强度: "100", 是否公开: "是" }, null, "|");
+  context.mock.method(globalThis, "fetch", async () => Response.json(preview));
+  change.preview = await readAdoption(source, new AbortController().signal);
+  change.keys = [second.key, first.key];
+  const html = renderChoices(change.preview);
+  assert.match(html, /先完成人物建档或处理重名，刷新建档列表后再勾选并确认关系/);
+  assert.match(html, /人物 · 角色/);
+  assert.doesNotMatch(html, /checked=|opaque_|人物 · 角色[^<]*师徒/);
+  for (const label of ["甲方认知", "乙方认知", "开始时间", "变化原因"]) {
+    assert.ok(html.includes("<dt>" + label + "</dt><dd>" + first.fields[label] + "</dd>"));
+  }
+  for (const [title, detail] of [["师徒 · 甲：叶舟 · 乙：陈星", "强度 50 · 隐藏"], ["师徒 · 甲：叶舟 · 乙：沈月", "强度 100 · 公开"]]) {
+    assert.ok(html.includes("<strong>" + title + "</strong><small>" + detail + "</small>"));
+    assert.ok(html.includes('aria-label="条目原文：' + title + '"'));
+    assert.ok(adoptionConfirmation(change).text.includes("人物关系｜" + title + " · " + detail));
+  }
+  const dialog = adoptionConfirmation(change);
+  assert.match(dialog.title, /所选 2 项/);
+  assert.match(dialog.text, /只新增当前关系/);
+  assert.doesNotMatch(dialog.text, /opaque_|林舟|潮港/);
+  assert.doesNotMatch(adoptionConfirmation({ ...change, keys: [first.key] }).text, /沈月/);
+  assert.throws(() => prepareAdoption(source, change, false));
+  assert.deepEqual(prepareAdoption(source, change, true).body, {
+    revision: 9, published_revision: 5, keys: [second.key, first.key], confirm_create: true,
+  });
+  result.created = [first, second].map(({ key, kind, name }, index) => ({ key, kind, name, id: "pair-" + index }));
+  assert.equal(checkAdoptionResult(result, source, change), result);
+  for (const patch of [{ key: "expired" }, { kind: "角色" }, { name: "叶舟与陈星" }]) {
+    const created = [{ ...result.created[0], ...patch }, result.created[1]];
+    assert.throws(() => checkAdoptionResult({ ...result, created }, source, change));
+  }
+});
+
+test("a refreshed preview cannot reuse old keys even when both names and blueprint revisions are unchanged", () => {
+  const fixture = sample();
+  const { source, preview, change, result } = fixture;
+  const original = addRelation(fixture, "old:binding", { 人物甲: "叶舟", 人物乙: "陈星" });
+  const replacement = { ...original, key: "new:binding" };
+  const refreshed = { ...preview, items: [preview.items[1], replacement] };
+  const stale = { ...change, preview: refreshed, keys: ["characters-1", original.key] };
+  assert.throws(() => prepareAdoption(source, stale, true), /无法建档/);
+  const current = { ...stale, keys: ["characters-1", replacement.key] };
+  assert.deepEqual(prepareAdoption(source, current, true).body.keys, current.keys);
+  const dialog = adoptionConfirmation(current);
+  assert.match(dialog.text, /人物 · 角色｜林舟/);
+  assert.match(dialog.text, /人物关系｜师徒 · 甲：叶舟 · 乙：陈星/);
+  const late = { key: original.key, name: original.name, kind: original.kind, id: "late" };
+  assert.throws(() => checkAdoptionResult({ ...result, created: [result.created[1], late] }, source, current), /不符/);
+});
+
+test("missing, ambiguous, active and reversed duplicate relations stay blocked even alongside a selected character", () => {
+  const fixture = sample();
+  const { source, preview, change } = fixture;
+  const blocked = [
+    ["林舟", "陈星", "请先为林舟建档再刷新。"], ["沈月", "陈星", "沈月有同名人物。"],
+    ["陈星", "赵云", "已有当前关系。"], ["叶舟", "陈星", "同批关系重复。"], ["陈星", "叶舟", "同批关系重复。"],
+  ];
+  for (const [index, [人物甲, 人物乙, reason]] of blocked.entries()) {
+    const relation = addRelation(fixture, "blocked:" + index, { 人物甲, 人物乙 }, reason);
+    assert.throws(() => prepareAdoption(source, { ...change, keys: ["characters-1", relation.key] }, true), /无法建档/);
+  }
+  const html = renderChoices(checkAdoptionPreview(preview, source));
+  assert.equal(html.match(/<input[^>]*disabled/g)?.length, blocked.length + 1);
+  assert.match(html, /可选 2 项/);
+  for (const [, , reason] of blocked) assert.ok(html.includes("不可建档：" + reason));
+  assert.deepEqual(prepareAdoption(source, change, true).body.keys, change.keys);
 });

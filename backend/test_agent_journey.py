@@ -19,8 +19,14 @@ REQUIREMENTS = "分三章推进，交代钥匙的唯一性和去向。"
 BLUEPRINT = {
     "concept": ("editor", "双门城的唯一钥匙不能同时出现在两座城门。"),
     "world": ("world", "## 地点｜南门\n南门可由守卫从内侧开启，外侧需要青铜钥匙。"),
-    "characters": ("character", "## 林岚\n职业：信使\n恐惧：辜负守卫的信任\n荣格八维：建议关注 Si\n大五人格：尽责性偏高，待作者核实"),
-    "plot": ("planner", "## 主线｜双门送信\n信使在北门交还钥匙，随后赶到南门。\n## 支线｜守卫的信\n信里藏着另一个秘密。"),
+    "characters": (
+        "character", "## 小岚\n职业：信使\n恐惧：辜负守卫的信任\n荣格八维：建议关注 Si\n大五人格：尽责性偏高，待作者核实\n"
+        "## 沈默\n职业：守卫\n## 人物关系｜委托\n人物甲：小岚\n人物乙：沈默\n甲方认知：可以托付家书\n乙方认知：来意仍有疑点\n关系强度：72",
+    ),
+    "plot": (
+        "planner", "## 主线｜双门送信\n信使在北门交还钥匙，随后赶到南门。\n## 支线｜守卫的信\n信里藏着另一个秘密。\n"
+        "## 支线｜南门的鼓\n鼓声比约定的时辰早了一刻。",
+    ),
     "chapters": ("planner", "第一章 接信\n第二章 交钥匙\n第三章 南门"),
     "review": ("editor", "建议复核第三章开门方式。"),
 }
@@ -209,31 +215,48 @@ class AgentJourneyTests(unittest.TestCase):
         path = self.book + "/blueprints/" + blueprint["id"] + "/adoption"
         preview = self.get(path)
         self.assertEqual(preview["warnings"], [])
-        self.assertEqual([item["name"] for item in preview["items"]], ["南门", "林岚", "双门送信", "守卫的信"])
+        self.assertEqual([item["name"] for item in preview["items"]],
+                         ["南门", "小岚", "沈默", "委托", "双门送信", "守卫的信", "南门的鼓"])
+        relation, = [item for item in preview["items"] if item["kind"] == "人物关系"]
+        self.assertTrue(relation["blocked"])
         self.assertEqual(self.get(self.book)["entities"], [])
         self.assertEqual(self.get(self.book + "/plot-lines"), [])
         payload = {"revision": blueprint["revision"], "published_revision": blueprint["published"]["revision"],
-                   "keys": [item["key"] for item in preview["items"]], "confirm_create": True}
+                   "keys": [item["key"] for item in preview["items"] if not item["blocked"]], "confirm_create": True}
         result = self.request("POST", path, json=payload)
         self.request("POST", path, 409, json=payload)
         created = {item["name"]: item["id"] for item in result["created"]}
         entities = {item["name"]: item for item in self.get(self.book)["entities"]}
-        gate, hero = entities["南门"], entities["林岚"]
+        gate, hero = entities["南门"], entities["小岚"]
         self.assert_fields(gate, id=created["南门"], status="待确认", kind="地点")
-        self.assert_fields(hero, id=created["林岚"], status="待确认", kind="角色")
+        self.assert_fields(hero, id=created["小岚"], status="待确认", kind="角色")
         self.assert_fields(hero["character_profile"], occupation="信使", fear="辜负守卫的信任")
         self.assertEqual(hero["jung"]["notes"], "建议关注 Si")
         self.assertEqual(hero["ocean"]["notes"], "尽责性偏高，待作者核实")
-        lines = {line["kind"]: line for line in self.get(self.book + "/plot-lines")}
-        self.assertEqual(lines["主线"]["id"], created["双门送信"])
-        self.assertEqual(lines["支线"]["id"], created["守卫的信"])
+        lines = {line["name"]: line for line in self.get(self.book + "/plot-lines")}
+        self.assertEqual(len(lines), 3)
+        for name in ("双门送信", "守卫的信", "南门的鼓"):
+            self.assert_fields(lines[name], id=created[name], kind="主线" if name == "双门送信" else "支线")
+        network = self.book + "/character-relationships"
+        self.assertEqual(self.get(network), [])
+        available, = [item for item in self.get(path)["items"] if not item["blocked"]]
+        self.assert_fields(available, kind="人物关系", name="委托")
+        self.assertNotEqual(available["key"], relation["key"])
+        confirmed = self.request("POST", path, json=payload | {"keys": [available["key"]]})
+        created_relation, = confirmed["created"]
+        original, = self.get(network)
+        self.assert_fields(original, id=created_relation["id"], left_character_id=hero["id"], right_character_id=created["沈默"],
+                           left_name="小岚", right_name="沈默", left_perception="可以托付家书", right_perception="来意仍有疑点",
+                           relation_type="委托", strength=72, is_public=False, status="active")
         edited = self.request("PUT", "/entities/" + hero["id"], json={
-            "revision": hero["revision"], "kind": hero["kind"], "name": hero["name"], "content": hero["content"],
+            "revision": hero["revision"], "kind": hero["kind"], "name": "林岚", "content": hero["content"],
             "status": "已确认", "character_profile": hero["character_profile"] | {"secret": PRIVATE},
             "relationships": [{"target_type": "entity", "target_id": gate["id"], "relation": "秘密据点"}],
         })
         self.assert_fields(edited, revision=2, status="已确认", jung=hero["jung"], ocean=hero["ocean"])
-        return gate, edited, lines["主线"]
+        for endpoint in (hero["id"], created["沈默"]):
+            self.assertEqual(self.get(network, character_id=endpoint), [original | {"left_name": "林岚"}])
+        return gate, edited, lines["双门送信"]
 
     def write_manuscript(self, blueprint):
         gate, hero, line = self.adopt_blueprint(blueprint)
@@ -257,7 +280,8 @@ class AgentJourneyTests(unittest.TestCase):
         preview = self.request("POST", self.book + "/context-preview", json=context)["preview"]
         self.assertTrue(preview["can_run"])
         self.assertEqual(preview["selection"]["chapter_ids"], [second["id"], third["id"]])
-        self.assertEqual([item["id"] for item in preview["excluded"]], [first["id"]])
+        guard, = [entity for entity in self.get(self.book)["entities"] if entity["name"] == "沈默"]
+        self.assertCountEqual([item["id"] for item in preview["excluded"]], [first["id"], guard["id"]])
         self.assertCountEqual([item["id"] for item in preview["selected"]],
                               [self.novel_id, second["id"], third["id"], gate["id"], hero["id"], event["id"]])
         self.assertNotIn(PRIVATE, json.dumps(preview, ensure_ascii=False))
@@ -306,6 +330,8 @@ class AgentJourneyTests(unittest.TestCase):
             encoded = json.dumps(materials, ensure_ascii=False)
             self.assertNotIn(FIRST, encoded)
             self.assertNotIn("秘密据点", encoded)
+            self.assertNotIn(guard["id"], encoded)
+            self.assertNotIn("来意仍有疑点", encoded)
             if role == "character":
                 self.assertEqual(sources[hero["id"]]["character_profile"]["secret"], PRIVATE)
             else:
@@ -377,6 +403,15 @@ class AgentJourneyTests(unittest.TestCase):
                    if event["action"] == "blueprint.module_updated"]
         revisions = range(start_revision + 1, generated_revision + 2)
         self.assertCountEqual(updates, [(blueprint["id"], revision) for revision in revisions])
+        adoptions = [event for event in events if event["action"] == "blueprint.adopted"]
+        self.assertEqual(len(adoptions), 2)
+        summaries = {entry["id"] for entry in adoptions}
+        batches = [event for event in self.get("/audit-events", limit=200) if event["id"] in summaries]
+        self.assertCountEqual([entry["details"]["count"] for entry in batches], [6, 1])
+        for entry in adoptions:
+            self.assertNotIn("count", entry["details"])
+            self.assertEqual(entry["target_id"], blueprint["id"])
+            self.assert_fields(entry["details"], published_revision=blueprint["published"]["revision"])
         for action, target, metadata in (
             ("agent_team.created", self.team, {"revision": self.team["revision"]}),
             ("blueprint.created", blueprint, {}),
@@ -384,7 +419,6 @@ class AgentJourneyTests(unittest.TestCase):
             ("blueprint_run.completed", blueprint["run"], {"revision": generated_revision}),
             ("blueprint.accepted_all", blueprint, {"revision": generated_revision + 2}),
             ("blueprint.published", blueprint, {"revision": blueprint["revision"]}),
-            ("blueprint.adopted", blueprint, {"published_revision": blueprint["published"]["revision"]}),
             ("run.created", run, {}), ("run.completed", run, {}),
             ("proposal.created", proposal, {"base_revision": 1}), ("proposal.applied", chapter, {"revision": 2}),
             ("proposal.approve", proposal, {"base_revision": 1, "result_revision": 2}),
@@ -397,7 +431,7 @@ class AgentJourneyTests(unittest.TestCase):
                 self.assert_fields(matches[0]["details"], **metadata)
         encoded = json.dumps(events, ensure_ascii=False)
         for private in (OTHER_BOOK, PRIVATE, SECOND, "林岚用青铜钥匙", "林岚请守卫", REVIEW, APPROVAL, PROMPT,
-                        "in-memory-placeholder", blueprint["published"]["modules"]["review"]):
+                        "可以托付家书", "来意仍有疑点", "in-memory-placeholder", blueprint["published"]["modules"]["review"]):
             self.assertNotIn(private, encoded)
         self.assertNotIn("run.applied", [event["action"] for event in events])
 

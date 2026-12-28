@@ -1,12 +1,15 @@
 import type { Blueprint } from "./blueprint-draft";
 
 export const ADOPTION_LIMIT = 50;
-export const ADOPTION_POLICY = "发布不会自动写入作品。确认后仅新增勾选项，不覆盖已有档案，不改正文。世界观和人物标为「待确认」，剧情线无状态。";
+export const ADOPTION_POLICY = "发布不会自动写入作品。确认后仅新增勾选项，不覆盖已有档案，不改正文。世界观和角色标为「待确认」，剧情线无状态。";
+export const RELATION_POLICY = "关系项只新增当前关系，不会自动创建或修改人物档案。";
+export const RELATION_DETAILS = ["甲方认知", "乙方认知", "开始时间", "变化原因"] as const;
+const relationFields = new Set(["人物甲", "人物乙", "关系强度", "是否公开", ...RELATION_DETAILS]);
 export const adoptionLabels = { world: "世界观", characters: "人物", plot: "剧情线" } as const;
 type AdoptionStage = keyof typeof adoptionLabels;
 const kinds: Record<AdoptionStage, string[]> = {
   world: ["世界规则", "地点", "势力", "历史", "设定", "组织"],
-  characters: ["角色"],
+  characters: ["角色", "人物关系"],
   plot: ["主线", "人物线", "感情线", "阵营线", "悬疑线", "支线", "隐藏线", "自定义"],
 };
 
@@ -29,8 +32,44 @@ type AdoptionResult = AdoptionVersion & { published_revision: number; created: C
 export class AdoptionConflict extends Error {}
 
 const nonblank = (value: unknown): value is string => typeof value === "string" && !!value.trim();
+const singleLine = (value: string) => nonblank(value) && !value.includes("\0") && !/[\r\n]/.test(value);
 const validId = (value: string) => nonblank(value) && !value.includes("\0") && value !== "." && value !== "..";
 const validRevision = (value: number) => Number.isSafeInteger(value) && value >= 1;
+
+function validCharacterItem({ stage, kind, name, content, fields }: AdoptionItem) {
+  if (stage !== "characters") return true;
+  if (/^\s*人物关系\s*[｜|]/u.test(name)) return false;
+  if (kind === "角色") {
+    const firstField = content.trimStart().match(/^([^：:\r\n]+)[:：]/u)?.[1].trimEnd();
+    return !(firstField && relationFields.has(firstField)) && !Object.keys(fields).some(label => relationFields.has(label));
+  }
+  if (kind !== "人物关系") return false;
+  const { 人物甲, 人物乙, 关系强度, 是否公开 } = fields;
+  return singleLine(name) && nonblank(人物甲) && nonblank(人物乙) && 人物甲.trim() !== 人物乙.trim() &&
+    /^(?:100|[1-9]?[0-9])$/.test(关系强度) && (是否公开 === "是" || 是否公开 === "否") &&
+    Object.entries(fields).every(([label, value]) => relationFields.has(label) && singleLine(value));
+}
+
+export function adoptionHeading({ stage, kind, name, fields }: AdoptionItem) {
+  if (kind !== "人物关系") return { label: adoptionLabels[stage] + " · " + kind, title: name, detail: "" };
+  const title = name + " · 甲：" + fields.人物甲 + " · 乙：" + fields.人物乙;
+  const detail = "强度 " + fields.关系强度 + " · " + (fields.是否公开 === "是" ? "公开" : "隐藏");
+  return { label: kind, title, detail };
+}
+
+export function adoptionConfirmation({ preview, keys }: AdoptionChange) {
+  const entries = preview.items.filter(entry => keys.includes(entry.key));
+  const policy = ADOPTION_POLICY + (entries.some(entry => entry.kind === "人物关系") ? RELATION_POLICY : "");
+  const names = entries.map(entry => {
+    const { label, title, detail } = adoptionHeading(entry);
+    return label + "｜" + title + (detail ? " · " + detail : "");
+  });
+  return {
+    title: "为所选 " + entries.length + " 项建档？",
+    text: "正式快照 r" + preview.published_revision + "。" + policy + "\n\n" + names.join("\n"),
+    submit: "确认建档",
+  };
+}
 
 export function adoptionPath(source: Source) {
   if (!validId(source.novel_id) || !validId(source.id)) throw new Error("作品或蓝图编号无效。");
@@ -57,12 +96,13 @@ export function checkAdoptionPreview(preview: AdoptionPreview, source: Source) {
   }
   const keys = new Set<string>();
   for (const item of preview.items) {
-    if (!item || !nonblank(item.key) || item.key.includes("\0") || keys.has(item.key) ||
+    if (!item || !nonblank(item.key) || item.key.length > 80 || item.key.includes("\0") || keys.has(item.key) ||
       typeof item.stage !== "string" || !Object.hasOwn(kinds, item.stage) || !source.published ||
       !kinds[item.stage].includes(item.kind) || !nonblank(item.name) || !nonblank(item.content) ||
       !source.published.modules[item.stage]?.includes(item.content) || (item.blocked !== null && !nonblank(item.blocked)) ||
       !item.fields || typeof item.fields !== "object" || Array.isArray(item.fields) ||
-      Object.entries(item.fields).some(([label, value]) => !nonblank(label) || typeof value !== "string")) {
+      Object.entries(item.fields).some(([label, value]) => !nonblank(label) || typeof value !== "string") ||
+      !validCharacterItem(item)) {
       throw new Error("建档条目重复、格式无效或不属于正式快照。");
     }
     keys.add(item.key);
