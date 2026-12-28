@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Clock3, Info, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { CreateButton } from "@/components/create-button";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
@@ -13,6 +13,8 @@ import {
   type StoryTimelineRecord,
   type TimelineConflictReport,
 } from "@/lib/api";
+
+import { orderedTimelineConflicts, timelineConflictTargets, timelineReferenceRoles } from "@/lib/timeline-audit";
 
 type EventDraft = {
   title: string;
@@ -60,6 +62,7 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
   const [timelines, setTimelines] = useState<StoryTimelineRecord[]>([]);
   const [timelineId, setTimelineId] = useState("");
   const [eventId, setEventId] = useState("");
+  const [eventRevision, setEventRevision] = useState<number | null>(null);
   const [draft, setDraft] = useState<EventDraft>(emptyEvent);
   const [editorOpen, setEditorOpen] = useState(false);
   const [newEvent, setNewEvent] = useState(false);
@@ -78,12 +81,34 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
   const [loadError, setLoadError] = useState("");
   const [conflictReport, setConflictReport] = useState<TimelineConflictReport | null>(null);
   const [conflictsLoading, setConflictsLoading] = useState(false);
+  const [conflictError, setConflictError] = useState("");
+  const [allConflicts, setAllConflicts] = useState(false);
+  const loadVersion = useRef(0);
+  const auditVersion = useRef(0);
+  const editorTitle = useRef<HTMLInputElement>(null);
+
+  const refreshConflicts = useCallback(async () => {
+    const version = ++auditVersion.current;
+    setConflictsLoading(true); setConflictError("");
+    try {
+      const report = await api<TimelineConflictReport>("/novels/" + novelId + "/timeline-conflicts");
+      if (version === auditVersion.current) setConflictReport(report.novel_id === novelId ? report : null);
+    } catch (error) {
+      if (version === auditVersion.current) {
+        setConflictReport(null);
+        setConflictError(error instanceof Error ? error.message : "时间一致性检查失败，请重试。");
+      }
+    } finally {
+      if (version === auditVersion.current) setConflictsLoading(false);
+    }
+  }, [novelId]);
 
   const refresh = useCallback(async () => {
+    const version = ++loadVersion.current;
     if (!novelId) {
       setDetail(null); setEvents([]); setTimelines([]); setLoading(false); return;
     }
-    setLoadError("");
+    setLoadError(""); setLoading(true);
     try {
       const [novel, nextEvents, nextTimelines, nextPlotLines] = await Promise.all([
         api<NovelDetail>("/novels/" + novelId),
@@ -91,6 +116,7 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
         api<StoryTimelineRecord[]>("/novels/" + novelId + "/timelines"),
         api<PlotLineScope[]>("/novels/" + novelId + "/plot-lines"),
       ]);
+      if (version !== loadVersion.current) return;
       setDetail(novel);
       setEvents(nextEvents);
       setTimelines(nextTimelines);
@@ -98,18 +124,20 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
       setTimelineId((current) => nextTimelines.some((timeline) => timeline.id === current)
         ? current : nextTimelines.find((timeline) => timeline.kind === "global")?.id ?? nextTimelines[0]?.id ?? "");
       setEventId((current) => nextEvents.some((event) => event.id === current) ? current : "");
-      setConflictsLoading(true);
-      try { setConflictReport(await api<TimelineConflictReport>("/novels/" + novelId + "/timeline-conflicts")); }
-      catch { setConflictReport(null); }
-      finally { setConflictsLoading(false); }
+      await refreshConflicts();
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : "剧情事件载入失败。");
+      if (version === loadVersion.current) setLoadError(error instanceof Error ? error.message : "剧情事件载入失败。");
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
-  }, [novelId]);
+  }, [novelId, refreshConflicts]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    return () => { loadVersion.current += 1; auditVersion.current += 1; };
+  }, [refresh]);
+
+  useEffect(() => { if (editorOpen) editorTitle.current?.focus(); }, [editorOpen, eventId]);
 
   const activeTimeline = timelines.find((timeline) => timeline.id === timelineId) ?? null;
   const visibleEvents = activeTimeline?.events ?? events;
@@ -118,6 +146,10 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
   const unassignedEvents = activeTimeline ? events.filter((event) => !memberIds.has(event.id)) : [];
   const entities = useMemo(() => detail?.entities ?? [], [detail?.entities]);
   const chapters = detail?.chapters ?? [];
+  const rankedConflicts = useMemo(() => orderedTimelineConflicts(conflictReport?.conflicts ?? []), [conflictReport]);
+  const shownConflicts = allConflicts ? rankedConflicts : rankedConflicts.slice(0, 5);
+  const relationOptions = timelineReferenceRoles(referenceType, entities.find((entity) => entity.id === referenceTargetId)?.kind);
+  const relationIsPreset = relationOptions.some((option) => option.value === referenceRelation);
 
   const scopeOptions = useMemo(() => {
     if (timelineKind === "event") return events.map((event) => ({ value: event.id, label: event.title }));
@@ -140,12 +172,12 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
     : chapters.map((chapter) => ({ value: chapter.id, label: chapter.title }));
 
   function openNewEvent() {
-    setEventId(""); setDraft(emptyEvent); setReferenceType("entity"); setReferenceTargetId("");
+    setEventId(""); setEventRevision(null); setDraft(emptyEvent); setReferenceType("entity"); setReferenceTargetId("");
     setReferenceRelation("关联"); setReferenceEvidence(""); setNewEvent(true); setEditorOpen(true);
   }
 
   function openEvent(event: StoryEventRecord) {
-    setEventId(event.id); setDraft(eventDraft(event)); setReferenceType("entity"); setReferenceTargetId("");
+    setEventId(event.id); setEventRevision(event.revision); setDraft(eventDraft(event)); setReferenceType("entity"); setReferenceTargetId("");
     setReferenceRelation("关联"); setReferenceEvidence(""); setNewEvent(false); setEditorOpen(true);
   }
 
@@ -177,11 +209,11 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
             return;
           }
         }
-      } else if (activeEvent) {
-        saved = await api<StoryEventRecord>("/story-events/" + activeEvent.id, {
-          method: "PUT", body: JSON.stringify({ ...payload, revision: activeEvent.revision }),
+      } else if (eventId && eventRevision !== null) {
+        saved = await api<StoryEventRecord>("/story-events/" + eventId, {
+          method: "PUT", body: JSON.stringify({ ...payload, revision: eventRevision }),
         });
-      } else return;
+      } else { onNotify("原事件已移除，请保留草稿并重新选择事件。"); return; }
       await refresh(); setEventId(saved.id); setEditorOpen(false); setNewEvent(false);
       onNotify(newEvent ? "故事事件已保存。" : "故事事件已更新。");
     } catch (error) {
@@ -309,9 +341,20 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
         <CreateButton size="sm" disabled={saving} onClick={() => void createTimeline()}>{saving ? "保存中…" : timelineEditingId ? "保存时间线" : "创建时间线"}</CreateButton>
       </div>}
       <div className="story-data-list-heading"><span>当前顺序</span>{activeTimeline && <small>顺序变更会立即保存</small>}</div>
-      <section className="story-time-audit" aria-label="时间线一致性检查">
-        <div className="story-time-audit-heading"><span><AlertTriangle size={13} />时间一致性</span><span>{conflictsLoading ? <RefreshCw className="story-time-audit-spin" size={12} /> : conflictReport ? `${conflictReport.summary.errors} 项冲突 · ${conflictReport.summary.warnings} 项提醒` : "暂不可用"}</span></div>
-        {conflictReport && (conflictReport.conflicts.length ? <ul>{conflictReport.conflicts.slice(0, 5).map((item, index) => <li key={item.code + "-" + item.event_ids.join("-") + "-" + index} data-severity={item.severity}>{item.severity === "error" ? <AlertTriangle size={12} /> : item.severity === "warning" ? <Info size={12} /> : <CheckCircle2 size={12} />}<span>{item.message}{Object.entries(item.current_values).length > 0 && <small>{Object.entries(item.current_values).map(([field, value]) => field + "：" + value).join(" · ")}</small>}{item.evidence.length > 0 && <small>{item.evidence.join(" · ")}</small>}{item.suggested_fields.length > 0 && <small>建议补充：{item.suggested_fields.join("、")}</small>}</span></li>)}</ul> : <p>没有发现顺序冲突。</p>)}
+      <section className="story-time-audit" aria-label="时间线一致性检查" aria-busy={conflictsLoading}>
+        <div className="story-time-audit-heading"><span><AlertTriangle size={13} />时间一致性</span><span>{conflictsLoading ? <RefreshCw className="story-time-audit-spin" size={12} /> : conflictReport ? `${conflictReport.summary.errors} 项冲突 · ${conflictReport.summary.warnings} 项提醒` : "暂不可用"}<button className="planning-icon-button" aria-label="刷新时间一致性检查" disabled={saving || loading || conflictsLoading || !novelId} onClick={() => void refresh()}><RefreshCw size={12} /></button></span></div>
+        <p>仅核对显式关系与世界排序值，不推断人物生日、自由时间文字或计划出场；提醒不会自动改写设定。</p>
+        {conflictError && <p role="alert">{conflictError}</p>}
+        {conflictReport && (rankedConflicts.length ? <>
+          <ul id="story-time-conflicts" className={allConflicts ? "is-expanded" : undefined}>{shownConflicts.map((item, index) => <li key={item.code + "-" + item.event_ids.join("-") + "-" + index} data-severity={item.severity}>
+            {item.severity === "error" ? <AlertTriangle size={12} /> : item.severity === "warning" ? <Info size={12} /> : <CheckCircle2 size={12} />}
+            <span>{item.message}{Object.entries(item.current_values).length > 0 && <small>{Object.entries(item.current_values).map(([field, value]) => field + "：" + value).join(" · ")}</small>}{item.evidence.length > 0 && <small>{item.evidence.join(" · ")}</small>}{item.suggested_fields.length > 0 && <small>建议补充：{item.suggested_fields.join("、")}</small>}
+              <span className="story-time-audit-targets">{timelineConflictTargets(item, events, novelId).map((event) => <button key={event.id} className="planning-secondary" disabled={saving || loading} onClick={() => openEvent(event)}>编辑：{event.title}</button>)}</span>
+            </span>
+          </li>)}</ul>
+          {rankedConflicts.length > 5 && <button className="planning-secondary story-time-audit-expand" aria-expanded={allConflicts} aria-controls="story-time-conflicts" onClick={() => setAllConflicts((current) => !current)}>{allConflicts ? "收起检查结果" : "查看全部 " + rankedConflicts.length + " 项"}</button>}
+        </> : <p>已检查的显式关联未发现时间矛盾；未填写或未关联的状态不代表已验收。</p>)}
+        {conflictReport?.truncated && <p role="status">结果已达 2500 项上限，优先展示冲突。当前计数仅含已展示项，请先修正后刷新检查。</p>}
       </section>
       {loading ? <p className="planning-empty">正在载入作品事件…</p> : loadError ? <div className="story-data-error"><span>{loadError}</span><button className="planning-secondary" onClick={() => void refresh()}>重新载入</button></div> : visibleEvents.length === 0 ? <div className="planning-empty story-data-empty">{activeTimeline ? "这条时间线还没有事件。新建事件后会自动加入当前时间线。" : "当前作品还没有故事事件。"}</div> : <div className="story-timeline-list story-data-event-list">{visibleEvents.map((event, index) => <article key={event.id} className={"story-timeline-row story-data-event-row" + (eventId === event.id ? " is-selected" : "")}>
         <span className="story-data-order">{String(index + 1).padStart(2, "0")}</span><span className={"timeline-dot dot-" + (index % 4)} />
@@ -324,12 +367,12 @@ export function StoryTimelineWorkspace({ novelId, onNotify }: { novelId: string;
     <aside className="planning-surface timeline-aside story-data-inspector">
       {!editorOpen ? <><span className="planning-eyebrow">EVENT DETAILS</span>{activeEvent ? <><h3>{activeEvent.title}</h3><p>{activeEvent.description || "尚无事件说明。"}</p><dl className="story-data-definition"><div><dt>故事时间</dt><dd>{activeEvent.world_time || "未填写"}</dd></div><div><dt>叙事时间</dt><dd>{activeEvent.narrative_time || "未填写"}</dd></div><div><dt>关联对象</dt><dd>{activeEvent.references.length ? activeEvent.references.map((reference) => reference.target_name).join("、") : "暂未关联"}</dd></div></dl><div className="story-data-inspector-actions"><button className="planning-secondary" onClick={() => openEvent(activeEvent)}>编辑事件</button><button className="planning-icon-button" disabled={saving} aria-label="删除事件" title="删除事件" onClick={() => void removeEvent(activeEvent)}><Trash2 size={14} /></button></div></> : <p className="planning-empty">选择一个事件查看详情，或创建新的事件记录。</p>}{activeTimeline && <div className="story-data-summary"><span><Clock3 size={14} />{activeTimeline.name}</span><small>{activeTimeline.description || kindLabel[activeTimeline.kind] + "时间线 · r" + activeTimeline.revision}</small></div>}</> : <>
         <div className="story-data-editor-heading"><div><span className="planning-eyebrow">{newEvent ? "NEW STORY EVENT" : "EDIT STORY EVENT"}</span><h3>{newEvent ? "新建事件" : "编辑事件"}</h3></div><button className="planning-icon-button" aria-label="关闭编辑" onClick={() => setEditorOpen(false)}><X size={15} /></button></div>
-        <label className="story-data-field"><span>事件名称</span><input autoFocus className="story-data-input" maxLength={160} value={draft.title} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} placeholder="为这段故事变化命名" /></label>
+        <label className="story-data-field"><span>事件名称</span><input ref={editorTitle} autoFocus className="story-data-input" maxLength={160} value={draft.title} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} placeholder="为这段故事变化命名" /></label>
         <div className="story-data-time-fields"><label className="story-data-field"><span>故事世界时间</span><input className="story-data-input" maxLength={200} value={draft.world_time} onChange={(event) => setDraft((current) => ({ ...current, world_time: event.target.value }))} placeholder="例如：雾港纪年 04.12" /></label><label className="story-data-field"><span>叙事时间说明</span><input className="story-data-input" maxLength={200} value={draft.narrative_time} onChange={(event) => setDraft((current) => ({ ...current, narrative_time: event.target.value }))} placeholder="例如：第 3 章的回忆片段" /></label></div>
         <div className="story-data-time-fields"><label className="story-data-field"><span>作者创作时间</span><input className="story-data-input" maxLength={200} value={draft.author_time} onChange={(event) => setDraft((current) => ({ ...current, author_time: event.target.value }))} placeholder="例如：2026-12-18 初稿" /></label><label className="story-data-field"><span>叙事语义</span><GlassSelect label={<span className="sr-only">叙事语义</span>} value={draft.narrative_mode} onValueChange={(value) => setDraft((current) => ({ ...current, narrative_mode: (value ?? "linear") as EventDraft["narrative_mode"] }))} options={[{ value: "linear", label: "线性" }, { value: "flashback", label: "闪回" }, { value: "foreshadow", label: "预叙" }, { value: "jump", label: "时间跳跃" }, { value: "parallel", label: "平行叙事" }]} className="novel-glass-select" /></label></div>
         <div className="story-data-time-fields"><label className="story-data-field"><span>世界时间排序值</span><input type="number" className="story-data-input" min={-10000000} max={10000000} value={draft.world_time_order ?? ""} onChange={(event) => setDraft((current) => ({ ...current, world_time_order: event.target.value ? Number(event.target.value) : null }))} placeholder="可选，用于冲突检查" /></label><label className="story-data-field"><span>读者叙事顺序值</span><input type="number" className="story-data-input" min={0} max={10000000} value={draft.narrative_order ?? ""} onChange={(event) => setDraft((current) => ({ ...current, narrative_order: event.target.value ? Number(event.target.value) : null }))} placeholder="可选，用于冲突检查" /></label></div>
         <label className="story-data-field"><span>事件说明</span><textarea className="story-data-input story-data-textarea" maxLength={12000} rows={4} value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} placeholder="记录发生了什么，以及它如何改变故事。" /></label>
-        <div className="story-data-reference-editor"><div><strong>关联人物、设定或章节</strong><small>保存后会进入影响分析</small></div><div className="story-data-reference-controls"><GlassSelect label={<span className="sr-only">引用目标类型</span>} value={referenceType} onValueChange={(value) => { setReferenceType(value as "entity" | "chapter"); setReferenceTargetId(""); }} options={[{ value: "entity", label: "人物 / 设定" }, { value: "chapter", label: "章节" }]} className="novel-glass-select" /><GlassSelect label={<span className="sr-only">选择引用目标</span>} value={referenceTargetId || null} placeholder="选择目标" onValueChange={(value) => value && setReferenceTargetId(value)} options={referenceOptions} className="novel-glass-select" /><input className="story-data-input" maxLength={80} value={referenceRelation} onChange={(event) => setReferenceRelation(event.target.value)} aria-label="关联关系说明" placeholder="关系" /><input className="story-data-input" maxLength={2000} value={referenceEvidence} onChange={(event) => setReferenceEvidence(event.target.value)} aria-label="关联证据" placeholder="证据" /><button className="planning-icon-button" disabled={!referenceTargetId} aria-label="添加关联" onClick={addReference}><Plus size={15} /></button></div>{draft.references.length > 0 && <div className="story-data-reference-list">{draft.references.map((reference) => <span key={reference.target_type + ":" + reference.target_id} title={reference.evidence || undefined}>{referenceLabel(reference)} · {reference.relation}{reference.evidence ? " · 有证据" : ""}<button aria-label={"移除" + referenceLabel(reference) + "关联"} onClick={() => setDraft((current) => ({ ...current, references: current.references.filter((item) => item.target_type !== reference.target_type || item.target_id !== reference.target_id) }))}><X size={11} /></button></span>)}</div>}</div>
+        <div className="story-data-reference-editor"><div><strong>关联人物、设定或章节</strong><small>选择人物关系后按世界时间检查生死边界，闪回不改变世界顺序。自定义关系与证据保留原样。</small></div><div className="story-data-reference-controls"><GlassSelect label={<span className="sr-only">引用目标类型</span>} value={referenceType} onValueChange={(value) => { setReferenceType(value as "entity" | "chapter"); setReferenceTargetId(""); setReferenceRelation("关联"); }} options={[{ value: "entity", label: "人物 / 设定" }, { value: "chapter", label: "章节" }]} className="novel-glass-select" /><GlassSelect label={<span className="sr-only">选择引用目标</span>} value={referenceTargetId || null} placeholder="选择目标" onValueChange={(value) => { if (value) { setReferenceTargetId(value); setReferenceRelation("关联"); } }} options={referenceOptions} className="novel-glass-select" /><div className="story-data-relation"><GlassSelect density="compact" label={<span className="sr-only">关联关系类型</span>} value={relationIsPreset ? referenceRelation : "custom"} onValueChange={(value) => { if (value) setReferenceRelation(value === "custom" ? "" : value); }} options={[...relationOptions, { value: "custom", label: "自定义关系" }]} className="novel-glass-select" />{!relationIsPreset && <input className="story-data-input" maxLength={80} value={referenceRelation} onChange={(event) => setReferenceRelation(event.target.value)} aria-label="关联关系说明" placeholder="填写自定义关系" />}</div><input className="story-data-input" maxLength={2000} value={referenceEvidence} onChange={(event) => setReferenceEvidence(event.target.value)} aria-label="关联证据" placeholder="证据" /><button className="planning-icon-button" disabled={!referenceTargetId} aria-label="添加关联" onClick={addReference}><Plus size={15} /></button></div>{draft.references.length > 0 && <div className="story-data-reference-list">{draft.references.map((reference) => <span key={reference.target_type + ":" + reference.target_id} title={reference.evidence || undefined}>{referenceLabel(reference)} · {reference.relation}{reference.evidence ? " · 有证据" : ""}<button aria-label={"移除" + referenceLabel(reference) + "关联"} onClick={() => setDraft((current) => ({ ...current, references: current.references.filter((item) => item.target_type !== reference.target_type || item.target_id !== reference.target_id) }))}><X size={11} /></button></span>)}</div>}</div>
         <div className="story-data-editor-actions"><button className="planning-secondary" disabled={saving} onClick={() => setEditorOpen(false)}>取消</button><CreateButton size="sm" disabled={saving || !draft.title.trim()} onClick={() => void saveEvent()}>{saving ? "保存中…" : "保存事件"}</CreateButton></div>
       </>}</aside>
   </div>;

@@ -4712,7 +4712,11 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .story-time-audit li > svg { flex: 0 0 auto; margin-top: 1px; color: var(--control-accent); }
 .story-time-audit li[data-severity="error"] > svg { color: #c87979; }
 .story-time-audit li[data-severity="warning"] > svg { color: #c1a36f; }
-.story-time-audit li > span { display: grid; gap: 2px; }
+.story-time-audit li > span { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
+.story-time-audit ul.is-expanded { max-height: 230px; }
+.story-time-audit-targets { display: flex; flex-wrap: wrap; gap: 4px; }
+.story-time-audit-targets .planning-secondary { min-height: 23px; max-width: 100%; padding: 3px 7px; overflow: hidden; text-overflow: ellipsis; font-size: 8px; }
+.story-time-audit-expand { justify-self: start; min-height: 24px; padding: 3px 8px; font-size: 8px; }
 .story-time-audit li small { color: var(--muted); font-size: 7px; }
 .story-time-audit > p { margin: 0; color: var(--muted); font-size: 8px; }
 .story-time-audit-spin { animation: spin 900ms linear infinite; }
@@ -4753,7 +4757,9 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .story-data-reference-editor > div:first-child { display: grid; gap: 3px; }
 .story-data-reference-editor strong { color: var(--ink); font-size: 9px; }
 .story-data-reference-editor small { color: var(--muted); font-size: 8px; }
-.story-data-reference-controls { display: grid; grid-template-columns: minmax(92px, .7fr) minmax(0, 1.3fr) 70px minmax(90px, 1fr) 28px; align-items: center; gap: 5px; }
+.story-data-reference-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 5px; }
+.story-data-reference-controls > .planning-icon-button { grid-column: 2; justify-self: end; }
+.story-data-relation { display: grid; min-width: 0; gap: 4px; }
 .story-data-reference-list { display: flex; flex-wrap: wrap; gap: 5px; }
 .story-data-reference-list > span { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px 6px; color: var(--muted); border: 1px solid var(--line); border-radius: 7px; background: color-mix(in srgb, var(--surface) 40%, transparent); font-size: 8px; }
 .story-data-reference-list button { display: inline-flex; align-items: center; padding: 1px; color: var(--muted); background: transparent; }

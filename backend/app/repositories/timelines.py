@@ -11,6 +11,7 @@ from backend.app.models import Chapter, Entity, ForeshadowingLink, Novel, StoryE
 from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.timelines import StoryEventCreate, StoryEventReferenceInput, StoryEventUpdate, StoryTimelineCreate, StoryTimelineUpdate
+from backend.app.services.timeline_lifecycle import lifecycle_conflicts
 
 
 class StoryTimelineRepository:
@@ -279,7 +280,7 @@ class StoryTimelineRepository:
         memberships = list(self.session.scalars(select(StoryTimelineEvent).where(
             StoryTimelineEvent.novel_id == novel_id,
         ).order_by(StoryTimelineEvent.timeline_id, StoryTimelineEvent.position, StoryTimelineEvent.event_id)))
-        conflicts: list[dict] = []
+        conflicts_by_severity: dict[str, list[dict]] = defaultdict(list)
         truncated = False
 
         def add(
@@ -294,10 +295,10 @@ class StoryTimelineRepository:
             suggested_fields=(),
         ):
             nonlocal truncated
-            if len(conflicts) >= 2500:
+            if len(conflicts_by_severity[severity]) >= 2500:
                 truncated = True
                 return
-            conflicts.append({
+            conflicts_by_severity[severity].append({
                 "severity": severity, "code": code, "message": message,
                 "event_ids": list(event_ids)[:20], "chapter_ids": list(chapter_ids)[:20],
                 "timeline_ids": list(timeline_ids)[:20],
@@ -322,6 +323,14 @@ class StoryTimelineRepository:
             if chapter is not None and event is not None:
                 chapter_events[chapter.id][event.id] = event
                 event_chapter_ids[event.id].append(chapter.id)
+
+        timelines_by_event: dict[str, list[str]] = defaultdict(list)
+        for membership in memberships:
+            timelines_by_event[membership.event_id].append(membership.timeline_id)
+        for issue in lifecycle_conflicts(self.session, novel_id, events_by_id):
+            targets = issue["event_ids"][:20]
+            add(**issue, chapter_ids=dict.fromkeys(chapter for event in targets for chapter in event_chapter_ids[event]),
+                timeline_ids=dict.fromkeys(timeline for event in targets for timeline in timelines_by_event[event]))
 
         for chapter_id, chapter_event_map in chapter_events.items():
             chapter = chapters_by_id[chapter_id]
@@ -414,9 +423,6 @@ class StoryTimelineRepository:
                         [f"{previous_order} > {current_order}"],
                         current_values={"earlier_member_narrative_order": previous_order, "later_member_narrative_order": current_order},
                     )
-        timelines_by_event: dict[str, list[str]] = defaultdict(list)
-        for membership in memberships:
-            timelines_by_event[membership.event_id].append(membership.timeline_id)
         for event in events:
             scoped_timeline_ids = timelines_by_event.get(event.id, [])
             scoped_chapter_ids = event_chapter_ids.get(event.id, [])
@@ -432,6 +438,9 @@ class StoryTimelineRepository:
             if not event.author_time.strip():
                 add("info", "missing_author_time", f"事件“{event.title}”尚未记录作者创作时间。", [event.id], scoped_timeline_ids, chapter_ids=scoped_chapter_ids, suggested_fields=["author_time"])
 
+        ranked = [item for severity in ("error", "warning", "info") for item in conflicts_by_severity[severity]]
+        truncated = truncated or len(ranked) > 2500
+        conflicts = ranked[:2500]
         summary = {"errors": 0, "warnings": 0, "infos": 0, "total": len(conflicts)}
         for conflict in conflicts:
             summary[{"error": "errors", "warning": "warnings", "info": "infos"}[conflict["severity"]]] += 1
