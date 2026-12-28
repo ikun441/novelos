@@ -30,6 +30,7 @@ const library = compile("lib/plot-node-copy.ts");
 const workspace = compile("components/plot-graph-workspace.tsx");
 const layout = compile("lib/plot-graph-layout.ts")();
 const notes = compile("lib/plot-node-notes.ts")();
+const foreshadowingLinks = compile("lib/foreshadowing-links.ts")();
 const lines = ["主线", "悬疑线"].map(name => ({ id: name, name, kind: name, node_count: 1 }));
 const source = {
   novel_id: "北/岸 ?", id: "节点/甲#", revision: 8, title: "归航", summary: "海上相遇", kind: "转折", level: "A", status: "草稿",
@@ -132,7 +133,7 @@ async function board(responses, graphs = [], history = []) {
   const view = mount(react => {
     const { PlotGraphWorkspace } = workspace({
       react, "react/jsx-runtime": jsxRuntime, "lucide-react": icons, "@/lib/api": { api },
-      "@/lib/plot-node-copy": client, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
+      "@/lib/foreshadowing-links": foreshadowingLinks, "@/lib/plot-node-copy": client, "@/lib/plot-graph-layout": layout, "@/lib/plot-graph-export": {}, "@/lib/plot-node-notes": notes,
       "@/components/create-button": { CreateButton: "button" }, "@/components/liquid-glass/glass-select": { GlassSelect: "select" },
       "@/components/plot-levels": { PlotLevelSettings: "settings", PlotLevelBadge: "badge", PlotLevelSelect: "level" },
       "@/components/plot-node-notes": { PlotNodeNotesPanel: "notes" },

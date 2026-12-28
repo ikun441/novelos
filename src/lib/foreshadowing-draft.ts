@@ -2,7 +2,7 @@ import type { ForeshadowingInput, ForeshadowingRecord, ForeshadowingTarget } fro
 
 const fields = ["title", "description", "setup_chapter_id", "setup_paragraph", "surface_meaning", "true_meaning",
   "planned_resolution_chapter_id", "actual_resolution_chapter_id", "status", "importance", "notes"] as const;
-const targetTypes: ForeshadowingTarget[] = ["entity", "story_event", "timeline"];
+const targetTypes: ForeshadowingTarget[] = ["entity", "story_event", "timeline", "plot_node", "plot_line"];
 type TargetOption = { value: string; label: string };
 
 export function foreshadowDraft(record: ForeshadowingInput): ForeshadowingInput {
@@ -22,10 +22,10 @@ export function foreshadowSaved(record: ForeshadowingRecord, novelId: string, id
   return record;
 }
 
-export function availableForeshadowLink(links: ForeshadowingInput["links"], options: Record<ForeshadowingTarget, TargetOption[]>) {
+export function availableForeshadowLink(links: ForeshadowingInput["links"], options: Partial<Record<ForeshadowingTarget, TargetOption[]>>) {
   if (links.length >= 100) return null;
   for (const target_type of targetTypes) {
-    const target = options[target_type].find(option => !links.some(link => link.target_type === target_type && link.target_id === option.value));
+    const target = options[target_type]?.find(option => !links.some(link => link.target_type === target_type && link.target_id === option.value));
     if (target) return { target_type, target_id: target.value, relation: "关联" };
   }
   return null;

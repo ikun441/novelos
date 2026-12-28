@@ -36,7 +36,7 @@ export function ForeshadowingNetwork({ items, selectedId, onSelect }: Foreshadow
   if (!items.length) return <div className="foreshadow-visual-empty">没有符合当前筛选条件的伏笔。</div>;
 
   return <div className="foreshadow-visualization">
-    <div className="foreshadow-visual-heading"><span><strong>伏笔关系网络</strong><small>连线表示两条伏笔共同关联同一人物、事件或时间线。</small></span><em>{layout.edges.length} 条关联</em></div>
+    <div className="foreshadow-visual-heading"><span><strong>伏笔关系网络</strong><small>连线表示两条伏笔共同关联同一人物、事件、时间线或剧情目标。</small></span><em>{layout.edges.length} 条关联</em></div>
     <div className="foreshadow-network-canvas" style={{ height: layout.height }} role="group" aria-label="伏笔关系网络">
       <svg className="foreshadow-network-edges" viewBox={`0 0 1000 ${layout.height}`} preserveAspectRatio="none" aria-hidden="true">
         {layout.edges.map((edge) => {
@@ -60,7 +60,7 @@ export function ForeshadowingNetwork({ items, selectedId, onSelect }: Foreshadow
         {item.links.length > 0 && <em>{item.links.length} 个关联目标</em>}
       </button>)}
     </div>
-    {layout.edges.length === 0 && <p className="foreshadow-visual-note">当前没有共享关联。给多条伏笔关联同一人物、事件或时间线后，这里会显示它们之间的联系。</p>}
+    {layout.edges.length === 0 && <p className="foreshadow-visual-note">当前没有共享关联。给多条伏笔关联同一人物、事件、时间线或剧情目标后，这里会显示它们之间的联系。</p>}
   </div>;
 }
 

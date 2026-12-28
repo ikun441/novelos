@@ -3,7 +3,7 @@ from typing import NamedTuple
 from sqlalchemy import select
 
 from backend.app.core.unit_of_work import UnitOfWork
-from backend.app.models import Chapter, Entity, StoryEvent, StoryPlotNode, StoryTimeline
+from backend.app.models import Chapter, Entity, StoryEvent, StoryPlotNode, StoryPlotLine, StoryTimeline
 
 
 class Endpoint(NamedTuple):
@@ -15,6 +15,7 @@ def resolve_targets(
     work: UnitOfWork, novel_id: str, names: dict[str, set[str]],
 ) -> dict[tuple[str, str], Endpoint | None]:
     queries = {
+        "plot_line": select(StoryPlotLine.name, StoryPlotLine.id, StoryPlotLine.revision).where(StoryPlotLine.novel_id == novel_id),
         "entity": select(Entity.name, Entity.id, Entity.revision).where(Entity.novel_id == novel_id, Entity.kind == "角色"),
         "character": select(Entity.name, Entity.id, Entity.revision).where(
             Entity.novel_id == novel_id, Entity.kind == "角色", Entity.status != "已归档",

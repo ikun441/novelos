@@ -262,7 +262,7 @@ class PlotNodeNotesApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 options = {"content": response.content, "headers": {"content-type": response.headers["content-type"]}}
                 preview = self.request("POST", "/api/backups/preview", **options)
-                self.assertEqual((preview["version"], preview["plot_nodes"], preview["plot_node_versions"]), (27, 1, 2))
+                self.assertEqual((preview["version"], preview["plot_nodes"], preview["plot_node_versions"]), (28, 1, 2))
                 self.assert_private(preview)
                 novel_id = self.request("POST", "/api/backups/restore", 201, **options)["id"]
                 book = f"/api/novels/{novel_id}"
@@ -296,14 +296,14 @@ class PlotNodeNotesApiTests(unittest.TestCase):
         for field in NOTES:
             del snapshot[field]
         package["plot_node_versions"][0]["snapshot_json"] = json.dumps(snapshot)
-        for version in (27, 26, 25):
+        for version in (28, 27, 26, 25):
             with self.subTest(version=version):
                 if version == 25:
                     for field in NOTES:
                         del package["plot_nodes"][0][field]
                 restored = self.request("POST", "/api/backups/restore", 201, json=package | {"version": version})
                 copy = self.request("GET", f"/api/novels/{restored['id']}/backup")
-                self.assertEqual(copy["version"], 27)
+                self.assertEqual(copy["version"], 28)
                 self.assert_notes(copy["plot_nodes"][0], NOTES if version >= 26 else EMPTY)
                 history, = copy["plot_node_versions"]
                 self.assert_notes(json.loads(history["snapshot_json"]), EMPTY)

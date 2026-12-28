@@ -5,9 +5,9 @@ from backend.app.schemas.foreshadowing import ForeshadowingTarget
 FORESHADOWING_KIND = "伏笔"
 _TEXT_LIMITS = {"描述": 12000, "表层含义": 4000, "真实含义": 4000, "重要程度": 1}
 LINK_TYPES: dict[str, ForeshadowingTarget] = {
-    "关联人物": "entity", "关联事件": "story_event", "关联时间线": "timeline",
+    "关联人物": "entity", "关联事件": "story_event", "关联时间线": "timeline", "关联剧情节点": "plot_node", "关联剧情线": "plot_line",
 }
-TARGET_LIMITS = {"关联人物": 80, "关联事件": 160, "关联时间线": 120, "埋设章节": 120, "计划回收章节": 120}
+TARGET_LIMITS = {"关联人物": 80, "关联事件": 160, "关联时间线": 120, "关联剧情节点": 160, "关联剧情线": 120, "埋设章节": 120, "计划回收章节": 120}
 _LABELS = "|".join((*_TEXT_LIMITS, *TARGET_LIMITS))
 _FIELD = re.compile(r" {0,3}(" + _LABELS + r")[ \t]*[：:](.*)")
 _EMBEDDED_FIELD = re.compile(

@@ -506,17 +506,20 @@ test("clue previews show chapter and link context but keep the reveal out of the
   const { source, preview, change, result } = fixture;
   const item = addPlotRecord(fixture, "clue-a", "伏笔", "半枚蓝印", {
     描述: "灯座上留有半枚蓝印。", 重要程度: "4", 表层含义: "旧票印记", 真实含义: "失踪者的暗号",
-    关联人物: "叶舟、陈星", 关联事件: "熄灯", 关联时间线: "归航", 埋设章节: "入港", 计划回收章节: "退潮",
+    关联人物: "叶舟、陈星", 关联事件: "熄灯", 关联时间线: "归航", 关联剧情节点: "揭晓、返航", 关联剧情线: "归港", 埋设章节: "入港", 计划回收章节: "退潮",
   });
   const html = renderChoices(checkAdoptionPreview(preview, source));
   assert.match(html, /半枚蓝印<\/strong><small>未回收 · 重要度 4\/5 · 计划回收：退潮/);
   assert.match(html, /<dt>埋设章节<\/dt><dd>入港/);
   assert.match(html, /<dt>关联人物<\/dt><dd>叶舟、陈星/);
   assert.doesNotMatch(html, /<dt>真实含义/);
+  assert.ok(html.includes("<dt>关联剧情节点</dt><dd>揭晓、返航"));
+  assert.ok(html.includes("<dt>关联剧情线</dt><dd>归港"));
   assert.doesNotMatch(adoptionConfirmation(change).text, /正式回收须由作者/);
   change.keys = [item.key];
   const dialog = adoptionConfirmation(change);
   assert.match(dialog.text, /正式回收须由作者/);
+  assert.match(dialog.text, /剧情节点、剧情线/);
   assert.match(dialog.text, /伏笔｜半枚蓝印 · 未回收 · 重要度 4\/5 · 计划回收：退潮/);
   assert.doesNotMatch(dialog.text, /失踪者的暗号|旧票印记|clue-a/);
   assert.throws(() => prepareAdoption(source, change, false));
@@ -535,6 +538,8 @@ test("clues reject private author fields, malformed chapter names and excessive 
   const names = Array.from({ length: 100 }, (_, index) => String(index)).join("、");
   check({ 关联人物: names, 表层含义: "印记", 重要程度: "1" });
   check({ 重要程度: "5", 描述: "字".repeat(12000), 计划回收章节: "第三章，退潮" });
+  check({ 关联剧情节点: "节".repeat(160), 关联剧情线: "线".repeat(120) });
+  check({ 关联剧情节点: names });
   for (const patch of [{ 描述: " " }, { 描述: "字".repeat(12001) }, { 真实含义: "字".repeat(4001) }, { 重要程度: "0" },
     { 重要程度: "6" }, { 重要程度: "03" }, { 作者备注: "私有" }, { 实际回收章节: "退潮" }, { 状态: "resolved" },
     { 关联人物: names, 关联时间线: "潮汐" }, { 关联人物: "甲，乙" }, { 关联时间线: "潮汐、" }, { 关联事件: "A、a" },
@@ -542,6 +547,8 @@ test("clues reject private author fields, malformed chapter names and excessive 
   for (const bad of [{ name: "题".repeat(161) }, { fields: { 重要程度: "2" } }, { fields: { 描述: "暗号" } }]) {
     assert.throws(() => checkAdoptionPreview({ ...preview, items: [{ ...item, ...bad }] }, source));
   }
+  for (const patch of [{ 关联剧情节点: "节".repeat(161) }, { 关联剧情线: "线".repeat(121) }, { 关联剧情节点: "A、a" },
+    { 关联剧情线: "甲，乙" }, { 关联剧情节点: "甲、" }, { 关联剧情节点: names, 关联剧情线: "归港" }]) assert.throws(() => check(patch));
 });
 
 test("clue dependencies block mixed submissions and refreshed bindings require new consent", () => {

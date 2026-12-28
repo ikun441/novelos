@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 ForeshadowingStatus = Literal["open", "partial", "resolved", "abandoned"]
-ForeshadowingTarget = Literal["entity", "story_event", "timeline"]
+ForeshadowingTarget = Literal["entity", "story_event", "timeline", "plot_node", "plot_line"]
 
 
 class ForeshadowingLinkInput(BaseModel):

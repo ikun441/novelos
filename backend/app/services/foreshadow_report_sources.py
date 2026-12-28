@@ -4,7 +4,7 @@ from itertools import chain
 from sqlalchemy import select, union
 from sqlalchemy.orm import Session
 
-from backend.app.models import Chapter, Foreshadowing, StoryPlotNode, StoryPlotNodeReference
+from backend.app.models import Chapter, Foreshadowing, ForeshadowingLink, StoryPlotLine, StoryPlotNode, StoryPlotNodeReference
 
 
 _CHAPTER_FIELDS = ("setup_chapter_id", "planned_resolution_chapter_id", "actual_resolution_chapter_id")
@@ -29,6 +29,25 @@ def _plot_nodes(session: Session, novel_id: str):
         references.target_type == "foreshadowing",
     ).order_by(references.target_id, StoryPlotNode.id)):
         linked.setdefault(target_id, []).append(node_id)
+    for target_id, node_id in session.execute(select(ForeshadowingLink.foreshadowing_id, StoryPlotNode.id).join(
+        StoryPlotNode, StoryPlotNode.id == ForeshadowingLink.target_id,
+    ).where(
+        ForeshadowingLink.novel_id == novel_id, StoryPlotNode.novel_id == novel_id,
+        ForeshadowingLink.target_type == "plot_node",
+    )):
+        linked.setdefault(target_id, []).append(node_id)
+    return {key: sorted(set(values)) for key, values in linked.items()}
+
+
+def _plot_lines(session: Session, novel_id: str):
+    linked: dict[str, list[str]] = {}
+    for target_id, line_id in session.execute(select(ForeshadowingLink.foreshadowing_id, StoryPlotLine.id).join(
+        StoryPlotLine, StoryPlotLine.id == ForeshadowingLink.target_id,
+    ).where(
+        ForeshadowingLink.novel_id == novel_id, StoryPlotLine.novel_id == novel_id,
+        ForeshadowingLink.target_type == "plot_line",
+    ).order_by(ForeshadowingLink.foreshadowing_id, StoryPlotLine.id)):
+        linked.setdefault(target_id, []).append(line_id)
     return linked
 
 
@@ -43,10 +62,13 @@ def foreshadow_materials(session: Session, novel_id: str, capabilities: set[str]
     latest = session.execute(select(Chapter.id, Chapter.title, Chapter.revision, Chapter.position, Chapter.status).where(
         Chapter.novel_id == novel_id, Chapter.status == "已完成",
     ).order_by(Chapter.position.desc(), Chapter.id).limit(1)).first() if chapters else None
-    nodes = _plot_nodes(session, novel_id)
+    nodes = _plot_nodes(session, novel_id) if "read_story_graph" in capabilities else {}
+    lines = _plot_lines(session, novel_id) if "read_story_graph" in capabilities else {}
     for record in chain((first,), rows):
         content = {field: getattr(record, field) for field in _FIELDS}
-        content["plot_node_ids"] = nodes.get(record.id, [])
+        if "read_story_graph" in capabilities:
+            content["plot_node_ids"] = nodes.get(record.id, [])
+            content["plot_line_ids"] = lines.get(record.id, [])
         content["chapter_evidence_authorized"] = "read_chapters" in capabilities
         for field in _CHAPTER_FIELDS:
             chapter = chapters.get(getattr(record, field))

@@ -38,7 +38,7 @@ from backend.app.services.backup_research_volumes import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 27
+BACKUP_VERSION = 28
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -528,7 +528,7 @@ class BackupForeshadowing(StrictModel):
 class BackupForeshadowingLink(StrictModel):
     foreshadowing_id: StrictStr = Field(min_length=1, max_length=120)
     novel_id: StrictStr = Field(min_length=1, max_length=120)
-    target_type: Literal["entity", "story_event", "timeline"]
+    target_type: Literal["entity", "story_event", "timeline", "plot_node", "plot_line"]
     target_id: StrictStr = Field(min_length=1, max_length=120)
     relation: StrictStr = Field(min_length=1, max_length=80)
 
@@ -1951,6 +1951,7 @@ def _validated_package(document, *, export_connection=None):
             ):
                 if chapter_id is not None and chapter_id not in chapter_ids:
                     raise ValueError("foreshadowing chapter reference mismatch")
+        plot_node_ids = {node.id for node in package.plot_nodes}
         foreshadowing_link_keys = set()
         for foreshadowing_link in package.foreshadowing_links:
             foreshadowing_link_key = (
@@ -1958,7 +1959,10 @@ def _validated_package(document, *, export_connection=None):
             )
             target_ids = {
                 "entity": entity_ids, "story_event": story_event_ids, "timeline": story_timeline_ids,
+                "plot_node": plot_node_ids, "plot_line": plot_line_ids,
             }[foreshadowing_link.target_type]
+            if package.version < 28 and foreshadowing_link.target_type in ("plot_node", "plot_line"):
+                raise ValueError("plot foreshadowing links require backup v28")
             if (
                 foreshadowing_link.foreshadowing_id not in foreshadowing_ids
                 or foreshadowing_link.target_id not in target_ids

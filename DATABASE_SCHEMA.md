@@ -1,5 +1,11 @@
 # NovelOS 数据库结构与迁移
 
+## 伏笔剧情目标迁移（v1.7.9）
+
+当前迁移 head 为 0046_foreshadow_plot_links（父级 0045_plot_node_notes）。在 foreshadowing_links 上批量重建 ck_foreshadowing_links_target_type，允许 entity、story_event、timeline、plot_node、plot_line；原主键、作品/伏笔外键、父项级联与已有链接保留，不新增表。多态目标由仓储和作品包验证同书存在性；不自动降级以免丢失剧情关联。
+
+v28 作品包保留两类新链接，恢复时按目标类型重映射剧情节点/剧情线 ID，并兼容 v1–v27；新类型不得伪装旧包。删除被链接目标前拒绝写入，显式解除由伏笔 revision 保护。目标改名不会改写伏笔修订或作者正文，节点历史恢复不复活已解除链接。
+
 ## 伏笔草稿并发
 
 客户端固定编辑时的 foreshadowings.id/revision，刷新和回执不绕过既有服务器乐观锁；不新增草稿表或改变删除语义。迁移 head 仍为 0045_plot_node_notes，JSON/ZIP 作品包仍为 v27。
@@ -174,7 +180,7 @@ v1.2.0 的 7 种内置模板、自定义 typed schema 及字段值属于历史�
 
 ## 项目 JSON 备份
 
-当前项目备份格式为 v27，兼容 v1–v26，新增 `blueprints`（不含分工、运行、授权），保留节点四项备注，保留 `plot_levels`，保留 `decision_records` 和 `decision_links`；保留 `story_branches` 和 `story_branch_versions`。保留分卷、研究资料与引文，保留 `plot_node_versions` 和 `plot_edge_versions`，包括已删除节点/连线的历史；旧包缺失字段按空列表处理，不补造历史。章节归档继续包含正文、快照、完整版本记录与受影响的引用记录。
+当前项目备份格式为 v28，兼容 v1–v27，纳入伏笔直接剧情节点/剧情线关联和 `blueprints`（不含分工、运行、授权），保留节点四项备注，保留 `plot_levels`，保留 `decision_records` 和 `decision_links`；保留 `story_branches` 和 `story_branch_versions`。保留分卷、研究资料与引文，保留 `plot_node_versions` 和 `plot_edge_versions`，包括已删除节点/连线的历史；旧包缺失字段按空列表处理，不补造历史。章节归档继续包含正文、快照、完整版本记录与受影响的引用记录。
 
 `novelos-project-backup` version 21 包含当前已建模的作品、章节及历史、章节删除归档、实体及历史、作品笔记、人物状态/认知/出场/关系/历史/状态建议、`world_maps`、`world_map_versions`、`world_rule_evidence`、`story_events`、`story_event_references`、`story_timelines`、`story_timeline_events`、`plot_nodes`、`plot_lines`、`plot_node_lines`、`plot_edges`、`plot_node_references`、两类剧情历史、连线 `condition_json` 和 `foreshadowings`。JSON/ZIP/Markdown/TXT 导入上限 10 MiB；ZIP manifest 校验长度和 SHA-256。历史快照须与外层身份/作品/revision 一致，历史 ID 和对象/revision 不重复，活动记录历史早于当前 revision；校验位置边界、端点及已知关联类型，并拒绝跨类型 ID 碰撞。导出也执行完整性校验，损坏或跨域错误数据不作为有效备份输出。
 
@@ -192,6 +198,6 @@ v1.2.0 的 7 种内置模板、自定义 typed schema 及字段值属于历史�
 
 故事事件引用已进入世界设定影响分析；实体删除入口会阻止已知事件引用和时间线范围引用，事件删除会清理其时间线成员并推进相关时间线 revision。章节删除使用影响预览和归档，并在恢复时重新校验引用；完整人物/地点时间约束、数据库级多态引用外键和 Phase 5 验收仍待完成。
 
-已有白名单 AND/OR/NOT 只读评估、结构/一致性报告、结构化时间冲突分析、自动布局、会话位置撤销/重做、剧情历史恢复，以及伏笔网络/章节时间线；不再将这些写成未建模。全图操作级撤销、自定义等级、人物/地点完整时间约束、Agent 伏笔建议、规则自动语义一致性和完整跨域影响图仍未完成。
+已有白名单 AND/OR/NOT 只读评估、结构/一致性报告、结构化时间冲突分析、自动布局、会话位置撤销/重做、剧情历史恢复，以及伏笔网络/章节时间线；不再将这些写成未建模。已实现自定义等级、显式人物生命/移动核对和只读 Agent 伏笔建议；全图操作级撤销、人物/地点完整时间约束、规则自动语义一致性和完整跨域影响图仍未完成。
 
 Agent 档案 CRUD、全局/作品范围、Provider 绑定/密钥引用、运行前跨作品校验、固定角色运行快照和部分成功成果采用已有实现；受限只读上下文 capability 已接入 runtime，但尚非通用工具授权。v1.5.6 增加受限、显式 run 续跑；v1.5.7 增加团队/成员职责/依赖配置与 API 环校验，v1.5.14 已支持团队顺序和并行调度；完整身份/所有者边界、逐工具授权、分层记忆和完整团队任务恢复仍待完成。Phase 7 章节提案已支持逐项审批与模型复核；持久 DAG 与整书蓝图已接入，决策及研究全文检索已接入，分支快照、独立分析及显式合并已接入。外部语义检索、全域备份和最终验收仍保留。实体删除入口保护已知关联，事件/时间线/伏笔删除会清理节点引用，章节删除提供保护与归档，但多态目标 ID 没有全部数据库外键。按 [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) 继续开发和验收，不以局部实现宣称 Phase 完成。应用为 `1.7.6`，与备份 v27 独立。

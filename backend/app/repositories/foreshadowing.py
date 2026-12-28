@@ -3,16 +3,18 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from backend.app.models import Chapter, Entity, Foreshadowing, ForeshadowingLink, Novel, StoryEvent, StoryTimeline
+from backend.app.models import Chapter, Entity, Foreshadowing, ForeshadowingLink, Novel, StoryEvent, StoryTimeline, StoryPlotNode, StoryPlotLine
 from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.foreshadowing import ForeshadowingCreate, ForeshadowingUpdate
 
 
-TARGET_MODELS: dict[str, type[Entity | StoryEvent | StoryTimeline]] = {
+TARGET_MODELS: dict[str, type[Entity | StoryEvent | StoryTimeline | StoryPlotNode | StoryPlotLine]] = {
     "entity": Entity,
     "story_event": StoryEvent,
     "timeline": StoryTimeline,
+    "plot_node": StoryPlotNode,
+    "plot_line": StoryPlotLine,
 }
 
 
@@ -47,7 +49,7 @@ class ForeshadowingRepository:
                     raise HTTPException(422, "伏笔章节必须属于当前作品。")
         for link in payload.links:
             target = self.session.get(TARGET_MODELS[link.target_type], link.target_id)
-            if not isinstance(target, (Entity, StoryEvent, StoryTimeline)) or target.novel_id != novel_id:
+            if not isinstance(target, (Entity, StoryEvent, StoryTimeline, StoryPlotNode, StoryPlotLine)) or target.novel_id != novel_id:
                 raise HTTPException(422, "伏笔关联目标不存在，或不属于当前作品。")
 
     def _replace_links(self, item: Foreshadowing, links) -> None:
@@ -85,9 +87,9 @@ class ForeshadowingRepository:
         result["links"] = []
         for link in links:
             target = self.session.get(TARGET_MODELS[link.target_type], link.target_id)
-            if isinstance(target, StoryEvent):
+            if isinstance(target, (StoryEvent, StoryPlotNode)):
                 target_name = target.title
-            elif isinstance(target, (Entity, StoryTimeline)):
+            elif isinstance(target, (Entity, StoryTimeline, StoryPlotLine)):
                 target_name = target.name
             else:
                 target_name = link.target_id

@@ -76,6 +76,7 @@ def filter_agent_context(sources: list[dict], capabilities: set[str]) -> list[di
                     filtered_content["chapter_evidence_authorized"] = False
             if "read_story_graph" not in capabilities:
                 filtered_content.pop("plot_node_ids", None)
+                filtered_content.pop("plot_line_ids", None)
         elif source_type in STORY_CONTEXT_TYPES:
             permitted = "read_story_graph" in capabilities
             filtered_content = content
@@ -132,7 +133,7 @@ def capabilities_for_context(sources: list[dict]) -> set[str]:
             capabilities.add("read_foreshadowing")
             if any(field in content for field in _FORESHADOW_CHAPTER_FIELDS) or content.get("chapter_evidence_authorized"):
                 capabilities.add("read_chapters")
-            if "plot_node_ids" in content:
+            if "plot_node_ids" in content or "plot_line_ids" in content:
                 capabilities.add("read_story_graph")
         elif source_type in STORY_CONTEXT_TYPES:
             capabilities.add("read_story_graph")

@@ -369,7 +369,7 @@ export type PlotGraphEvaluationReport = {
   evaluations: PlotEdgeEvaluation[];
 };
 export type ForeshadowingStatus = "open" | "partial" | "resolved" | "abandoned";
-export type ForeshadowingTarget = "entity" | "story_event" | "timeline";
+export type ForeshadowingTarget = "entity" | "story_event" | "timeline" | "plot_node" | "plot_line";
 export type ForeshadowingLinkInput = {
   target_type: ForeshadowingTarget;
   target_id: string;

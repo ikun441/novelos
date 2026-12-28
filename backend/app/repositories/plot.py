@@ -15,6 +15,7 @@ from backend.app.models import (
     StoryPlotEdge, StoryPlotEdgeVersion, StoryPlotLevels, StoryPlotLine, StoryPlotNode, StoryPlotNodePlotLine, StoryPlotNodeReference, StoryPlotNodeVersion, StoryTimeline, StoryTimelineEvent,
 )
 from backend.app.repositories.mutations import affected_rows
+from backend.app.repositories.foreshadowing import TARGET_MODELS as _LINK_MODELS
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.plot import (
     DEFAULT_PLOT_LEVELS, PlotCondition, PlotEdgeCreate, PlotEdgeUpdate, PlotGraphLayout, PlotGraphPositions,
@@ -24,7 +25,7 @@ from backend.app.schemas.plot import (
 
 
 _NODE_NOTE_FIELDS = set(PlotNodeNotes.model_fields)
-_ReferenceTarget = Entity | Chapter | StoryEvent | StoryTimeline | Foreshadowing
+_ReferenceTarget = Entity | Chapter | StoryEvent | StoryTimeline | Foreshadowing | StoryPlotNode | StoryPlotLine
 _Target = TypeVar("_Target", bound=_ReferenceTarget)
 REFERENCE_MODELS: dict[str, type[_ReferenceTarget]] = {
     "entity": Entity,
@@ -32,9 +33,6 @@ REFERENCE_MODELS: dict[str, type[_ReferenceTarget]] = {
     "story_event": StoryEvent,
     "timeline": StoryTimeline,
     "foreshadowing": Foreshadowing,
-}
-_LINK_MODELS: dict[str, type[Entity | StoryEvent | StoryTimeline]] = {
-    "entity": Entity, "story_event": StoryEvent, "timeline": StoryTimeline,
 }
 
 
@@ -554,8 +552,17 @@ class StoryPlotRepository:
         )) or 0
         return self.plot_line_view(plot_line, count)
 
+    def _protect_foreshadowing_links(self, novel_id: str, target_type: str, target_id: str) -> None:
+        linked = self.session.scalar(select(ForeshadowingLink.foreshadowing_id).where(
+            ForeshadowingLink.novel_id == novel_id, ForeshadowingLink.target_type == target_type,
+            ForeshadowingLink.target_id == target_id,
+        ).limit(1))
+        if linked is not None:
+            raise HTTPException(409, "该剧情目标仍被伏笔引用，请先解除伏笔关联后再删除。")
+
     def delete_plot_line(self, plot_line_id: str, revision: int) -> None:
         plot_line = self.get_plot_line(plot_line_id)
+        self._protect_foreshadowing_links(plot_line.novel_id, "plot_line", plot_line.id)
         scoped_timeline = self.session.scalar(select(StoryTimeline.id).where(
             StoryTimeline.novel_id == plot_line.novel_id,
             StoryTimeline.kind == "plotline",
@@ -976,6 +983,7 @@ class StoryPlotRepository:
 
     def delete_node(self, node_id: str, revision: int) -> None:
         node = self.get_node(node_id)
+        self._protect_foreshadowing_links(node.novel_id, "plot_node", node.id)
         incident_edges = list(self.session.scalars(select(StoryPlotEdge).where(
             StoryPlotEdge.novel_id == node.novel_id,
             (StoryPlotEdge.source == node.id) | (StoryPlotEdge.target == node.id),

@@ -42,7 +42,7 @@ class ForeshadowingLink(Base):
             ondelete="CASCADE",
             name="fk_foreshadowing_links_foreshadowing_novel",
         ),
-        CheckConstraint("target_type IN ('entity', 'story_event', 'timeline')", name="ck_foreshadowing_links_target_type"),
+        CheckConstraint("target_type IN ('entity', 'story_event', 'timeline', 'plot_node', 'plot_line')", name="ck_foreshadowing_links_target_type"),
         CheckConstraint("length(relation) BETWEEN 1 AND 80 AND length(trim(relation)) >= 1", name="ck_foreshadowing_links_relation"),
     )
 

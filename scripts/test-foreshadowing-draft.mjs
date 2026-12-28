@@ -66,3 +66,18 @@ test("无可用资料或已达百条上限时不生成无效关联", () => {
   const links = Array.from({ length: 100 }, (_, index) => ({ target_type: "entity", target_id: String(index), relation: "关联" }));
   assert.equal(availableForeshadowLink(links, { entity: [{ value: "next", label: "新目标" }], story_event: [], timeline: [] }), null);
 });
+
+test("剧情节点和剧情线按类型区分相同编号，并跳过未提供的类别", () => {
+  const options = { plot_node: [{ value: "same", label: "揭晓" }, { value: "second", label: "返航" }], plot_line: [{ value: "same", label: "归港" }] };
+  const links = [{ target_type: "entity", target_id: "same", relation: "关联" }];
+  for (const expected of [["plot_node", "same"], ["plot_node", "second"], ["plot_line", "same"]]) {
+    const link = availableForeshadowLink(links, options);
+    assert.deepEqual([link.target_type, link.target_id], expected);
+    links.push(link);
+  }
+  assert.equal(availableForeshadowLink(links, options), null);
+  assert.equal(availableForeshadowLink([], {}), null);
+  const draft = foreshadowDraft({ ...record, links });
+  assert.deepEqual(draft.links, links);
+  assert.equal(foreshadowChanged(draft, { ...draft, links: links.slice(0, -1) }), true);
+});
