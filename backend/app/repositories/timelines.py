@@ -1,7 +1,7 @@
 """Transactional story event and timeline persistence."""
 from collections import defaultdict
 from datetime import datetime, timezone
-from itertools import pairwise
+from itertools import chain, pairwise
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select, update
@@ -12,6 +12,7 @@ from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository, record_values
 from backend.app.schemas.timelines import StoryEventCreate, StoryEventReferenceInput, StoryEventUpdate, StoryTimelineCreate, StoryTimelineUpdate
 from backend.app.services.timeline_lifecycle import lifecycle_conflicts
+from backend.app.services.timeline_locations import location_conflicts
 
 
 class StoryTimelineRepository:
@@ -327,7 +328,8 @@ class StoryTimelineRepository:
         timelines_by_event: dict[str, list[str]] = defaultdict(list)
         for membership in memberships:
             timelines_by_event[membership.event_id].append(membership.timeline_id)
-        for issue in lifecycle_conflicts(self.session, novel_id, events_by_id):
+        issues = chain(lifecycle_conflicts(self.session, novel_id, events_by_id), location_conflicts(self.session, novel_id, events_by_id))
+        for issue in issues:
             targets = issue["event_ids"][:20]
             add(**issue, chapter_ids=dict.fromkeys(chapter for event in targets for chapter in event_chapter_ids[event]),
                 timeline_ids=dict.fromkeys(timeline for event in targets for timeline in timelines_by_event[event]))

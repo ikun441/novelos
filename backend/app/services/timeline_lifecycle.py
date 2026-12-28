@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.models import Entity, StoryEvent, StoryEventReference
 
-_ROLES = {"出生人物": "birth", "死亡人物": "death", "参与人物": "participation"}
+_ROLES = {"出生人物": "birth", "死亡人物": "death", "参与人物": "participation", "移动人物": "participation"}
 
 
 def lifecycle_conflicts(session: Session, novel_id: str, events: dict[str, StoryEvent]) -> Iterator[dict]:

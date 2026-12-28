@@ -9,13 +9,13 @@ const { timelineReferenceRoles, orderedTimelineConflicts, timelineConflictTarget
 const roles = (type, kind) => timelineReferenceRoles(type, kind).map((option) => option.value);
 
 test("角色关系显式可选，章节与一般设定不接受人物语义", () => {
-  assert.deepEqual(roles("entity", "角色"), ["关联", "参与人物", "出生人物", "死亡人物"]);
+  assert.deepEqual(roles("entity", "角色"), ["关联", "参与人物", "出生人物", "死亡人物", "移动人物"]);
   for (const kind of [undefined, "角色", "地点", "设定", "组织"]) assert.deepEqual(roles("chapter", kind), ["关联"]);
   for (const kind of [undefined, "设定", "组织", "事件", "角色备注"]) assert.deepEqual(roles("entity", kind), ["关联"]);
 });
 
 test("地点使用独立语义，返回值互不共享或改写", () => {
-  for (const kind of ["地理", "地点", "区域", "国家", "城市"]) assert.deepEqual(roles("entity", kind), ["关联", "发生地点"]);
+  for (const kind of ["地理", "地点", "区域", "国家", "城市"]) assert.deepEqual(roles("entity", kind), ["关联", "发生地点", "出发地点", "到达地点"]);
   const first = timelineReferenceRoles("entity", "角色");
   first[0].value = "不应保存";
   assert.equal(roles("entity", "角色")[0], "关联");

@@ -2,7 +2,7 @@
 
 创作类型即题材（genre，如玄幻、言情、都市，支持自定义）。新建、作品设置、书架及编辑器共用 genre，默认玄幻；保留原有作品题材。作品模板已按最新用户指示从需求中撤销。
 
-本规范同步至 v1.7.5。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。决策、实验分支、卷结构、研究资料及引文、剧情历史、节点备注、等级配置与整书蓝图使用 v27 作品备份（兼容 v1–v26）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
+本规范同步至 v1.7.6。Agent Studio 新增作品级团队配置 API，支持成员职责、负责人、任务依赖和服务端循环校验；团队可按依赖顺序执行或显式并行。此功能不代表 Phase 6 完成。Agent Studio 档案支持全局共享或单作品归属、default-deny 只读能力，以及命名 Provider 绑定；run 创建拒绝跨作品档案，固定角色任务冻结非敏感模型配置、失败策略和能力。协作 run 与编辑器选区 AI 均可临时携带图片；协作图片必须由同一角色同时满足实际模型密钥可用和档案读图授权，后端事务提交前复核，不存在合格角色时以 403 拒绝。图片及原有元数据只进入对应模型请求，不写入作品数据、任务、审计或备份。图片和其中可见文字是提示中的不可信参考材料。v1.5.6 新增受限中断 run 续跑：本版新建且无图片的中断 run 可创建独立子 run，保留原记录与完成产物；恢复前重新检查作品、活动 run、Agent/Provider revision 和密钥，旧 run 默认不具备恢复资格。它不是持久化 DAG、完整任务分配或 Phase 6 完成。决策、实验分支、卷结构、研究资料及引文、剧情历史、节点备注、等级配置与整书蓝图使用 v27 作品备份（兼容 v1–v26）；Agent 档案、团队及 run/task 不进入作品备份。FastAPI 通过 Next.js 同源 `/api` rewrite 提供本机 API（Next 2527，FastAPI 默认 8787）。Phase 0 文档基线以外仍为部分实现、待开发或待验收，不以本规范宣称阶段完成。
 
 ## 研究资料协作上下文
 
@@ -198,7 +198,7 @@ v25 起必须提供 `plot_levels`，未配置时为 null，否则为 `{novel_id,
 
 事件字段长度上限、目标类型、作品归属和重复引用由请求校验及 repository 检查。事件/时间线更新和顺序替换使用 revision 冲突保护，写入有限审计。人物、地点、剧情线和事件范围会校验同作品目标及适用类型；有时间线范围引用的剧情线不可删除，须先解除或删除时间线。历史旧设定范围删除仍受保护。实体删除入口保护已知事件引用和时间线范围，事件/时间线/伏笔删除会清理剧情节点关联。章节删除采用影响预览、并发摘要确认、解除关联并归档；恢复时重新校验有效目标。实体/章节引用目标与时间线 `scope_id` 仍主要由业务校验，未全部建立数据库外键。时间冲突报告只读，不自动重排内容；完整人物/地点时间约束和 Phase 5 验收仍未完成。
 
-事件实体引用中精确使用「出生人物」「死亡人物」「参与人物」且目标为同书「角色」时，报告按 world_time_order 检查死亡早于出生、出生前或死亡后参与。多出生/死亡记录仅提醒该边界不唯一；缺排序、同序生命或参与边界需作者核对。自由时间文字、人物档案生日、通用关联与 planned 出场不作为确定依据，闪回也按世界时间核对。新增 code 为 character_death_before_birth、character_event_before_birth/after_death（error），ambiguous_character_birth/death、character_life_time_missing、character_life_same_order、character_life_boundary_order、character_participation_time_missing（warning）。附同书 event_ids、chapter_ids、timeline_ids，证据只用标题和排序，不复制私有引用证据。结果按严重度稳定排序，最多 2500 项，溢出 truncated=true，summary 只计返回项。移动与地点时间约束仍待实现。
+事件实体引用中精确使用「出生人物」「死亡人物」「参与人物」且目标为同书「角色」时，报告按 world_time_order 检查死亡早于出生、出生前或死亡后参与。多出生/死亡记录仅提醒该边界不唯一；缺排序、同序生命或参与边界需作者核对。自由时间文字、人物档案生日、通用关联与 planned 出场不作为确定依据，闪回也按世界时间核对。新增 code 为 character_death_before_birth、character_event_before_birth/after_death（error），ambiguous_character_birth/death、character_life_time_missing、character_life_same_order、character_life_boundary_order、character_participation_time_missing（warning）。附同书 event_ids、chapter_ids、timeline_ids，证据只用标题和排序，不复制私有引用证据。结果按严重度稳定排序，最多 2500 项，溢出 truncated=true，summary 只计返回项。新增精确关系「移动人物」「出发地点」「到达地点」「发生地点」；移动人物也视为参与角色。movement_actor_missing、movement_origin_missing/ambiguous、movement_destination_missing/ambiguous、movement_time_missing、character_movement_same_order、character_movement_gap、character_location_same_order、character_event_locations_ambiguous 均为 warning。缺排序或缺/多端点不会被任选边界或当作零；存在不确定移动时，不推断该人物链条断点。同序多移动要求人工明确先后，断点只提示漏记、地点层级或分支，不判定无法到达；单事件多地点不分配给所有人物。自由时间文字、叙事顺序、档案当前位置、距离和速度不参与推算。完整时空推理与阶段验收仍未完成。
 
 ## 剧情图（v1.4.20 发布准备）
 
