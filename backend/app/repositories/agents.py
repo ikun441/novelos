@@ -7,6 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from backend.app.models import AgentProfile, AgentProjectMemory, AgentProvider, Novel
+from backend.app.repositories.agent_project_memory import consent_matches, current_recipient, reconcile_recipients
 from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository
 from backend.app.schemas.agents import AgentProfileCreate, AgentProfileUpdate, AgentProjectMemoryUpdate
@@ -136,10 +137,6 @@ class AgentProfileRepository:
         for field in ("provider_id", "work_goal", "behavior_constraints", "output_format", "session_memory_enabled"):
             if field not in payload.model_fields_set:
                 values.pop(field)
-        revoke_memory = (
-            not payload.enabled or "read_project" not in payload.capabilities
-            or values.get("provider_id", profile.provider_id) != profile.provider_id
-        )
         changed = self.session.execute(update(AgentProfile).where(
             AgentProfile.id == profile.id,
             AgentProfile.revision == payload.revision,
@@ -152,29 +149,24 @@ class AgentProfileRepository:
             raise HTTPException(409, "Agent 配置已在其他窗口更新，请重新加载后再保存。")
         self.session.flush()
         self.session.refresh(profile)
-        if revoke_memory:
-            revoked = self.session.scalars(select(AgentProjectMemory).where(
-                AgentProjectMemory.profile_id == profile.id, AgentProjectMemory.enabled.is_(True),
-            ))
-            for memory in revoked:
-                memory.enabled = False
-                memory.revision += 1
-                memory.updated_at = profile.updated_at
-                self.audit.record("agent_project_memory.revoked", "agent_project_memory", memory.novel_id, {
-                    "novel_id": memory.novel_id, "profile_id": profile.id, "revision": memory.revision,
-                })
+        reconcile_recipients(self.session, self.audit, profile.updated_at, AgentProfile.id == profile.id)
         self.audit.record("agent_profile.updated", "agent_profile", profile.id, {
             "role": profile.role, "capabilities": json.loads(profile.capabilities_json),
             "revision": profile.revision,
         })
         return self.view(profile)
 
+    def reconcile_memory_recipients(self) -> None:
+        reconcile_recipients(self.session, self.audit, self.now())
+
     def project_memory(self, profile_id: str, novel_id: str) -> dict:
         profile = self.get(profile_id, novel_id)
         memory = self.session.get(AgentProjectMemory, (novel_id, profile_id), populate_existing=True)
+        recipient = current_recipient(self.session, novel_id, profile)
         return {
             "novel_id": novel_id, "profile_id": profile_id, "profile_revision": profile.revision,
-            "content": memory.content if memory else "", "enabled": memory.enabled if memory else False,
+            "content": memory.content if memory else "", "enabled": consent_matches(memory, recipient),
+            "recipient": recipient,
             "revision": memory.revision if memory else 0, "updated_at": memory.updated_at if memory else None,
         }
 
@@ -188,8 +180,13 @@ class AgentProfileRepository:
             raise HTTPException(409, "Agent 档案已变化，请刷新档案后重新核对作品记忆。")
         if payload.enabled and (not profile.enabled or "read_project" not in json.loads(profile.capabilities_json)):
             raise HTTPException(403, "启用作品记忆需要启用此 Agent 并授予作品资料读取权限。")
+        if payload.enabled:
+            recipient = current_recipient(self.session, novel_id, profile)
+            if not recipient or payload.recipient_digest != recipient["digest"]:
+                raise HTTPException(409, "请重新载入作品记忆并核对模型接收端，再确认发送。")
         values = {
             "content": payload.content, "enabled": payload.enabled,
+            "recipient_digest": payload.recipient_digest if payload.enabled else None,
             "revision": payload.revision + 1, "updated_at": self.now(),
         }
         if payload.revision == 0:

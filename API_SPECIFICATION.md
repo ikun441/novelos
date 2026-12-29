@@ -2,11 +2,13 @@
 
 ## Agent 作品记忆
 
-GET /api/agent-studio/agents/{profile_id}/project-memory?novel_id=… 仅返回指定作品和适用档案的一条记录：novel_id、profile_id、profile_revision、revision、content、enabled、updated_at。未填写时返回空文本、false、revision 0、空时间，不新建记录。GET/PUT 成功响应均为 Cache-Control: no-store，档案列表和普通详情不返回笔记。
+GET /api/agent-studio/agents/{profile_id}/project-memory?novel_id=… 仅返回指定作品和适用档案的一条记录：novel_id、profile_id、profile_revision、revision、content、enabled、updated_at、recipient。未填写时返回空文本、false、revision 0、空时间，不新建记录。GET/PUT 成功响应均为 Cache-Control: no-store，档案列表和普通详情不返回笔记。
 
-同址 PUT 只接受四个必填项：严格整数 profile_revision（≥1）和 revision（首次 0，以后用最新笔记版本）、严格字符串 content（最多 4000 个 Unicode 码点，拒绝 NUL，去首尾空白）、严格布尔 enabled。清空请发送空文本和 false，成功版本加一，不重置为 0。版本过期或并发首写落败返回 409；作品或档案不存在、跨书 404；格式错误或启用空笔记 422；档案停用或缺少 read_project 时启用返回 403，仍允许仅本机保存。
+recipient 是当前接收端 {origin, model, api_format, digest}，地址仅含 HTTP(S) 来源，不含路径、凭据或密钥。digest 为 64 位小写十六进制，绑定当前作品、档案、Provider ID、完整基地址（忽略末尾斜杠）、实际模型和格式。无法安全识别接收端时返回 null，只能保存关闭的笔记。该对象不保证服务可达或已有密钥。
 
-档案停用、撤销 read_project 或改绑 provider_id 会撤销该档案所有作品的已开启授权并逐条递增记忆版本。授权针对档案使用，非特定服务地址；调整同一 Provider 或工作区默认连接前应手动关闭发送。仅固定角色和团队模型协作读取，非自动采集，不改变作品包格式。
+同址 PUT 必填严格整数 profile_revision（≥1）和 revision（首次 0，以后用最新笔记版本）、严格字符串 content（最多 4000 个 Unicode 码点，拒绝 NUL，去首尾空白）、严格布尔 enabled。开启或保持开启时必须另传作者核对过的 recipient_digest，即 GET 的 recipient.digest。关闭时可省略或传 null，不保留绑定。清空请发送空文本和 false，成功版本加一，不重置为 0。
+
+接收端已变、开启时缺少摘要、版本过期或并发首写落败返回 409；作品或档案不存在、跨书 404；格式错误或启用空笔记 422；档案停用或缺少 read_project 时启用返回 403。发生冲突时须重新读取并请作者核对，不可自动改用新摘要重发。停用、撤权、改绑 Provider 或实际接收端变化会关闭受影响的已开启许可并逐条递增记忆版本。仅固定角色和团队模型协作读取，不自动采集，不改变作品包格式。
 
 ## Agent 本轮会话参考开关
 

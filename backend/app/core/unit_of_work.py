@@ -66,7 +66,7 @@ class UnitOfWork:
         self.timelines = StoryTimelineRepository(self.session, identifier, now, self.audit)
         self.foreshadowing = ForeshadowingRepository(self.session, identifier, now, self.audit)
         self.plot = StoryPlotRepository(self.session, identifier, now, self.audit)
-        self.settings = SettingsRepository(self.session)
+        self.settings = SettingsRepository(self.session, now, self.audit)
         self.profile = ProfileRepository(self.session, self.audit)
         self.runs = RunRepository(self.session, identifier, now, self.audit)
         self.statistics = StatisticsRepository(self.session)

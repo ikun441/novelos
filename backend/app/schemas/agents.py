@@ -81,7 +81,7 @@ class AgentProfileUpdate(AgentProfileCreate):
     revision: int = Field(ge=1, strict=True)
 
 
-class AgentProjectMemoryUpdate(BaseModel):
+class AgentProjectMemoryFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     profile_revision: int = Field(ge=1, le=2**53 - 1, strict=True)
@@ -103,10 +103,22 @@ class AgentProjectMemoryUpdate(BaseModel):
         return self
 
 
-class AgentProjectMemoryRecord(AgentProjectMemoryUpdate):
+class AgentProjectMemoryUpdate(AgentProjectMemoryFields):
+    recipient_digest: str | None = Field(default=None, strict=True, pattern=r"^[0-9a-f]{64}$")
+
+
+class MemoryRecipient(BaseModel):
+    origin: str
+    model: str
+    api_format: Literal["responses", "chat_completions"]
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class AgentProjectMemoryRecord(AgentProjectMemoryFields):
     novel_id: str
     profile_id: str
     updated_at: str | None
+    recipient: MemoryRecipient | None
 
 
 class AgentAvatarUpdate(BaseModel):

@@ -4,6 +4,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.models import AgentProfile, AgentProvider
+from backend.app.repositories.agent_project_memory import reconcile_recipients
 from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository
 from backend.app.schemas.providers import AgentProviderCreate, AgentProviderUpdate
@@ -71,6 +72,7 @@ class AgentProviderRepository:
             raise HTTPException(409, "Provider 配置已在其他窗口更新，请重新加载后再保存。")
         self.session.flush()
         self.session.refresh(provider)
+        reconcile_recipients(self.session, self.audit, provider.updated_at, AgentProfile.provider_id == provider.id)
         self.audit.record("agent_provider.updated", "agent_provider", provider.id, {"revision": provider.revision})
         return provider
 

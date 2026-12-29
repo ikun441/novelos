@@ -60,7 +60,7 @@ async def execute_run(
             run = work.runs.view(run_id, include_context_payload=True)
             selected_sources = run.pop("_context_payload", [])
             settings = settings_data(work.settings.values())
-            workspace_model = run.pop("_workspace_model_config", None)
+            workspace_model = run.get("_workspace_model_config")
             if workspace_model:
                 settings.update(workspace_model)
         try:

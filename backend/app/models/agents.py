@@ -64,6 +64,11 @@ class AgentProjectMemory(Base):
         CheckConstraint("typeof(content) = 'text' AND length(content) <= 4000 AND instr(content, char(0)) = 0", name="ck_agent_memory_content"),
         CheckConstraint("enabled IN (0, 1) AND (enabled = 0 OR length(trim(content)) > 0)", name="ck_agent_memory_enabled"),
         CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_agent_memory_revision"),
+        CheckConstraint(
+            "(enabled = 0 AND recipient_digest IS NULL) OR (enabled = 1 AND typeof(recipient_digest) = 'text' "
+            "AND length(recipient_digest) = 64 AND recipient_digest NOT GLOB '*[^0-9a-f]*' "
+            "AND instr(recipient_digest, char(0)) = 0)", name="ck_agent_memory_recipient",
+        ),
         Index("ix_agent_memory_profile", "profile_id"),
     )
 
@@ -71,5 +76,6 @@ class AgentProjectMemory(Base):
     profile_id: Mapped[str] = mapped_column(Text, ForeignKey("agent_profiles.id", ondelete="CASCADE"), primary_key=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    recipient_digest: Mapped[str | None] = mapped_column(Text)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)

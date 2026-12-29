@@ -26,6 +26,7 @@ from backend.app.services.agent_runtime import execute_run
 from backend.app.services.run_context import run_context_options
 from backend.app.services.proposal_reanalysis import link_resumed_review
 from backend.app.services.model_provider import generate_text
+from backend.app.services.model_destination import workspace_destination
 from backend.app.api.writing import writing_router
 from backend.app.schemas.writing import (
     CharacterAnalysisRequest,
@@ -90,9 +91,11 @@ def initialize():
     DATABASE.parent.mkdir(parents=True, exist_ok=True)
     upgrade_database(DATABASE)
     with unit_of_work() as work:
+        work.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         work.workflows.interrupt_stale_runs()
         work.blueprints.interrupt_stale_runs()
         work.reports.interrupt_stale_runs()
+        work.agents.reconcile_memory_recipients()
     with database() as connection:
         legacy_key = connection.execute("SELECT value FROM settings WHERE key='api_key'").fetchone()
         if legacy_key and legacy_key[0]:
@@ -177,9 +180,7 @@ app.add_middleware(RequestSizeLimit)
 def settings_data(values):
     return {
         "api_key": SECRET_STORE.get(),
-        "base_url": os.getenv("OPENAI_BASE_URL") or values.get("base_url", "https://openminds.one/v1"),
-        "model": os.getenv("OPENAI_MODEL") or values.get("model", "gpt-6.1-sol"),
-        "api_format": os.getenv("OPENAI_API_FORMAT") or values.get("api_format", "responses"),
+        **workspace_destination(values),
         "streaming": values.get("streaming", "true").lower() == "true",
         "daily_goal": int(values.get("daily_goal", 1500)),
     }

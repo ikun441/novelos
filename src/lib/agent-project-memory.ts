@@ -1,6 +1,7 @@
 export type MemoryScope = { novelId: string; profileId: string; profileRevision: number };
 export type MemoryDraft = { content: string; enabled: boolean };
-export type ProjectMemory = MemoryDraft & { revision: number };
+export type MemoryRecipient = { origin: string; model: string; api_format: "responses" | "chat_completions"; digest: string };
+export type ProjectMemory = MemoryDraft & { revision: number; recipient: MemoryRecipient | null };
 
 export const projectMemoryLimit = 4000;
 
@@ -17,16 +18,47 @@ export function memoryProblem(draft: MemoryDraft, canEnable: boolean) {
   return "";
 }
 
-export function checkedProjectMemory(scope: MemoryScope, value: unknown, expected?: ProjectMemory): ProjectMemory {
+function validOrigin(origin: string) {
+  if (!/^https?:\/\/[^\s/?#@%\\]+$/.test(origin) || /\p{C}/u.test(origin) || origin.endsWith(":")) return false;
+  try {
+    return new URL(origin).port !== "0";
+  } catch {
+    return false;
+  }
+}
+
+function checkedRecipient(value: unknown): MemoryRecipient | null {
+  if (value === null) return null;
+  const recipient = value as Partial<MemoryRecipient>;
+  if (!recipient || typeof recipient.origin !== "string" || !validOrigin(recipient.origin)
+    || typeof recipient.model !== "string" || !recipient.model.trim() || /\p{C}/u.test(recipient.model)
+    || Array.from(recipient.model).length > 120 || (recipient.api_format !== "responses" && recipient.api_format !== "chat_completions")
+    || typeof recipient.digest !== "string" || !/^[0-9a-f]{64}$/.test(recipient.digest)) {
+    throw new Error("模型接收端信息无效，请重新载入后核对。");
+  }
+  return { origin: recipient.origin, model: recipient.model, api_format: recipient.api_format, digest: recipient.digest };
+}
+
+export function memoryUpdate(draft: MemoryDraft, saved: ProjectMemory, profileRevision: number) {
+  if (draft.enabled && !saved.recipient) throw new Error("请先核对有效的模型接收端。");
+  return {
+    content: draft.content.trim(), enabled: draft.enabled, revision: saved.revision, profile_revision: profileRevision,
+    ...(draft.enabled && saved.recipient ? { recipient_digest: saved.recipient.digest } : {}),
+  };
+}
+
+export function checkedProjectMemory(scope: MemoryScope, value: unknown, expected?: ReturnType<typeof memoryUpdate>): ProjectMemory {
   const record = value as Partial<ProjectMemory> & { profile_id?: string; novel_id?: string; profile_revision?: number };
   if (!record || record.novel_id !== scope.novelId || record.profile_id !== scope.profileId
     || record.profile_revision !== scope.profileRevision) throw new Error("作品或 Agent 档案已变化，请刷新档案后核对。");
   const { content, enabled, revision } = record;
+  const recipient = checkedRecipient(record.recipient);
   if (typeof content !== "string" || typeof enabled !== "boolean" || typeof revision !== "number"
     || !Number.isSafeInteger(revision) || revision < 0 || (revision === 0 && (content || enabled))
-    || memoryProblem({ content, enabled }, true)) throw new Error("作品记忆数据无效，请重新载入核对。");
-  if (expected && (revision !== expected.revision + 1 || enabled !== expected.enabled || content !== expected.content.trim())) {
+    || (enabled && !recipient) || memoryProblem({ content, enabled }, true)) throw new Error("作品记忆数据无效，请重新载入核对。");
+  if (expected && (revision !== expected.revision + 1 || enabled !== expected.enabled || content !== expected.content.trim()
+    || (enabled && recipient?.digest !== expected.recipient_digest))) {
     throw new Error("保存结果不一致，草稿已保留，请重新载入核对。");
   }
-  return { content, enabled, revision };
+  return { content, enabled, revision, recipient };
 }

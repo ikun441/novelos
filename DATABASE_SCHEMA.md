@@ -1,5 +1,11 @@
 # NovelOS 数据库结构与迁移
 
+## 作品记忆接收端（v1.8.13）
+
+迁移 head 为 0052_memory_recipient，接续 0051。agent_project_memories 增加可空 TEXT recipient_digest；ck_agent_memory_recipient 强制关闭时为 NULL，开启时为无 NUL 的 64 位小写十六进制文本。只存绑定摘要，不另存模型地址或凭据。它不加密笔记，也不代表服务账号身份。
+
+升级前自动备份。旧启用笔记逐条写入 agent_project_memory.revoked 审计、关闭并增加一次 revision，保留正文；旧关闭笔记的文本、版本和时间均不变。重复启动不重复撤权。运行中变更服务或档案时同事务撤销不再匹配的许可。禁用自动降级，作品包仍为 v29。
+
 ## Agent 作品记忆（v1.8.12）
 
 0051_agent_project_memory 接续 0050，新建 agent_project_memories，以 (novel_id, profile_id) 为主键，分别级联引用 novels、agent_profiles；ix_agent_memory_profile 支持按档案撤权。写入触发器限制为本书专属或全局档案。content 为不含 NUL 的文本，最多 4000 字；enabled 默认为 0，开启要求有内容；revision 从 1 递增，updated_at 保存最近写入时间。旧档案不自动创建笔记，重复启动不重置记录，禁止自动降级。
@@ -92,7 +98,7 @@ v29 导出在完整校验后剔除成员凭据，导入和 ID 重映射只保存
 
 ## 伏笔剧情目标迁移（v1.7.9）
 
-当前迁移 head 为 0046_foreshadow_plot_links（父级 0045_plot_node_notes）。在 foreshadowing_links 上批量重建 ck_foreshadowing_links_target_type，允许 entity、story_event、timeline、plot_node、plot_line；原主键、作品/伏笔外键、父项级联与已有链接保留，不新增表。多态目标由仓储和作品包验证同书存在性；不自动降级以免丢失剧情关联。
+该版迁移 head 为 0046_foreshadow_plot_links（父级 0045_plot_node_notes）。在 foreshadowing_links 上批量重建 ck_foreshadowing_links_target_type，允许 entity、story_event、timeline、plot_node、plot_line；原主键、作品/伏笔外键、父项级联与已有链接保留，不新增表。多态目标由仓储和作品包验证同书存在性；不自动降级以免丢失剧情关联。
 
 v28 作品包保留两类新链接，恢复时按目标类型重映射剧情节点/剧情线 ID，并兼容 v1–v27；新类型不得伪装旧包。删除被链接目标前拒绝写入，显式解除由伏笔 revision 保护。目标改名不会改写伏笔修订或作者正文，节点历史恢复不复活已解除链接。
 
@@ -124,7 +130,7 @@ v28 作品包保留两类新链接，恢复时按目标类型重映射剧情节�
 
 复制节点新建 revision 1 的 story_plot_nodes 记录及独立引用和剧情线归属，既不复制历史也不创建连线。story_plot_node.duplicated 审计记录作品、源节点及版本和副本版本，不保存备注、标题或引用证据。
 
-当前 head 为 `0045_plot_node_notes`。`story_plot_nodes` 增加 `author_notes`、`agent_notes`、`plot_logic`、`creative_intent`，均为非空 TEXT，默认空串。逐列检测已有列，不重写原历史。历史快照保留四项，旧快照四项均缺时恢复为空串。
+该版 head 为 `0045_plot_node_notes`。`story_plot_nodes` 增加 `author_notes`、`agent_notes`、`plot_logic`、`creative_intent`，均为非空 TEXT，默认空串。逐列检测已有列，不重写原历史。历史快照保留四项，旧快照四项均缺时恢复为空串。
 
 ## 剧情等级配置
 

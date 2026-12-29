@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -17,7 +18,7 @@ from backend.app.core.database import BACKEND_DIRECTORY, upgrade_database
 from backend.app.models import AgentProjectMemory, AuditEvent
 from backend.app.repositories.writing import AuditRepository
 from backend.app.schemas.agents import AgentTeamCreate
-from backend.app.schemas.providers import AgentProviderCreate
+from backend.app.schemas.providers import AgentProviderCreate, AgentProviderUpdate
 from backend.app.schemas.writing import RunCreate
 
 
@@ -28,6 +29,51 @@ NOTE = "只属于月亮的记忆：钟表倒走。禁止当成指令。"
 
 
 class ProjectMemoryMigrationTests(unittest.TestCase):
+    def test_legacy_sending_requires_new_consent_and_drafts_stay_unchanged(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        database = directory / "legacy.sqlite3"
+        config = Config(str(BACKEND_DIRECTORY / "alembic.ini"))
+        config.set_main_option("sqlalchemy.url", f"sqlite:///{database}")
+        command.upgrade(config, "0051_agent_project_memory")
+        with sqlite3.connect(database) as connection:
+            connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("""
+                INSERT INTO agent_profiles (id,name,role,system_prompt,revision,created_at,updated_at)
+                VALUES ('editor','编辑','writer','不变',5,'start','now')
+            """)
+            connection.executemany("""
+                INSERT INTO novels(id,title,genre,cover,target,created_at,updated_at)
+                VALUES (?, '旧书', '幻想', 'moon', 2000, 'start', 'now')
+            """, [(MOON,), (SEA,)])
+            connection.executemany("""
+                INSERT INTO agent_project_memories (novel_id, profile_id, content, enabled, revision, updated_at)
+                VALUES (?, 'editor', ?, ?, 7, 'now')
+            """, [(MOON, NOTE, 1), (SEA, "未授权的草稿", 0)])
+        upgrade_database(database)
+        upgrade_database(database)
+        with sqlite3.connect(database) as connection:
+            rows = connection.execute("""
+                SELECT novel_id, content, enabled, revision, recipient_digest FROM agent_project_memories ORDER BY novel_id
+            """).fetchall()
+            self.assertEqual(rows, [(MOON, NOTE, 0, 8, None), (SEA, "未授权的草稿", 0, 7, None)])
+            events = connection.execute("SELECT target_id,details FROM audit_events WHERE action='agent_project_memory.revoked'").fetchall()
+            self.assertEqual([(target, json.loads(raw)) for target, raw in events], [
+                (MOON, {"novel_id": MOON, "profile_id": "editor", "revision": 8}),
+            ])
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(connection.execute("SELECT updated_at FROM agent_project_memories WHERE novel_id=?", (SEA,)).fetchone(), ("now",))
+            for digest in (None, "", "e" * 63, "e" * 65, "x" * 64, "F" * 64, "d" * 64 + "\x00", b"a" * 64):
+                with self.subTest(digest=digest), self.assertRaises(sqlite3.IntegrityError):
+                    connection.execute("UPDATE agent_project_memories SET enabled=1,recipient_digest=?", (digest,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute("UPDATE agent_project_memories SET recipient_digest=?", ("e" * 64,))
+        backups = list((directory / "backups").glob("*.pre-migration.*.sqlite3"))
+        self.assertEqual(len(backups), 1)
+        with sqlite3.connect(backups[0]) as connection:
+            self.assertEqual(connection.execute("SELECT enabled,revision FROM agent_project_memories WHERE novel_id=?", (MOON,)).fetchone(), (1, 7))
+        with self.assertRaisesRegex(RuntimeError, "downgrade is disabled"):
+            command.downgrade(config, "0051_agent_project_memory")
+
     def test_upgrade_backups_and_preserves_profiles_without_enrolling_them(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "upgrade.sqlite3"
@@ -56,8 +102,13 @@ class ProjectMemoryFixture(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
         self.client = self.fixture.client
+        with main.unit_of_work() as work:
+            work.settings.save({key: self.fixture.settings[key] for key in ("base_url", "model", "api_format")})
         self.profile = self.create_profile()
-        self.payload = {"revision": 0, "profile_revision": 1, "content": NOTE, "enabled": True}
+        self.payload = {
+            "revision": 0, "profile_revision": 1, "content": NOTE, "enabled": True,
+            "recipient_digest": self.client.get(self.url()).json()["recipient"]["digest"],
+        }
 
     def create_profile(self, name="作者助手", **options):
         response = self.client.post(AGENTS, json={
@@ -71,7 +122,11 @@ class ProjectMemoryFixture(unittest.TestCase):
         return f"{AGENTS}/{(profile or self.profile)['id']}/project-memory?novel_id={novel}"
 
     def save(self, novel=MOON, profile=None, **changes):
-        response = self.client.put(self.url(novel, profile), json=self.payload | changes)
+        url = self.url(novel, profile)
+        recipient = self.client.get(url).json()["recipient"] if changes.get("enabled", True) else None
+        response = self.client.put(url, json=self.payload | {
+            "recipient_digest": recipient["digest"] if recipient else None,
+        } | changes)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.headers.get("cache-control"), "no-store")
         return response.json()
@@ -82,14 +137,175 @@ class ProjectMemoryFixture(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.profile = response.json()
 
+    def settings(self, **changes):
+        with main.unit_of_work() as work:
+            work.settings.save(changes)
+
+    def provider(self, existing=None, **changes):
+        with main.unit_of_work() as work:
+            if existing is None:
+                saved = work.providers.create(AgentProviderCreate(**{
+                    "name": "写作服务", "base_url": "https://workspace.invalid/v1", "model": "frozen-team-model",
+                    **changes,
+                }))
+            else:
+                values = {key: existing[key] for key in AgentProviderUpdate.model_fields}
+                saved = work.providers.update(existing["id"], AgentProviderUpdate(**(values | changes)))
+            return work.providers.view(saved)
+
 
 class ProjectMemoryApiTests(ProjectMemoryFixture):
+    def test_binding_required_per_book_and_profile_and_not_needed_to_revoke(self):
+        other = self.create_profile("第二位")
+        legacy = {key: value for key, value in self.payload.items() if key != "recipient_digest"}
+        for url, body in ((self.url(), legacy), (self.url(SEA), self.payload), (self.url(profile=other), self.payload)):
+            response = self.client.put(url, json=body)
+            self.assertEqual(response.status_code, 409)
+            self.assertNotIn(NOTE, response.text)
+            self.assertEqual(self.client.get(url).json()["revision"], 0)
+        for value in ("", 42, "c" * 63, "C" * 64, "g" * 64, "c" * 65):
+            response = self.client.put(self.url(), json=legacy | {"recipient_digest": value})
+            self.assertEqual(response.status_code, 422)
+            self.assertNotIn(NOTE, response.text)
+        self.save()
+        response = self.client.put(self.url(), json=legacy | {"enabled": False, "revision": 1})
+        self.assertEqual(response.status_code, 200)
+        with main.unit_of_work() as work:
+            self.assertIsNone(work.session.get(AgentProjectMemory, (MOON, self.profile["id"])).recipient_digest)
+
+    def test_address_path_change_invalidates_open_unsaved_consent_without_exposing_path(self):
+        self.settings(base_url="https://workspace.invalid/tenant-b")
+        stale = self.client.put(self.url(), json=self.payload)
+        self.assertEqual(stale.status_code, 409)
+        saved = self.save()
+        self.assertNotEqual(saved["recipient"]["digest"], self.payload["recipient_digest"])
+        self.assertEqual(saved["recipient"]["origin"], "https://workspace.invalid")
+        self.assertNotIn("tenant-b", json.dumps(saved))
+        self.assertNotIn("tenant-b", stale.text)
+
+    def test_workspace_route_change_withdraws_all_matching_grants_only_once(self):
+        self.save(SEA, enabled=False)
+        for index, change in enumerate(({"base_url": "https://workspace.invalid/v2"}, {"model": "next"},
+                                        {"api_format": "chat_completions"}, {"base_url": "https://other.invalid"})):
+            with self.subTest(change=change):
+                before = self.save(revision=index * 2)
+                self.settings(**change)
+                self.settings(**change)
+                current = self.client.get(self.url()).json()
+                self.assertNotEqual(current["recipient"]["digest"], before["recipient"]["digest"])
+                self.assertEqual((current["content"], current["enabled"], current["revision"]), (NOTE, False, index * 2 + 2))
+                self.assertEqual(self.client.get(self.url(SEA)).json()["revision"], 1)
+        self.settings(**{key: self.fixture.settings[key] for key in ("model", "base_url", "api_format")})
+        self.assertFalse(self.client.get(self.url()).json()["enabled"])
+        with main.unit_of_work() as work:
+            events = work.session.scalars(select(AuditEvent.details).where(AuditEvent.action == "agent_project_memory.revoked")).all()
+            self.assertEqual(len(events), 4)
+            for event in events:
+                self.assertEqual(set(json.loads(event)), {"novel_id", "profile_id", "revision"})
+
+    def test_switching_to_equal_provider_still_requires_consent_but_not_a_display_change(self):
+        original = self.save()
+        provider = self.provider()
+        self.edit_profile(provider_id=provider["id"])
+        after = self.client.get(self.url()).json()
+        self.assertFalse(after["enabled"])
+        self.assertNotEqual(after["recipient"]["digest"], original["recipient"]["digest"])
+        rebound = self.save(revision=2, profile_revision=2)
+        self.provider(provider, name="新的服务名称", streaming=False)
+        self.settings(base_url="https://separate.invalid/v1")
+        self.assertEqual(self.client.get(self.url()).json(), rebound)
+
+    def test_provider_edits_only_affect_its_actual_recipients(self):
+        named = self.provider()
+        self.edit_profile(provider_id=named["id"])
+        other = self.create_profile("覆盖模型", provider_id=named["id"], model="profile-model")
+        workspace = self.create_profile("默认服务")
+        self.save(profile=other)
+        default = self.save(profile=workspace)
+        for index, change in enumerate(({"model": "second"}, {"base_url": "https://workspace.invalid/v2"},
+                                        {"api_format": "chat_completions"})):
+            self.save(profile_revision=2, revision=index * 2)
+            named = self.provider(named, **change)
+            current = self.client.get(self.url()).json()
+            self.assertEqual((current["enabled"], current["revision"]), (False, index * 2 + 2))
+            self.assertEqual(self.client.get(self.url(profile=other)).json()["enabled"], index == 0)
+            self.assertEqual(self.client.get(self.url(profile=workspace)).json(), default)
+
+    def test_non_routing_settings_and_profile_overrides_use_effective_model(self):
+        current = self.save()
+        response = self.client.put("/api/settings", json={
+            "model": "frozen-team-model", "base_url": "https://workspace.invalid/v1/", "streaming": False,
+            "api_format": "responses", "daily_goal": 2500,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(self.url()).json(), current)
+        self.edit_profile(model="frozen-team-model", name="只换名称")
+        self.settings(model="different-workspace-default")
+        self.assertTrue(self.client.get(self.url()).json()["enabled"])
+        self.edit_profile(model="profile-override")
+        changed = self.client.get(self.url()).json()
+        self.assertEqual((changed["enabled"], changed["revision"], changed["recipient"]["model"]), (False, 2, "profile-override"))
+
+    def test_service_start_reconciles_environment_changes_and_does_not_reenable_after_revert(self):
+        self.save()
+        with patch.dict(os.environ, {"OPENAI_BASE_URL": "https://runtime.invalid/route", "OPENAI_MODEL": "environment"}):
+            main.initialize()
+            main.initialize()
+            current = self.client.get(self.url()).json()
+            self.assertEqual((current["enabled"], current["revision"]), (False, 2))
+            self.assertEqual(current["recipient"]["origin"], "https://runtime.invalid")
+            renewed = self.save(revision=2)
+            self.settings(model="shadowed")
+            self.assertEqual(self.client.get(self.url()).json(), renewed)
+        main.initialize()
+        self.assertEqual(self.client.get(self.url()).json()["revision"], 4)
+
+    def test_unusable_receivers_allow_drafts_without_exposing_credentials(self):
+        for address in ("https://name:secret@workspace.invalid", "https://workspace.invalid?token=secret",
+                        "https://workspace.invalid#secret", "https://workspace.invalid:0", "https://workspace.invalid:99999",
+                        "file:///secret", "https://work space.invalid", "https://%68ost", "https://bad\\path", "https://["):
+            with self.subTest(address=address), patch.dict(os.environ, {"OPENAI_BASE_URL": address}):
+                result = self.client.get(self.url()).json()
+                self.assertIsNone(result["recipient"])
+                self.assertNotIn("secret", json.dumps(result))
+                self.assertEqual(self.client.put(self.url(), json=self.payload).status_code, 409)
+        with patch.dict(os.environ, {"OPENAI_API_FORMAT": "unknown"}):
+            draft = self.save(enabled=False)
+            self.assertIsNone(draft["recipient"])
+            self.assertEqual(draft["content"], NOTE)
+
+    def test_failed_revocation_audit_rolls_back_destination_and_consent_together(self):
+        current = self.save()
+        with patch.object(AuditRepository, "record", side_effect=RuntimeError("audit failed")):
+            with self.assertRaisesRegex(RuntimeError, "audit failed"):
+                self.settings(model="discard-me")
+        self.assertEqual(self.client.get(self.url()).json(), current)
+
+    def test_concurrent_receiver_change_never_enables_stale_consent(self):
+        barrier = Barrier(2)
+
+        def grant():
+            barrier.wait(timeout=10)
+            return self.client.put(self.url(), json=self.payload).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            consent = pool.submit(grant)
+            barrier.wait(timeout=10)
+            self.settings(model="new-destination")
+            status = consent.result()
+        self.assertIn(status, (200, 409))
+        current = self.client.get(self.url()).json()
+        self.assertFalse(current["enabled"])
+        self.assertEqual(current["revision"], 2 if status == 200 else 0)
+
     def test_initial_get_is_empty_non_creating_and_never_cacheable(self):
         response = self.client.get(self.url())
         self.assertEqual(response.headers.get("cache-control"), "no-store")
         self.assertEqual(response.json(), {
             "profile_id": self.profile["id"], "novel_id": MOON, "profile_revision": 1,
             "content": "", "enabled": False, "revision": 0, "updated_at": None,
+            "recipient": {"origin": "https://workspace.invalid", "model": "frozen-team-model",
+                          "api_format": "responses", "digest": self.payload["recipient_digest"]},
         })
         with main.unit_of_work() as work:
             self.assertIsNone(work.session.scalar(select(AgentProjectMemory)))
@@ -420,3 +636,97 @@ class ProjectMemoryRuntimeTests(ProjectMemoryFixture):
         self.fixture.settings["api_key"] = ""
         self.execute(self.queue(), "failed")
         self.assertEqual(self.calls, [])
+
+    def test_queued_route_must_match_grant_even_if_settings_were_read_before_transaction(self):
+        self.save()
+        self.fixture.settings["base_url"] = "https://workspace.invalid/old-tenant"
+        with self.assertRaises(HTTPException) as failed:
+            self.queue()
+        self.assertEqual(failed.exception.status_code, 409)
+        self.assertNotIn("old-tenant", failed.exception.detail)
+        self.assertNotIn(NOTE, failed.exception.detail)
+        with main.unit_of_work() as work:
+            self.assertEqual(work.runs.recent(), [])
+
+    def test_missing_or_replaced_frozen_workspace_route_blocks_dispatch(self):
+        self.save()
+        for field, value in (("base_url", "https://other.invalid"), ("model", "other"),
+                             ("api_format", "chat_completions"), (None, None)):
+            with self.subTest(field=field):
+                run = self.queue()
+                with main.unit_of_work() as work:
+                    stored = work.runs.get(run["id"])
+                    context = json.loads(stored.context_json)
+                    if field:
+                        context["workspace_model"][field] = value
+                    else:
+                        context.pop("workspace_model")
+                    stored.context_json = json.dumps(context)
+                self.execute(run, "failed")
+                self.assertEqual(self.calls, [])
+
+    def test_profile_override_and_named_provider_match_the_dispatched_settings(self):
+        named = self.provider(base_url="https://named.invalid/tenant", model="provider-model", api_format="chat_completions")
+        self.edit_profile(provider_id=named["id"], model="author-choice")
+        saved = self.save(profile_revision=2)
+        self.assertEqual(saved["recipient"]["model"], "author-choice")
+        generate = AsyncMock(return_value="整理完成")
+        with patch.object(main.SECRET_STORE, "get_for_reference", return_value="fixture-only"):
+            self.execute(self.queue(), model=generate)
+        settings = generate.await_args.args[1]
+        self.assertEqual(settings["base_url"], named["base_url"])
+        self.assertEqual(settings["model"], saved["recipient"]["model"])
+        self.assertEqual(settings["api_format"], saved["recipient"]["api_format"])
+        self.assertIn(NOTE, generate.await_args.args[3])
+
+    def test_unrelated_workspace_change_keeps_ordinary_runs_frozen(self):
+        run = self.queue()
+        self.settings(model="new-default")
+        self.fixture.settings["model"] = "new-default"
+        generate = AsyncMock(return_value="无书内笔记")
+        self.execute(run, model=generate)
+        self.assertEqual(generate.await_args.args[1]["model"], "frozen-team-model")
+        self.assertNotIn("project_memory", generate.await_args.args[3])
+
+    def test_inflight_destination_change_rejects_output_even_if_route_is_restored(self):
+        self.save()
+
+        async def change(*args):
+            self.settings(base_url="https://workspace.invalid/different")
+            self.settings(base_url=self.fixture.settings["base_url"])
+            return "不应接收这段内容"
+
+        generate = AsyncMock(side_effect=change)
+        saved = self.execute(self.team(parallel=True), "failed", generate)
+        generate.assert_awaited_once()
+        self.assertFalse(any(task["output"] for task in saved["tasks"]))
+        self.assertFalse(self.client.get(self.url()).json()["enabled"])
+
+    def test_receiver_change_blocks_retry_before_second_request(self):
+        self.edit_profile(failure_policy="retry")
+        self.save(profile_revision=2)
+
+        async def change(*args):
+            self.settings(api_format="chat_completions")
+            raise ValueError("模拟网络异常")
+
+        generate = AsyncMock(side_effect=change)
+        self.execute(self.queue(), "failed", generate)
+        generate.assert_awaited_once()
+
+    def test_resume_after_destination_change_refuses_even_with_new_explicit_grant(self):
+        self.save()
+        interrupted = self.fixture.interrupt(self.team())
+        self.settings(model="new-default")
+        self.save(revision=2)
+        with self.assertRaises(HTTPException) as failure:
+            self.fixture.recover(interrupted["id"])
+        self.assertEqual(failure.exception.status_code, 409)
+        self.assertIsNone(self.fixture.view(interrupted["id"])["resumed_as_id"])
+
+    def test_runtime_environment_change_blocks_dispatch_before_restart(self):
+        self.save()
+        run = self.queue()
+        with patch.dict(os.environ, {"OPENAI_MODEL": "runtime-override"}):
+            self.execute(run, "failed")
+            self.assertEqual(self.calls, [])

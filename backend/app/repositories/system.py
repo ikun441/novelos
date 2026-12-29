@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import selectinload
 
 from backend.app.models import AgentProfile, AgentProvider, AgentTeam, AgentTeamMember, Chapter, Entity, Novel, Run, Setting, Task, WritingLog
-from backend.app.repositories.agent_project_memory import check_project_memory, freeze_project_memory
+from backend.app.repositories.agent_project_memory import check_project_memory, freeze_project_memory, reconcile_recipients
 from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import record_values
 from backend.app.schemas.writing import RunContextSelection
@@ -18,8 +18,10 @@ from backend.app.services.run_context import research_sources, resolve_run_conte
 
 
 class SettingsRepository:
-    def __init__(self, session):
+    def __init__(self, session, now, audit):
         self.session = session
+        self.now = now
+        self.audit = audit
 
     def values(self):
         return dict(self.session.execute(select(Setting.key, Setting.value)).all())
@@ -30,6 +32,8 @@ class SettingsRepository:
             self.session.execute(statement.on_conflict_do_update(
                 index_elements=[Setting.key], set_={"value": statement.excluded.value}
             ))
+        if {"base_url", "model", "api_format"}.intersection(changes):
+            reconcile_recipients(self.session, self.audit, self.now(), AgentProfile.provider_id.is_(None))
 
 
 class ProfileRepository:
@@ -315,7 +319,7 @@ class RunRepository:
         context_data = {"included": context["included"], "preview": context["preview"]}
         memory_grants = freeze_project_memory(
             self.session, payload.novel_id, profile_snapshots.values(), context["included"], mode,
-            review_suggestion is not None or character_id is not None,
+            review_suggestion is not None or character_id is not None, model_settings,
         )
         if memory_grants:
             context_data["project_memory_grants"] = memory_grants
@@ -622,7 +626,7 @@ class RunRepository:
         current = self.view(run_id, include_context_payload=True)
         try:
             if any(current.get(key) != frozen.get(key) for key in (
-                "novel_id", "agent_team", "mode", "is_proposal_review", "_project_memory_grants",
+                "novel_id", "agent_team", "mode", "is_proposal_review", "_project_memory_grants", "_workspace_model_config",
             )):
                 raise ValueError("运行授权快照已变化。")
             original_tasks = {task["id"]: task for task in frozen["tasks"]}
