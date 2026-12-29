@@ -1,8 +1,14 @@
 # NovelOS 数据库结构与迁移
 
+## 档案长期偏好（v1.8.15）
+
+迁移 head 为 0053_agent_long_term_memory。agent_long_term_memories 以 profile_id 为主键并引用 agent_profiles.id，随档案级联删除。content 为最多 2000 字且不含 NUL 的非空类型 TEXT，revision 为正整数，updated_at 为时间文本。新建档案默认无记录，清空保留空字符串和递增版本。升级不复制作品笔记、正文或会话，不允许自动降级丢失偏好。
+
+长期偏好继承档案范围，单独保存在本机数据库，不在 v29 作品包中。引用摘要按查询作品和当前版本实时计算，不持久化授权。保存及审计同事务，审计仅含范围、修订和字数；协作选择只登记任务、运行与版本，不代表模型已收到。实例级数据库备份含原文，请按私有资料保管。
+
 ## 作品记忆接收端（v1.8.13）
 
-迁移 head 为 0052_memory_recipient，接续 0051。agent_project_memories 增加可空 TEXT recipient_digest；ck_agent_memory_recipient 强制关闭时为 NULL，开启时为无 NUL 的 64 位小写十六进制文本。只存绑定摘要，不另存模型地址或凭据。它不加密笔记，也不代表服务账号身份。
+0052_memory_recipient 接续 0051。agent_project_memories 增加可空 TEXT recipient_digest；ck_agent_memory_recipient 强制关闭时为 NULL，开启时为无 NUL 的 64 位小写十六进制文本。只存绑定摘要，不另存模型地址或凭据。它不加密笔记，也不代表服务账号身份。
 
 升级前自动备份。旧启用笔记逐条写入 agent_project_memory.revoked 审计、关闭并增加一次 revision，保留正文；旧关闭笔记的文本、版本和时间均不变。重复启动不重复撤权。运行中变更服务或档案时同事务撤销不再匹配的许可。禁用自动降级，作品包仍为 v29。
 

@@ -9,14 +9,15 @@ async function loadModule(name) {
   return import("data:text/javascript;base64," + Buffer.from(compiled).toString("base64"));
 }
 
-const { checkTaskReceipt, taskIdentity, taskVersion, taskMemoryProblem, taskMemoryRequest } = await loadModule("agent-task-memory");
-const { checkedMemoryDestination, memoryRecipientPath } = await loadModule("agent-project-memory");
-const scope = { novelId: "book/?", profileId: "agent:writer", profileRevision: 2, label: "作者" };
+const { checkTaskReceipt, taskIdentity, taskVersion, taskMemoryProblem, taskMemoryRequest, taskMemorySize, taskPreference } = await loadModule("agent-task-memory");
+const { checkedMemoryDestination, memoryRecipientPath, checkedLongTermMemory, longTermMemoryPath, longTermProblem, longTermUpdate } = await loadModule("agent-project-memory");
+const scope = { novelId: "book/?", profileId: "agent:writer", profileRevision: 2, label: "作者", shared: true };
 const role = { ...scope, role: "writer" };
 const team = { ...scope, teamId: "team-1", teamRevision: 3 };
 const recipient = { origin: "https://model.invalid", model: "writer", api_format: "responses", digest: "f".repeat(64) };
 const receipt = { novel_id: scope.novelId, profile_id: scope.profileId, profile_revision: 2, recipient };
 const draft = { target: role, content: "  仅限本任务  ", confirmed: true, recipient };
+const stored = { ...receipt, shared: true, revision: 3, content: "日常习惯 📝", digest: "e".repeat(64) };
 const task = { role: "writer", agent_profile: { id: scope.profileId, revision: 2 } };
 const run = { id: "run", novel_id: scope.novelId, mode: "model", task_memory_requested: true, is_proposal_review: false,
   can_resume: false, tasks: [task], agent_team: null };
@@ -89,4 +90,67 @@ test("a team receipt must confirm both team and recipient revisions", () => {
   for (const agent_team of [null, { ...agentTeam, revision: 2 }, { ...agentTeam, id: "other" }]) {
     assert.throws(() => checkTaskReceipt({ ...run, agent_team }, [member]));
   }
+});
+
+test("long-term content is loaded separately and checked for profile scope, shared flag and revision", () => {
+  assert.equal(longTermMemoryPath(scope), "/agent-studio/agents/agent%3Awriter/long-term-memory?novel_id=book%2F%3F");
+  assert.deepEqual(checkedLongTermMemory(scope, stored), { revision: 3, content: stored.content, digest: stored.digest, shared: true });
+  for (const bad of [{ novel_id: "other" }, { profile_id: "other" }, { profile_revision: 3 }, { shared: false },
+    { shared: 1 }, { revision: -1 }, { revision: 0 }, { revision: 1.5 }, { revision: Number.MAX_SAFE_INTEGER + 1 },
+    { content: "" }, { content: "\0" }, { content: " padded" }, { content: "🌙".repeat(2001) },
+    { digest: null }, { digest: "x".repeat(64) }, { digest: 1 }]) {
+    assert.throws(() => checkedLongTermMemory(scope, { ...stored, ...bad }));
+  }
+});
+
+test("local writes never grant model access and inconsistent save receipts are rejected", () => {
+  const update = longTermUpdate("  " + stored.content + "  ", 2, scope);
+  assert.deepEqual(update, { profile_revision: 2, revision: 2, content: stored.content, shared: true });
+  assert.equal(checkedLongTermMemory(scope, stored, update).revision, 3);
+  for (const bad of [{ content: "版本差异" }, { revision: 3 }, { shared: false }, { profile_revision: 3 }]) {
+    assert.throws(() => checkedLongTermMemory(scope, stored, { ...update, ...bad }));
+  }
+  assert.equal(longTermProblem("🌙".repeat(2000)), "");
+  assert.ok(longTermProblem("🌙".repeat(2001)));
+});
+
+test("empty or cleared content has no reference and cannot be selected", () => {
+  for (const revision of [0, 4]) {
+    const empty = checkedLongTermMemory(scope, { ...stored, revision, digest: null, content: "" });
+    assert.throws(() => taskPreference(role, empty));
+  }
+  assert.throws(() => taskPreference({ ...role, shared: false }, stored));
+});
+
+test("a long-term selection sends its reference, not the author's text, alone or with a temporary note", () => {
+  const preference = taskPreference(role, stored);
+  const only = { ...draft, content: "", preference };
+  const expected = { profile_id: scope.profileId, profile_revision: 2, role: "writer", recipient_digest: recipient.digest,
+    long_term: { revision: 3, digest: stored.digest } };
+  assert.deepEqual(taskMemoryRequest([only], [role]), [expected]);
+  assert.deepEqual(taskMemoryRequest([{ ...draft, preference }], [role]), [{ ...expected, content: draft.content.trim() }]);
+  assert.equal(taskMemorySize([only]), 6);
+  assert.ok(!JSON.stringify(preference).includes(stored.content));
+  assert.throws(() => taskMemoryRequest([{ ...only, confirmed: false }], [role]));
+  assert.throws(() => taskMemoryRequest([{ ...only, recipient: null }], [role]));
+});
+
+test("a selected preference is never retargeted to a new task or stale profile", () => {
+  const preference = taskPreference(role, stored);
+  for (const target of [team, { ...role, shared: false }, { ...role, profileRevision: 3 },
+    { ...role, novelId: "other" }, { ...role, profileId: "other" }, { ...role, role: "world" }]) {
+    assert.throws(() => taskMemoryRequest([{ ...draft, target, preference }], [target]));
+  }
+  for (const bad of [{ digest: "x" }, { size: -1 }, { size: 2001 }, { revision: 0 }, { revision: 1.5 }]) {
+    assert.throws(() => taskMemoryRequest([{ ...draft, preference: { ...preference, ...bad } }], [role]));
+  }
+});
+
+test("combined budgets count repeated preferences once per selected task", () => {
+  const targets = [role, { ...role, role: "planner" }, { ...role, role: "editor" }];
+  const notes = targets.map(target => ({ ...draft, target, content: "🌙".repeat(2000),
+    preference: taskPreference(target, { ...stored, content: "日".repeat(2000) }) }));
+  assert.equal(taskMemorySize(notes.slice(0, 2)), 8000);
+  assert.equal(taskMemoryRequest(notes.slice(0, 2), targets).length, 2);
+  assert.throws(() => taskMemoryRequest(notes, targets));
 });

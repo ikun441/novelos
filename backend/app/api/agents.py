@@ -4,7 +4,7 @@ from fastapi.responses import Response
 
 from backend.app.schemas.agents import (
     AgentAvatarUpdate, AgentProfileCreate, AgentProfileRecord, AgentProfileUpdate,
-    AgentMemoryDestination, AgentProjectMemoryRecord, AgentProjectMemoryUpdate,
+    AgentLongTermMemoryRecord, AgentLongTermMemoryUpdate, AgentMemoryDestination, AgentProjectMemoryRecord, AgentProjectMemoryUpdate,
 )
 from backend.app.services.profile import normalize_avatar
 
@@ -44,6 +44,21 @@ def agent_profiles_router(unit_of_work_factory):
         response.headers["Cache-Control"] = "no-store"
         with unit_of_work_factory() as work:
             return work.agents.memory_destination(profile_id, novel_id)
+
+    @router.get("/{profile_id}/long-term-memory", response_model=AgentLongTermMemoryRecord)
+    def long_term_memory(profile_id: str, response: Response, novel_id: str = Query(min_length=1, max_length=120)):
+        response.headers["Cache-Control"] = "no-store"
+        with unit_of_work_factory() as work:
+            return work.agents.long_term_memory(profile_id, novel_id)
+
+    @router.put("/{profile_id}/long-term-memory", response_model=AgentLongTermMemoryRecord)
+    def update_long_term_memory(
+        profile_id: str, payload: AgentLongTermMemoryUpdate, response: Response,
+        novel_id: str = Query(min_length=1, max_length=120),
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        with unit_of_work_factory() as work:
+            return work.agents.update_long_term_memory(profile_id, novel_id, payload)
 
     @router.get("/{profile_id}/project-memory", response_model=AgentProjectMemoryRecord)
     def project_memory(profile_id: str, response: Response, novel_id: str = Query(min_length=1, max_length=120)):

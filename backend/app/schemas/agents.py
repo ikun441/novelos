@@ -81,6 +81,29 @@ class AgentProfileUpdate(AgentProfileCreate):
     revision: int = Field(ge=1, strict=True)
 
 
+class AgentLongTermMemoryUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile_revision: int = Field(ge=1, le=2**53 - 1, strict=True)
+    revision: int = Field(ge=0, le=2**53 - 1, strict=True)
+    shared: bool = Field(strict=True)
+    content: str = Field(max_length=2000, strict=True, repr=False)
+
+    @field_validator("content")
+    @classmethod
+    def clean_content(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("长期记忆包含无效字符。")
+        return value.strip()
+
+
+class AgentLongTermMemoryRecord(AgentLongTermMemoryUpdate):
+    novel_id: str
+    profile_id: str
+    updated_at: str | None
+    digest: str | None = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class AgentProjectMemoryFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

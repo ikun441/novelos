@@ -721,6 +721,13 @@ class RunContextSelection(StoryContextSelection):
         return values
 
 
+class LongTermReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    revision: int = Field(ge=1, le=2**53 - 1, strict=True)
+    digest: str = Field(strict=True, pattern=r"^[0-9a-f]{64}$")
+
+
 class RunTaskMemory(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -729,14 +736,21 @@ class RunTaskMemory(BaseModel):
     role: Literal["planner", "world", "writer", "editor"] | None = None
     team_revision: int | None = Field(default=None, ge=1, le=2**53 - 1, strict=True)
     recipient_digest: str = Field(strict=True, pattern=r"^[0-9a-f]{64}$")
-    content: str = Field(min_length=1, max_length=2000, strict=True, repr=False)
+    content: str | None = Field(default=None, min_length=1, max_length=2000, strict=True, repr=False)
+    long_term: LongTermReference | None = None
 
     @field_validator("content")
     @classmethod
     def clean_content(cls, value: str) -> str:
-        if not value.strip() or "\x00" in value:
+        if not value or not value.strip() or "\x00" in value:
             raise ValueError("任务记忆不能为空或包含无效字符。")
         return value.strip()
+
+    @model_validator(mode="after")
+    def require_reference(self):
+        if not self.content and not self.long_term:
+            raise ValueError("请填写任务记忆或选择长期记忆。")
+        return self
 
 
 class RunCreate(BaseModel):
@@ -774,7 +788,7 @@ class RunCreate(BaseModel):
         if not self.team_id and "team_parallel" in self.model_fields_set:
             raise ValueError("仅使用 Agent 团队时可以指定并行执行选项。")
         if self.task_memories:
-            if self.character_id or sum(len(item.content) for item in self.task_memories) > 8000:
+            if self.character_id or sum(len(item.content or "") for item in self.task_memories) > 8000:
                 raise ValueError("任务记忆仅用于普通协作，每轮总计最多 8000 字。")
             targets = set()
             for item in self.task_memories:

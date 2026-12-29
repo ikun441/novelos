@@ -1,14 +1,22 @@
 # NovelOS API 规范与现状
 
+## Agent 长期记忆
+
+GET /api/agent-studio/agents/{profile_id}/long-term-memory?novel_id=… 仅在主动查看时调用，返回 novel_id、profile_id、profile_revision、shared、content、revision、updated_at、digest。shared 为 true 表示共用此全局档案的作品读取同一份偏好，false 表示档案限本书。无记录返回空文本、revision 0、空时间；无内容时 digest 为 null，否则为绑定作品、档案、档案修订、偏好版本和内容的 64 位小写十六进制摘要。作品不存在或不适用返回 404。
+
+PUT 同一路径只接收 profile_revision、revision、shared（必须与档案范围一致）、content（不超过 2000 个 Unicode 码点，拒绝 NUL，去首尾空白）。不接受启用或自动发送开关。首次保存用 revision 0，清空传空字符串，成功返回新记录，修订自增。版本或共享范围冲突返回 409。两个接口均为 no-store。
+
+POST /api/runs 的 task_memories 条目可附加 long_term: {revision, digest}，不传偏好原文；仅引用长期记忆时省略 content。失效或跨作品摘要返回 409，重读并确认后才能重发。每次均需确认本任务的 recipient_digest，偏好摘要不能代替接收端授权。指定任务的用户参考材料包含 long_term_memory，其他任务不会收到该段或其衍生产物。
+
 ## 一次性任务记忆
 
-GET /api/agent-studio/agents/{profile_id}/memory-recipient?novel_id=… 只返回 novel_id、profile_id、profile_revision 与下节定义的 recipient，不读取作品记忆原文。成功响应 no-store；作品不存在或档案不适用于本书返回 404。
+GET /api/agent-studio/agents/{profile_id}/memory-recipient?novel_id=… 只返回 novel_id、profile_id、profile_revision 与下节定义的 recipient，不读取作品记忆或长期偏好原文。成功响应 no-store；作品不存在或档案不适用于本书返回 404。
 
-POST /api/runs 可选 task_memories，默认为空数组。每条必须有 profile_id、profile_revision（严格正整数）、recipient_digest（核对过的接收端摘要）、content（非空，去首尾空白，拒绝 NUL，输入不超过 2000 个 Unicode 码点）。每轮至多 64 项，去空白后总计不超过 8000 个码点。固定角色另传 role，须与 roles 和 agent_profile_ids 相符；团队另传 team_revision，profile_id 须属于指定团队。一个任务只接受一条，不能同时指定角色和团队版本。
+POST /api/runs 可选 task_memories，默认为空数组。每条必须有 profile_id、profile_revision（严格正整数）、recipient_digest（核对过的接收端摘要），以及 content（非空，去首尾空白，拒绝 NUL，输入不超过 2000 个 Unicode 码点）和 long_term 中的至少一项。每轮至多 64 项，两种内容去空白后总计不超过 8000 个码点，同一长期偏好按引用次数计算。固定角色另传 role，须与 roles 和 agent_profile_ids 相符；团队另传 team_revision，profile_id 须属于指定团队。一个任务只接受一条，不能同时指定角色和团队版本。
 
 仅支持有可用模型密钥且具备 read_project 的参与档案。请求无可用模型返回 400，接收者未授权返回 403，版本或接收端冲突返回 409，字段或目标不合要求返回 422。拒绝不会部分入队；客户端应保留草稿、刷新并再次请作者确认，不可自动重发。
 
-公开 run 以 task_memory_requested 表示本轮是否附带一次性记忆，不证明请求已送达；不返回原文、目标清单或摘要。原文只在进程内随目标任务及本轮重试使用；这类运行不支持中断续跑。模型生成结果可能复述参考，仍按常规保存。
+公开 run 以 task_memory_requested 表示本轮是否附带临时笔记或长期偏好，不证明请求已送达；不返回原文、目标清单或摘要。任务级授权只在进程内随目标任务及本轮重试使用；这类运行不支持中断续跑。模型生成结果可能复述参考，仍按常规保存。
 
 ## Agent 作品记忆
 
@@ -518,7 +526,7 @@ Provider 密钥保存于仓库根 `.env.local` 的派生环境变量名下，文
 
 协作详情通过 `can_resume`、`images_requested`、`resumed_from_id` 和 `resumed_as_id` 暴露恢复状态。续跑保留原 run 不变，复制其任务快照、冻结上下文与模型非敏感参数；已完成任务输出沿用，只有 interrupted 任务重新排队，原失败策略为 `continue` 的失败任务保留为失败而不重试。作品更新锁及 `resumed_from_id` 唯一约束阻止并发重复续跑；已有 queued/running run、作品/档案/Provider revision 变化、缺少剩余任务密钥或不安全任务状态返回 409，并回滚新 run 与审计。不存在或不属于作品的 run 返回 404。
 
-迁移前记录默认不可续跑；含图片或任务记忆的 run 不可续跑，因为这些材料只存在于运行时内存中。续跑不保存密钥，执行时从当前本机密钥存储读取；当前编辑器输入不加入恢复请求。UI 需提示原请求可能已由上游计费、重试可能再次计费，并要求作者确认。
+迁移前记录默认不可续跑；含图片或任务记忆的 run 不可续跑，因为图片、临时笔记或长期偏好的本轮授权只存在于运行时内存中。续跑不保存密钥，执行时从当前本机密钥存储读取；当前编辑器输入不加入恢复请求。UI 需提示原请求可能已由上游计费、重试可能再次计费，并要求作者确认。
 
 v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务输出，失败/跳过任务不混入笔记或章节草稿；没有成功产物时拒绝采用。v1.5.13 增加逐项 Proposal 审批基础；v1.5.14 接入真实复核与可选团队并行；v1.5.15 接入作品级持久化 DAG、条件/并行/审批节点、运行日志、暂停/恢复/取消、重试和重启中断恢复。
 

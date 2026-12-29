@@ -57,6 +57,13 @@ CHECKS: dict[str, CheckDefinition] = {
             "backend.test_agent_task_memory.TaskMemoryTests",
         ),
     },
+    "long-term-memory": {
+        "title": "档案长期偏好、显式引用与变更撤销",
+        "targets": (
+            "backend.test_agent_long_term_memory.LongTermContractTests",
+            "backend.test_agent_long_term_memory.LongTermMemoryTests",
+        ),
+    },
 }
 
 LIMITATIONS = (

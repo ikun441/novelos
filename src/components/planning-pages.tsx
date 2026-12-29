@@ -34,7 +34,7 @@ import { CreateButton } from "@/components/create-button";
 import { agentProfileUpdate } from "@/lib/agent-profile-draft";
 import { checkedAgentAvatar, readAgentAvatar } from "@/lib/agent-avatar";
 import { AgentAvatar } from "@/components/agent-avatar";
-import { AgentProjectMemory } from "@/components/agent-project-memory";
+import { AgentMemoryPanel } from "@/components/agent-project-memory";
 import { AgentTeamManager } from "@/components/agent-team-manager";
 import { BlueprintStudio } from "@/components/blueprint-studio";
 import { InsightsWorkspace } from "@/components/insights-workspace";
@@ -1504,7 +1504,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify, guard }: Pick<
   }
 
   async function deleteAgent(agent: AgentProfile) {
-    if (guard.current?.() === false || !window.confirm(`删除「${agent.name}」配置及其所有作品记忆？此操作无法撤销。`)) return;
+    if (guard.current?.() === false || !window.confirm(`删除「${agent.name}」配置及其全部作品记忆和长期记忆？此操作无法撤销。`)) return;
     setSaving(true);
     setError("");
     setNotice("");
@@ -1621,7 +1621,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify, guard }: Pick<
               <div className="agent-role-field"><label>系统指令</label><div className="planning-textarea-like">{active.system_prompt}</div></div>
               {([['work_goal', '工作目标'], ['behavior_constraints', '行为约束'], ['output_format', '输出格式']] as const).map(([field, label]) => <div className="agent-role-field" key={field}><label>{label}</label><div className="planning-textarea-like">{active[field] || "未单独配置 · 沿用系统指令"}</div></div>)}
               <p className="planning-footnote">本轮会话参考：{active.session_memory_enabled ? "接收获准上游产物 · 受全局容量限制" : "已关闭 · 不接收上游产物"}。仅用于固定角色与团队协作。</p>
-              {novelId && <AgentProjectMemory key={`${active.id}:${active.revision}`} novelId={novelId} novelTitle={novelTitle} profileId={active.id} profileRevision={active.revision} canEnable={active.enabled && active.capabilities.includes("read_project")} busy={saving} guard={guard} />}
+              {novelId && <AgentMemoryPanel key={`${novelId}:${active.id}:${active.revision}`} novelId={novelId} novelTitle={novelTitle} profileId={active.id} profileRevision={active.revision} shared={active.novel_id === null} canEnable={active.enabled && active.capabilities.includes("read_project")} busy={saving} guard={guard} />}
               <div className="agent-profile-summary-grid"><div><small>所属范围</small><strong>{active.novel_id ? novels.find((novel) => novel.id === active.novel_id)?.title ?? "指定作品" : "全局共享"}</strong></div><div><small>Provider</small><strong>{providers.find((provider) => provider.id === active.provider_id)?.name ?? (active.provider_id ? "Provider 不可用" : "工作区默认")}</strong></div><div><small>模型</small><strong>{active.model || providers.find((provider) => provider.id === active.provider_id)?.model || "使用全局设置"}</strong></div><div><small>读取权限</small><strong>{active.capabilities.length ? active.capabilities.map((capability) => agentCapabilityOptions.find((option) => option.id === capability)?.label ?? capability).join("、") : "默认拒绝 · 未授权作品数据"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
               <p className="planning-footnote">新建运行会冻结档案及行为配置；修改配置后，未完成任务会停止并拒收在途结果。已完成成果保留，请核对后新建运行。</p>
             </div> : <p className="planning-empty">选择左侧档案，或新增 Agent 配置开始设置。</p>}

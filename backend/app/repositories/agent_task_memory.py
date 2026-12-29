@@ -5,10 +5,17 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from backend.app.models import AgentProfile
+from backend.app.models import AgentLongTermMemory, AgentProfile
 from backend.app.repositories.agent_project_memory import current_recipient, current_workspace, snapshot_recipient
 from backend.app.schemas.writing import RunTaskMemory
 from backend.app.services.agent_capabilities import profile_capabilities
+from backend.app.services.agent_configuration import configuration_digest
+
+
+def long_term_digest(novel_id: str, profile_revision: int, memory: AgentLongTermMemory) -> str:
+    return configuration_digest([
+        "long-term", novel_id, memory.profile_id, profile_revision, memory.revision, memory.content,
+    ])
 
 
 @dataclass(frozen=True, repr=False)
@@ -18,8 +25,8 @@ class TaskMemoryBatch:
     team_id: str | None
     entries: tuple[tuple[str, RunTaskMemory], ...]
 
-    def for_task(self, task_id: str) -> str | None:
-        return next((note.content for target, note in self.entries if target == task_id), None)
+    def for_task(self, task_id: str) -> RunTaskMemory | None:
+        return next((note for target, note in self.entries if target == task_id), None)
 
 
 def bind_task_memory(run, payload, available_provider_ids, workspace_key):
@@ -44,9 +51,9 @@ def bind_task_memory(run, payload, available_provider_ids, workspace_key):
     return TaskMemoryBatch(run["id"], run["novel_id"], payload.team_id, tuple(entries))
 
 
-def check_task_memory(session, run, batch: TaskMemoryBatch | None) -> None:
+def check_task_memory(session, run, batch: TaskMemoryBatch | None) -> int:
     if not run.get("task_memory_requested") and batch is None:
-        return
+        return 0
     team = run.get("agent_team")
     if (not run.get("task_memory_requested") or not batch or not batch.entries
             or batch.run_id != run["id"] or batch.novel_id != run["novel_id"]
@@ -61,6 +68,11 @@ def check_task_memory(session, run, batch: TaskMemoryBatch | None) -> None:
     profiles = {profile.id: profile for profile in session.scalars(select(AgentProfile).where(
         AgentProfile.id.in_(profile_ids), AgentProfile.enabled.is_(True),
     ))}
+    referenced = {note.profile_id for _, note in batch.entries if note.long_term}
+    preferences = {item.profile_id: item for item in session.scalars(select(AgentLongTermMemory).where(
+        AgentLongTermMemory.profile_id.in_(referenced),
+    ))} if referenced else {}
+    size = 0
     targets = set()
     for task_id, note in batch.entries:
         task = tasks[task_id]
@@ -80,5 +92,13 @@ def check_task_memory(session, run, batch: TaskMemoryBatch | None) -> None:
         current = current_recipient(session, batch.novel_id, profile, workspace)
         if not frozen or not current or frozen["digest"] != note.recipient_digest or current != frozen:
             raise ValueError("任务记忆的模型接收端已变化。")
+        size += len(note.content or "")
+        if note.long_term:
+            memory = preferences.get(note.profile_id)
+            if (not memory or not memory.content.strip() or memory.revision != note.long_term.revision
+                    or long_term_digest(batch.novel_id, profile.revision, memory) != note.long_term.digest):
+                raise ValueError("长期记忆已变化或清空。")
+            size += len(memory.content)
     if sorted(targets) != run["_task_memory_targets"]:
         raise ValueError("任务记忆的接收范围已变化。")
+    return size

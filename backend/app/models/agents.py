@@ -58,6 +58,20 @@ class AgentProfile(Base):
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class AgentLongTermMemory(Base):
+    __tablename__ = "agent_long_term_memories"
+    __table_args__ = (
+        CheckConstraint("typeof(content) = 'text' AND length(content) <= 2000 AND instr(content, char(0)) = 0",
+                        name="ck_long_term_content"),
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_long_term_revision"),
+    )
+
+    profile_id: Mapped[str] = mapped_column(Text, ForeignKey("agent_profiles.id", ondelete="CASCADE"), primary_key=True)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class AgentProjectMemory(Base):
     __tablename__ = "agent_project_memories"
     __table_args__ = (

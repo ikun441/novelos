@@ -556,7 +556,8 @@ export type RunTaskMemory = {
   profile_id: string;
   profile_revision: number;
   recipient_digest: string;
-  content: string;
+  content?: string;
+  long_term?: { revision: number; digest: string };
 } & ({ role: AgentRole; team_revision?: never } | { team_revision: number; role?: never });
 export type RunCreateRequest = {
   novel_id: string;

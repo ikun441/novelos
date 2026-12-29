@@ -1243,7 +1243,7 @@ function AgentWorkspace({
   const [sendingNotes, setSendingNotes] = useState(false);
   const [rosterVersion, setRosterVersion] = useState(0);
   function refreshRecipients() {
-    setTaskDrafts(current => current.map(draft => ({ ...draft, recipient: null, confirmed: false })));
+    setTaskDrafts(current => current.map(draft => ({ ...draft, recipient: null, preference: undefined, confirmed: false })));
     setRosterVersion(current => current + 1);
   }
   const [prompt, setPrompt] = useState(
@@ -1298,7 +1298,7 @@ function AgentWorkspace({
   if (selectedTeam) {
     for (const { member, profile } of teamModelRecipients) {
       if (profile?.enabled && profile.capabilities.includes("read_project")) taskTargets.push({
-        novelId, profileId: profile.id, profileRevision: profile.revision,
+        novelId, profileId: profile.id, profileRevision: profile.revision, shared: profile.novel_id === null,
         teamId: selectedTeam.id, teamRevision: selectedTeam.revision, label: `${member.position + 1} · ${profile.name}`,
       });
     }
@@ -1306,7 +1306,7 @@ function AgentWorkspace({
     for (const role of roles) {
       const profile = agentProfiles.find(item => item.id === agentProfileIds[role]);
       if (profile?.enabled && roleHasModel(role) && profile.capabilities.includes("read_project")) taskTargets.push({
-        novelId, role, profileId: profile.id, profileRevision: profile.revision,
+        novelId, role, profileId: profile.id, profileRevision: profile.revision, shared: profile.novel_id === null,
         label: `${agents.find(agent => agent.role === role)?.name ?? role} · ${profile.name}`,
       });
     }
@@ -1991,7 +1991,7 @@ function AgentWorkspace({
             {run.status === "interrupted" && !run.can_resume && (
               <p className="run-recovery-hint" role="status">
                 {run.resumed_as_id ? "此记录已有独立续跑记录，请在协作记录中查看后续进度。" : run.task_memory_requested
-                  ? "本轮包含一次性任务记忆，不能续跑。请重新发起协作并重新选择所需材料。"
+                  ? "本轮附带了任务记忆或长期偏好，不能续跑。请重新发起协作并重新选择所需材料。"
                   : run.images_requested
                   ? "原图片只在运行期间使用，不会保存；请重新发起协作并附加图片。"
                   : "此历史记录不满足安全续跑条件，请按当前 Agent 配置重新发起协作。"}

@@ -6,11 +6,12 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from backend.app.models import AgentProfile, AgentProjectMemory, AgentProvider, Novel
+from backend.app.models import AgentLongTermMemory, AgentProfile, AgentProjectMemory, AgentProvider, Novel
 from backend.app.repositories.agent_project_memory import consent_matches, current_recipient, reconcile_recipients
+from backend.app.repositories.agent_task_memory import long_term_digest
 from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import AuditRepository
-from backend.app.schemas.agents import AgentProfileCreate, AgentProfileUpdate, AgentProjectMemoryUpdate
+from backend.app.schemas.agents import AgentLongTermMemoryUpdate, AgentProfileCreate, AgentProfileUpdate, AgentProjectMemoryUpdate
 
 
 class AgentProfileRepository:
@@ -175,14 +176,48 @@ class AgentProfileRepository:
             "revision": memory.revision if memory else 0, "updated_at": memory.updated_at if memory else None,
         }
 
-    def update_project_memory(self, profile_id: str, novel_id: str, payload: AgentProjectMemoryUpdate) -> dict:
+    def _lock_memory_owner(self, profile_id: str, novel_id: str, revision: int) -> AgentProfile:
         self.session.execute(update(AgentProfile).where(AgentProfile.id == profile_id).values(
             updated_at=AgentProfile.updated_at,
         ).execution_options(synchronize_session=False))
         self.session.expire_all()
         profile = self.get(profile_id, novel_id)
-        if profile.revision != payload.profile_revision:
-            raise HTTPException(409, "Agent 档案已变化，请刷新档案后重新核对作品记忆。")
+        if profile.revision != revision:
+            raise HTTPException(409, "Agent 档案已变化，请刷新档案后重新核对记忆。")
+        return profile
+
+    def long_term_memory(self, profile_id: str, novel_id: str) -> dict:
+        profile = self.get(profile_id, novel_id)
+        memory = self.session.get(AgentLongTermMemory, profile_id, populate_existing=True)
+        return {
+            "novel_id": novel_id, "profile_id": profile.id, "profile_revision": profile.revision,
+            "shared": profile.novel_id is None, "content": memory.content if memory else "",
+            "revision": memory.revision if memory else 0, "updated_at": memory.updated_at if memory else None,
+            "digest": long_term_digest(novel_id, profile.revision, memory) if memory and memory.content else None,
+        }
+
+    def update_long_term_memory(self, profile_id: str, novel_id: str, payload: AgentLongTermMemoryUpdate) -> dict:
+        profile = self._lock_memory_owner(profile_id, novel_id, payload.profile_revision)
+        if payload.shared != (profile.novel_id is None):
+            raise HTTPException(409, "档案共享范围不一致，请核对后再保存长期记忆。")
+        values = {"content": payload.content, "revision": payload.revision + 1, "updated_at": self.now()}
+        if payload.revision == 0:
+            changed = self.session.execute(insert(AgentLongTermMemory).values(
+                profile_id=profile.id, **values,
+            ).on_conflict_do_nothing(index_elements=["profile_id"]))
+        else:
+            changed = self.session.execute(update(AgentLongTermMemory).where(
+                AgentLongTermMemory.profile_id == profile.id, AgentLongTermMemory.revision == payload.revision,
+            ).values(**values).execution_options(synchronize_session=False))
+        if affected_rows(changed) != 1:
+            raise HTTPException(409, "长期记忆已在其他窗口更新，请重新载入后核对。")
+        self.audit.record("agent_long_term_memory.updated", "agent_profile", profile.id, {
+            "novel_id": profile.novel_id, "revision": values["revision"], "characters": len(payload.content),
+        })
+        return self.long_term_memory(profile.id, novel_id)
+
+    def update_project_memory(self, profile_id: str, novel_id: str, payload: AgentProjectMemoryUpdate) -> dict:
+        profile = self._lock_memory_owner(profile_id, novel_id, payload.profile_revision)
         if payload.enabled and (not profile.enabled or "read_project" not in json.loads(profile.capabilities_json)):
             raise HTTPException(403, "启用作品记忆需要启用此 Agent 并授予作品资料读取权限。")
         if payload.enabled:

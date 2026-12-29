@@ -66,7 +66,7 @@ class TaskMemoryContractTests(unittest.TestCase):
         self.assertNotIn(NOTE, repr(request.task_memories[0]))
 
 
-class TaskMemoryTests(project_fixture.ProjectMemoryFixture):
+class TaskMemoryFixture(project_fixture.ProjectMemoryFixture):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(main.SECRET_STORE, "get", return_value="offline-test-only"))
@@ -127,6 +127,8 @@ class TaskMemoryTests(project_fixture.ProjectMemoryFixture):
         self.assertEqual(saved["status"], status, saved["tasks"][0].get("error"))
         return saved
 
+
+class TaskMemoryTests(TaskMemoryFixture):
     def test_destination_returns_only_the_current_scoped_route(self):
         self.save()
         response = self.destination()

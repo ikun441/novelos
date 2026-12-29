@@ -381,9 +381,16 @@ class RunRepository:
             context_data["task_memory_targets"] = sorted(task_id for task_id, _ in batch.entries)
             run.context_json = json.dumps(context_data, ensure_ascii=False, separators=(",", ":"))
             try:
-                check_task_memory(self.session, self.view(run, include_context_payload=True), batch)
+                size = check_task_memory(self.session, self.view(run, include_context_payload=True), batch)
             except (KeyError, TypeError, ValueError, AttributeError) as error:
-                raise HTTPException(409, "角色、团队或模型接收端已变化，请重新核对任务记忆后再启动。") from error
+                raise HTTPException(409, "角色、团队、长期记忆或模型接收端已变化，请重新核对任务记忆后再启动。") from error
+            if size > 8000:
+                raise HTTPException(422, "任务记忆与所选长期记忆合计最多 8000 字，重复引用按任务分别计算。")
+            for task_id, note in batch.entries:
+                if note.long_term:
+                    self.audit.record("agent_long_term_memory.selected", "task", task_id, {
+                        "novel_id": payload.novel_id, "run_id": run.id, "revision": note.long_term.revision,
+                    })
         self.audit.record("run.created", "run", run.id, {
             "novel_id": payload.novel_id, "mode": mode, "roles": [task.role for task in tasks],
             "character_id": character_id,

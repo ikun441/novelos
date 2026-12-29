@@ -1,10 +1,10 @@
 import type { AgentRole, Run, RunTaskMemory } from "./api";
-import type { MemoryRecipient, MemoryScope } from "./agent-project-memory";
+import type { LongTermMemory, MemoryRecipient, ProfileMemoryScope } from "./agent-project-memory";
 
 export const taskMemoryLimit = 2000;
 export const taskMemoryTotal = 8000;
 
-export type TaskTarget = MemoryScope & { label: string } & (
+export type TaskTarget = ProfileMemoryScope & { label: string } & (
   { role: AgentRole; teamId?: never; teamRevision?: never } |
   { role?: never; teamId: string; teamRevision: number }
 );
@@ -14,6 +14,7 @@ export type TaskDraft = {
   content: string;
   recipient: MemoryRecipient | null;
   confirmed: boolean;
+  preference?: { revision: number; digest: string; size: number; targetVersion: string };
 };
 
 export function taskIdentity(target: TaskTarget) {
@@ -21,7 +22,16 @@ export function taskIdentity(target: TaskTarget) {
 }
 
 export function taskVersion(target: TaskTarget) {
-  return [taskIdentity(target), target.profileRevision, target.teamRevision].join(":");
+  return [taskIdentity(target), target.profileRevision, target.teamRevision, target.shared].join(":");
+}
+
+export function taskPreference(target: TaskTarget, memory: LongTermMemory) {
+  if (!memory.content || !memory.digest || target.shared !== memory.shared) throw new Error("请重新核对长期记忆。");
+  return { revision: memory.revision, digest: memory.digest, size: Array.from(memory.content).length, targetVersion: taskVersion(target) };
+}
+
+export function taskMemorySize(drafts: TaskDraft[]) {
+  return drafts.reduce((total, draft) => total + Array.from(draft.content).length + (draft.preference?.size ?? 0), 0);
 }
 
 export function taskMemoryProblem(drafts: TaskDraft[], targets: TaskTarget[]) {
@@ -31,10 +41,12 @@ export function taskMemoryProblem(drafts: TaskDraft[], targets: TaskTarget[]) {
   }
   const versions = new Set(targets.map(taskVersion));
   if (drafts.some(({ target }) => !versions.has(taskVersion(target)))) return "接收任务已变化，请恢复原选择、刷新接收端或移除对应记忆。";
-  if (drafts.some(({ content }) => !content.trim() || content.includes("\u0000"))) return "请填写有效的任务记忆，或移除空白条目。";
-  const sizes = drafts.map(({ content }) => Array.from(content).length);
-  if (sizes.some(count => count > taskMemoryLimit)) return "每条任务记忆不能超过 2000 字。";
-  if (sizes.reduce((sum, count) => sum + count, 0) > taskMemoryTotal) return "本轮任务记忆总计不能超过 8000 字。";
+  if (drafts.some(({ content, preference }) => (!content.trim() && !preference) || content.includes("\u0000"))) return "请填写任务记忆、选择长期记忆或移除空白条目。";
+  if (drafts.some(({ target, preference }) => preference && (preference.targetVersion !== taskVersion(target)
+    || !Number.isSafeInteger(preference.revision) || preference.revision <= 0 || !/^[0-9a-f]{64}$/.test(preference.digest)
+    || !Number.isSafeInteger(preference.size) || preference.size < 1 || preference.size > 2000))) return "请重新核对长期记忆。";
+  if (drafts.some(({ content }) => Array.from(content).length > taskMemoryLimit)) return "每条任务记忆不能超过 2000 字。";
+  if (taskMemorySize(drafts) > taskMemoryTotal) return "本轮任务记忆与所选长期记忆合计不能超过 8000 字。";
   if (drafts.some(({ recipient, confirmed }) => !recipient || !confirmed)) return "请逐条核对接收端并确认本轮发送。";
   return "";
 }
@@ -42,11 +54,13 @@ export function taskMemoryProblem(drafts: TaskDraft[], targets: TaskTarget[]) {
 export function taskMemoryRequest(drafts: TaskDraft[], targets: TaskTarget[]): RunTaskMemory[] {
   const problem = taskMemoryProblem(drafts, targets);
   if (problem) throw new Error(problem);
-  return drafts.map(({ target, content, recipient }) => {
+  return drafts.map(({ target, content, recipient, preference }) => {
     if (!recipient) throw new Error("缺少任务记忆接收端。");
     return {
       profile_id: target.profileId, profile_revision: target.profileRevision,
-      recipient_digest: recipient.digest, content: content.trim(),
+      recipient_digest: recipient.digest,
+      ...(content.trim() ? { content: content.trim() } : {}),
+      ...(preference ? { long_term: { revision: preference.revision, digest: preference.digest } } : {}),
       ...(target.role ? { role: target.role } : { team_revision: target.teamRevision }),
     };
   });
