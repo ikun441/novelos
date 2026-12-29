@@ -1,5 +1,4 @@
 """Resolve and bound the exact project material available to an Agent run."""
-import hashlib
 import json
 import math
 
@@ -9,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.models import Chapter, DecisionRecord, Entity, Novel, ResearchDocument
 from backend.app.schemas.research import ResearchDocumentSelection
+from backend.app.services.agent_configuration import configuration_digest
 from backend.app.services.story_context import story_candidates, story_options
 from backend.app.models.characters import (
     CharacterAppearance,
@@ -349,6 +349,7 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
             "decision_ids": selection.decision_ids,
             "research_documents": [document.model_dump() for document in selection.research_documents],
             "plot_line_ids": selection.plot_line_ids,
+            "include_plot_graph": bool(selection.plot_line_ids) and selection.include_plot_graph,
             "time_range": selection.time_range.model_dump() if selection.time_range else None,
             "neighbor_count": selection.neighbor_count,
         },
@@ -356,9 +357,7 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
     if for_run and not preview["can_run"]:
         raise HTTPException(413, "所选上下文超过安全容量，请减少章节、设定、剧情资料、决策或研究资料后再启动。")
     if selection.has_story_selection and preview["can_run"]:
-        encoded = json.dumps([novel_id, preview["selection"], included], ensure_ascii=False,
-                             sort_keys=True, separators=(",", ":"), allow_nan=False)
-        preview["story_snapshot"] = hashlib.sha256(encoded.encode()).hexdigest()
+        preview["story_snapshot"] = configuration_digest([novel_id, preview["selection"], included])
     available = {} if for_run else run_context_options(
         session, novel_id, (chapters, entities), selected_chapter_ids, selected_entity_ids,
     )

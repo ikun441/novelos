@@ -17,6 +17,7 @@ from backend.app.services.agent_team_snapshot import team_dependencies, validate
 from backend.app.services.agent_tools import bind_tool, check_tool, tool_receipt
 from backend.app.services.profile import DEFAULT_PROFILE
 from backend.app.services.run_context import research_sources, resolve_run_context
+from backend.app.services.story_context import check_story_access, freeze_story_access
 
 
 class SettingsRepository:
@@ -105,6 +106,7 @@ class RunRepository:
         result["team_parallel"] = isinstance(team_snapshot, dict) and team_snapshot.get("team_parallel") is True
         if include_context_payload:
             result["_context_payload"] = context_data.get("included", [])
+            result["_story_recipients"] = context_data.get("story_recipients")
             result["_workspace_model_config"] = context_data.get("workspace_model")
             result["_project_memory_grants"] = context_data.get("project_memory_grants", {})
             result["_task_memory_targets"] = context_data.get("task_memory_targets", [])
@@ -312,10 +314,14 @@ class RunRepository:
             "read_decisions" in snapshot["capabilities"] for snapshot in profile_snapshots.values()
         )):
             raise HTTPException(403, "请先选择已授权读取创作决策的 Agent 档案。")
-        if payload.context.has_story_selection and (mode != "model" or not any(
-            "read_story_graph" in snapshot["capabilities"] for snapshot in profile_snapshots.values()
-        )):
-            raise HTTPException(403, "请先选择已授权读取剧情图的 Agent 档案。")
+        story_recipients = None
+        if payload.context.has_story_selection:
+            if mode != "model":
+                raise HTTPException(403, "手选剧情资料仅适用于已授权的模型档案。")
+            story_recipients = freeze_story_access(
+                context["preview"], profile_snapshots.values(), available_provider_ids,
+                bool((model_settings or {}).get("api_key")), payload.expected_story_recipients,
+            )
         if payload.context.research_documents:
             for snapshot in profile_snapshots.values():
                 provider_config = snapshot["provider"]
@@ -340,6 +346,8 @@ class RunRepository:
         ):
             raise HTTPException(403, "图片未发送：所选 Agent 档案均未授权读取本次运行附带的图片。")
         context_data = {"included": context["included"], "preview": context["preview"]}
+        if story_recipients is not None:
+            context_data["story_recipients"] = story_recipients
         memory_grants = freeze_project_memory(
             self.session, payload.novel_id, profile_snapshots.values(), context["included"], mode,
             review_suggestion is not None or character_id is not None, model_settings,
@@ -547,11 +555,14 @@ class RunRepository:
         try:
             dependencies = team_dependencies(original_view)
             check_project_memory(self.session, original_view)
+            check_story_access(original_view)
             if dependencies:
                 self._check_team_recovery(original_view)
                 validate_team_recovery_state(original_view, dependencies)
+            elif (original_view["context"] or {}).get("story_snapshot"):
+                self._check_profile_recovery(original_view)
         except (KeyError, TypeError, ValueError, AttributeError) as error:
-            raise HTTPException(409, "团队成员、配置、作品记忆或任务依赖快照已失效，请重新创建协作。") from error
+            raise HTTPException(409, "团队成员、配置、作品记忆、剧情资料或任务依赖快照已失效，请重新创建协作。") from error
         selection = (original_view["context"] or {}).get("selection")
         documents = selection.get("research_documents", []) if isinstance(selection, dict) else []
         frozen_research = [
@@ -680,7 +691,7 @@ class RunRepository:
         try:
             if any(current.get(key) != frozen.get(key) for key in (
                 "novel_id", "agent_team", "mode", "is_proposal_review", "_project_memory_grants", "_workspace_model_config",
-                "task_memory_requested", "_task_memory_targets", "_tool_request", "_tool_result",
+                "task_memory_requested", "_task_memory_targets", "_tool_request", "_tool_result", "_story_recipients",
             )):
                 raise ValueError("运行授权快照已变化。")
             original_tasks = {task["id"]: task for task in frozen["tasks"]}
@@ -694,6 +705,9 @@ class RunRepository:
                    for task in self.get(run_id).tasks):
                 raise ValueError("任务授权快照无效。")
             check_project_memory(self.session, current)
+            if (current["context"] or {}).get("story_snapshot") != (frozen["context"] or {}).get("story_snapshot"):
+                raise ValueError("剧情资料快照已变化。")
+            check_story_access(current)
             check_task_memory(self.session, current, task_memory)
             if team_dependencies(current):
                 self._check_team_recovery(current)

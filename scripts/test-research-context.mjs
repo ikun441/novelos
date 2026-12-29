@@ -33,7 +33,7 @@ const next = { ...document, revision: 4, status: "pending", title: "新标题" }
 function draft(researchChoices = [], patch = {}) {
   return {
     mode: "current", anchor_chapter_id: "chapter", chapter_ids: [], neighbor_count: 1,
-    entity_ids: [], decision_ids: [], plot_line_ids: [], time_range: null, researchChoices, ...patch,
+    entity_ids: [], decision_ids: [], plot_line_ids: [], include_plot_graph: false, time_range: null, researchChoices, ...patch,
   };
 }
 function preview(value) {
@@ -74,7 +74,7 @@ test("选项按 ID 区分同名资料，只发送锁定的 ID 和修订，不携
 test("仅选研究资料使用手动模式，清除章节及锚点，不改变旧选择", () => {
   const original = draft([document], {
     mode: "full_book", chapter_ids: ["chapter"], entity_ids: ["place"], decision_ids: ["rule"],
-    plot_line_ids: ["main"], time_range: { axis: "world", start: -1, end: 8 },
+    plot_line_ids: ["main"], include_plot_graph: true, time_range: { axis: "world", start: -1, end: 8 },
   });
   const value = onlyResearch(original);
   assert.deepEqual(value, draft([document], { mode: "selected", anchor_chapter_id: null }));

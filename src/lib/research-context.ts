@@ -43,7 +43,7 @@ export function checkResearchRevisions(draft: RunContextDraft, page: ResearchPag
 export function onlyResearch(draft: RunContextDraft): RunContextDraft {
   return {
     ...draft, mode: "selected", anchor_chapter_id: null, chapter_ids: [], entity_ids: [],
-    decision_ids: [], plot_line_ids: [], time_range: null,
+    decision_ids: [], plot_line_ids: [], include_plot_graph: false, time_range: null,
   };
 }
 

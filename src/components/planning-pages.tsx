@@ -132,7 +132,9 @@ type AgentCapability =
   | "read_character_psychology"
   | "read_relationships"
   | "read_world"
+  | "read_plotlines"
   | "read_story_graph"
+  | "read_timeline"
   | "read_foreshadowing"
   | "read_branches"
   | "read_decisions"
@@ -148,7 +150,9 @@ const agentCapabilityOptions: { id: AgentCapability; label: string; detail: stri
   { id: "read_character_psychology", label: "人物档案与心理", detail: "档案、荣格八维、八字、OCEAN 与动态状态" },
   { id: "read_relationships", label: "人物关系", detail: "关系记录与双方认知" },
   { id: "read_world", label: "世界观与地点", detail: "仅限本次运行选中的设定" },
-  { id: "read_story_graph", label: "剧情图与故事事件", detail: "协作可读取手选剧情线、所属节点及内部连线、指定时段事件和人物出场记录，不附带人物档案" },
+  { id: "read_story_graph", label: "剧情图与人物出场", detail: "综合权限，包含下列概览与事件权限。可读取所选线的节点与内部连线、人物出场记录，不附带人物档案" },
+  { id: "read_plotlines", label: "剧情线概览", detail: "仅限协作中勾选的剧情线名称、类型和说明，不含节点与连线" },
+  { id: "read_timeline", label: "时段事件", detail: "仅限协作中选定的世界时间或叙事顺序区间内事件，不含创作时间和人物出场" },
   { id: "read_foreshadowing", label: "伏笔登记（只读）", detail: "剧情报告可读取伏笔描述、真实含义及作者备注；旧档案默认不授予，关联章节正文另需章节读取权限，不允许自动回收" },
   { id: "read_branches", label: "实验分支", detail: "只分析已保存的实验稿，还需授予所含资料的读取权限" },
   { id: "read_images", label: "本次运行附带图片", detail: "协作消息中临时附加的图片" },
@@ -1597,10 +1601,15 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify, guard }: Pick<
               </section>
               <section className="agent-capability-panel" aria-labelledby="agent-capability-heading">
                 <div className="agent-capability-heading"><strong id="agent-capability-heading">资料与工具权限</strong><p>默认不授权。先选择「章节内容」才可启用提案工具，取消读取会同时撤销该工具。</p></div>
-                <div className="agent-capability-grid">{agentCapabilityOptions.map((option) => <label className="agent-capability-option" key={option.id}>
-                  <input type="checkbox" checked={draft.capabilities.includes(option.id)} disabled={option.id === "create_proposal" && !draft.capabilities.includes("read_chapters")} onChange={(event) => updateCapability(option.id, event.target.checked)} />
-                  <span><strong>{option.label}</strong><small>{option.detail}</small></span>
-                </label>)}</div>
+                <div className="agent-capability-grid">{agentCapabilityOptions.map((option) => {
+                  const included = draft.capabilities.includes("read_story_graph") && (option.id === "read_plotlines" || option.id === "read_timeline");
+                  return <label className="agent-capability-option" key={option.id}>
+                    <input type="checkbox" checked={included || draft.capabilities.includes(option.id)}
+                      disabled={included || (option.id === "create_proposal" && !draft.capabilities.includes("read_chapters"))}
+                      onChange={(event) => updateCapability(option.id, event.target.checked)} />
+                    <span><strong>{option.label}</strong><small>{included ? "已包含在综合权限中。取消综合权限后可单独设置。" : option.detail}</small></span>
+                  </label>;
+                })}</div>
               </section>
               <div className="agent-profile-parameter-grid">
                 <label className="character-form-field"><span>模型 Provider</span><GlassSelect label={<span className="sr-only">选择 Agent 模型 Provider</span>} value={draft.provider_id ?? "__global__"} onValueChange={(value) => setDraft({ ...draft, provider_id: value === "__global__" ? null : value ?? null })} options={[{ value: "__global__", label: "使用工作区默认模型" }, ...providers.map((provider) => ({ value: provider.id, label: `${provider.name} · ${provider.has_api_key ? provider.model : "未配置密钥"}` }))]} className="novel-glass-select agent-profile-scope-select" /></label>

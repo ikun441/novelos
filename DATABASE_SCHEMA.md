@@ -1,5 +1,9 @@
 # NovelOS 数据库结构与迁移
 
+## 剧情接收范围（v1.8.17）
+
+沿用迁移 0053 与作品包 v29。Agent 档案 capabilities_json 支持 read_plotlines、read_timeline，不回填原有综合授权。runs.context_json 的 preview.selection.include_plot_graph 记录实际附图选择；手选剧情时私有 story_recipients 记录档案 ID 到修订号的映射，任务档案快照内增加 story_recipient 布尔。模型密钥不写入这些字段。旧记录不改写，缺失新冻结信息的手选剧情运行不能续跑。
+
 ## 正文提案工具（v1.8.16）
 
 沿用 0053 和 v29。运行的 context_json 可含 tool_request（任务绑定与作者确认的版本信息）和 tool_result（结果状态、创建成功时的提案 ID）。不新增密钥或可重放的进程许可。正式任务产物与提案仍按原规则存储，授权、无效回复和执行结果使用 agent_tool.* 审计，不附模型原文。创建待审提案、工具结果和完成状态同事务；正文及版本到审批通过时才变更。运行和提案不进入作品包。

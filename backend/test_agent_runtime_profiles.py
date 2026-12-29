@@ -291,8 +291,9 @@ class AgentRuntimeProfileTests(unittest.TestCase):
             calls.append(json.loads(prompt.split("参考材料：", 1)[1]))
             return "含剧情的产物"
 
-        asyncio.run(execute_run(created.json()["id"], main.unit_of_work, main.settings_data,
-                                main.ROLES, main.local_analysis, generate))
+        with patch.object(main.SECRET_STORE, "get", return_value="test-only"):
+            asyncio.run(execute_run(created.json()["id"], main.unit_of_work, main.settings_data,
+                                    main.ROLES, main.local_analysis, generate))
         self.assertEqual(len(calls), 2)
         self.assertEqual([item["type"] for item in calls[0]["selected_sources"]], [
             "plot_line", "plot_node", "plot_node", "plot_edge", "story_event", "story_event",
@@ -336,8 +337,9 @@ class AgentRuntimeProfileTests(unittest.TestCase):
             calls.append(prompt)
             return "敏感剧情输出"
 
-        asyncio.run(execute_run(created.json()["id"], main.unit_of_work, main.settings_data,
-                                main.ROLES, main.local_analysis, generate))
+        with patch.object(main.SECRET_STORE, "get", return_value="test-only"):
+            asyncio.run(execute_run(created.json()["id"], main.unit_of_work, main.settings_data,
+                                    main.ROLES, main.local_analysis, generate))
         self.assertEqual(len(calls), 2)
         self.assertIn("只属于剧情线的证据", calls[0])
         self.assertIn("appearances_and_story_nodes", calls[1])

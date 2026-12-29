@@ -56,7 +56,7 @@ import { ResearchContext } from "@/components/research-context";
 import { StoryContext } from "@/components/story-context";
 import { ContextPreview, useContextPreview } from "@/components/run-context-preview";
 import { researchSelectionProblem, runContextSelection, type RunContextDraft } from "@/lib/research-context";
-import { emptyStorySelection, storySelectionProblem } from "@/lib/story-context";
+import { emptyStorySelection, storyRecipientsFor, storySelectionProblem } from "@/lib/story-context";
 import { PlanningPage, PlanningView } from "@/components/planning-pages";
 import { BackupPanel } from "@/components/backup-panel";
 import { GenrePicker } from "@/components/genre-picker";
@@ -1332,7 +1332,7 @@ function AgentWorkspace({
   const decisionRecipients = recipients("read_decisions");
   const researchRecipients = recipients("read_research_documents");
   const researchIssue = researchSelectionProblem(novelId, contextDraft, researchRecipients, preview);
-  const storyRecipients = recipients("read_story_graph");
+  const storyRecipients = storyRecipientsFor(novelId, modelProfiles, contextSelection);
   const storyIssue = storySelectionProblem(contextSelection, available?.story, storyRecipients);
   const effectiveImageRecipientNames = resolveImageRecipientNames(
     Boolean(agentTeamId),
@@ -1517,6 +1517,7 @@ function AgentWorkspace({
         ),
         context: { ...contextSelection, anchor_chapter_id: preview.selection.anchor_chapter_id },
         expected_story_snapshot: preview.story_snapshot,
+        expected_story_recipients: preview.story_snapshot ? storyRecipients.expected : undefined,
         ...(taskMemories.length ? { task_memories: taskMemories } : {}),
         ...(proposalTool.request ? { tool_request: proposalTool.request } : {}),
         images: images.map((image) => ({ data_url: image.dataUrl })),
@@ -1544,7 +1545,7 @@ function AgentWorkspace({
           : "Agent 团队已开始工作。",
       );
     } catch (error) {
-      if (taskMemories.length || proposalTool.request) refreshRecipients();
+      if (taskMemories.length || proposalTool.request || preview.story_snapshot) refreshRecipients();
       if (preview.story_snapshot || contextSelection.research_documents.length || proposalTool.request) refreshPreview();
       throw error;
     } finally {
@@ -1852,7 +1853,7 @@ function AgentWorkspace({
             {!available?.entities.length && <p className="agent-context-hint">本书还没有人物或设定条目。</p>}
           </div>}
           {contextSelection.mode === "full_book" && <p className="agent-context-hint">此范围会包含所有章节与设定；超过容量时启动会被阻止，并列出超限来源。</p>}
-          <StoryContext options={available?.story} recipients={storyRecipients} value={contextSelection}
+          <StoryContext options={available?.story} recipients={storyRecipients} value={contextSelection} disabled={submittingRun}
             onChange={selection => setContextSelection(current => ({ ...current, ...selection }))} />
           <DecisionContext novelId={novelId} recipients={decisionRecipients} selected={contextSelection.decision_ids}
             onChange={decision_ids => setContextSelection(current => ({ ...current, decision_ids }))} />

@@ -25,6 +25,7 @@ class StoryContextSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plot_line_ids: list[PlotLineId] = Field(default_factory=list, max_length=30, strict=True)
+    include_plot_graph: bool = Field(default=True, strict=True)
     time_range: StoryTimeRange | None = None
 
     @property

@@ -5,7 +5,7 @@ import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import {
   cleanStorySelection, emptyStorySelection, initialStoryRange, parseStoryRange, storyLineLimit,
   storyRangeProblem, storySelectionProblem, toggleStoryLine,
-  type StoryAxis, type StoryOptions, type StoryRange, type StoryRangeDraft, type StorySelection,
+  type StoryAxis, type StoryOptions, type StoryRange, type StoryRangeDraft, type StoryRecipients, type StorySelection,
 } from "@/lib/story-context";
 import "./story-context.css";
 
@@ -14,7 +14,7 @@ type Props = {
   value: StorySelection;
   onChange: (value: StorySelection) => void;
   disabled?: boolean;
-  recipients: string[];
+  recipients: StoryRecipients;
 };
 
 const axes: StoryAxis[] = ["world", "narrative"];
@@ -30,7 +30,7 @@ function TimeSelection({ options, value, onChange, disabled, recipients }: Props
   const editorId = useId();
   const applied = value.time_range;
   const initial = initialStoryRange(options);
-  const locked = disabled || !recipients.length || !options;
+  const locked = disabled || !recipients.events.length || !options;
   const bounds = draft && options?.ranges[draft.axis];
   const parsed = draft && parseStoryRange(draft, options);
 
@@ -41,7 +41,7 @@ function TimeSelection({ options, value, onChange, disabled, recipients }: Props
   function commit(range: StoryRange | null) {
     if (disabled || (range && locked)) return;
     setDraft(null);
-    onChange({ plot_line_ids: [...new Set(value.plot_line_ids)], time_range: range });
+    onChange({ plot_line_ids: value.plot_line_ids, include_plot_graph: value.include_plot_graph, time_range: range });
   }
 
   return <div className="story-context-time" role="group" aria-label="故事事件时间段">
@@ -93,13 +93,16 @@ export function StoryContext({ options, value, onChange, disabled = false, recip
   const stale = cleaned.plot_line_ids.length !== selected.size || cleaned.time_range !== value.time_range;
   const needle = query.trim().toLowerCase();
   const lines = options?.plot_lines.filter(line => !needle || (line.name + " " + line.kind).toLowerCase().includes(needle));
-  const canAdd = !disabled && recipients.length > 0 && selected.size < storyLineLimit;
+  const canAdd = !disabled && recipients.lines.length > 0 && selected.size < storyLineLimit;
 
   return <details className="agent-decision-context story-context">
     <summary>剧情线与时间段 · {selected.size} / {storyLineLimit} 条已选 · {period}{problem && <span className="agent-context-error"> · 需核对</span>}</summary>
-    <p className="agent-context-hint">勾选剧情线会带入所属节点和节点间的连线。时间段单独选取故事事件，包含起止两端。选「整本作品」不会自动添加这些资料。</p>
-    {recipients.length ? <p className="agent-context-hint">获准接收的档案：{[...new Set(recipients)].join("、")}</p> :
-      !problem && <p className="agent-context-hint">请选择有可用模型且获准读取剧情图的档案，才能添加资料。</p>}
+    <p className="agent-context-hint">勾选剧情线默认只带入概览。时段事件包含起止两端。选择「整本作品」不会自动添加这些资料。</p>
+    <dl className="story-recipients" aria-label="有可用模型的接收档案" aria-live="polite">
+      <dt>剧情线概览</dt><dd>{recipients.lines.join("、") || "暂无可用档案"}</dd>
+      <dt>节点与连线</dt><dd>{recipients.graph.join("、") || "暂无可用档案"}</dd>
+      <dt>时段事件</dt><dd>{recipients.events.join("、") || "暂无可用档案"}</dd>
+    </dl>
     {problem && <div className="story-context-warning">
       <span className="agent-context-error" role="alert">{problem}</span>
       {stale && <button type="button" className="planning-secondary" disabled={disabled} onClick={() => onChange(cleaned)}>清空失效选择</button>}
@@ -113,15 +116,20 @@ export function StoryContext({ options, value, onChange, disabled = false, recip
         !lines.length ? <p className="agent-context-hint">{needle ? "没有匹配的剧情线。" : "本书暂无剧情线。"}</p> :
           lines.map(line => <label key={line.id} title={line.name}>
             <input type="checkbox" checked={selected.has(line.id)} disabled={disabled || (!canAdd && !selected.has(line.id))}
-              onChange={() => onChange(toggleStoryLine(value, line.id, options, recipients))} />
+              onChange={() => onChange(toggleStoryLine(value, line.id, options, recipients.lines))} />
             <span>{line.name}</span><small>{line.kind} · r{line.revision}</small>
           </label>)}
     </div>
     <div className="agent-context-list-heading">
       <strong aria-live="polite">{selected.size >= storyLineLimit ? "已达剧情线上限，取消勾选后可换选。" : "已选 " + selected.size + " 条剧情线"}</strong>
       <button type="button" className="planning-secondary" disabled={disabled || !selected.size}
-        onClick={() => onChange({ plot_line_ids: [], time_range: value.time_range })}>清空剧情线</button>
+        onClick={() => onChange({ ...emptyStorySelection(), time_range: value.time_range })}>清空剧情线</button>
     </div>
+    {selected.size > 0 && <label className="story-graph-choice">
+      <input type="checkbox" checked={value.include_plot_graph} disabled={disabled || (!recipients.graph.length && !value.include_plot_graph)}
+        onChange={event => onChange({ plot_line_ids: value.plot_line_ids, include_plot_graph: event.target.checked, time_range: value.time_range })} />
+      附带所选线的节点与内部连线
+    </label>}
     <TimeSelection key={period} options={options} value={value} onChange={onChange} disabled={disabled} recipients={recipients} />
   </details>;
 }

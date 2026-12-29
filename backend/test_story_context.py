@@ -26,13 +26,17 @@ class FullBookSelection(StoryContextSelection):
 
 class StorySelectionTests(unittest.TestCase):
     def test_defaults_distinct_ids_and_signed_boundary(self) -> None:
-        self.assertEqual(StoryContextSelection().model_dump(), {"plot_line_ids": [], "time_range": None})
+        self.assertEqual(StoryContextSelection().model_dump(), {
+            "plot_line_ids": [], "include_plot_graph": True, "time_range": None,
+        })
         identifiers = [str(index) for index in range(30)]
         self.assertEqual(StoryContextSelection(plot_line_ids=identifiers).plot_line_ids, identifiers)
         for axis in ("world", "narrative"):
             period = {"axis": axis, "start": -1_000_000_000, "end": 1_000_000_000}
             selection = StoryContextSelection.model_validate({"plot_line_ids": ["b", "a", "b"], "time_range": period})
-            self.assertEqual(selection.model_dump(), {"plot_line_ids": ["b", "a"], "time_range": period})
+            self.assertEqual(selection.model_dump(), {
+                "plot_line_ids": ["b", "a"], "include_plot_graph": True, "time_range": period,
+            })
 
     def test_invalid_selection(self) -> None:
         for identifiers in (None, "line", [""], [" \t"], ["a\x00"], ["a" * 121], [1], list(map(str, range(31)))):
@@ -146,6 +150,14 @@ class StoryContextTests(unittest.TestCase):
         self.assertEqual(story_options(self.session, "book")["ranges"], {
             "world": {"min": -3, "max": 0}, "narrative": {"min": 0, "max": 3},
         })
+
+    def test_overview_skips_membership_nodes_edges_and_reference_queries(self) -> None:
+        self.graph()
+        overview = self.collect(plot_line_ids=["side", "main"], include_plot_graph=False)
+        self.assertEqual([row["id"] for row in overview], ["side", "main"])
+        self.assertEqual(overview[1]["content"]["description"], "风暴将至")
+        self.assertEqual(self.queries.call_count, 1)
+        self.assertNotRegex(self.statements(), "story_plot_node|story_plot_edge|story_event|chapter")
 
     def test_full_book_does_not_opt_in(self) -> None:
         self.graph()

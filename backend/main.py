@@ -391,16 +391,12 @@ async def create_run(payload: RunCreate):
         if (payload.agent_profile_ids or payload.team_id) and mode != "model":
             raise HTTPException(400, "使用 Agent 档案或团队运行前，请先在设置中配置并测试模型服务。")
         result, task_memory, tool_permit = work.runs.enqueue(payload, mode, settings, available_provider_ids=available_provider_ids)
-        if payload.images or payload.context.decision_ids or payload.context.has_story_selection:
+        if payload.images or payload.context.decision_ids:
             tasks = work.runs.view(result["id"], include_context_payload=True)["tasks"]
             if payload.images and not any(task_is_eligible(task, workspace_has_key, "read_images") for task in tasks):
                 raise HTTPException(403, "图片未发送：没有同时配置可用模型密钥且获准读取图片的参与角色。")
             if payload.context.decision_ids and not any(task_is_eligible(task, workspace_has_key, "read_decisions") for task in tasks):
                 raise HTTPException(403, "未发送决策：没有同时配置可用模型密钥且获准读取创作决策的参与角色。")
-            if payload.context.has_story_selection and not any(
-                task_is_eligible(task, workspace_has_key, "read_story_graph") for task in tasks
-            ):
-                raise HTTPException(403, "未发送剧情资料：没有同时配置可用模型密钥且获准读取剧情图的参与角色。")
     attachments = [image.data_url for image in payload.images]
     if tool_permit:
         schedule_run(result["id"], attachments, task_memory=task_memory, tool_permit=tool_permit)

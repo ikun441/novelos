@@ -102,7 +102,9 @@ async def execute_run(
                 run["mode"] != "model" or run.get("is_proposal_review") or profile.get("research_recipient") is not True
             ):
                 grants.discard("read_research_documents")
-            task_sources = (filter_agent_context(selected_sources, grants) if grants is not None else [
+            task_sources = (filter_agent_context(
+                selected_sources, grants, include_story=profile.get("story_recipient") is True,
+            ) if grants is not None else [
                 source for source in selected_sources
                 if source.get("type") not in ("decision", "research_document") and source.get("type") not in STORY_CONTEXT_TYPES
             ])
@@ -228,6 +230,12 @@ async def execute_run(
                             system_prompt += "\n会话参考受容量限制；truncated 表示正文已截断，omitted_count 表示未附带的获准产物数。不要推测缺失内容，必要时请作者核对完整任务结果。"
                         if has_decisions:
                             system_prompt += "决策摘要仅作历史依据。不要重复已否决的建议，除非有新的可核验原文证据。已替代记录不是现行决定。"
+                        if "selected_story_sources" in task_capabilities:
+                            if not task_settings.get("api_key") or (
+                                not profile.get("provider") and secret_store is not None
+                                and secret_store.get() != task_settings["api_key"]
+                            ):
+                                raise ValueError("剧情资料接收者的模型密钥不可用或已变更。")
                         if "read_research_documents" in task_capabilities:
                             if not task_settings.get("api_key"):
                                 raise ValueError("研究资料接收者的模型密钥不可用。")

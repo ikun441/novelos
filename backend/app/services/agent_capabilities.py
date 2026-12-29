@@ -7,7 +7,9 @@ AGENT_CAPABILITY_CODES = (
     "read_character_psychology",
     "read_relationships",
     "read_world",
+    "read_plotlines",
     "read_story_graph",
+    "read_timeline",
     "read_foreshadowing",
     "read_branches",
     "read_decisions",
@@ -20,7 +22,11 @@ AGENT_CAPABILITY_DEPENDENCIES = {
     "create_proposal": "read_chapters",
 }
 _CAPABILITY_SET = frozenset(AGENT_CAPABILITY_CODES)
-STORY_CONTEXT_TYPES = ("plot_line", "plot_node", "plot_edge", "story_event")
+STORY_SOURCE_CAPABILITIES = {
+    "plot_line": "read_plotlines", "plot_node": "read_story_graph",
+    "plot_edge": "read_story_graph", "story_event": "read_timeline",
+}
+STORY_CONTEXT_TYPES = tuple(STORY_SOURCE_CAPABILITIES)
 _CHARACTER_PRIVATE_FIELDS = (
     "content", "notes", "character_profile", "jung", "bazi", "ocean",
 )
@@ -29,6 +35,12 @@ _FORESHADOW_CHAPTER_FIELDS = (
     "planned_resolution_chapter", "actual_resolution_chapter_id", "actual_resolution_chapter",
     "latest_completed_chapter_id", "latest_completed_position", "is_overdue",
 )
+
+
+def story_capabilities(capabilities: set[str]) -> set[str]:
+    if "read_story_graph" in capabilities:
+        return set(STORY_SOURCE_CAPABILITIES.values())
+    return capabilities.intersection(STORY_SOURCE_CAPABILITIES.values())
 
 
 def validate_capability_values(values: list[str]) -> list[str]:
@@ -49,8 +61,9 @@ def profile_capabilities(profile: dict) -> set[str]:
     return {value for value in values if isinstance(value, str) and value in _CAPABILITY_SET}
 
 
-def filter_agent_context(sources: list[dict], capabilities: set[str]) -> list[dict]:
+def filter_agent_context(sources: list[dict], capabilities: set[str], *, include_story: bool = True) -> list[dict]:
     filtered = []
+    story = story_capabilities(capabilities) if include_story else set()
     for source in sources if isinstance(sources, list) else []:
         if not isinstance(source, dict) or not isinstance(source.get("content"), dict):
             continue
@@ -80,7 +93,7 @@ def filter_agent_context(sources: list[dict], capabilities: set[str]) -> list[di
                 filtered_content.pop("plot_node_ids", None)
                 filtered_content.pop("plot_line_ids", None)
         elif source_type in STORY_CONTEXT_TYPES:
-            permitted = "read_story_graph" in capabilities
+            permitted = STORY_SOURCE_CAPABILITIES[source_type] in story
             filtered_content = content
         elif source_type == "entity":
             if content.get("kind") == "角色":
@@ -138,7 +151,7 @@ def capabilities_for_context(sources: list[dict]) -> set[str]:
             if "plot_node_ids" in content or "plot_line_ids" in content:
                 capabilities.add("read_story_graph")
         elif source_type in STORY_CONTEXT_TYPES:
-            capabilities.add("read_story_graph")
+            capabilities.add(STORY_SOURCE_CAPABILITIES[source_type])
         elif source_type == "entity":
             if content.get("kind") == "角色":
                 capabilities.add("read_characters")

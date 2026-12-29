@@ -1,5 +1,6 @@
 """Collect only explicitly selected plot lines and ordered story events for a run."""
 from collections import defaultdict
+from collections.abc import Iterable
 from typing import Any
 
 from fastapi import HTTPException
@@ -11,6 +12,8 @@ from backend.app.models import StoryEvent, StoryPlotEdge, StoryPlotLine, StoryPl
 from backend.app.schemas.plot import PlotEdgeUpdate, PlotLineUpdate, PlotNodeUpdate
 from backend.app.schemas.story_context import StoryContextSelection, StoryTimeRange, StoryTimeValue
 from backend.app.schemas.timelines import StoryEventUpdate
+from backend.app.services.agent_capabilities import STORY_CONTEXT_TYPES, profile_capabilities, story_capabilities
+from backend.app.services.agent_configuration import configuration_digest
 
 
 class _EventContent(StoryEventUpdate):
@@ -25,6 +28,77 @@ _SOURCES: dict[str, tuple[str, type[BaseModel]]] = {
     "plot_edge": ("剧情连线", PlotEdgeUpdate),
     "story_event": ("故事事件", _EventContent),
 }
+
+
+def _required_access(selection: dict) -> dict[str, str]:
+    required = {}
+    if selection.get("plot_line_ids"):
+        required["read_plotlines"] = "剧情线概览"
+        if selection["include_plot_graph"]:
+            required["read_story_graph"] = "剧情节点与连线"
+    if selection.get("time_range") is not None:
+        required["read_timeline"] = "时间段事件"
+    return required
+
+
+def freeze_story_access(preview: dict, snapshots: Iterable[dict], provider_ids: set[str] | frozenset[str],
+                        workspace_key: bool, expected: dict[str, int] | None) -> dict[str, int]:
+    required = _required_access(preview["selection"])
+    recipients = {}
+    covered: set[str] = set()
+    for profile in snapshots:
+        provider = profile["provider"]
+        has_model = provider["id"] in provider_ids if provider else workspace_key
+        access = story_capabilities(profile_capabilities(profile)).intersection(required)
+        profile["story_recipient"] = has_model and bool(access)
+        if profile["story_recipient"]:
+            recipients[profile["id"]] = profile["revision"]
+            covered.update(access)
+    missing = [label for grant, label in required.items() if grant not in covered]
+    if missing:
+        raise HTTPException(403, f"未发送剧情资料：没有同时配置可用模型密钥且获准读取{'、'.join(missing)}的参与档案。")
+    if expected is not None and expected != recipients:
+        raise HTTPException(409, "剧情资料接收档案或版本已变化，请刷新并核对接收范围。")
+    return recipients
+
+
+def check_story_access(run: dict) -> None:
+    preview = run.get("context") or {}
+    selection = preview.get("selection") or {}
+    sources = run["_context_payload"]
+    story = [item for item in sources if item.get("type") in STORY_CONTEXT_TYPES]
+    recipients = run.get("_story_recipients")
+    required = _required_access(selection)
+    if not required and not story and "story_snapshot" not in preview and recipients is None:
+        return
+    if (not required or not story or run["mode"] != "model" or run["is_proposal_review"]
+            or type(selection.get("include_plot_graph")) is not bool
+            or not isinstance(recipients, dict) or not recipients
+            or any(type(revision) is not int or revision < 1 for revision in recipients.values())
+            or preview.get("story_snapshot") != configuration_digest([run["novel_id"], selection, sources])):
+        raise ValueError("剧情资料快照不完整。")
+    lines = [item["id"] for item in story if item["type"] == "plot_line"]
+    has_events = any(item["type"] == "story_event" for item in story)
+    if (lines != selection["plot_line_ids"] or has_events != (selection["time_range"] is not None)
+            or (selection["include_plot_graph"] and not lines)
+            or (not selection["include_plot_graph"] and any(item["type"] in ("plot_node", "plot_edge") for item in story))):
+        raise ValueError("剧情资料与选择范围不一致。")
+    covered: set[str] = set()
+    actual = {}
+    for task in run["tasks"]:
+        profile = task.get("_agent_profile_config")
+        if profile is None:
+            continue
+        if profile.get("story_recipient") is not (profile["id"] in recipients):
+            raise ValueError("剧情接收范围未冻结。")
+        if profile["story_recipient"]:
+            access = story_capabilities(profile_capabilities(profile)).intersection(required)
+            if not access or type(profile["revision"]) is not int:
+                raise ValueError("剧情接收范围已变化。")
+            actual[profile["id"]] = profile["revision"]
+            covered.update(access)
+    if actual != recipients or set(required) != covered:
+        raise ValueError("剧情资料缺少有效的接收档案。")
 
 
 def _bounds(low: int | None, high: int | None) -> dict[str, int] | None:
@@ -63,7 +137,7 @@ def _candidate(kind: str, title: str, row: RowMapping, **extra: Any) -> _Record:
     }
 
 
-def _plot_candidates(session: Session, novel_id: str, line_ids: list[str]) -> list[_Record]:
+def _plot_candidates(session: Session, novel_id: str, line_ids: list[str], include_graph: bool) -> list[_Record]:
     line, link, node, edge = StoryPlotLine, StoryPlotNodePlotLine, StoryPlotNode, StoryPlotEdge
     rows = session.execute(select(line.id, line.name, line.kind, line.description, line.revision).where(
         line.novel_id == novel_id, line.id.in_(line_ids),
@@ -72,6 +146,8 @@ def _plot_candidates(session: Session, novel_id: str, line_ids: list[str]) -> li
     if len(lines) != len(line_ids):
         raise HTTPException(422, "所选剧情线不存在或不属于当前作品。")
     candidates = [_candidate("plot_line", lines[key]["name"], lines[key]) for key in line_ids]
+    if not include_graph:
+        return candidates
 
     members = select(link.node_id, link.plot_line_id).where(
         link.novel_id == novel_id, link.plot_line_id.in_(line_ids),
@@ -117,7 +193,7 @@ def _event_candidates(session: Session, novel_id: str, period: StoryTimeRange) -
 def story_candidates(session: Session, novel_id: str, selection: StoryContextSelection) -> list[_Record]:
     candidates = []
     if selection.plot_line_ids:
-        candidates.extend(_plot_candidates(session, novel_id, selection.plot_line_ids))
+        candidates.extend(_plot_candidates(session, novel_id, selection.plot_line_ids, selection.include_plot_graph))
     if selection.time_range is not None:
         candidates.extend(_event_candidates(session, novel_id, selection.time_range))
     return candidates

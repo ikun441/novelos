@@ -71,6 +71,10 @@ CHECKS: dict[str, CheckDefinition] = {
             "backend.test_agent_tools.AgentToolTests",
         ),
     },
+    "agent-story-access": {
+        "title": "剧情线、节点与事件的分域授权及续跑隔离",
+        "targets": ("backend.test_agent_story_access.AgentStoryAccessTests",),
+    },
 }
 
 LIMITATIONS = (

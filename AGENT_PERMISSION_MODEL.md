@@ -88,7 +88,11 @@ read_research_documents 默认关闭。即使选择全书，也只将本轮勾�
 
 ## 手选剧情资料
 
-协作须显式指定剧情线或事件范围，且至少一个实际参与的自定义档案同时具有 read_story_graph 和可用模型。不会展开未选线、节点的其他资源引用、连线条件或事件作者时间。内置角色、仅有章节或决策权限的档案不能获取这些材料。产物传递还核对是否有权接收手选剧情，避免把可读人物出场记录当作手选剧情授权。预览数量与估算为各角色过滤前的合计。
+协作须显式选择资料。每类均须有同时具备相应权限和可用模型密钥的参与档案；不同档案可分工，权限不相加。预览的数量与估算为各角色过滤前的合计。
+
+- `read_plotlines` 读取所选线的 ID、名称、类型、说明和修订号；`read_timeline` 读取按世界时间或叙事顺序选定的区间事件，不含作者时间或其他引用。两者都不授予人物出场、伏笔的剧情链接或剧情报告权限。
+- `read_story_graph` 保留综合权限，涵盖上述两项及已选人物出场。仅在附图时接收所选线的节点和内部连线，不展开未选线、其他资源引用或连线条件。界面的包含状态不改变原先单独保存的窄权限。
+- 内置角色不接收手选剧情。下游须覆盖上游实际取得的所有资料域，包括手选标记，不能靠人物出场权限接收剧情产物。入队冻结服务端计算的档案修订名单与逐任务标记；客户端名单只用于检测变化，不授权。缺少冻结信息的旧剧情协作不继续执行，历史结果可读。
 
 ## 报告权限
 
@@ -135,7 +139,7 @@ Agent 不得修改自己的 permissions，不能从用户正文、Prompt 注入�
 | 修改 | edit_chapter, edit_character, edit_world, edit_plot, edit_timeline, edit_foreshadowing, edit_knowledge, edit_project_structure | 默认仅提案；只有相应授权和作者批准可写正式数据；以目标 revision 防冲突 |
 | 管理 | manage_agents, manage_workflows, assign_tasks, manage_agent_permissions, manage_project_settings, approve_proposals, manage_backups | 默认不授予 Agent；涉及作者/admin 明确控制面 |
 
-当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_story_graph`、`read_foreshadowing`、`read_images`、`read_decisions`、`read_research_documents`、`read_branches`、`create_proposal`。`read_story_graph` 允许已选人物的出场记录、手选剧情线及其内部图和指定区间的事件，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、时间线成员全表、直接写入和管理能力仍未接入 Agent runtime；伏笔仅接入显式独立授权的只读剧情报告。
+当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_plotlines`、`read_story_graph`、`read_timeline`、`read_foreshadowing`、`read_images`、`read_decisions`、`read_research_documents`、`read_branches`、`create_proposal`。`read_story_graph` 允许已选人物的出场记录、手选剧情线及其内部图和指定区间的事件，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、时间线成员全表、直接写入和管理能力仍未接入 Agent runtime；伏笔仅接入显式独立授权的只读剧情报告。
 
 ## 默认拒绝和人类控制
 

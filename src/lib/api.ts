@@ -583,6 +583,7 @@ export type RunCreateRequest = {
   agent_profile_ids: Partial<Record<AgentRole, string>>;
   context: RunContextSelection;
   expected_story_snapshot?: string;
+  expected_story_recipients?: Record<string, number>;
   task_memories?: RunTaskMemory[];
   tool_request?: RunToolRequest;
   images: Array<{ data_url: string }>;

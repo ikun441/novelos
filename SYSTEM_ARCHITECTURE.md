@@ -1,5 +1,11 @@
 # NovelOS 系统架构
 
+## 剧情取材与接收范围
+
+story_context 的取材器先按作品和选择读取剧情线；关闭附图时不查询归属、节点和连线。区间事件独立收集。run_context 对实际纳入材料和规范化选择生成预览摘要。前端 storyRecipientsFor 从可用档案推导三类名单，入队时 freeze_story_access 独立计算并核对档案版本。客户端不能借名单增加权限。
+
+派发、重试、收稿和续跑均核对冻结范围与档案配置。agent_capabilities 按实际发送的材料标记概览、图和事件数据域；agent_runtime 另加手选剧情标记，分别过滤每个任务的资料和依赖产物。手选剧情沿用入队材料，不在续跑时改用后来新增的节点或事件。
+
 ## 单轮提案工具的数据流
 
 协作面板 agent-proposal-tool.tsx 基于预览交集和修订号收集作者确认。RunCreate 校验单一 tool_request，运行仓库在入队事务内由 agent_tools.bind_tool 核对注册策略并建立 ToolPermit，绑定书、run、任务、档案、团队、模型配置、目标和参考资料。库中授权元数据不能单独恢复进程内许可。

@@ -223,6 +223,9 @@ POST /api/novels/{novel_id}/plot-graph/edge-operations 接收 expected（node_re
 
 ## 剧情与事件上下文
 
+- context-preview 请求体与 POST /api/runs 的 context 接受严格布尔 include_plot_graph。省略时为 true，保留原客户端按线取图行为；新界面显式传 false，勾选附图后才为 true。未选线时预览统一返回 false。改动此选择须使用新的预览摘要。
+- read_plotlines 只读手选线的概览；read_timeline 只读时间段内事件；read_story_graph 包含上述两项，并允许所选线的节点与内部连线。每类资料都须有获授权且配有模型密钥的参与档案，允许各类由不同档案接收；两个窄权限不能合成图权限。缺少授权返回 403；团队成员缺密钥或所选档案运行完全无模型时仍按原检查返回 400。
+- POST /api/runs 顶层可选 expected_story_recipients，格式为 {"档案ID": 正整数修订号}，1–64 项，修订号不超过 2⁵³−1。仅手选剧情时可传，重复使用同一档案只列一次；当前界面提交实际所选类别的接收档案并集。请求与服务端重新计算的名单或修订不符返回 409，不入队；旧客户端省略时仍由服务端计算并冻结。此字段不确认角色分工、团队修订、模型地址或账户。
 - GET /api/novels/{id}/context-options 返回 chapters、entities 及 story（plot_lines 和 ranges.world / ranges.narrative）。目录只含标识、名称、状态等元数据，轴范围为 {min,max} 或 null。作品不存在返回 404。
 - POST /api/novels/{id}/context-preview 可选查询参数 character_id，须与创建时的分析人物一致。请求体为上下文选择，plot_line_ids 为最多 30 个本书剧情线 ID，按首次出现去重。time_range 为 null 或 {axis: "world" | "narrative", start: 整数, end: 整数}，两端包含，范围 ±10⁹，起点不大于终点。selected 模式可以只选剧情材料。跨书、空区间或提案复核混入剧情均为 422。
 - 响应 available 为目录，preview 列出来源、排除原因、字符数、估算 token 和可运行状态，不返回正文。手选剧情且未超限时返回 preview.story_snapshot。POST /api/runs 在请求顶层原样提交 expected_story_snapshot，context 仍为选择对象；丢失或已变化返回 409，超量为 413。无剧情的旧请求无需该字段。无获授权的可用角色不得调度。

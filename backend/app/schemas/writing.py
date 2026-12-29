@@ -766,6 +766,10 @@ class RunCreate(BaseModel):
     agent_profile_ids: dict[Literal["planner", "world", "writer", "editor"], str] = Field(default_factory=dict, max_length=4)
     context: RunContextSelection = Field(default_factory=RunContextSelection)
     expected_story_snapshot: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    expected_story_recipients: dict[
+        Annotated[str, Field(min_length=1, max_length=120)],
+        Annotated[int, Field(strict=True, ge=1, le=2**53 - 1)],
+    ] | None = Field(default=None, min_length=1, max_length=64)
     images: list[RunImage] = Field(default_factory=list, max_length=3)
     task_memories: list[RunTaskMemory] = Field(default_factory=list, max_length=64, strict=True, repr=False)
     tool_request: RunToolRequest | None = None
@@ -787,6 +791,8 @@ class RunCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_run_options(self):
+        if self.expected_story_recipients is not None and not self.context.has_story_selection:
+            raise ValueError("没有手选剧情资料时不可指定接收档案。")
         if not self.team_id and "team_parallel" in self.model_fields_set:
             raise ValueError("仅使用 Agent 团队时可以指定并行执行选项。")
         if self.tool_request:
