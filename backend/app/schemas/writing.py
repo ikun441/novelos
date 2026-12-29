@@ -721,6 +721,24 @@ class RunContextSelection(StoryContextSelection):
         return values
 
 
+class RunTaskMemory(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    profile_id: str = Field(min_length=1, max_length=120, strict=True)
+    profile_revision: int = Field(ge=1, le=2**53 - 1, strict=True)
+    role: Literal["planner", "world", "writer", "editor"] | None = None
+    team_revision: int | None = Field(default=None, ge=1, le=2**53 - 1, strict=True)
+    recipient_digest: str = Field(strict=True, pattern=r"^[0-9a-f]{64}$")
+    content: str = Field(min_length=1, max_length=2000, strict=True, repr=False)
+
+    @field_validator("content")
+    @classmethod
+    def clean_content(cls, value: str) -> str:
+        if not value.strip() or "\x00" in value:
+            raise ValueError("任务记忆不能为空或包含无效字符。")
+        return value.strip()
+
+
 class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -734,6 +752,7 @@ class RunCreate(BaseModel):
     context: RunContextSelection = Field(default_factory=RunContextSelection)
     expected_story_snapshot: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     images: list[RunImage] = Field(default_factory=list, max_length=3)
+    task_memories: list[RunTaskMemory] = Field(default_factory=list, max_length=64, strict=True, repr=False)
 
     @field_validator("agent_profile_ids")
     @classmethod
@@ -754,6 +773,23 @@ class RunCreate(BaseModel):
     def validate_run_options(self):
         if not self.team_id and "team_parallel" in self.model_fields_set:
             raise ValueError("仅使用 Agent 团队时可以指定并行执行选项。")
+        if self.task_memories:
+            if self.character_id or sum(len(item.content) for item in self.task_memories) > 8000:
+                raise ValueError("任务记忆仅用于普通协作，每轮总计最多 8000 字。")
+            targets = set()
+            for item in self.task_memories:
+                if not item.profile_id.strip():
+                    raise ValueError("任务记忆需要有效档案。")
+                if self.team_id:
+                    if item.role is not None or item.team_revision is None:
+                        raise ValueError("团队任务记忆需要团队版本，不可指定固定角色。")
+                elif (not item.role or item.team_revision is not None or item.role not in self.roles
+                      or self.agent_profile_ids.get(item.role) != item.profile_id):
+                    raise ValueError("任务记忆仅可发送给本次选定的角色档案。")
+                target = item.role or item.profile_id
+                if target in targets:
+                    raise ValueError("同一任务只能附带一份任务记忆。")
+                targets.add(target)
         _validate_image_total(self.images, "本次协作")
         return self
 

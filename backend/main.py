@@ -349,10 +349,10 @@ def local_analysis(role, novel, chapters, entities, prompt, character_domains=No
     return f"## 文稿体检\n\n- 正文总字数：{words(content):,}\n- 自然段：{len(paragraphs)}\n- 句子：{len(sentences)}\n- 超过 60 字的长句：{len(long_sentences)}\n- 完全重复的长句：{len(repeats)}\n\n### 建议复查\n\n" + ("\n".join(f"- {sentence[:100]}" for sentence in long_sentences[:5]) or "未发现过长句子，当前段落较为轻盈。") + "\n\n本地体检使用实际文本统计。文学风格与情节逻辑的深入审校需连接模型。"
 
 
-def schedule_run(run_id, images=None):
+def schedule_run(run_id, images=None, *, task_memory=None):
     worker = asyncio.create_task(execute_run(
         run_id, unit_of_work, settings_data, ROLES, local_analysis, generate_text,
-        images=images, secret_store=SECRET_STORE,
+        images=images, secret_store=SECRET_STORE, task_memory=task_memory,
     ))
     WORKERS.add(worker)
     worker.add_done_callback(WORKERS.discard)
@@ -390,7 +390,7 @@ async def create_run(payload: RunCreate):
             raise HTTPException(400, "发送图片需要先在设置中配置模型服务。")
         if (payload.agent_profile_ids or payload.team_id) and mode != "model":
             raise HTTPException(400, "使用 Agent 档案或团队运行前，请先在设置中配置并测试模型服务。")
-        result = work.runs.create(payload, mode, settings, available_provider_ids=available_provider_ids)
+        result, task_memory = work.runs.enqueue(payload, mode, settings, available_provider_ids=available_provider_ids)
         if payload.images or payload.context.decision_ids or payload.context.has_story_selection:
             tasks = work.runs.view(result["id"], include_context_payload=True)["tasks"]
             if payload.images and not any(task_is_eligible(task, workspace_has_key, "read_images") for task in tasks):
@@ -401,7 +401,11 @@ async def create_run(payload: RunCreate):
                 task_is_eligible(task, workspace_has_key, "read_story_graph") for task in tasks
             ):
                 raise HTTPException(403, "未发送剧情资料：没有同时配置可用模型密钥且获准读取剧情图的参与角色。")
-    schedule_run(result["id"], [image.data_url for image in payload.images])
+    attachments = [image.data_url for image in payload.images]
+    if task_memory:
+        schedule_run(result["id"], attachments, task_memory=task_memory)
+    else:
+        schedule_run(result["id"], attachments)
     return result
 
 

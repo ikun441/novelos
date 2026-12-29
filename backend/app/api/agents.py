@@ -4,7 +4,7 @@ from fastapi.responses import Response
 
 from backend.app.schemas.agents import (
     AgentAvatarUpdate, AgentProfileCreate, AgentProfileRecord, AgentProfileUpdate,
-    AgentProjectMemoryRecord, AgentProjectMemoryUpdate,
+    AgentMemoryDestination, AgentProjectMemoryRecord, AgentProjectMemoryUpdate,
 )
 from backend.app.services.profile import normalize_avatar
 
@@ -38,6 +38,12 @@ def agent_profiles_router(unit_of_work_factory):
     ):
         with unit_of_work_factory() as work:
             return work.agents.update(profile_id, payload, novel_id)
+
+    @router.get("/{profile_id}/memory-recipient", response_model=AgentMemoryDestination)
+    def memory_recipient(profile_id: str, response: Response, novel_id: str = Query(min_length=1, max_length=120)):
+        response.headers["Cache-Control"] = "no-store"
+        with unit_of_work_factory() as work:
+            return work.agents.memory_destination(profile_id, novel_id)
 
     @router.get("/{profile_id}/project-memory", response_model=AgentProjectMemoryRecord)
     def project_memory(profile_id: str, response: Response, novel_id: str = Query(min_length=1, max_length=120)):

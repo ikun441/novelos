@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.app.models import AgentProfile, AgentProvider, AgentTeam, AgentTeamMember, Chapter, Entity, Novel, Run, Setting, Task, WritingLog
 from backend.app.repositories.agent_project_memory import check_project_memory, freeze_project_memory, reconcile_recipients
+from backend.app.repositories.agent_task_memory import bind_task_memory, check_task_memory
 from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import record_values
 from backend.app.schemas.writing import RunContextSelection
@@ -97,17 +98,19 @@ class RunRepository:
         team_snapshot = context_data.get("agent_team")
         result["agent_team"] = team_snapshot if isinstance(team_snapshot, dict) else None
         result["is_proposal_review"] = context_data.get("proposal_review") is True
+        result["task_memory_requested"] = "task_memory_targets" in context_data
         result["team_parallel"] = isinstance(team_snapshot, dict) and team_snapshot.get("team_parallel") is True
         if include_context_payload:
             result["_context_payload"] = context_data.get("included", [])
             result["_workspace_model_config"] = context_data.get("workspace_model")
             result["_project_memory_grants"] = context_data.get("project_memory_grants", {})
+            result["_task_memory_targets"] = context_data.get("task_memory_targets", [])
         result["resumed_as_id"] = self.session.scalar(select(Run.id).where(
             Run.resumed_from_id == run.id
         ))
         result["can_resume"] = bool(
             run.status == "interrupted" and run.recovery_supported
-            and not run.images_requested and not run.applied and not result["resumed_as_id"]
+            and not run.images_requested and not result["task_memory_requested"] and not run.applied and not result["resumed_as_id"]
         )
         tasks = []
         for task in sorted(run.tasks, key=lambda item: item.position):
@@ -145,7 +148,19 @@ class RunRepository:
 
     def create(self, payload, mode, model_settings=None, *, review_suggestion=None, review_reason=None,
                available_provider_ids=frozenset()):
+        if payload.task_memories:
+            raise HTTPException(422, "含任务记忆时必须通过协作入口派发。")
+        result, _ = self.enqueue(
+            payload, mode, model_settings, review_suggestion=review_suggestion, review_reason=review_reason,
+            available_provider_ids=available_provider_ids,
+        )
+        return result
+
+    def enqueue(self, payload, mode, model_settings=None, *, review_suggestion=None, review_reason=None,
+                available_provider_ids=frozenset()):
         character_id = getattr(payload, "character_id", None)
+        if payload.task_memories and (mode != "model" or character_id is not None or review_suggestion is not None):
+            raise HTTPException(403, "任务记忆仅用于固定角色或团队模型协作。")
         if character_id:
             character = self.session.get(Entity, character_id)
             if character is None or character.kind != "角色" or character.novel_id != payload.novel_id:
@@ -352,13 +367,23 @@ class RunRepository:
         run = Run(
             id=self.identifier("run"), novel_id=payload.novel_id, character_id=character_id,
             prompt=payload.prompt, mode=mode, status="queued", images_requested=bool(payload.images),
-            recovery_supported=not payload.images and (mode == "local" or model_settings is not None),
+            recovery_supported=not (payload.images or payload.task_memories) and (mode == "local" or model_settings is not None),
             created_at=stamp, updated_at=stamp,
             context_json=json.dumps(context_data, ensure_ascii=False, separators=(",", ":")),
             tasks=tasks,
         )
         self.session.add(run)
         self.session.flush()
+        batch = None
+        if payload.task_memories:
+            internal = self.view(run, include_context_payload=True)
+            batch = bind_task_memory(internal, payload, available_provider_ids, bool((model_settings or {}).get("api_key")))
+            context_data["task_memory_targets"] = sorted(task_id for task_id, _ in batch.entries)
+            run.context_json = json.dumps(context_data, ensure_ascii=False, separators=(",", ":"))
+            try:
+                check_task_memory(self.session, self.view(run, include_context_payload=True), batch)
+            except (KeyError, TypeError, ValueError, AttributeError) as error:
+                raise HTTPException(409, "角色、团队或模型接收端已变化，请重新核对任务记忆后再启动。") from error
         self.audit.record("run.created", "run", run.id, {
             "novel_id": payload.novel_id, "mode": mode, "roles": [task.role for task in tasks],
             "character_id": character_id,
@@ -371,7 +396,7 @@ class RunRepository:
             "agent_team": ({"team_id": team.id, "revision": team.revision,
                             "team_parallel": payload.team_parallel} if team else None),
         })
-        return self.view(run)
+        return self.view(run), batch
 
     def _transition(self, run_id, expected, status, action):
         changed = affected_rows(self.session.execute(update(Run).where(
@@ -481,7 +506,7 @@ class RunRepository:
             raise HTTPException(404, "当前作品中不存在此协作。")
         original_view = self.view(original, include_context_payload=True)
         if not original_view["can_resume"]:
-            raise HTTPException(409, "此协作无法继续：仅支持本版新建、无图片且尚未续跑的中断记录。")
+            raise HTTPException(409, "此协作无法继续：仅支持无图片、无临时任务记忆且尚未续跑的可恢复中断记录。")
         active = self.session.scalar(select(Run.id).where(
             Run.novel_id == novel_id, Run.status.in_(("queued", "running"))
         ).limit(1))
@@ -616,7 +641,7 @@ class RunRepository:
             if (profile.provider_id and provider is None) or frozen["provider"] != expected_provider:
                 raise ValueError("Agent Provider 与冻结配置不一致。")
 
-    def authorize_run(self, run_id, frozen, task_id=None):
+    def authorize_run(self, run_id, frozen, task_id=None, *, task_memory=None):
         locked = affected_rows(self.session.execute(update(Run).where(
             Run.id == run_id, Run.status == "running"
         ).values(updated_at=Run.updated_at).execution_options(synchronize_session=False)))
@@ -627,6 +652,7 @@ class RunRepository:
         try:
             if any(current.get(key) != frozen.get(key) for key in (
                 "novel_id", "agent_team", "mode", "is_proposal_review", "_project_memory_grants", "_workspace_model_config",
+                "task_memory_requested", "_task_memory_targets",
             )):
                 raise ValueError("运行授权快照已变化。")
             original_tasks = {task["id"]: task for task in frozen["tasks"]}
@@ -640,6 +666,7 @@ class RunRepository:
                    for task in self.get(run_id).tasks):
                 raise ValueError("任务授权快照无效。")
             check_project_memory(self.session, current)
+            check_task_memory(self.session, current, task_memory)
             if team_dependencies(current):
                 self._check_team_recovery(current)
             else:

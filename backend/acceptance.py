@@ -50,6 +50,13 @@ CHECKS: dict[str, CheckDefinition] = {
             "backend.test_agent_project_memory.ProjectMemoryRuntimeTests",
         ),
     },
+    "task-memory": {
+        "title": "一次性任务记忆、角色隔离与中断保护",
+        "targets": (
+            "backend.test_agent_task_memory.TaskMemoryContractTests",
+            "backend.test_agent_task_memory.TaskMemoryTests",
+        ),
+    },
 }
 
 LIMITATIONS = (

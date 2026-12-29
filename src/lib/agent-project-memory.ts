@@ -5,9 +5,17 @@ export type ProjectMemory = MemoryDraft & { revision: number; recipient: MemoryR
 
 export const projectMemoryLimit = 4000;
 
-export function projectMemoryPath(scope: MemoryScope) {
+function memoryPath(scope: MemoryScope, resource: "project-memory" | "memory-recipient") {
   if (!scope.novelId || !scope.profileId) throw new Error("请先选择作品和 Agent 档案。");
-  return `/agent-studio/agents/${encodeURIComponent(scope.profileId)}/project-memory?novel_id=${encodeURIComponent(scope.novelId)}`;
+  return `/agent-studio/agents/${encodeURIComponent(scope.profileId)}/${resource}?novel_id=${encodeURIComponent(scope.novelId)}`;
+}
+
+export function projectMemoryPath(scope: MemoryScope) {
+  return memoryPath(scope, "project-memory");
+}
+
+export function memoryRecipientPath(scope: MemoryScope) {
+  return memoryPath(scope, "memory-recipient");
 }
 
 export function memoryProblem(draft: MemoryDraft, canEnable: boolean) {
@@ -47,12 +55,17 @@ export function memoryUpdate(draft: MemoryDraft, saved: ProjectMemory, profileRe
   };
 }
 
-export function checkedProjectMemory(scope: MemoryScope, value: unknown, expected?: ReturnType<typeof memoryUpdate>): ProjectMemory {
-  const record = value as Partial<ProjectMemory> & { profile_id?: string; novel_id?: string; profile_revision?: number };
+export function checkedMemoryDestination(scope: MemoryScope, value: unknown) {
+  const record = value as { profile_id?: string; novel_id?: string; profile_revision?: number; recipient?: unknown };
   if (!record || record.novel_id !== scope.novelId || record.profile_id !== scope.profileId
     || record.profile_revision !== scope.profileRevision) throw new Error("作品或 Agent 档案已变化，请刷新档案后核对。");
+  return checkedRecipient(record.recipient);
+}
+
+export function checkedProjectMemory(scope: MemoryScope, value: unknown, expected?: ReturnType<typeof memoryUpdate>): ProjectMemory {
+  const recipient = checkedMemoryDestination(scope, value);
+  const record = value as Partial<ProjectMemory>;
   const { content, enabled, revision } = record;
-  const recipient = checkedRecipient(record.recipient);
   if (typeof content !== "string" || typeof enabled !== "boolean" || typeof revision !== "number"
     || !Number.isSafeInteger(revision) || revision < 0 || (revision === 0 && (content || enabled))
     || (enabled && !recipient) || memoryProblem({ content, enabled }, true)) throw new Error("作品记忆数据无效，请重新载入核对。");

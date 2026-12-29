@@ -1,5 +1,15 @@
 # NovelOS API 规范与现状
 
+## 一次性任务记忆
+
+GET /api/agent-studio/agents/{profile_id}/memory-recipient?novel_id=… 只返回 novel_id、profile_id、profile_revision 与下节定义的 recipient，不读取作品记忆原文。成功响应 no-store；作品不存在或档案不适用于本书返回 404。
+
+POST /api/runs 可选 task_memories，默认为空数组。每条必须有 profile_id、profile_revision（严格正整数）、recipient_digest（核对过的接收端摘要）、content（非空，去首尾空白，拒绝 NUL，输入不超过 2000 个 Unicode 码点）。每轮至多 64 项，去空白后总计不超过 8000 个码点。固定角色另传 role，须与 roles 和 agent_profile_ids 相符；团队另传 team_revision，profile_id 须属于指定团队。一个任务只接受一条，不能同时指定角色和团队版本。
+
+仅支持有可用模型密钥且具备 read_project 的参与档案。请求无可用模型返回 400，接收者未授权返回 403，版本或接收端冲突返回 409，字段或目标不合要求返回 422。拒绝不会部分入队；客户端应保留草稿、刷新并再次请作者确认，不可自动重发。
+
+公开 run 以 task_memory_requested 表示本轮是否附带一次性记忆，不证明请求已送达；不返回原文、目标清单或摘要。原文只在进程内随目标任务及本轮重试使用；这类运行不支持中断续跑。模型生成结果可能复述参考，仍按常规保存。
+
 ## Agent 作品记忆
 
 GET /api/agent-studio/agents/{profile_id}/project-memory?novel_id=… 仅返回指定作品和适用档案的一条记录：novel_id、profile_id、profile_revision、revision、content、enabled、updated_at、recipient。未填写时返回空文本、false、revision 0、空时间，不新建记录。GET/PUT 成功响应均为 Cache-Control: no-store，档案列表和普通详情不返回笔记。
@@ -90,7 +100,7 @@ GET /api/runs/{id} 可读到 failed 状态与脱敏任务 error：提示授权�
 
 ## 团队中断续跑（v1.7.19）
 
-POST /api/runs/{id}/resume 沿用 novel_id 与 confirm_retry，确认仅接受 JSON true，1 或字符串均 422。合格的新建无图团队 run 与固定角色 run 均可显式恢复；历史 recovery_supported=false、带图、非中断或已续跑记录仍 409。恢复沿用冻结材料与模型配置，不使用当前输入框草稿。
+POST /api/runs/{id}/resume 沿用 novel_id 与 confirm_retry，确认仅接受 JSON true，1 或字符串均 422。合格的新建无图团队 run 与固定角色 run 均可显式恢复；历史 recovery_supported=false、带图、带一次性任务记忆、非中断或已续跑记录仍 409。恢复沿用冻结材料与模型配置，不使用当前输入框草稿。
 
 团队恢复额外核对当前本书团队、revision/负责人、成员集合/职责/位置/依赖、档案启用/范围/指令/参数/能力/版本及完整 Provider 冻结元数据；损坏依赖、非法已执行状态或来源变化均 409。待执行模型任务仍须密钥可用。作品互斥与唯一 resumed_from_id 防止重复恢复，失败事务不留下新 run、任务或审计。
 
@@ -453,7 +463,7 @@ GET /api/audit-events?novel_id=...&limit=50&before=...&before_id=...。limit 为
 | POST /api/characters/{id}/state-suggestions/{suggestion_id}/accept、/dismiss | 采纳或忽略结构化 Agent 状态建议；过期 revision 不可直接采纳 |
 | GET/POST /api/characters/{id}/knowledge、/appearances；GET/POST /api/novels/{id}/character-relationships；PUT/DELETE 对应记录路径 | 人物认知、出场、关系 CRUD；提供 revision 保护和历史记录/恢复端点 |
 | PUT /api/settings；POST /api/settings/test | 模型设置及连通性测试；设置包括 `base_url`、`model`、`api_format`、`streaming`、`daily_goal`，API Key 单独保存 |
-| POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply、/resume | 创建、查询、取消、采用角色任务；合格的本版无图片中断 run 可由作者显式确认后续跑为独立 run，旧记录默认不可恢复。请求 `agent_profile_ids` 是固定角色名到已启用档案 ID 的映射；可选 `images` 最多 3 项，每项为 PNG/JPEG/WebP 的 `data_url`，单张 2 MiB、总量 6 MiB，且需配置模型 API。图片只随本次模型调用传递，不落库、不回显且不进入备份。返回任务只含档案 ID/name/role/revision，完整 prompt/model 参数仅保存在任务快照并供服务执行；团队传 team_id，不传 roles 和 agent_profile_ids；仅团队可传严格布尔 team_parallel，默认 false、开启后最多 4 项并发。
+| POST /api/runs；GET /api/runs/{id}；POST /api/runs/{id}/cancel、/apply、/resume | 创建、查询、取消、采用角色任务；不含图片和任务记忆的合格中断 run 可由作者显式确认后续跑为独立 run，旧记录默认不可恢复。请求 `agent_profile_ids` 是固定角色名到已启用档案 ID 的映射；可选 `images` 最多 3 项，每项为 PNG/JPEG/WebP 的 `data_url`，单张 2 MiB、总量 6 MiB，且需配置模型 API。图片只随本次模型调用传递，不落库、不回显且不进入备份。返回任务只含档案 ID/name/role/revision，完整 prompt/model 参数仅保存在任务快照并供服务执行；团队传 team_id，不传 roles 和 agent_profile_ids；仅团队可传严格布尔 team_parallel，默认 false、开启后最多 4 项并发。
 | GET /api/novels/{id}/proposal-sources；GET /api/novels/{id}/proposals；POST /api/novels/{id}/chapters/{chapter_id}/proposals；GET /api/proposals/{id} | 列出当前作品可作为提案来源的已完成模型 `writer` 任务；创建/读取逐项章节提案。创建校验任务、证据和目标章节归属及 `target_revision`，保留原正文快照与建议正文。
 | GET /api/novels/{id}/proposal-inbox；GET /api/novels/{id}/proposals/{proposal_id} | 收件箱按 status、offset、limit（1–100）读取摘要和计数；详情带正文、当前稿和最新复核状态。 |
 | POST /api/proposals/{id}/reanalyses；POST /api/proposals/{id}/reanalyses/{run_id}/replacement | 提交 novel_id、target_revision，启动时可附 reason；来源 writer 重新分析返回 202，可按运行 ID 取消、显式恢复中断任务。仅最新完成结果且章节版本一致可创建替代提案（201），原提案转为 superseded，正文不变。 |
@@ -508,7 +518,7 @@ Provider 密钥保存于仓库根 `.env.local` 的派生环境变量名下，文
 
 协作详情通过 `can_resume`、`images_requested`、`resumed_from_id` 和 `resumed_as_id` 暴露恢复状态。续跑保留原 run 不变，复制其任务快照、冻结上下文与模型非敏感参数；已完成任务输出沿用，只有 interrupted 任务重新排队，原失败策略为 `continue` 的失败任务保留为失败而不重试。作品更新锁及 `resumed_from_id` 唯一约束阻止并发重复续跑；已有 queued/running run、作品/档案/Provider revision 变化、缺少剩余任务密钥或不安全任务状态返回 409，并回滚新 run 与审计。不存在或不属于作品的 run 返回 404。
 
-迁移前记录默认不可续跑；含图片的 run 不可续跑，因为图片只存在于原请求内存中。续跑不保存密钥，执行时从当前本机密钥存储读取；当前编辑器输入不加入恢复请求。UI 需提示原请求可能已由上游计费、重试可能再次计费，并要求作者确认。
+迁移前记录默认不可续跑；含图片或任务记忆的 run 不可续跑，因为这些材料只存在于运行时内存中。续跑不保存密钥，执行时从当前本机密钥存储读取；当前编辑器输入不加入恢复请求。UI 需提示原请求可能已由上游计费、重试可能再次计费，并要求作者确认。
 
 v1.4.19 已支持部分成功成果采用：只保存已完成且非空的任务输出，失败/跳过任务不混入笔记或章节草稿；没有成功产物时拒绝采用。v1.5.13 增加逐项 Proposal 审批基础；v1.5.14 接入真实复核与可选团队并行；v1.5.15 接入作品级持久化 DAG、条件/并行/审批节点、运行日志、暂停/恢复/取消、重试和重启中断恢复。
 

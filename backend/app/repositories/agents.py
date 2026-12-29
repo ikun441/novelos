@@ -159,14 +159,19 @@ class AgentProfileRepository:
     def reconcile_memory_recipients(self) -> None:
         reconcile_recipients(self.session, self.audit, self.now())
 
-    def project_memory(self, profile_id: str, novel_id: str) -> dict:
+    def memory_destination(self, profile_id: str, novel_id: str) -> dict:
         profile = self.get(profile_id, novel_id)
-        memory = self.session.get(AgentProjectMemory, (novel_id, profile_id), populate_existing=True)
-        recipient = current_recipient(self.session, novel_id, profile)
         return {
             "novel_id": novel_id, "profile_id": profile_id, "profile_revision": profile.revision,
-            "content": memory.content if memory else "", "enabled": consent_matches(memory, recipient),
-            "recipient": recipient,
+            "recipient": current_recipient(self.session, novel_id, profile),
+        }
+
+    def project_memory(self, profile_id: str, novel_id: str) -> dict:
+        destination = self.memory_destination(profile_id, novel_id)
+        memory = self.session.get(AgentProjectMemory, (novel_id, profile_id), populate_existing=True)
+        return {
+            **destination,
+            "content": memory.content if memory else "", "enabled": consent_matches(memory, destination["recipient"]),
             "revision": memory.revision if memory else 0, "updated_at": memory.updated_at if memory else None,
         }
 

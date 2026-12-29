@@ -463,6 +463,7 @@ export type Run = {
   status: string;
   applied: number;
   images_requested: boolean;
+  task_memory_requested: boolean;
   is_proposal_review: boolean;
   team_parallel: boolean;
   agent_team: Pick<AgentTeam, "id" | "name" | "revision" | "members" | "leader_profile_id"> | null;
@@ -551,6 +552,12 @@ export type RunContextSelection = StorySelection & {
   decision_ids: string[];
   research_documents: ResearchDocumentSelection[];
 };
+export type RunTaskMemory = {
+  profile_id: string;
+  profile_revision: number;
+  recipient_digest: string;
+  content: string;
+} & ({ role: AgentRole; team_revision?: never } | { team_revision: number; role?: never });
 export type RunCreateRequest = {
   novel_id: string;
   prompt: string;
@@ -558,6 +565,7 @@ export type RunCreateRequest = {
   agent_profile_ids: Partial<Record<AgentRole, string>>;
   context: RunContextSelection;
   expected_story_snapshot?: string;
+  task_memories?: RunTaskMemory[];
   images: Array<{ data_url: string }>;
   team_id?: string;
   team_parallel?: boolean;

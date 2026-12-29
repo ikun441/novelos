@@ -114,6 +114,13 @@ class MemoryRecipient(BaseModel):
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class AgentMemoryDestination(BaseModel):
+    novel_id: str
+    profile_id: str
+    profile_revision: int
+    recipient: MemoryRecipient | None
+
+
 class AgentProjectMemoryRecord(AgentProjectMemoryFields):
     novel_id: str
     profile_id: str

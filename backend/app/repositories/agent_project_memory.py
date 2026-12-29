@@ -10,7 +10,7 @@ from backend.app.services.agent_configuration import configuration_digest
 from backend.app.services.model_destination import memory_recipient, workspace_destination
 
 
-def _workspace(session):
+def current_workspace(session):
     return workspace_destination(dict(session.execute(select(Setting.key, Setting.value).where(
         Setting.key.in_(("base_url", "model", "api_format")),
     )).all()))
@@ -18,7 +18,7 @@ def _workspace(session):
 
 def current_recipient(session, novel_id, profile, workspace=None):
     if profile.provider_id is None:
-        destination = workspace or _workspace(session)
+        destination = workspace or current_workspace(session)
     else:
         provider = session.get(AgentProvider, profile.provider_id)
         if provider is None:
@@ -27,7 +27,7 @@ def current_recipient(session, novel_id, profile, workspace=None):
     return memory_recipient(novel_id, profile.id, profile.provider_id, profile.model, destination)
 
 
-def _snapshot_recipient(novel_id, snapshot, workspace):
+def snapshot_recipient(novel_id, snapshot, workspace):
     provider = snapshot.get("provider")
     if provider is not None and not isinstance(provider, dict):
         return None
@@ -47,7 +47,7 @@ def reconcile_recipients(session, audit, stamp, *criteria):
     ).where(AgentProjectMemory.enabled.is_(True), *criteria)).all()
     if not rows:
         return
-    workspace = _workspace(session)
+    workspace = current_workspace(session)
     for memory, profile in rows:
         if (profile.enabled and "read_project" in json.loads(profile.capabilities_json)
                 and consent_matches(memory, current_recipient(session, memory.novel_id, profile, workspace))):
@@ -79,7 +79,7 @@ def freeze_project_memory(session, novel_id, snapshots, sources, mode, restricte
     by_profile = {memory.profile_id: memory for memory in memories}
     for snapshot in snapshots:
         if snapshot["id"] in by_profile:
-            if not consent_matches(by_profile[snapshot["id"]], _snapshot_recipient(novel_id, snapshot, workspace)):
+            if not consent_matches(by_profile[snapshot["id"]], snapshot_recipient(novel_id, snapshot, workspace)):
                 raise HTTPException(409, "作品记忆的模型接收端已变化，请在团队工作室重新确认或关闭发送。")
             snapshot["project_memory_revision"] = by_profile[snapshot["id"]].revision
     return {profile_id: _binding(memory) for profile_id, memory in by_profile.items()}
@@ -105,7 +105,7 @@ def check_project_memory(session, run):
     )).all()
     if len(rows) != len(grants):
         raise ValueError("作品记忆已停用或删除。")
-    workspace = _workspace(session)
+    workspace = current_workspace(session)
     by_profile = {}
     for memory, profile in rows:
         if (profile.novel_id not in (None, novel_id)
@@ -119,7 +119,7 @@ def check_project_memory(session, run):
             "read_project" not in profile_capabilities(snapshot)
             or type(snapshot.get("project_memory_revision")) is not int
             or snapshot["project_memory_revision"] != by_profile[snapshot["id"]].revision
-            or not consent_matches(by_profile[snapshot["id"]], _snapshot_recipient(
+            or not consent_matches(by_profile[snapshot["id"]], snapshot_recipient(
                 novel_id, snapshot, run.get("_workspace_model_config"),
             ))
         ):

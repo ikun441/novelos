@@ -48,6 +48,8 @@ import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
 import { DecisionContext } from "@/components/decision-context";
+import { AgentTaskMemory } from "@/components/agent-task-memory";
+import { checkTaskReceipt, taskMemoryProblem, taskMemoryRequest, type TaskDraft, type TaskTarget } from "@/lib/agent-task-memory";
 import { ResearchContext } from "@/components/research-context";
 import { StoryContext } from "@/components/story-context";
 import { ContextPreview, useContextPreview } from "@/components/run-context-preview";
@@ -101,7 +103,7 @@ type View =
   | PlanningView;
 
 type AgentHubSection = "collaboration" | "studio";
-type AgentProfileOption = { id: string; novel_id: string | null; name: string; role: string; model: string | null; enabled: boolean; capabilities: string[]; provider_id: string | null };
+type AgentProfileOption = { id: string; revision: number; novel_id: string | null; name: string; role: string; model: string | null; enabled: boolean; capabilities: string[]; provider_id: string | null };
 type AgentProviderOption = { id: string; name: string; model: string; has_api_key: boolean };
 type AgentRunImage = { id: string; name: string; size: number; dataUrl: string };
 
@@ -550,6 +552,7 @@ export default function Page() {
                       data={data}
                       novelId={agentNovelId}
                       initialChapterId={agentContextChapterId || undefined}
+                      navigationGuard={planningGuard}
                       onSelectNovel={(id) => { setAgentNovelId(id); setAgentContextChapterId(""); }}
                       notify={notify}
                       onRefresh={load}
@@ -1209,6 +1212,7 @@ function AgentWorkspace({
   data,
   novelId,
   initialChapterId,
+  navigationGuard,
   onSelectNovel,
   notify,
   onRefresh,
@@ -1216,6 +1220,7 @@ function AgentWorkspace({
   data: Bootstrap;
   novelId: string;
   initialChapterId?: string;
+  navigationGuard: React.RefObject<(() => boolean) | null>;
   onSelectNovel: (id: string) => void;
   notify: (text: string, error?: boolean) => void;
   onRefresh: () => Promise<void>;
@@ -1234,6 +1239,13 @@ function AgentWorkspace({
   const [agentTeamError, setAgentTeamError] = useState("");
   const [agentProfileIds, setAgentProfileIds] = useState<Partial<Record<AgentRole, string>>>({});
   const [agentProfileError, setAgentProfileError] = useState("");
+  const [taskDrafts, setTaskDrafts] = useState<TaskDraft[]>([]);
+  const [sendingNotes, setSendingNotes] = useState(false);
+  const [rosterVersion, setRosterVersion] = useState(0);
+  function refreshRecipients() {
+    setTaskDrafts(current => current.map(draft => ({ ...draft, recipient: null, confirmed: false })));
+    setRosterVersion(current => current + 1);
+  }
   const [prompt, setPrompt] = useState(
     "依据当前作品的最新章节和世界观设定，梳理下一章的冲突，检查人物与规则的一致性，并创作一段延续原文风格的正文。结尾留下一条可以回收的线索。",
   );
@@ -1282,6 +1294,24 @@ function AgentWorkspace({
     return agentProviders.some((provider) => provider.id === profile.provider_id && provider.has_api_key);
   });
   const teamImageRecipients = teamModelRecipients.filter(({ profile }) => profile?.capabilities.includes("read_images"));
+  const taskTargets: TaskTarget[] = [];
+  if (selectedTeam) {
+    for (const { member, profile } of teamModelRecipients) {
+      if (profile?.enabled && profile.capabilities.includes("read_project")) taskTargets.push({
+        novelId, profileId: profile.id, profileRevision: profile.revision,
+        teamId: selectedTeam.id, teamRevision: selectedTeam.revision, label: `${member.position + 1} · ${profile.name}`,
+      });
+    }
+  } else if (!agentTeamId) {
+    for (const role of roles) {
+      const profile = agentProfiles.find(item => item.id === agentProfileIds[role]);
+      if (profile?.enabled && roleHasModel(role) && profile.capabilities.includes("read_project")) taskTargets.push({
+        novelId, role, profileId: profile.id, profileRevision: profile.revision,
+        label: `${agents.find(agent => agent.role === role)?.name ?? role} · ${profile.name}`,
+      });
+    }
+  }
+  const taskIssue = taskMemoryProblem(taskDrafts, taskTargets);
   const modelProfiles = agentTeamId ? teamModelRecipients.map(({ profile }) => profile) :
     roles.filter(roleHasModel).map(role => agentProfiles.find(profile => profile.id === agentProfileIds[role]));
   const recipients = (capability: string) => modelProfiles.flatMap(profile =>
@@ -1331,11 +1361,10 @@ function AgentWorkspace({
       if (active) setAgentProfileError((error as Error).message);
     });
     return () => { active = false; };
-  }, [novelId]);
+  }, [novelId, rosterVersion]);
   useEffect(() => {
     let active = true;
     setAgentTeams([]);
-    setAgentTeamId("");
     setAgentTeamError("");
     void api<AgentTeam[]>(`/agent-studio/teams?novel_id=${encodeURIComponent(novelId)}`)
       .then((teams) => {
@@ -1345,7 +1374,7 @@ function AgentWorkspace({
         if (active) setAgentTeamError((error as Error).message);
       });
     return () => { active = false; };
-  }, [novelId]);
+  }, [novelId, rosterVersion]);
   useEffect(() => {
     if (latest) setMonitoredRun(current => reconcileRun(current, latest));
   }, [latest]);
@@ -1462,6 +1491,8 @@ function AgentWorkspace({
       throw new Error("所选上下文超过容量，请减少所选资料后再启动。");
     if ((contextSelection.time_range || contextSelection.plot_line_ids.length) && !preview.story_snapshot)
       throw new Error("剧情资料尚未核对，请刷新预览。");
+    const taskMemories = taskMemoryRequest(taskDrafts, taskTargets);
+    if (taskMemories.length) setSendingNotes(true);
     try {
       const request: RunCreateRequest = {
         novel_id: novel.id,
@@ -1472,6 +1503,7 @@ function AgentWorkspace({
         ),
         context: { ...contextSelection, anchor_chapter_id: preview.selection.anchor_chapter_id },
         expected_story_snapshot: preview.story_snapshot,
+        ...(taskMemories.length ? { task_memories: taskMemories } : {}),
         images: images.map((image) => ({ data_url: image.dataUrl })),
         team_id: agentTeamId || undefined,
         team_parallel: agentTeamId ? teamParallel : undefined,
@@ -1480,6 +1512,8 @@ function AgentWorkspace({
         method: "POST",
         body: JSON.stringify(request),
       });
+      checkTaskReceipt(created, taskDrafts);
+      if (taskMemories.length) setTaskDrafts(current => current.filter(draft => !taskDrafts.includes(draft)));
       if (contextDraft.researchChoices.length) setContextSelection(current => ({
         ...current, researchChoices: current.researchChoices.filter(choice => !contextDraft.researchChoices.includes(choice)),
       }));
@@ -1493,8 +1527,11 @@ function AgentWorkspace({
           : "Agent 团队已开始工作。",
       );
     } catch (error) {
+      if (taskMemories.length) refreshRecipients();
       if (preview.story_snapshot || contextSelection.research_documents.length) refreshPreview();
       throw error;
+    } finally {
+      setSendingNotes(false);
     }
   }
   async function cancel() {
@@ -1631,7 +1668,9 @@ function AgentWorkspace({
           </div>
           <div className="novel-select agent-novel-select">
             <BookOpen size={15} />
-            <GlassSelect label={<span className="sr-only">选择作品</span>} value={novel?.id || null} disabled={!data.novels.length} onValueChange={value => value && onSelectNovel(value)} options={data.novels.map(item => ({ value: item.id, label: item.title }))} className="novel-glass-select agent-novel-glass-select" />
+            <GlassSelect label={<span className="sr-only">选择作品</span>} value={novel?.id || null} disabled={!data.novels.length || sendingNotes} onValueChange={value => {
+              if (value && value !== novelId && navigationGuard.current?.() !== false) onSelectNovel(value);
+            }} options={data.novels.map(item => ({ value: item.id, label: item.title }))} className="novel-glass-select agent-novel-glass-select" />
           </div>
         </div>
         <textarea
@@ -1702,6 +1741,7 @@ function AgentWorkspace({
                   : "role-chip workbench-glass-toggle"
               }
               aria-pressed={roles.includes(agent.role)}
+              disabled={sendingNotes}
               onClick={() =>
                 setRoles((current) =>
                   current.includes(agent.role)
@@ -1723,6 +1763,7 @@ function AgentWorkspace({
             const selected = agents.find((item) => item.role === role);
             return <label key={role}><span>{selected?.name ?? role}</span><GlassSelect
               label={<span className="sr-only">为{selected?.name ?? role}选择配置</span>}
+              disabled={sendingNotes}
               value={agentProfileIds[role] ?? null}
               placeholder="使用内置角色"
               options={[{ value: "__builtin__", label: "使用内置角色" }, ...agentProfiles.filter((item) => item.enabled).map((item) => ({ value: item.id, label: `${item.name} · ${item.role}` }))]}
@@ -1738,6 +1779,7 @@ function AgentWorkspace({
           </>}
           <label><span>Agent 团队</span><GlassSelect
             label={<span className="sr-only">选择 Agent 团队</span>}
+            disabled={sendingNotes}
             value={agentTeamId || "__none__"}
             options={[{ value: "__none__", label: "不使用团队" }, ...agentTeams.map((team) => ({ value: team.id, label: `${team.name} · ${team.members.length} 位成员` }))]}
             onValueChange={(value) => {
@@ -1757,6 +1799,8 @@ function AgentWorkspace({
             <p>{teamParallel ? "最多同时执行 4 个任务，依赖完成后再启动后续成员。" : "按团队依赖和成员顺序逐项执行。"}</p>
           </>}
           {agentTeamError && <p role="status">暂时无法读取 Agent 团队：{agentTeamError}</p>}
+          <AgentTaskMemory drafts={taskDrafts} setDrafts={setTaskDrafts} targets={taskTargets} locked={sendingNotes}
+            issue={taskIssue} guard={navigationGuard} refresh={refreshRecipients} />
         </div>
         <section className="agent-context-manager" aria-label="选择 Agent 创作上下文">
           <div className="agent-context-heading">
@@ -1824,7 +1868,7 @@ function AgentWorkspace({
               errorLabel="请检查后重试"
               resetAfter={1800}
               resetKey={`${novelId}:${contextSelection.mode}:${contextSelection.anchor_chapter_id || ""}`}
-              disabled={readingImages || !preview?.can_run || !!storyIssue || !!researchIssue}
+              disabled={readingImages || !preview?.can_run || !!storyIssue || !!researchIssue || !!taskIssue || sendingNotes}
               onActionError={(error) =>
                 notify(
                   error instanceof Error
@@ -1946,7 +1990,9 @@ function AgentWorkspace({
             )}
             {run.status === "interrupted" && !run.can_resume && (
               <p className="run-recovery-hint" role="status">
-                {run.resumed_as_id ? "此记录已有独立续跑记录，请在协作记录中查看后续进度。" : run.images_requested
+                {run.resumed_as_id ? "此记录已有独立续跑记录，请在协作记录中查看后续进度。" : run.task_memory_requested
+                  ? "本轮包含一次性任务记忆，不能续跑。请重新发起协作并重新选择所需材料。"
+                  : run.images_requested
                   ? "原图片只在运行期间使用，不会保存；请重新发起协作并附加图片。"
                   : "此历史记录不满足安全续跑条件，请按当前 Agent 配置重新发起协作。"}
               </p>
