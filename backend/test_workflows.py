@@ -588,6 +588,54 @@ class NovelOSWorkflows(unittest.TestCase):
         self.assertEqual(chapters[-1]["content"], run["tasks"][2]["output"])
         self.assertEqual(chapters[-1]["status"], "草稿")
 
+    def assert_incomplete_model_run_is_not_applied(self, api_format, streaming, response):
+        result = self.client.put("/api/settings", json={
+            "base_url": "https://model.example/v1", "model": "test-model", "api_key": "test-secret",
+            "api_format": api_format, "streaming": streaming, "daily_goal": 1600,
+        })
+        self.assertEqual(result.status_code, 200)
+        before = self.client.get("/api/novels/novel-moon").json()["chapters"]
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            return response
+
+        original_client = httpx.AsyncClient
+        with patch.object(main.httpx, "AsyncClient", side_effect=lambda **options: original_client(transport=httpx.MockTransport(respond), **options)):
+            created = self.client.post("/api/runs", json={"novel_id": "novel-moon", "prompt": "仅完整结果可供作者采用", "roles": ["writer", "editor"]})
+            self.assertEqual(created.status_code, 201)
+            run = self.wait_for_run(created.json()["id"])
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(run["status"], "failed")
+        self.assertEqual([task["status"] for task in run["tasks"]], ["failed", "skipped"])
+        self.assertTrue(all(not task["output"] for task in run["tasks"]))
+        self.assertNotIn("private-provider-detail", json.dumps(run))
+        self.assertNotIn("partial-model-output", json.dumps(run))
+        self.assertNotIn("test-secret", json.dumps(run))
+        self.assertEqual(self.client.post(f"/api/runs/{run['id']}/apply").status_code, 409)
+        self.assertEqual(self.client.get("/api/novels/novel-moon").json()["chapters"], before)
+
+    def test_responses_interrupted_stream_never_creates_an_applyable_output(self):
+        for terminal in ("", '\ndata: {"type":"response.incomplete","response":{"status":"incomplete"}}\n'):
+            with self.subTest(terminal=bool(terminal)):
+                response = httpx.Response(200, text='data: {"type":"response.output_text.delta","delta":"partial-model-output"}\n' + terminal)
+                self.assert_incomplete_model_run_is_not_applied("responses", True, response)
+
+    def test_chat_interrupted_or_truncated_stream_never_creates_an_applyable_output(self):
+        for terminal in ("", '\ndata: {"choices":[{"delta":{},"finish_reason":"length"}]}\ndata: [DONE]\n'):
+            with self.subTest(terminal=bool(terminal)):
+                response = httpx.Response(200, text='data: {"choices":[{"delta":{"content":"partial-model-output"}}]}\n' + terminal)
+                self.assert_incomplete_model_run_is_not_applied("chat_completions", True, response)
+
+    def test_responses_incomplete_nonstream_never_creates_an_applyable_output(self):
+        response = httpx.Response(200, json={"status": "incomplete", "output_text": "partial-model-output", "incomplete_details": {"reason": "max_output_tokens"}, "error": {"message": "private-provider-detail"}})
+        self.assert_incomplete_model_run_is_not_applied("responses", False, response)
+
+    def test_chat_filtered_nonstream_never_creates_an_applyable_output(self):
+        response = httpx.Response(200, json={"choices": [{"message": {"content": "partial-model-output"}, "finish_reason": "content_filter"}]})
+        self.assert_incomplete_model_run_is_not_applied("chat_completions", False, response)
+
     def test_model_errors_and_cancellation_are_recorded(self):
         self.configure_model()
         original_client = httpx.AsyncClient

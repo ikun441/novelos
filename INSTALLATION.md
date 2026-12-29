@@ -50,6 +50,8 @@ Windows venv 解释器为 .venv/Scripts/python.exe；上述 shell 命令需替�
 
 ## 模型与数据
 
+双协议、流式完成标志、不完整结果拒收与离线排错见 [模型响应说明](MODEL_PROVIDERS.md)。
+
 设置页可选择 Responses/Chat Completions 请求格式和流式开关。API Key 保存到仓库根目录 `.env.local`，程序将文件限制为当前用户可读写（0600）；不要提交或分享此文件。也可从 shell、IDE 或进程管理器注入 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT`，环境变量优先。`.env.example` 只提供默认项参考，scripts/serve.py 不会加载它。`NOVELOS_DATABASE` 默认 backend/data/novelos.sqlite3。空 Key 时的 local analysis 是本地逻辑，不是真实模型响应。
 
 ## 数据和排错

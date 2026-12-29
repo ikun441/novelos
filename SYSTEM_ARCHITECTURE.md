@@ -1,5 +1,11 @@
 # NovelOS 系统架构
 
+## Provider 响应完整性
+
+共享 model_provider 将可用文本与协议完成分开判断。流式需 response.completed、Chat finish_reason=stop 或简化服务的 [DONE]；EOF 或 output_text.done 本身不算完成。错误、response.failed/incomplete、非 stop 结束原因、明确未完成状态及坏形状统一拒收；非流式允许兼容服务省略状态，但不能把 null 或已知失败标志当作省略。
+
+SSE 的事件名作为无 type 载荷的后备；已知错误事件名不能被载荷的成功 type 覆盖。多行 JSON 累积到合法对象，坏帧在边界/EOF 拒绝；支持既有逐行 JSON 和无空格 data。完成事件可在无文本增量时提供最终正文。适配器不在出错消息中拼接原始载荷。失败依照各调用者既有事务与失败策略处理，不增加自动模型请求，不保存半稿为完整产物。详见 MODEL_PROVIDERS.md；这不是语义完整性证明。
+
 ## 离线验收执行入口
 
 backend.acceptance 仅为开发 CLI，按固定登记类运行 unittest，不增加 HTTP 端点或修改应用调度。执行外层重定向数据库与密钥文件到临时目录、清除模型环境配置、阻断 Python IPv4/IPv6 连接/绑定/监听/发送与 DNS，内部 API 测试沿用各自空库/MockTransport；不连接或重启正式端口，也不是针对任意代码的安全沙箱。
