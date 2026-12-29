@@ -1,5 +1,11 @@
 # NovelOS Agent 权限模型
 
+## 仅授权创建单章待审提案
+
+create_proposal 默认关闭，必须同时授予 read_chapters。只有作者在普通模型协作中选中的一个 writer 任务可以使用，且目标仅限本轮实际纳入上下文的同书章节。固定角色按本轮岗位、团队按 writer 成员校验；同一档案担任其他岗位不继承授权。能力配置本身、提示词、其他任务的 JSON 和旧运行记录都不是调用许可。
+
+服务端在派发、重试、收稿和完成时核对当前权限及冻结范围。模型只能选择不改或建议完整稿，不能选择其他资源、指定证据或自批。完成时最多新增一条 pending，审批时仍检查章节版本。带工具的协作不支持整轮采用或中断续跑。已有作者手动创建提案是独立入口。该机制不是多用户身份验证、所有者 ACL 或通用写入权限。
+
 ## 长期记忆由作者维护
 
 全局档案的长期偏好在本机各作品间共用，专属档案只能从所属作品查询。普通档案接口不返回原文。长期记忆不自动从正文、历史产物或会话学习，保存不授予任何模型读取权，也不会自动启用作品记忆。全局偏好不要写入某本书的私有材料。
@@ -112,7 +118,7 @@ v1.5.15 后端全量 284 项、工作流专项 41 项、前端 37 项、生产�
 
 ## 完整授权目标与当前检查边界
 
-完整授权应由用户/系统执行主体、Agent ID、Project ID、持久化任务上下文、请求 capability、目标 resource ID + project owner、当前 resource revision、审批状态共同确定。当前本地单用户实现没有可信用户主体、注册工具分发层或写入审批，所以只在后端 Agent runtime 依据任务快照对既有上下文做只读过滤；不能视为每次工具调用的身份授权。前端隐藏按钮、Agent system prompt、先前已通过的步骤或请求 JSON 中的自报权限都不能授予能力。
+完整授权应由用户/系统执行主体、Agent ID、Project ID、持久化任务上下文、请求 capability、目标 resource ID + project owner、当前 resource revision、审批状态共同确定。当前本地单用户实现有运行上下文过滤、一个已注册的正文提案工具及独立章节审批，但没有可信用户主体或通用工具分发授权，不能视为每次调用的身份认证。前端隐藏按钮、Agent system prompt、先前已通过的步骤或请求 JSON 中的自报权限都不能授予能力。
 
 完整目标数据流：用户创建/配置任务 → Agent 身份 + 任务/Project 绑定 + context allowlist → tool registry 服务端检查 capability + resource ownership → 只读 / 写提案 / 作者逐项审批 → revision 冲突检查 + transaction + version/audit record。当前实际运行链路为：档案能力快照 ∩ 本次手选上下文 → Agent runtime 源数据过滤 → 受限图片传入 → 仅将权限范围被后续角色覆盖的产物向后传递。
 
@@ -129,7 +135,7 @@ Agent 不得修改自己的 permissions，不能从用户正文、Prompt 注入�
 | 修改 | edit_chapter, edit_character, edit_world, edit_plot, edit_timeline, edit_foreshadowing, edit_knowledge, edit_project_structure | 默认仅提案；只有相应授权和作者批准可写正式数据；以目标 revision 防冲突 |
 | 管理 | manage_agents, manage_workflows, assign_tasks, manage_agent_permissions, manage_project_settings, approve_proposals, manage_backups | 默认不授予 Agent；涉及作者/admin 明确控制面 |
 
-当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_story_graph`、`read_foreshadowing`、`read_images`、`read_decisions`、`read_research_documents`、`read_branches`。`read_story_graph` 允许已选人物的出场记录、手选剧情线及其内部图和指定区间的事件，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、时间线成员全表、写入与管理能力仍未接入 Agent runtime；伏笔仅接入显式独立授权的只读剧情报告。
+当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_story_graph`、`read_foreshadowing`、`read_images`、`read_decisions`、`read_research_documents`、`read_branches`、`create_proposal`。`read_story_graph` 允许已选人物的出场记录、手选剧情线及其内部图和指定区间的事件，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、时间线成员全表、直接写入和管理能力仍未接入 Agent runtime；伏笔仅接入显式独立授权的只读剧情报告。
 
 ## 默认拒绝和人类控制
 

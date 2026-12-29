@@ -1,4 +1,4 @@
-"""Read capabilities enforced while assembling Agent run context."""
+"""Agent capabilities for context filtering and explicitly registered tools."""
 
 AGENT_CAPABILITY_CODES = (
     "read_project",
@@ -13,9 +13,11 @@ AGENT_CAPABILITY_CODES = (
     "read_decisions",
     "read_research_documents",
     "read_images",
+    "create_proposal",
 )
 AGENT_CAPABILITY_DEPENDENCIES = {
     "read_character_psychology": "read_characters",
+    "create_proposal": "read_chapters",
 }
 _CAPABILITY_SET = frozenset(AGENT_CAPABILITY_CODES)
 STORY_CONTEXT_TYPES = ("plot_line", "plot_node", "plot_edge", "story_event")

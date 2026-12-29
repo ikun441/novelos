@@ -458,6 +458,14 @@ export type Task = {
 export type Run = {
   id: string;
   novel_id: string;
+  agent_tool?: {
+    name: "create_proposal";
+    task_id: string;
+    chapter_id: string;
+    target_revision: number;
+    status: "requested" | "not_executed" | "declined" | "conflict" | "unchanged" | "created";
+    proposal_id?: string;
+  };
   prompt: string;
   mode: "model" | "local";
   status: string;
@@ -559,6 +567,15 @@ export type RunTaskMemory = {
   content?: string;
   long_term?: { revision: number; digest: string };
 } & ({ role: AgentRole; team_revision?: never } | { team_revision: number; role?: never });
+export type RunToolRequest = {
+  name: "create_proposal";
+  profile_id: string;
+  profile_revision: number;
+  team_revision?: number;
+  chapter_id: string;
+  target_revision: number;
+  confirmed: true;
+};
 export type RunCreateRequest = {
   novel_id: string;
   prompt: string;
@@ -567,6 +584,7 @@ export type RunCreateRequest = {
   context: RunContextSelection;
   expected_story_snapshot?: string;
   task_memories?: RunTaskMemory[];
+  tool_request?: RunToolRequest;
   images: Array<{ data_url: string }>;
   team_id?: string;
   team_parallel?: boolean;
@@ -593,7 +611,7 @@ export type RunContextOptions = {
   preview: RunContextPreview;
   available: {
     story: StoryOptions;
-    chapters: Array<{ id: string; title: string; position: number; status: string; selected: boolean }>;
+    chapters: Array<{ id: string; title: string; position: number; status: string; selected: boolean; revision: number }>;
     entities: Array<{ id: string; name: string; kind: string; status: string; selected: boolean }>;
   };
 };

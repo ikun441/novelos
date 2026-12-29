@@ -152,7 +152,7 @@ def _character_domain_data(session, character, novel_id, entity_by_id, chapter_b
 
 
 def _directory(session, novel_id):
-    chapters = session.execute(select(Chapter.id, Chapter.title, Chapter.position, Chapter.status).where(
+    chapters = session.execute(select(Chapter.id, Chapter.title, Chapter.position, Chapter.status, Chapter.revision).where(
         Chapter.novel_id == novel_id,
     ).order_by(Chapter.position, Chapter.id)).all()
     entities = session.execute(select(Entity.id, Entity.name, Entity.kind, Entity.status).where(

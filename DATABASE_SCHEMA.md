@@ -1,5 +1,9 @@
 # NovelOS 数据库结构与迁移
 
+## 正文提案工具（v1.8.16）
+
+沿用 0053 和 v29。运行的 context_json 可含 tool_request（任务绑定与作者确认的版本信息）和 tool_result（结果状态、创建成功时的提案 ID）。不新增密钥或可重放的进程许可。正式任务产物与提案仍按原规则存储，授权、无效回复和执行结果使用 agent_tool.* 审计，不附模型原文。创建待审提案、工具结果和完成状态同事务；正文及版本到审批通过时才变更。运行和提案不进入作品包。
+
 ## 档案长期偏好（v1.8.15）
 
 迁移 head 为 0053_agent_long_term_memory。agent_long_term_memories 以 profile_id 为主键并引用 agent_profiles.id，随档案级联删除。content 为最多 2000 字且不含 NUL 的非空类型 TEXT，revision 为正整数，updated_at 为时间文本。新建档案默认无记录，清空保留空字符串和递增版本。升级不复制作品笔记、正文或会话，不允许自动降级丢失偏好。

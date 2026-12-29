@@ -1470,6 +1470,13 @@ html .agent-image-add[data-glass-host] { height: 27px; min-height: 27px; gap: 5p
 .task-memory-bar > button[data-glass-host] { height: 27px; min-width: 27px; gap: 5px; padding: 0 8px; font-size: 10px; }
 .task-memory-bar > button[data-glass-host][aria-label] { padding: 0; }
 .task-memory-bar > .task-memory-select { flex: 0 1 165px; }
+.agent-proposal-tool .task-memory-bar > .proposal-target-select { flex-basis: 224px; max-width: 100%; }
+.agent-proposal-tool .task-memory-row label { line-height: 1.6; color: var(--ink); }
+.agent-proposal-tool .task-memory-row input { flex-shrink: 0; }
+.agent-capability-option:has(input:disabled) { opacity: .66; cursor: not-allowed; }
+.run-apply-row.agent-tool-result { flex-wrap: wrap; gap: 8px; }
+.run-apply-row.agent-tool-result p { flex: 1 1 180px; line-height: 1.55; }
+.run-apply-row.agent-tool-result button[data-glass-host] { height: 28px; padding-inline: 11px; font-size: 11px; }
 .task-memory-row {
   padding: 10px; border: 1px solid var(--line); border-radius: 11px;
   background: color-mix(in srgb, var(--surface-panel) 70%, transparent);

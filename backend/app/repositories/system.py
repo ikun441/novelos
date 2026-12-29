@@ -14,6 +14,7 @@ from backend.app.repositories.writing import record_values
 from backend.app.schemas.writing import RunContextSelection
 from backend.app.services.agent_capabilities import profile_capabilities
 from backend.app.services.agent_team_snapshot import team_dependencies, validate_team_recovery_state
+from backend.app.services.agent_tools import bind_tool, check_tool, tool_receipt
 from backend.app.services.profile import DEFAULT_PROFILE
 from backend.app.services.run_context import research_sources, resolve_run_context
 
@@ -99,18 +100,23 @@ class RunRepository:
         result["agent_team"] = team_snapshot if isinstance(team_snapshot, dict) else None
         result["is_proposal_review"] = context_data.get("proposal_review") is True
         result["task_memory_requested"] = "task_memory_targets" in context_data
+        if "tool_request" in context_data:
+            result["agent_tool"] = tool_receipt(context_data, run.status)
         result["team_parallel"] = isinstance(team_snapshot, dict) and team_snapshot.get("team_parallel") is True
         if include_context_payload:
             result["_context_payload"] = context_data.get("included", [])
             result["_workspace_model_config"] = context_data.get("workspace_model")
             result["_project_memory_grants"] = context_data.get("project_memory_grants", {})
             result["_task_memory_targets"] = context_data.get("task_memory_targets", [])
+            result["_tool_request"] = context_data.get("tool_request")
+            result["_tool_result"] = context_data.get("tool_result")
         result["resumed_as_id"] = self.session.scalar(select(Run.id).where(
             Run.resumed_from_id == run.id
         ))
         result["can_resume"] = bool(
             run.status == "interrupted" and run.recovery_supported
-            and not run.images_requested and not result["task_memory_requested"] and not run.applied and not result["resumed_as_id"]
+            and not run.images_requested and not result["task_memory_requested"] and "tool_request" not in context_data
+            and not run.applied and not result["resumed_as_id"]
         )
         tasks = []
         for task in sorted(run.tasks, key=lambda item: item.position):
@@ -150,7 +156,9 @@ class RunRepository:
                available_provider_ids=frozenset()):
         if payload.task_memories:
             raise HTTPException(422, "含任务记忆时必须通过协作入口派发。")
-        result, _ = self.enqueue(
+        if payload.tool_request:
+            raise HTTPException(422, "工具授权必须通过协作入口派发。")
+        result, _, _ = self.enqueue(
             payload, mode, model_settings, review_suggestion=review_suggestion, review_reason=review_reason,
             available_provider_ids=available_provider_ids,
         )
@@ -367,7 +375,8 @@ class RunRepository:
         run = Run(
             id=self.identifier("run"), novel_id=payload.novel_id, character_id=character_id,
             prompt=payload.prompt, mode=mode, status="queued", images_requested=bool(payload.images),
-            recovery_supported=not (payload.images or payload.task_memories) and (mode == "local" or model_settings is not None),
+            recovery_supported=not (payload.images or payload.task_memories or payload.tool_request)
+            and (mode == "local" or model_settings is not None),
             created_at=stamp, updated_at=stamp,
             context_json=json.dumps(context_data, ensure_ascii=False, separators=(",", ":")),
             tasks=tasks,
@@ -391,6 +400,18 @@ class RunRepository:
                     self.audit.record("agent_long_term_memory.selected", "task", task_id, {
                         "novel_id": payload.novel_id, "run_id": run.id, "revision": note.long_term.revision,
                     })
+        tool_permit = None
+        if payload.tool_request:
+            tool_permit = bind_tool(
+                self.session, self.view(run, include_context_payload=True), payload.tool_request,
+                available_provider_ids, bool((model_settings or {}).get("api_key")),
+            )
+            context_data["tool_request"] = tool_permit.metadata()
+            run.context_json = json.dumps(context_data, ensure_ascii=False, separators=(",", ":"))
+            self.audit.record("agent_tool.authorized", "task", tool_permit.task_id, {
+                "novel_id": payload.novel_id, "run_id": run.id, **tool_permit.target(),
+                "profile_id": tool_permit.request.profile_id, "revision": tool_permit.request.profile_revision,
+            })
         self.audit.record("run.created", "run", run.id, {
             "novel_id": payload.novel_id, "mode": mode, "roles": [task.role for task in tasks],
             "character_id": character_id,
@@ -403,7 +424,7 @@ class RunRepository:
             "agent_team": ({"team_id": team.id, "revision": team.revision,
                             "team_parallel": payload.team_parallel} if team else None),
         })
-        return self.view(run), batch
+        return self.view(run), batch, tool_permit
 
     def _transition(self, run_id, expected, status, action):
         changed = affected_rows(self.session.execute(update(Run).where(
@@ -513,7 +534,7 @@ class RunRepository:
             raise HTTPException(404, "当前作品中不存在此协作。")
         original_view = self.view(original, include_context_payload=True)
         if not original_view["can_resume"]:
-            raise HTTPException(409, "此协作无法继续：仅支持无图片、无临时任务记忆且尚未续跑的可恢复中断记录。")
+            raise HTTPException(409, "此协作无法继续：仅支持无图片、无临时任务记忆、无一次性工具授权且尚未续跑的可恢复中断记录。")
         active = self.session.scalar(select(Run.id).where(
             Run.novel_id == novel_id, Run.status.in_(("queued", "running"))
         ).limit(1))
@@ -648,7 +669,7 @@ class RunRepository:
             if (profile.provider_id and provider is None) or frozen["provider"] != expected_provider:
                 raise ValueError("Agent Provider 与冻结配置不一致。")
 
-    def authorize_run(self, run_id, frozen, task_id=None, *, task_memory=None):
+    def authorize_run(self, run_id, frozen, task_id=None, *, task_memory=None, tool_permit=None):
         locked = affected_rows(self.session.execute(update(Run).where(
             Run.id == run_id, Run.status == "running"
         ).values(updated_at=Run.updated_at).execution_options(synchronize_session=False)))
@@ -659,7 +680,7 @@ class RunRepository:
         try:
             if any(current.get(key) != frozen.get(key) for key in (
                 "novel_id", "agent_team", "mode", "is_proposal_review", "_project_memory_grants", "_workspace_model_config",
-                "task_memory_requested", "_task_memory_targets",
+                "task_memory_requested", "_task_memory_targets", "_tool_request", "_tool_result",
             )):
                 raise ValueError("运行授权快照已变化。")
             original_tasks = {task["id"]: task for task in frozen["tasks"]}
@@ -678,6 +699,7 @@ class RunRepository:
                 self._check_team_recovery(current)
             else:
                 self._check_profile_recovery(current)
+            check_tool(self.session, current, tool_permit)
         except (KeyError, TypeError, ValueError, AttributeError):
             target = next((task for task in current["tasks"]
                            if task["status"] in ("queued", "running") and (task_id is None or task["id"] == task_id)), None)
@@ -685,7 +707,8 @@ class RunRepository:
                 self.session.execute(update(Task).where(
                     Task.id == target["id"], Task.run_id == run_id, Task.status.in_(("queued", "running"))
                 ).values(
-                    status="failed", error="Agent 授权或团队配置已变化，已停止协作；在途结果未采用，请核对配置后新建。",
+                    status="failed", error=("Agent 授权、团队配置或提案目标已变化，已停止协作；未提交提案，请刷新后重新确认。"
+                                            if tool_permit else "Agent 授权或团队配置已变化，已停止协作；在途结果未采用，请核对配置后新建。"),
                     finished_at=self.now(),
                 ).execution_options(synchronize_session=False))
             if self.fail_run(run_id):
@@ -702,7 +725,10 @@ class RunRepository:
             self.session.expire_all()
 
     def claim_apply(self, run_id):
-        if self.view(run_id)["is_proposal_review"]:
+        run_view = self.view(run_id)
+        if "agent_tool" in run_view:
+            raise HTTPException(409, "已授权提案工具的协作不可整轮写入，请单独审阅提案。")
+        if run_view["is_proposal_review"]:
             raise HTTPException(409, "重新分析产物须回到提案收件箱单独审阅。")
         changed = affected_rows(self.session.execute(update(Run).where(
             Run.id == run_id, Run.status == "completed", Run.applied == 0

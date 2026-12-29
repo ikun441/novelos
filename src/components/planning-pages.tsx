@@ -70,6 +70,7 @@ export type PlanningView =
 
 type PlanningPageProps = {
   view: PlanningView;
+  initialProposalId?: string;
   onMerged?: () => void;
   navigationGuard?: React.RefObject<(() => boolean) | null>;
   novels: Novel[];
@@ -136,11 +137,13 @@ type AgentCapability =
   | "read_branches"
   | "read_decisions"
   | "read_research_documents"
-  | "read_images";
+  | "read_images"
+  | "create_proposal";
 
 const agentCapabilityOptions: { id: AgentCapability; label: string; detail: string }[] = [
   { id: "read_project", label: "作品资料", detail: "标题、题材与简介" },
   { id: "read_chapters", label: "章节内容", detail: "仅限本次运行选中的章节" },
+  { id: "create_proposal", label: "创建正文提案", detail: "需同时读取章节。仅写作任务可用，每轮须指定章节并确认；不授予审批或改稿权" },
   { id: "read_characters", label: "人物基础信息", detail: "人物标识与已选人物知识" },
   { id: "read_character_psychology", label: "人物档案与心理", detail: "档案、荣格八维、八字、OCEAN 与动态状态" },
   { id: "read_relationships", label: "人物关系", detail: "关系记录与双方认知" },
@@ -452,7 +455,7 @@ function characterPayload(character: Character) {
   };
 }
 
-export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelectNovel, onNotify, navigationGuard, onMerged }: PlanningPageProps) {
+export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelectNovel, onNotify, navigationGuard, onMerged, initialProposalId }: PlanningPageProps) {
   const common = { novelTitle, onNotify };
   const localGuard = useRef<(() => boolean) | null>(null);
   const guard = navigationGuard ?? localGuard;
@@ -471,7 +474,7 @@ export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelec
       page = <AgentStudioPage key={novelId} {...common} novels={novels} novelId={novelId} guard={guard} />;
       break;
     case "approvals":
-      page = <ApprovalsPage key={novelId} {...common} novelId={novelId} notes={notes} guard={guard} />;
+      page = <ApprovalsPage key={novelId} {...common} novelId={novelId} notes={notes} guard={guard} initialProposalId={initialProposalId} />;
       break;
     case "blueprint":
       page = <BlueprintPage {...common} novelId={novelId} guard={guard} />;
@@ -1541,6 +1544,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify, guard }: Pick<
         if (capability === "read_characters") {
           next.delete("read_character_psychology");
         }
+        if (capability === "read_chapters") next.delete("create_proposal");
       }
       return { ...current, capabilities: [...next].sort() };
     });
@@ -1592,9 +1596,9 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify, guard }: Pick<
                 <p className="planning-footnote">关闭后仍执行原任务，保留依赖顺序；不传入上游文本。不是跨会话、作品或长期记忆开关，其他运行入口沿用各自上下文。</p>
               </section>
               <section className="agent-capability-panel" aria-labelledby="agent-capability-heading">
-                <div className="agent-capability-heading"><strong id="agent-capability-heading">允许读取的数据</strong><p>默认不授予作品数据；所选范围还会受每次运行的手动上下文选择限制。</p></div>
+                <div className="agent-capability-heading"><strong id="agent-capability-heading">资料与工具权限</strong><p>默认不授权。先选择「章节内容」才可启用提案工具，取消读取会同时撤销该工具。</p></div>
                 <div className="agent-capability-grid">{agentCapabilityOptions.map((option) => <label className="agent-capability-option" key={option.id}>
-                  <input type="checkbox" checked={draft.capabilities.includes(option.id)} onChange={(event) => updateCapability(option.id, event.target.checked)} />
+                  <input type="checkbox" checked={draft.capabilities.includes(option.id)} disabled={option.id === "create_proposal" && !draft.capabilities.includes("read_chapters")} onChange={(event) => updateCapability(option.id, event.target.checked)} />
                   <span><strong>{option.label}</strong><small>{option.detail}</small></span>
                 </label>)}</div>
               </section>
@@ -1622,7 +1626,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify, guard }: Pick<
               {([['work_goal', '工作目标'], ['behavior_constraints', '行为约束'], ['output_format', '输出格式']] as const).map(([field, label]) => <div className="agent-role-field" key={field}><label>{label}</label><div className="planning-textarea-like">{active[field] || "未单独配置 · 沿用系统指令"}</div></div>)}
               <p className="planning-footnote">本轮会话参考：{active.session_memory_enabled ? "接收获准上游产物 · 受全局容量限制" : "已关闭 · 不接收上游产物"}。仅用于固定角色与团队协作。</p>
               {novelId && <AgentMemoryPanel key={`${novelId}:${active.id}:${active.revision}`} novelId={novelId} novelTitle={novelTitle} profileId={active.id} profileRevision={active.revision} shared={active.novel_id === null} canEnable={active.enabled && active.capabilities.includes("read_project")} busy={saving} guard={guard} />}
-              <div className="agent-profile-summary-grid"><div><small>所属范围</small><strong>{active.novel_id ? novels.find((novel) => novel.id === active.novel_id)?.title ?? "指定作品" : "全局共享"}</strong></div><div><small>Provider</small><strong>{providers.find((provider) => provider.id === active.provider_id)?.name ?? (active.provider_id ? "Provider 不可用" : "工作区默认")}</strong></div><div><small>模型</small><strong>{active.model || providers.find((provider) => provider.id === active.provider_id)?.model || "使用全局设置"}</strong></div><div><small>读取权限</small><strong>{active.capabilities.length ? active.capabilities.map((capability) => agentCapabilityOptions.find((option) => option.id === capability)?.label ?? capability).join("、") : "默认拒绝 · 未授权作品数据"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
+              <div className="agent-profile-summary-grid"><div><small>所属范围</small><strong>{active.novel_id ? novels.find((novel) => novel.id === active.novel_id)?.title ?? "指定作品" : "全局共享"}</strong></div><div><small>Provider</small><strong>{providers.find((provider) => provider.id === active.provider_id)?.name ?? (active.provider_id ? "Provider 不可用" : "工作区默认")}</strong></div><div><small>模型</small><strong>{active.model || providers.find((provider) => provider.id === active.provider_id)?.model || "使用全局设置"}</strong></div><div><small>资料与工具权限</small><strong>{active.capabilities.length ? active.capabilities.map((capability) => agentCapabilityOptions.find((option) => option.id === capability)?.label ?? capability).join("、") : "默认拒绝 · 未授权作品数据"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
               <p className="planning-footnote">新建运行会冻结档案及行为配置；修改配置后，未完成任务会停止并拒收在途结果。已完成成果保留，请核对后新建运行。</p>
             </div> : <p className="planning-empty">选择左侧档案，或新增 Agent 配置开始设置。</p>}
           </Surface>
@@ -1634,11 +1638,12 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify, guard }: Pick<
   );
 }
 
-function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard }: Pick<PlanningPageProps, "novelId" | "novelTitle" | "notes" | "onNotify"> & {
+function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard, initialProposalId }: Pick<PlanningPageProps, "novelId" | "novelTitle" | "notes" | "onNotify" | "initialProposalId"> & {
   guard: React.RefObject<(() => boolean) | null>;
 }) {
   const [tab, setTab] = useState("提案收件箱");
-  const [statusFilter, setStatusFilter] = useState<Proposal["status"] | "all">("pending");
+  const [statusFilter, setStatusFilter] = useState<Proposal["status"] | "all">(initialProposalId ? "all" : "pending");
+  const linkedProposal = useRef(initialProposalId);
   const [proposals, setProposals] = useState<ProposalInbox["items"]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1684,7 +1689,9 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard }: Pic
       setProposals(result.items);
       setTotal(result.total);
       setPendingCount(result.pending_count);
-      setSelectedId((current) => result.items.some((item) => item.id === current) ? current : result.items[0]?.id ?? null);
+      const linkedId = linkedProposal.current;
+      linkedProposal.current = undefined;
+      setSelectedId(current => linkedId ?? (result.items.some(item => item.id === current) ? current : result.items[0]?.id ?? null));
     }).catch((failure) => {
       if (!controller.signal.aborted) setError((failure as Error).message);
     }).finally(() => {
@@ -1874,6 +1881,8 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard }: Pic
             </nav>}
           </Surface>
           <div className="proposal-review-stack">
+          {initialProposalId && selectedId === initialProposalId && !loading && !proposals.some(item => item.id === selectedId) &&
+            <p className="planning-footnote">已打开协作记录关联的提案，不在当前列表页内。</p>}
           {pinned.length > 0 && <Surface className="proposal-pins">
             <div className="planning-panel-title"><h3>对照提案 · {pinned.length} / 3</h3><span className="planning-footnote">仅审阅下方当前项</span></div>
             <div className="proposal-pin-grid">{pinned.map((id) => <ProposalPin key={id + ":" + reload} novelId={novelId} proposalId={id}

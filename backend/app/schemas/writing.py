@@ -10,6 +10,7 @@ import warnings
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
+from backend.app.schemas.agent_tools import RunToolRequest
 from backend.app.schemas.research import ResearchDocumentSelection
 from backend.app.schemas.story_context import StoryContextSelection
 
@@ -767,6 +768,7 @@ class RunCreate(BaseModel):
     expected_story_snapshot: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     images: list[RunImage] = Field(default_factory=list, max_length=3)
     task_memories: list[RunTaskMemory] = Field(default_factory=list, max_length=64, strict=True, repr=False)
+    tool_request: RunToolRequest | None = None
 
     @field_validator("agent_profile_ids")
     @classmethod
@@ -787,6 +789,12 @@ class RunCreate(BaseModel):
     def validate_run_options(self):
         if not self.team_id and "team_parallel" in self.model_fields_set:
             raise ValueError("仅使用 Agent 团队时可以指定并行执行选项。")
+        if self.tool_request:
+            tool = self.tool_request
+            if self.character_id is not None or bool(self.team_id) != (tool.team_revision is not None):
+                raise ValueError("工具仅适用于普通协作；使用团队须指定团队版本。")
+            if not self.team_id and ("writer" not in self.roles or self.agent_profile_ids.get("writer") != tool.profile_id):
+                raise ValueError("请明确选择本轮写作角色的 Agent 档案。")
         if self.task_memories:
             if self.character_id or sum(len(item.content or "") for item in self.task_memories) > 8000:
                 raise ValueError("任务记忆仅用于普通协作，每轮总计最多 8000 字。")

@@ -64,13 +64,20 @@ CHECKS: dict[str, CheckDefinition] = {
             "backend.test_agent_long_term_memory.LongTermMemoryTests",
         ),
     },
+    "agent-proposal-tool": {
+        "title": "写作任务逐次授权、提案提交与作者审批",
+        "targets": (
+            "backend.test_agent_tools.AgentToolContractTests",
+            "backend.test_agent_tools.AgentToolTests",
+        ),
+    },
 }
 
 LIMITATIONS = (
     "仅覆盖所列自动化 API/SQLite 检查，不是全部后端或前端测试。",
     "模型输出由离线测试替身提供，不证明真实 Provider、模型质量或计费行为。",
     "不包含浏览器交互、视觉、性能、安装部署及所有领域的最终验收。",
-    "完整分层记忆、身份/所有者 ACL、通用逐工具授权与长期 worker 仍待开发。",
+    "只验证章节提案工具，不覆盖其他工具、身份/所有者 ACL 或长期 worker。",
     "所选检查通过不表示任一 Phase 或完整文档验收完成。",
 )
 

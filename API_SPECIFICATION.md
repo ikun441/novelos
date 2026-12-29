@@ -1,5 +1,26 @@
 # NovelOS API 规范与现状
 
+## 单轮正文提案工具
+
+`POST /api/runs` 可选 `tool_request`。省略或传 null 不启用。正文工具只接受如下单个对象；团队必须另传正整数 `team_revision`，固定角色省略该字段。各版本号为正安全整数，确认值必须为布尔 true。
+
+```json
+{
+  "name": "create_proposal",
+  "profile_id": "writer-profile",
+  "profile_revision": 2,
+  "chapter_id": "chapter-3",
+  "target_revision": 4,
+  "confirmed": true
+}
+```
+
+固定角色须指定 writer 及匹配的 agent_profile_ids；团队只允许该团队的 writer 成员。档案须有可用模型、read_chapters 和 create_proposal。目标来自本书上下文选项 available.chapters 的 id、revision，且必须实际入选本轮章节材料。不使用本地模式、人物专项或提案复核。无模型配置 400，作用域或权限不足 403，版本变化 409，格式或选项组合错误 422。刷新后请作者重新确认，不自动重发。
+
+仅目标任务收到 tool_target。允许返回单个 JSON 对象：tool=create_proposal 及非空 title（≤160 字）、reason（≤4000 字）、suggested_content（完整章节，≤200000 字），或 tool=none 及非空 message（≤4000 字）。不接受额外或重复字段。模型不能指定审批状态、目标或证据。这是文本输出约定，不需要 Provider 原生函数调用。
+
+带授权的 run 返回 agent_tool，包含 name、task_id、chapter_id、target_revision 和 status。requested 仅表示已授权；not_executed 未执行；declined 表示无需修改；unchanged 表示与原文相同；conflict 表示建提案时冲突；created 附 proposal_id。回执不追踪后续审批状态，请通过本书提案详情读取。此类 run 不可续跑或整轮采用。已有作者手动提交和逐项审批接口保持不变。
+
 ## Agent 长期记忆
 
 GET /api/agent-studio/agents/{profile_id}/long-term-memory?novel_id=… 仅在主动查看时调用，返回 novel_id、profile_id、profile_revision、shared、content、revision、updated_at、digest。shared 为 true 表示共用此全局档案的作品读取同一份偏好，false 表示档案限本书。无记录返回空文本、revision 0、空时间；无内容时 digest 为 null，否则为绑定作品、档案、档案修订、偏好版本和内容的 64 位小写十六进制摘要。作品不存在或不适用返回 404。

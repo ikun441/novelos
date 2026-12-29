@@ -49,6 +49,8 @@ import { GlassToaster, toast } from "@/components/liquid-glass/glass-toast";
 import { Editor } from "@/components/editor";
 import { DecisionContext } from "@/components/decision-context";
 import { AgentTaskMemory } from "@/components/agent-task-memory";
+import { AgentProposalTool } from "@/components/agent-proposal-tool";
+import { checkProposalReceipt, proposalToolState, toolOutcome, type ToolDraft } from "@/lib/agent-proposal-tool";
 import { checkTaskReceipt, taskMemoryProblem, taskMemoryRequest, type TaskDraft, type TaskTarget } from "@/lib/agent-task-memory";
 import { ResearchContext } from "@/components/research-context";
 import { StoryContext } from "@/components/story-context";
@@ -145,6 +147,7 @@ export default function Page() {
   const [data, setData] = useState<Bootstrap | null>(null);
   const [view, setView] = useState<View>("dashboard");
   const [activeNovelId, setActiveNovelId] = useState("");
+  const [proposalLink, setProposalLink] = useState<{ novelId: string; id: string } | null>(null);
   const [agentNovelId, setAgentNovelId] = useState("");
   const [agentContextChapterId, setAgentContextChapterId] = useState("");
   const [agentHubSection, setAgentHubSection] = useState<AgentHubSection>("collaboration");
@@ -217,7 +220,7 @@ export default function Page() {
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
   }, []);
-  async function navigate(next: View, nextNovelId?: string) {
+  async function navigate(next: View, nextNovelId?: string, proposalId?: string) {
     if (
       view === "editor" &&
       (next !== "editor" || nextNovelId !== activeNovelId) &&
@@ -229,6 +232,7 @@ export default function Page() {
       return;
     if ((isPlanningView(view) || view === "agent") && planningGuard.current?.() === false) return;
     if (nextNovelId) setActiveNovelId(nextNovelId);
+    setProposalLink(next === "approvals" && nextNovelId && proposalId ? { novelId: nextNovelId, id: proposalId } : null);
     setView(next);
     setShowMobileNav(false);
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -552,6 +556,7 @@ export default function Page() {
                       data={data}
                       novelId={agentNovelId}
                       initialChapterId={agentContextChapterId || undefined}
+                      onReview={id => void navigate("approvals", agentNovelId, id)}
                       navigationGuard={planningGuard}
                       onSelectNovel={(id) => { setAgentNovelId(id); setAgentContextChapterId(""); }}
                       notify={notify}
@@ -596,11 +601,12 @@ export default function Page() {
                 view={view}
                 navigationGuard={planningGuard}
                 onMerged={() => void load()}
+                initialProposalId={proposalLink?.novelId === activeNovelId ? proposalLink.id : undefined}
                 novels={data.novels}
                 notes={data.notes}
                 novelId={activeNovelId}
                 novelTitle={data.novels.find((novel) => novel.id === activeNovelId)?.title || "当前作品"}
-                onSelectNovel={setActiveNovelId}
+                onSelectNovel={id => { setProposalLink(null); setActiveNovelId(id); }}
                 onNotify={notify}
               />
             )}
@@ -1212,6 +1218,7 @@ function AgentWorkspace({
   data,
   novelId,
   initialChapterId,
+  onReview,
   navigationGuard,
   onSelectNovel,
   notify,
@@ -1220,6 +1227,7 @@ function AgentWorkspace({
   data: Bootstrap;
   novelId: string;
   initialChapterId?: string;
+  onReview: (id: string) => void;
   navigationGuard: React.RefObject<(() => boolean) | null>;
   onSelectNovel: (id: string) => void;
   notify: (text: string, error?: boolean) => void;
@@ -1240,9 +1248,11 @@ function AgentWorkspace({
   const [agentProfileIds, setAgentProfileIds] = useState<Partial<Record<AgentRole, string>>>({});
   const [agentProfileError, setAgentProfileError] = useState("");
   const [taskDrafts, setTaskDrafts] = useState<TaskDraft[]>([]);
-  const [sendingNotes, setSendingNotes] = useState(false);
+  const [toolDraft, setToolDraft] = useState<ToolDraft | null>(null);
+  const [submittingRun, setSubmittingRun] = useState(false);
   const [rosterVersion, setRosterVersion] = useState(0);
   function refreshRecipients() {
+    setToolDraft(current => current ? { ...current, consent: undefined } : null);
     setTaskDrafts(current => current.map(draft => ({ ...draft, recipient: null, preference: undefined, confirmed: false })));
     setRosterVersion(current => current + 1);
   }
@@ -1314,6 +1324,9 @@ function AgentWorkspace({
   const taskIssue = taskMemoryProblem(taskDrafts, taskTargets);
   const modelProfiles = agentTeamId ? teamModelRecipients.map(({ profile }) => profile) :
     roles.filter(roleHasModel).map(role => agentProfiles.find(profile => profile.id === agentProfileIds[role]));
+  const proposalWriters = agentTeamId ? modelProfiles : roles.includes("writer") && roleHasModel("writer")
+    ? [agentProfiles.find(profile => profile.id === agentProfileIds.writer)] : [];
+  const proposalTool = proposalToolState(novelId, proposalWriters, selectedTeam, chapters, preview, toolDraft);
   const recipients = (capability: string) => modelProfiles.flatMap(profile =>
     profile?.enabled && profile.capabilities.includes(capability) ? [profile.name] : []);
   const decisionRecipients = recipients("read_decisions");
@@ -1492,7 +1505,8 @@ function AgentWorkspace({
     if ((contextSelection.time_range || contextSelection.plot_line_ids.length) && !preview.story_snapshot)
       throw new Error("剧情资料尚未核对，请刷新预览。");
     const taskMemories = taskMemoryRequest(taskDrafts, taskTargets);
-    if (taskMemories.length) setSendingNotes(true);
+    if (proposalTool.issue) throw new Error(proposalTool.issue);
+    setSubmittingRun(true);
     try {
       const request: RunCreateRequest = {
         novel_id: novel.id,
@@ -1504,6 +1518,7 @@ function AgentWorkspace({
         context: { ...contextSelection, anchor_chapter_id: preview.selection.anchor_chapter_id },
         expected_story_snapshot: preview.story_snapshot,
         ...(taskMemories.length ? { task_memories: taskMemories } : {}),
+        ...(proposalTool.request ? { tool_request: proposalTool.request } : {}),
         images: images.map((image) => ({ data_url: image.dataUrl })),
         team_id: agentTeamId || undefined,
         team_parallel: agentTeamId ? teamParallel : undefined,
@@ -1513,6 +1528,8 @@ function AgentWorkspace({
         body: JSON.stringify(request),
       });
       checkTaskReceipt(created, taskDrafts);
+      checkProposalReceipt(created, novelId, agentTeamId || undefined, proposalTool.request);
+      setToolDraft(null);
       if (taskMemories.length) setTaskDrafts(current => current.filter(draft => !taskDrafts.includes(draft)));
       if (contextDraft.researchChoices.length) setContextSelection(current => ({
         ...current, researchChoices: current.researchChoices.filter(choice => !contextDraft.researchChoices.includes(choice)),
@@ -1527,11 +1544,11 @@ function AgentWorkspace({
           : "Agent 团队已开始工作。",
       );
     } catch (error) {
-      if (taskMemories.length) refreshRecipients();
-      if (preview.story_snapshot || contextSelection.research_documents.length) refreshPreview();
+      if (taskMemories.length || proposalTool.request) refreshRecipients();
+      if (preview.story_snapshot || contextSelection.research_documents.length || proposalTool.request) refreshPreview();
       throw error;
     } finally {
-      setSendingNotes(false);
+      setSubmittingRun(false);
     }
   }
   async function cancel() {
@@ -1668,7 +1685,7 @@ function AgentWorkspace({
           </div>
           <div className="novel-select agent-novel-select">
             <BookOpen size={15} />
-            <GlassSelect label={<span className="sr-only">选择作品</span>} value={novel?.id || null} disabled={!data.novels.length || sendingNotes} onValueChange={value => {
+            <GlassSelect label={<span className="sr-only">选择作品</span>} value={novel?.id || null} disabled={!data.novels.length || submittingRun} onValueChange={value => {
               if (value && value !== novelId && navigationGuard.current?.() !== false) onSelectNovel(value);
             }} options={data.novels.map(item => ({ value: item.id, label: item.title }))} className="novel-glass-select agent-novel-glass-select" />
           </div>
@@ -1741,7 +1758,7 @@ function AgentWorkspace({
                   : "role-chip workbench-glass-toggle"
               }
               aria-pressed={roles.includes(agent.role)}
-              disabled={sendingNotes}
+              disabled={submittingRun}
               onClick={() =>
                 setRoles((current) =>
                   current.includes(agent.role)
@@ -1763,7 +1780,7 @@ function AgentWorkspace({
             const selected = agents.find((item) => item.role === role);
             return <label key={role}><span>{selected?.name ?? role}</span><GlassSelect
               label={<span className="sr-only">为{selected?.name ?? role}选择配置</span>}
-              disabled={sendingNotes}
+              disabled={submittingRun}
               value={agentProfileIds[role] ?? null}
               placeholder="使用内置角色"
               options={[{ value: "__builtin__", label: "使用内置角色" }, ...agentProfiles.filter((item) => item.enabled).map((item) => ({ value: item.id, label: `${item.name} · ${item.role}` }))]}
@@ -1779,7 +1796,7 @@ function AgentWorkspace({
           </>}
           <label><span>Agent 团队</span><GlassSelect
             label={<span className="sr-only">选择 Agent 团队</span>}
-            disabled={sendingNotes}
+            disabled={submittingRun}
             value={agentTeamId || "__none__"}
             options={[{ value: "__none__", label: "不使用团队" }, ...agentTeams.map((team) => ({ value: team.id, label: `${team.name} · ${team.members.length} 位成员` }))]}
             onValueChange={(value) => {
@@ -1799,7 +1816,7 @@ function AgentWorkspace({
             <p>{teamParallel ? "最多同时执行 4 个任务，依赖完成后再启动后续成员。" : "按团队依赖和成员顺序逐项执行。"}</p>
           </>}
           {agentTeamError && <p role="status">暂时无法读取 Agent 团队：{agentTeamError}</p>}
-          <AgentTaskMemory drafts={taskDrafts} setDrafts={setTaskDrafts} targets={taskTargets} locked={sendingNotes}
+          <AgentTaskMemory drafts={taskDrafts} setDrafts={setTaskDrafts} targets={taskTargets} locked={submittingRun}
             issue={taskIssue} guard={navigationGuard} refresh={refreshRecipients} />
         </div>
         <section className="agent-context-manager" aria-label="选择 Agent 创作上下文">
@@ -1843,6 +1860,7 @@ function AgentWorkspace({
             issue={researchIssue || (previewIssue?.includes("研究资料") ? previewIssue : undefined)} />
           <ContextPreview preview={preview} issue={researchIssue || previewIssue || storyIssue} refresh={refreshPreview}
             reset={() => { setContextSelection(initialRunSelection(null)); setContextEntityQuery(""); }} />
+          <AgentProposalTool draft={toolDraft} setDraft={setToolDraft} state={proposalTool} locked={submittingRun} />
         </section>
         <div className="agent-console-footer">
           <small>
@@ -1868,7 +1886,7 @@ function AgentWorkspace({
               errorLabel="请检查后重试"
               resetAfter={1800}
               resetKey={`${novelId}:${contextSelection.mode}:${contextSelection.anchor_chapter_id || ""}`}
-              disabled={readingImages || !preview?.can_run || !!storyIssue || !!researchIssue || !!taskIssue || sendingNotes}
+              disabled={readingImages || !preview?.can_run || !!storyIssue || !!researchIssue || !!taskIssue || !!proposalTool.issue || submittingRun}
               onActionError={(error) =>
                 notify(
                   error instanceof Error
@@ -1988,7 +2006,7 @@ function AgentWorkspace({
                 {activeTask.status === "running" ? "正在整理材料…" : "即将开始"}
               </div>
             )}
-            {run.status === "interrupted" && !run.can_resume && (
+            {run.status === "interrupted" && !run.can_resume && !run.agent_tool && (
               <p className="run-recovery-hint" role="status">
                 {run.resumed_as_id ? "此记录已有独立续跑记录，请在协作记录中查看后续进度。" : run.task_memory_requested
                   ? "本轮附带了任务记忆或长期偏好，不能续跑。请重新发起协作并重新选择所需材料。"
@@ -2014,7 +2032,14 @@ function AgentWorkspace({
               />
             )}
             {run.is_proposal_review && <p className="planning-footnote">请在提案收件箱中核对复核稿并单独审批。</p>}
-            {run.status === "completed" && !run.applied && !run.is_proposal_review && (
+            {run.agent_tool && <div className="run-apply-row agent-tool-result">
+              <p role="status">{toolOutcome[run.agent_tool.status]}</p>
+              {run.agent_tool.status === "created" && run.agent_tool.proposal_id &&
+                <GlassButton size="sm" tempo="quick" onClick={() => {
+                  if (run.agent_tool?.proposal_id) onReview(run.agent_tool.proposal_id);
+                }}>审阅提案</GlassButton>}
+            </div>}
+            {run.status === "completed" && !run.applied && !run.is_proposal_review && !run.agent_tool && (
               <div className="run-apply-row">
                 <p>
                   <Sparkles size={16} />
