@@ -9,7 +9,7 @@ const { agentProfileUpdate } = await import("data:text/javascript;base64," + Buf
 
 const profile = {
   id: "agent", novel_id: "book", name: "证据核对员", role: "writer", description: "描述", system_prompt: "原指令",
-  work_goal: "寻找证据", behavior_constraints: "不推断", output_format: "Markdown",
+  work_goal: "寻找证据", behavior_constraints: "不推断", output_format: "Markdown", session_memory_enabled: false,
   model: null, provider_id: null, model_params: { max_output_tokens: 200 }, capabilities: [],
   avatar_url: "data:image/webp;base64,AA==", failure_policy: "stop", enabled: true, revision: 7, created_at: "created", updated_at: "updated",
 };
@@ -49,6 +49,17 @@ test("older responses never synthesize omitted behavior and accidentally clear i
   const payload = agentProfileUpdate(legacy);
   for (const field of ["work_goal", "behavior_constraints", "output_format"]) assert.equal(field in payload, false);
   assert.ok(work_goal && behavior_constraints && output_format);
+});
+
+test("session memory opt-out is preserved by enable toggles without being coerced", () => {
+  assert.equal(agentProfileUpdate(profile, false).session_memory_enabled, false);
+  assert.equal(agentProfileUpdate({ ...profile, session_memory_enabled: true }, false).session_memory_enabled, true);
+});
+
+test("older responses do not re-enable omitted session memory preferences", () => {
+  const { session_memory_enabled, ...legacy } = profile;
+  assert.equal(session_memory_enabled, false);
+  assert.equal("session_memory_enabled" in agentProfileUpdate(legacy), false);
 });
 
 test("building an update does not mutate the loaded profile", () => {

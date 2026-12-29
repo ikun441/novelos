@@ -163,6 +163,7 @@ type AgentProfile = {
   work_goal: string;
   behavior_constraints: string;
   output_format: string;
+  session_memory_enabled: boolean;
   model: string | null;
   provider_id: string | null;
   model_params: AgentModelParameters;
@@ -1410,7 +1411,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
     setNotice("");
     setDraft({
       novel_id: novelId || null, name: "", role: "custom-agent", description: "", system_prompt: "",
-      work_goal: "", behavior_constraints: "", output_format: "",
+      work_goal: "", behavior_constraints: "", output_format: "", session_memory_enabled: true,
       model: null, provider_id: null, model_params: {}, capabilities: [], failure_policy: "stop", enabled: true,
     });
   }
@@ -1422,6 +1423,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
       id: agent.id, revision: agent.revision, novel_id: agent.novel_id, name: agent.name, role: agent.role,
       description: agent.description, system_prompt: agent.system_prompt,
       work_goal: agent.work_goal, behavior_constraints: agent.behavior_constraints, output_format: agent.output_format,
+      session_memory_enabled: agent.session_memory_enabled,
       model: agent.model, provider_id: agent.provider_id, model_params: agent.model_params, capabilities: agent.capabilities,
       failure_policy: agent.failure_policy, enabled: agent.enabled,
     });
@@ -1578,6 +1580,11 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
                 <label className="character-form-field col-span-full"><span>输出格式</span><textarea maxLength={2000} value={draft.output_format} onChange={(event) => setDraft({ ...draft, output_format: event.target.value })} placeholder="例如：按问题、原文依据、建议分组输出 Markdown" /></label>
               </div>
               <p className="planning-footnote">行为配置作为模型指令，不会增加读取或写入权限；输出格式是文本要求，不保证模型返回严格结构。</p>
+              <section className="agent-capability-panel" aria-labelledby="agent-memory-heading">
+                <div className="agent-capability-heading"><strong id="agent-memory-heading">本轮会话参考</strong><p>仅控制固定角色或团队协作收到的上游产物，不改变本轮资料选择或读取权限。</p></div>
+                <label className="agent-profile-enabled"><input type="checkbox" checked={draft.session_memory_enabled} onChange={(event) => setDraft({ ...draft, session_memory_enabled: event.target.checked })} /><span>接收获准的上游 Agent 产物</span></label>
+                <p className="planning-footnote">关闭后仍执行原任务，保留依赖顺序；不传入上游文本。不是跨会话、作品或长期记忆开关，其他运行入口沿用各自上下文。</p>
+              </section>
               <section className="agent-capability-panel" aria-labelledby="agent-capability-heading">
                 <div className="agent-capability-heading"><strong id="agent-capability-heading">允许读取的数据</strong><p>默认不授予作品数据；所选范围还会受每次运行的手动上下文选择限制。</p></div>
                 <div className="agent-capability-grid">{agentCapabilityOptions.map((option) => <label className="agent-capability-option" key={option.id}>
@@ -1607,6 +1614,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
               <div className="agent-role-field"><label>角色描述</label><div className="planning-input-like">{active.description || "尚未填写"}</div></div>
               <div className="agent-role-field"><label>系统指令</label><div className="planning-textarea-like">{active.system_prompt}</div></div>
               {([['work_goal', '工作目标'], ['behavior_constraints', '行为约束'], ['output_format', '输出格式']] as const).map(([field, label]) => <div className="agent-role-field" key={field}><label>{label}</label><div className="planning-textarea-like">{active[field] || "未单独配置 · 沿用系统指令"}</div></div>)}
+              <p className="planning-footnote">本轮会话参考：{active.session_memory_enabled ? "接收获准上游产物 · 受全局容量限制" : "已关闭 · 不接收上游产物"}。仅用于固定角色与团队协作。</p>
               <div className="agent-profile-summary-grid"><div><small>所属范围</small><strong>{active.novel_id ? novels.find((novel) => novel.id === active.novel_id)?.title ?? "指定作品" : "全局共享"}</strong></div><div><small>Provider</small><strong>{providers.find((provider) => provider.id === active.provider_id)?.name ?? (active.provider_id ? "Provider 不可用" : "工作区默认")}</strong></div><div><small>模型</small><strong>{active.model || providers.find((provider) => provider.id === active.provider_id)?.model || "使用全局设置"}</strong></div><div><small>读取权限</small><strong>{active.capabilities.length ? active.capabilities.map((capability) => agentCapabilityOptions.find((option) => option.id === capability)?.label ?? capability).join("、") : "默认拒绝 · 未授权作品数据"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
               <p className="planning-footnote">新建运行会冻结档案及行为配置；修改配置后，未完成任务会停止并拒收在途结果。已完成成果保留，请核对后新建运行。</p>
             </div> : <p className="planning-empty">选择左侧档案，或新增 Agent 配置开始设置。</p>}

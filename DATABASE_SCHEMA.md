@@ -1,5 +1,11 @@
 # NovelOS 数据库结构与迁移
 
+## Agent 会话参考偏好（v1.8.9）
+
+0050_agent_session_memory 在 0049 后向 agent_profiles 增加 session_memory_enabled BOOLEAN NOT NULL DEFAULT 1，检查值为 0/1。旧档案回填开启但保留原指令、revision、created_at 与 updated_at；自动 downgrade 禁用，避免丢失作者关闭偏好。启动重复迁移不改数据。
+
+普通配置 revision 条件更新与脱敏审计同事务，PUT 省略保留该列。固定角色/团队运行冻结该严格布尔值，配置变化或旧活动快照缺字段拒绝执行/恢复；不增加长期记忆表，不删除完整任务产物。作品包仍为 v29，不包含 Agent 档案或该偏好。
+
 ## Agent 头像（v1.8.7）
 
 0049_agent_avatars 在 0048_agent_behavior 后为 agent_profiles 新增可空 avatar_url TEXT，旧档案默认 null，不改变原配置、修订或时间。数据库约束只允许 null 或以 data:image/webp;base64, 开头且最多 500000 字符的文本，自动 downgrade 禁用。管理 API 在写事务外解码、限字节/像素、裁剪并重新编码，数据库约束不代替图片验证。

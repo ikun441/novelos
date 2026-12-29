@@ -204,6 +204,7 @@ class RunRepository:
                 "work_goal": profile.work_goal,
                 "behavior_constraints": profile.behavior_constraints,
                 "output_format": profile.output_format,
+                "session_memory_enabled": profile.session_memory_enabled,
                 "model": profile.model,
                 "provider": ({
                     "id": provider.id,
@@ -247,6 +248,7 @@ class RunRepository:
                     "work_goal": profile.work_goal,
                     "behavior_constraints": profile.behavior_constraints,
                     "output_format": profile.output_format,
+                    "session_memory_enabled": profile.session_memory_enabled,
                     "model": profile.model,
                     "provider": ({
                         "id": provider.id, "name": provider.name, "base_url": provider.base_url,
@@ -586,10 +588,11 @@ class RunRepository:
             if frozen is None:
                 continue
             profile = self.session.get(AgentProfile, frozen["id"])
-            if (profile is None or not profile.enabled or profile.novel_id not in (None, run["novel_id"])
+            if (type(frozen.get("session_memory_enabled")) is not bool
+                    or profile is None or not profile.enabled or profile.novel_id not in (None, run["novel_id"])
                     or any(frozen[key] != getattr(profile, key) for key in (
                         "name", "role", "revision", "system_prompt", "model", "failure_policy",
-                        "work_goal", "behavior_constraints", "output_format",
+                        "work_goal", "behavior_constraints", "output_format", "session_memory_enabled",
                     )) or frozen["capabilities"] != json.loads(profile.capabilities_json)
                     or frozen["model_params"] != json.loads(profile.model_params_json)):
                 raise ValueError("Agent 档案与冻结配置不一致。")

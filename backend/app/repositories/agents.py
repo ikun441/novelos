@@ -30,6 +30,7 @@ class AgentProfileRepository:
             "work_goal": profile.work_goal,
             "behavior_constraints": profile.behavior_constraints,
             "output_format": profile.output_format,
+            "session_memory_enabled": profile.session_memory_enabled,
             "model": profile.model,
             "provider_id": profile.provider_id,
             "model_params": json.loads(profile.model_params_json),
@@ -88,6 +89,7 @@ class AgentProfileRepository:
             "work_goal": payload.work_goal,
             "behavior_constraints": payload.behavior_constraints,
             "output_format": payload.output_format,
+            "session_memory_enabled": payload.session_memory_enabled,
             "model": payload.model,
             "provider_id": payload.provider_id,
             "model_params_json": json.dumps(
@@ -130,7 +132,7 @@ class AgentProfileRepository:
         if payload.provider_id is not None and self.session.get(AgentProvider, payload.provider_id) is None:
             raise HTTPException(422, "Agent 档案所选 Provider 不存在。")
         values = self._values(payload)
-        for field in ("provider_id", "work_goal", "behavior_constraints", "output_format"):
+        for field in ("provider_id", "work_goal", "behavior_constraints", "output_format", "session_memory_enabled"):
             if field not in payload.model_fields_set:
                 values.pop(field)
         changed = self.session.execute(update(AgentProfile).where(

@@ -1,5 +1,13 @@
 # NovelOS API 规范与现状
 
+## Agent 本轮会话参考开关
+
+Agent 档案 POST/PUT 与管理详情新增 session_memory_enabled，仅接受严格 JSON 布尔值；创建默认 true，PUT 省略保留当前值，显式 false 关闭。沿用作品范围、revision 条件更新及原子脱敏审计，422/409/跨书失败不部分写入。普通编辑和启停必须保留显式 false。
+
+固定角色/团队在权限过滤之后应用冻结开关；false 时 previous_agents=[]，session_memory 四项计数均为 0，并增加 disabled=true，不报告被排除产物数量。任务和依赖照常执行，仍使用本轮明确选择且获准的资料，完整成果照常保存；重新开启仍适用全局容量边界。其他蓝图/工作流/报告不走此开关，仍受完整配置快照校验。
+
+旧缺字段或非布尔的活动协作快照拒绝执行/恢复，不以默认值静默补授权；已完成历史可读。迁移 0050_agent_session_memory、作品包 v29 不包含 Agent 档案；不是持久分层记忆或权限开关。
+
 ## 协作上游参考容量
 
 固定角色与团队的模型上下文在 previous_agents 之外增加 session_memory：included_count、omitted_count、truncated_count、output_characters。先过滤权限，再按既定顺序取末 8 份，各自最多 min(4000, floor(16000 / 入选数量)) 个输出字符；仅被截断条目增加 truncated=true。数量不包括未获准产物，重试复用同一参考。

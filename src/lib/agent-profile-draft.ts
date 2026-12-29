@@ -1,6 +1,6 @@
 const writableProfileFields = new Set([
   "novel_id", "name", "role", "description", "system_prompt",
-  "work_goal", "behavior_constraints", "output_format",
+  "work_goal", "behavior_constraints", "output_format", "session_memory_enabled",
   "model", "provider_id", "model_params", "capabilities", "failure_policy",
 ]);
 

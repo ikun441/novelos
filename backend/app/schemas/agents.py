@@ -26,6 +26,7 @@ class AgentProfileCreate(BaseModel):
     work_goal: str = Field(default="", max_length=2000)
     behavior_constraints: str = Field(default="", max_length=4000)
     output_format: str = Field(default="", max_length=2000)
+    session_memory_enabled: bool = Field(default=True, strict=True)
     model: str | None = Field(default=None, max_length=120)
     provider_id: str | None = Field(default=None, max_length=120)
     model_params: AgentModelParameters = Field(default_factory=AgentModelParameters)
@@ -98,6 +99,7 @@ class AgentProfileRecord(BaseModel):
     work_goal: str
     behavior_constraints: str
     output_format: str
+    session_memory_enabled: bool
     model: str | None
     provider_id: str | None
     model_params: AgentModelParameters

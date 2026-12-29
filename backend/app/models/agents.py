@@ -20,6 +20,7 @@ class AgentProfile(Base):
         CheckConstraint("json_valid(model_params_json) AND json_type(model_params_json) = 'object'", name="ck_agent_profiles_model_params"),
         CheckConstraint("failure_policy IN ('stop', 'continue', 'retry')", name="ck_agent_profiles_failure_policy"),
         CheckConstraint("enabled IN (0, 1)", name="ck_agent_profiles_enabled"),
+        CheckConstraint("session_memory_enabled IN (0, 1)", name="ck_agent_profiles_session_memory"),
         CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_agent_profiles_revision"),
         Index("ix_agent_profiles_enabled_role", "enabled", "role", "name", "id"),
         Index("ix_agent_profiles_novel_enabled_role", "novel_id", "enabled", "role", "name", "id"),
@@ -45,6 +46,7 @@ class AgentProfile(Base):
     work_goal: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     behavior_constraints: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     output_format: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    session_memory_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
     avatar_url: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str | None] = mapped_column(Text)
     model_params_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")

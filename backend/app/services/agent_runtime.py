@@ -126,7 +126,9 @@ async def execute_run(
                 {"agent": item["agent"], "output": item["output"]}
                 for item in previous if item is not None and item["capabilities"].issubset(task_capabilities)
             ]
-            previous_for_task, session_memory = bounded_session_outputs(previous_for_task)
+            previous_for_task, session_memory = bounded_session_outputs(
+                previous_for_task, enabled=profile.get("session_memory_enabled", True),
+            )
             with unit_of_work_factory() as work:
                 if not work.runs.start_task(run_id, task["id"]):
                     return False
@@ -181,6 +183,8 @@ async def execute_run(
                             task_settings = settings
                             model_params = None
                             max_tokens = 3000
+                        if session_memory.get("disabled"):
+                            system_prompt += "\n作者已关闭此档案的协作会话参考；本次不附带上游 Agent 产物，不要猜测上游内容。"
                         if session_memory["omitted_count"] or session_memory["truncated_count"]:
                             system_prompt += "\n会话参考受容量限制；truncated 表示正文已截断，omitted_count 表示未附带的获准产物数。不要推测缺失内容，必要时请作者核对完整任务结果。"
                         if has_decisions:
