@@ -9,6 +9,7 @@ from backend.app.services.agent_capabilities import (
 )
 
 from backend.app.services.agent_configuration import agent_instructions
+from backend.app.services.agent_session_memory import bounded_session_outputs
 from backend.app.services.agent_team_snapshot import team_dependencies, validate_team_recovery_state
 
 MAX_TEAM_CONCURRENCY = 4
@@ -125,6 +126,7 @@ async def execute_run(
                 {"agent": item["agent"], "output": item["output"]}
                 for item in previous if item is not None and item["capabilities"].issubset(task_capabilities)
             ]
+            previous_for_task, session_memory = bounded_session_outputs(previous_for_task)
             with unit_of_work_factory() as work:
                 if not work.runs.start_task(run_id, task["id"]):
                     return False
@@ -146,7 +148,7 @@ async def execute_run(
                 try:
                     if run["mode"] == "model":
                         context = json.dumps({"novel": project_context, "selected_sources": task_sources,
-                                              "previous_agents": previous_for_task}, ensure_ascii=False)
+                                              "previous_agents": previous_for_task, "session_memory": session_memory}, ensure_ascii=False)
                         profile_name = profile.get("name") or roles[task["role"]]["name"]
                         if profile:
                             responsibility = (profile.get("team_member") or {}).get("responsibility", "")
@@ -179,6 +181,8 @@ async def execute_run(
                             task_settings = settings
                             model_params = None
                             max_tokens = 3000
+                        if session_memory["omitted_count"] or session_memory["truncated_count"]:
+                            system_prompt += "\n会话参考受容量限制；truncated 表示正文已截断，omitted_count 表示未附带的获准产物数。不要推测缺失内容，必要时请作者核对完整任务结果。"
                         if has_decisions:
                             system_prompt += "决策摘要仅作历史依据。不要重复已否决的建议，除非有新的可核验原文证据。已替代记录不是现行决定。"
                         if "read_research_documents" in task_capabilities:

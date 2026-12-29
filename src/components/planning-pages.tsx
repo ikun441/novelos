@@ -1611,7 +1611,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
               <p className="planning-footnote">新建运行会冻结档案及行为配置；修改配置后，未完成任务会停止并拒收在途结果。已完成成果保留，请核对后新建运行。</p>
             </div> : <p className="planning-empty">选择左侧档案，或新增 Agent 配置开始设置。</p>}
           </Surface>
-          <Surface className="agent-policy-card agent-runtime-notice"><div className="planning-panel-title"><div><span className="planning-eyebrow">RUNTIME STATUS</span><h3>配置与运行状态</h3></div><Shield size={17} /></div><p>档案会在新建协作任务时冻结；服务端先按档案权限过滤数据，再与本次手动选择范围取交集。</p><p className="planning-footnote">未获准的前序 Agent 产物不会传给权限范围更窄的后续角色。</p></Surface>
+          <Surface className="agent-policy-card agent-runtime-notice"><div className="planning-panel-title"><div><span className="planning-eyebrow">RUNTIME STATUS</span><h3>配置与运行状态</h3></div><Shield size={17} /></div><p>档案会在新建协作任务时冻结；服务端先按档案权限过滤数据，再与本次手动选择范围取交集。</p><p className="planning-footnote">未获准的前序 Agent 产物不会传给权限范围更窄的后续角色。</p><p className="planning-footnote">协作会话参考按既定顺序保留最后 8 份获准上游产物，合计最多 16000 个输出字符、每份最多 4000 个字符；超限会明确标注截断或省略。完整任务结果仍保存在协作记录中，不等于跨会话或长期记忆。</p></Surface>
         </div>
       </div>
       </>}

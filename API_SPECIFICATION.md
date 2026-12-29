@@ -1,5 +1,11 @@
 # NovelOS API 规范与现状
 
+## 协作上游参考容量
+
+固定角色与团队的模型上下文在 previous_agents 之外增加 session_memory：included_count、omitted_count、truncated_count、output_characters。先过滤权限，再按既定顺序取末 8 份，各自最多 min(4000, floor(16000 / 入选数量)) 个输出字符；仅被截断条目增加 truncated=true。数量不包括未获准产物，重试复用同一参考。
+
+完整 tasks.output 不变，不新增公开端点、表或作品包字段；蓝图、工作流、报告不走此协作参考机制。不是跨会话或长期记忆。
+
 ## Agent 本地头像
 
 PUT /api/agent-studio/agents/{profile_id}/avatar?novel_id=... 接受必填严格正整数 revision 与必填 avatar_data_url（PNG/JPEG/WebP data URI 或 null 清除），拒绝未知字段和普通档案 POST/PUT 中的 avatar_url。原图最多 2 MiB、1200 万像素，规范化在写事务外执行，裁剪 256×256 WebP 并去除元数据。请求文本上限 280 万字符；数据库只接受有界本地 WebP。
