@@ -7,6 +7,7 @@ AGENT_CAPABILITY_CODES = (
     "read_character_psychology",
     "read_relationships",
     "read_world",
+    "read_world_map",
     "read_plotlines",
     "read_story_graph",
     "read_timeline",
@@ -81,6 +82,10 @@ def filter_agent_context(sources: list[dict], capabilities: set[str], *, include
         elif source_type == "research_document":
             permitted = "read_research_documents" in capabilities
             filtered_content = content
+        elif source_type == "world_map":
+            permitted = "read_world_map" in capabilities
+            filtered_content = content
+            source = {"type": source_type}
         elif source_type == "foreshadowing":
             permitted = "read_foreshadowing" in capabilities
             filtered_content = dict(content)
@@ -144,6 +149,8 @@ def capabilities_for_context(sources: list[dict]) -> set[str]:
             capabilities.add("read_decisions")
         elif source_type == "research_document":
             capabilities.add("read_research_documents")
+        elif source_type == "world_map":
+            capabilities.add("read_world_map")
         elif source_type == "foreshadowing":
             capabilities.add("read_foreshadowing")
             if any(field in content for field in _FORESHADOW_CHAPTER_FIELDS) or content.get("chapter_evidence_authorized"):

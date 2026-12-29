@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from backend.app.models import Chapter, DecisionRecord, Entity, Novel, ResearchDocument
 from backend.app.schemas.research import ResearchDocumentSelection
 from backend.app.services.agent_configuration import configuration_digest
+from backend.app.services.map_context import map_source
 from backend.app.services.story_context import story_candidates, story_options
 from backend.app.models.characters import (
     CharacterAppearance,
@@ -201,12 +202,14 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         raise HTTPException(422, "提案复核不能附加剧情线或时间段。")
     if review_suggestion is not None and selection.research_documents:
         raise HTTPException(422, "提案复核不能附加研究资料。")
+    if selection.world_map and (review_suggestion is not None or character_id is not None):
+        raise HTTPException(422, "地图资料仅适用于普通协作。")
     research = research_sources(session, novel_id, selection.research_documents) if selection.research_documents else []
     chapters, entities = _directory(session, novel_id)
     chapter_by_id = {chapter.id: chapter for chapter in chapters}
     entity_by_id = {entity.id: entity for entity in entities}
     anchor_id = selection.anchor_chapter_id
-    explicit_sources = selection.has_story_selection or bool(selection.research_documents)
+    explicit_sources = selection.has_story_selection or bool(selection.research_documents or selection.world_map)
     if anchor_id is None and not (explicit_sources and selection.mode in ("selected", "full_book")):
         anchor = next((chapter for chapter in reversed(chapters) if chapter.status == "写作中"), chapters[-1] if chapters else None)
         anchor_id = anchor.id if anchor else None
@@ -218,7 +221,7 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         selected_chapters = [chapter_by_id[anchor_id]]
     elif selection.mode == "selected":
         if not (selection.chapter_ids or selection.entity_ids or selection.decision_ids or explicit_sources):
-            raise HTTPException(422, "请至少选择章节、设定、剧情线、时间段、决策或研究资料中的一项。")
+            raise HTTPException(422, "请至少选择章节、设定、地图、剧情线、时间段、决策或研究资料中的一项。")
         if any(chapter_id not in chapter_by_id for chapter_id in selection.chapter_ids):
             raise HTTPException(422, "上下文包含不属于当前作品的章节。")
         chapter_ids = set(selection.chapter_ids)
@@ -280,6 +283,10 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
 
     if selection.has_story_selection:
         candidates.extend(story_candidates(session, novel_id, selection))
+
+    selected_map = map_source(session, novel_id, selection.world_map) if selection.world_map else None
+    if selected_map:
+        candidates.append(selected_map | {"selected": True})
 
     if selection.decision_ids:
         if review_suggestion is not None:
@@ -355,10 +362,18 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         },
     }
     if for_run and not preview["can_run"]:
-        raise HTTPException(413, "所选上下文超过安全容量，请减少章节、设定、剧情资料、决策或研究资料后再启动。")
-    if selection.has_story_selection and preview["can_run"]:
-        preview["story_snapshot"] = configuration_digest([novel_id, preview["selection"], included])
+        raise HTTPException(413, "所选上下文超过安全容量，请减少章节、设定、剧情、地图、决策或研究资料后再启动。")
+    if selection.world_map:
+        preview["selection"]["world_map"] = selection.world_map.model_dump()
+    if (selection.has_story_selection or selected_map) and preview["can_run"]:
+        digest = configuration_digest([novel_id, preview["selection"], included])
+        if selection.has_story_selection:
+            preview["story_snapshot"] = digest
+        if selected_map:
+            preview["map_snapshot"] = digest
     available = {} if for_run else run_context_options(
         session, novel_id, (chapters, entities), selected_chapter_ids, selected_entity_ids,
     )
+    if selected_map and not for_run:
+        available["map_selection"] = selected_map["content"]
     return {"included": included, "preview": preview, "available": available}

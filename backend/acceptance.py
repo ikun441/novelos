@@ -75,6 +75,10 @@ CHECKS: dict[str, CheckDefinition] = {
         "title": "剧情线、节点与事件的分域授权及续跑隔离",
         "targets": ("backend.test_agent_story_access.AgentStoryAccessTests",),
     },
+    "agent-map-access": {
+        "title": "地图按对象取材、修订锁定与接收档案隔离",
+        "targets": ("backend.test_agent_map_access.AgentMapAccessTests",),
+    },
 }
 
 LIMITATIONS = (

@@ -12,8 +12,9 @@ from backend.app.models import StoryEvent, StoryPlotEdge, StoryPlotLine, StoryPl
 from backend.app.schemas.plot import PlotEdgeUpdate, PlotLineUpdate, PlotNodeUpdate
 from backend.app.schemas.story_context import StoryContextSelection, StoryTimeRange, StoryTimeValue
 from backend.app.schemas.timelines import StoryEventUpdate
-from backend.app.services.agent_capabilities import STORY_CONTEXT_TYPES, profile_capabilities, story_capabilities
+from backend.app.services.agent_capabilities import STORY_CONTEXT_TYPES
 from backend.app.services.agent_configuration import configuration_digest
+from backend.app.services.context_access import check_readers, freeze_readers
 
 
 class _EventContent(StoryEventUpdate):
@@ -43,23 +44,8 @@ def _required_access(selection: dict) -> dict[str, str]:
 
 def freeze_story_access(preview: dict, snapshots: Iterable[dict], provider_ids: set[str] | frozenset[str],
                         workspace_key: bool, expected: dict[str, int] | None) -> dict[str, int]:
-    required = _required_access(preview["selection"])
-    recipients = {}
-    covered: set[str] = set()
-    for profile in snapshots:
-        provider = profile["provider"]
-        has_model = provider["id"] in provider_ids if provider else workspace_key
-        access = story_capabilities(profile_capabilities(profile)).intersection(required)
-        profile["story_recipient"] = has_model and bool(access)
-        if profile["story_recipient"]:
-            recipients[profile["id"]] = profile["revision"]
-            covered.update(access)
-    missing = [label for grant, label in required.items() if grant not in covered]
-    if missing:
-        raise HTTPException(403, f"未发送剧情资料：没有同时配置可用模型密钥且获准读取{'、'.join(missing)}的参与档案。")
-    if expected is not None and expected != recipients:
-        raise HTTPException(409, "剧情资料接收档案或版本已变化，请刷新并核对接收范围。")
-    return recipients
+    return freeze_readers(snapshots, provider_ids, workspace_key, expected, flag="story_recipient",
+                          label="剧情资料", required=_required_access(preview["selection"]))
 
 
 def check_story_access(run: dict) -> None:
@@ -73,8 +59,6 @@ def check_story_access(run: dict) -> None:
         return
     if (not required or not story or run["mode"] != "model" or run["is_proposal_review"]
             or type(selection.get("include_plot_graph")) is not bool
-            or not isinstance(recipients, dict) or not recipients
-            or any(type(revision) is not int or revision < 1 for revision in recipients.values())
             or preview.get("story_snapshot") != configuration_digest([run["novel_id"], selection, sources])):
         raise ValueError("剧情资料快照不完整。")
     lines = [item["id"] for item in story if item["type"] == "plot_line"]
@@ -83,22 +67,7 @@ def check_story_access(run: dict) -> None:
             or (selection["include_plot_graph"] and not lines)
             or (not selection["include_plot_graph"] and any(item["type"] in ("plot_node", "plot_edge") for item in story))):
         raise ValueError("剧情资料与选择范围不一致。")
-    covered: set[str] = set()
-    actual = {}
-    for task in run["tasks"]:
-        profile = task.get("_agent_profile_config")
-        if profile is None:
-            continue
-        if profile.get("story_recipient") is not (profile["id"] in recipients):
-            raise ValueError("剧情接收范围未冻结。")
-        if profile["story_recipient"]:
-            access = story_capabilities(profile_capabilities(profile)).intersection(required)
-            if not access or type(profile["revision"]) is not int:
-                raise ValueError("剧情接收范围已变化。")
-            actual[profile["id"]] = profile["revision"]
-            covered.update(access)
-    if actual != recipients or set(required) != covered:
-        raise ValueError("剧情资料缺少有效的接收档案。")
+    check_readers(run["tasks"], recipients, flag="story_recipient", required=required)
 
 
 def _bounds(low: int | None, high: int | None) -> dict[str, int] | None:

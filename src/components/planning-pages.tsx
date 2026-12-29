@@ -132,6 +132,7 @@ type AgentCapability =
   | "read_character_psychology"
   | "read_relationships"
   | "read_world"
+  | "read_world_map"
   | "read_plotlines"
   | "read_story_graph"
   | "read_timeline"
@@ -150,6 +151,7 @@ const agentCapabilityOptions: { id: AgentCapability; label: string; detail: stri
   { id: "read_character_psychology", label: "人物档案与心理", detail: "档案、荣格八维、八字、OCEAN 与动态状态" },
   { id: "read_relationships", label: "人物关系", detail: "关系记录与双方认知" },
   { id: "read_world", label: "世界观与地点", detail: "仅限本次运行选中的设定" },
+  { id: "read_world_map", label: "世界地图 · 区域与地点", detail: "只读本轮勾选的区域范围和地点坐标，不含底图、隐藏图层、备注或绑定资料" },
   { id: "read_story_graph", label: "剧情图与人物出场", detail: "综合权限，包含下列概览与事件权限。可读取所选线的节点与内部连线、人物出场记录，不附带人物档案" },
   { id: "read_plotlines", label: "剧情线概览", detail: "仅限协作中勾选的剧情线名称、类型和说明，不含节点与连线" },
   { id: "read_timeline", label: "时段事件", detail: "仅限协作中选定的世界时间或叙事顺序区间内事件，不含创作时间和人物出场" },

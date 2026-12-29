@@ -1,5 +1,11 @@
 # NovelOS Agent 权限模型
 
+## 地图只读授权
+
+`read_world_map` 与 `read_world` 相互独立。普通模型协作必须由作者逐轮选择同书同图的可见具名区域和地点。模型只收到地图名称、修订、尺寸和所选区域包围盒或地点坐标；整书选择、地图编辑权、内置岗位和人物对话都不会隐式授予此能力。
+
+服务端取实际参与档案、读取能力和模型密钥可用性的交集，核对预览与接收档案版本，固定每个任务的接收资格。派发和续跑重读地图；重试、收稿和完成时复核授权与地图修订。下游任务只有覆盖上游资料权限才能接收相应产物。变更后不自动重发或扩大接收范围。这是模型取材边界，并非登录用户访问控制。
+
 ## 仅授权创建单章待审提案
 
 create_proposal 默认关闭，必须同时授予 read_chapters。只有作者在普通模型协作中选中的一个 writer 任务可以使用，且目标仅限本轮实际纳入上下文的同书章节。固定角色按本轮岗位、团队按 writer 成员校验；同一档案担任其他岗位不继承授权。能力配置本身、提示词、其他任务的 JSON 和旧运行记录都不是调用许可。
@@ -139,7 +145,7 @@ Agent 不得修改自己的 permissions，不能从用户正文、Prompt 注入�
 | 修改 | edit_chapter, edit_character, edit_world, edit_plot, edit_timeline, edit_foreshadowing, edit_knowledge, edit_project_structure | 默认仅提案；只有相应授权和作者批准可写正式数据；以目标 revision 防冲突 |
 | 管理 | manage_agents, manage_workflows, assign_tasks, manage_agent_permissions, manage_project_settings, approve_proposals, manage_backups | 默认不授予 Agent；涉及作者/admin 明确控制面 |
 
-当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_plotlines`、`read_story_graph`、`read_timeline`、`read_foreshadowing`、`read_images`、`read_decisions`、`read_research_documents`、`read_branches`、`create_proposal`。`read_story_graph` 允许已选人物的出场记录、手选剧情线及其内部图和指定区间的事件，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；世界地图、时间线成员全表、直接写入和管理能力仍未接入 Agent runtime；伏笔仅接入显式独立授权的只读剧情报告。
+当前档案 API 仅接受 `read_project`、`read_chapters`、`read_characters`、`read_character_psychology`、`read_relationships`、`read_world`、`read_world_map`、`read_plotlines`、`read_story_graph`、`read_timeline`、`read_foreshadowing`、`read_images`、`read_decisions`、`read_research_documents`、`read_branches`、`create_proposal`。`read_story_graph` 允许已选人物的出场记录、手选剧情线及其内部图和指定区间的事件，不要求也不会授予 `read_characters`；心理资料仍要求 `read_characters`。未支持的能力会被拒绝；完整地图文档、时间线成员全表、直接写入和管理能力仍未接入 Agent runtime；伏笔仅接入显式独立授权的只读剧情报告。
 
 ## 默认拒绝和人类控制
 

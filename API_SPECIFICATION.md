@@ -1,5 +1,22 @@
 # NovelOS API 规范与现状
 
+## 协作参考：世界地图
+
+`GET /api/novels/{novel_id}/maps/{map_id}/context-objects?revision=1&q=&offset=0&limit=20` 需要当前地图修订。按可见图层中已命名的地点或区域过滤，按名称子串匹配后分页。q 最长 120，offset 为 0–100000，limit 为 1–100。返回 novel_id、map_id、name、revision、width、height、total、offset 和 items。每项含选择用 id 及下述对象信息。
+
+`POST /api/novels/{novel_id}/context-preview` 的请求体示例（创建运行时放入 context）：
+
+```json
+{"mode":"selected","world_map":{"map_id":"coast","revision":1,"object_ids":["bay","beacon"]}}
+```
+
+每次只选本书一张地图、1–32 个互异对象。只传 world_map 且无锚点时默认 selected，不附带章节。available.map_selection 按选择顺序展示地图名、修订、宽高及 objects；地点含 kind=marker、name、x、y，区域含 kind=polygon、name、bounds（left、top、right、bottom）。左上原点，向右、向下为正，坐标计入平移后保留至多两位小数。模型材料仅为 type=world_map 和上述 content，不含选择 ID、底图、路线、图层、标注、备注或绑定。
+
+`POST /api/runs` 仅普通模型协作可附地图。须回传 preview.map_snapshot 至 expected_map_snapshot、所有有效接收档案的 ID 到修订号映射至 expected_map_recipients；未选地图则省略两者。若也手选剧情，两个摘要覆盖同一份规范化选择与实际材料，但接收名单分别核对。
+
+- 404：地图不属于本书或已删除。409：地图、预览摘要或接收档案修订不符，重新核对后再提交。
+- 422：选择无效、对象不可见、缺少确认字段或模式不支持。403：无具备地图权限且模型可用的接收档案。413：提交的材料超出容量。
+
 ## 单轮正文提案工具
 
 `POST /api/runs` 可选 `tool_request`。省略或传 null 不启用。正文工具只接受如下单个对象；团队必须另传正整数 `team_revision`，固定角色省略该字段。各版本号为正安全整数，确认值必须为布尔 true。

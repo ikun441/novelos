@@ -1,5 +1,9 @@
 # NovelOS 数据库结构与迁移
 
+## 手选地图快照（v1.8.18）
+
+沿用迁移 0053 和作品包 v29。档案 capabilities_json 可包含 read_world_map。手选时 runs.context_json 的 preview.selection.world_map 保存地图 ID、修订和有序对象 ID，preview.map_snapshot 绑定本轮选择及实际材料。私有 map_recipients 保存接收档案 ID 到修订号的映射，任务档案快照用 map_recipient 标记接收资格。只读地图材料不复制底图与绑定，不保存模型密钥。无地图的旧运行无需回填。
+
 ## 剧情接收范围（v1.8.17）
 
 沿用迁移 0053 与作品包 v29。Agent 档案 capabilities_json 支持 read_plotlines、read_timeline，不回填原有综合授权。runs.context_json 的 preview.selection.include_plot_graph 记录实际附图选择；手选剧情时私有 story_recipients 记录档案 ID 到修订号的映射，任务档案快照内增加 story_recipient 布尔。模型密钥不写入这些字段。旧记录不改写，缺失新冻结信息的手选剧情运行不能续跑。

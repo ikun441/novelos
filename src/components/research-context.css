@@ -33,6 +33,17 @@
 }
 
 .research-context-filters input { min-width: 0; }
+.map-context .research-context-filters { grid-template-columns: minmax(0, 1fr) auto; }
+.map-context .novel-glass-select { min-width: 0; }
+.map-context .agent-context-search { margin-bottom: 6px; }
+.map-context .agent-context-checklist span small { white-space: normal; }
+.map-context .research-context-selected ul { max-height: 196px; overflow-y: auto; }
+@container (min-width: 640px) {
+  .map-context .research-context-selected ul,
+  .map-context.research-context .agent-context-checklist { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; }
+  .map-context .agent-context-checklist > p { grid-column: 1 / -1; }
+  .map-context .research-context-filters { max-width: 460px; }
+}
 .research-context .novel-glass-select[data-glass-density="compact"] [data-glass-host] { height: 31px; min-height: 31px; font-size: 10px; }
 .research-context .agent-context-checklist { grid-template-columns: minmax(0, 1fr); }
 .research-context .agent-context-checklist > label { min-width: 0; cursor: pointer; }

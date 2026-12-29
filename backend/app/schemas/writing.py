@@ -697,6 +697,27 @@ class SettingsPatch(BaseModel):
         return value
 
 
+ContextIdentifier = Annotated[str, Field(strict=True, min_length=1, max_length=120, pattern=r"^[^\x00]*[^\x00\s][^\x00]*$")]
+RecipientRevisions = Annotated[dict[
+    ContextIdentifier, Annotated[int, Field(strict=True, ge=1, le=2**53 - 1)],
+], Field(min_length=1, max_length=64)]
+
+
+class WorldMapSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    map_id: ContextIdentifier
+    revision: int = Field(ge=1, le=2**53 - 1)
+    object_ids: list[ContextIdentifier] = Field(min_length=1, max_length=32)
+
+    @field_validator("object_ids")
+    @classmethod
+    def unique_objects(cls, values: list[str]) -> list[str]:
+        if len(set(values)) != len(values):
+            raise ValueError("不能重复选择地图对象。")
+        return values
+
+
 class RunContextSelection(StoryContextSelection):
     mode: Literal["current", "selected", "adjacent", "full_book"] = "current"
     anchor_chapter_id: str | None = Field(default=None, max_length=120)
@@ -705,12 +726,13 @@ class RunContextSelection(StoryContextSelection):
     entity_ids: list[str] = Field(default_factory=list, max_length=10000)
     decision_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=30)
     research_documents: list[ResearchDocumentSelection] = Field(default_factory=list, max_length=8, strict=True)
+    world_map: WorldMapSelection | None = None
 
     @model_validator(mode="after")
-    def validate_research_selection(self) -> "RunContextSelection":
+    def validate_explicit_sources(self) -> "RunContextSelection":
         if len({document.id for document in self.research_documents}) != len(self.research_documents):
             raise ValueError("研究资料不能重复选择。")
-        if self.research_documents and "mode" not in self.model_fields_set and self.anchor_chapter_id is None:
+        if (self.research_documents or self.world_map) and "mode" not in self.model_fields_set and self.anchor_chapter_id is None:
             self.mode = "selected"
         return self
 
@@ -766,10 +788,9 @@ class RunCreate(BaseModel):
     agent_profile_ids: dict[Literal["planner", "world", "writer", "editor"], str] = Field(default_factory=dict, max_length=4)
     context: RunContextSelection = Field(default_factory=RunContextSelection)
     expected_story_snapshot: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    expected_story_recipients: dict[
-        Annotated[str, Field(min_length=1, max_length=120)],
-        Annotated[int, Field(strict=True, ge=1, le=2**53 - 1)],
-    ] | None = Field(default=None, min_length=1, max_length=64)
+    expected_story_recipients: RecipientRevisions | None = None
+    expected_map_snapshot: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    expected_map_recipients: RecipientRevisions | None = None
     images: list[RunImage] = Field(default_factory=list, max_length=3)
     task_memories: list[RunTaskMemory] = Field(default_factory=list, max_length=64, strict=True, repr=False)
     tool_request: RunToolRequest | None = None
@@ -793,6 +814,11 @@ class RunCreate(BaseModel):
     def validate_run_options(self):
         if self.expected_story_recipients is not None and not self.context.has_story_selection:
             raise ValueError("没有手选剧情资料时不可指定接收档案。")
+        if self.context.world_map is not None:
+            if self.character_id is not None or not self.expected_map_snapshot or not self.expected_map_recipients:
+                raise ValueError("地图仅用于普通协作，须先核对预览与接收档案。")
+        elif self.expected_map_snapshot is not None or self.expected_map_recipients is not None:
+            raise ValueError("未选择地图时不能指定地图快照或接收档案。")
         if not self.team_id and "team_parallel" in self.model_fields_set:
             raise ValueError("仅使用 Agent 团队时可以指定并行执行选项。")
         if self.tool_request:

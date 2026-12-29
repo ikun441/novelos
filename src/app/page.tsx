@@ -53,6 +53,8 @@ import { AgentProposalTool } from "@/components/agent-proposal-tool";
 import { checkProposalReceipt, proposalToolState, toolOutcome, type ToolDraft } from "@/lib/agent-proposal-tool";
 import { checkTaskReceipt, taskMemoryProblem, taskMemoryRequest, type TaskDraft, type TaskTarget } from "@/lib/agent-task-memory";
 import { ResearchContext } from "@/components/research-context";
+import { MapContext } from "@/components/map-context";
+import { mapRecipientsFor, mapSelectionProblem } from "@/lib/map-context";
 import { StoryContext } from "@/components/story-context";
 import { ContextPreview, useContextPreview } from "@/components/run-context-preview";
 import { researchSelectionProblem, runContextSelection, type RunContextDraft } from "@/lib/research-context";
@@ -1209,7 +1211,7 @@ function LibraryView({
 function initialRunSelection(anchor: string | null): RunContextDraft {
   return {
     mode: "current", anchor_chapter_id: anchor,
-    chapter_ids: [], neighbor_count: 1, entity_ids: [], decision_ids: [], researchChoices: [],
+    chapter_ids: [], neighbor_count: 1, entity_ids: [], decision_ids: [], researchChoices: [], world_map: null,
     ...emptyStorySelection(),
   };
 }
@@ -1269,7 +1271,7 @@ function AgentWorkspace({
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
   const [contextDraft, setContextSelection] = useState(() => initialRunSelection(initialChapterId || null));
   const contextSelection = useMemo(() => runContextSelection(novelId, contextDraft), [novelId, contextDraft]);
-  const { available, preview, loading: contextLoading, issue: previewIssue } = useContextPreview(novelId, contextSelection);
+  const { available, preview, loading: contextLoading, issue: previewIssue, empty: contextEmpty } = useContextPreview(novelId, contextSelection);
   const chapters = available?.chapters || [];
   const currentAnchor = contextSelection.anchor_chapter_id || preview?.selection.anchor_chapter_id ||
     chapters.filter(chapter => chapter.status === "写作中").at(-1)?.id || chapters.at(-1)?.id || null;
@@ -1332,6 +1334,9 @@ function AgentWorkspace({
   const decisionRecipients = recipients("read_decisions");
   const researchRecipients = recipients("read_research_documents");
   const researchIssue = researchSelectionProblem(novelId, contextDraft, researchRecipients, preview);
+  const mapRecipients = mapRecipientsFor(novelId, modelProfiles);
+  const mapMaterial = preview && available?.map_selection;
+  const mapIssue = mapSelectionProblem(contextDraft, mapRecipients.names, preview, mapMaterial);
   const storyRecipients = storyRecipientsFor(novelId, modelProfiles, contextSelection);
   const storyIssue = storySelectionProblem(contextSelection, available?.story, storyRecipients);
   const effectiveImageRecipientNames = resolveImageRecipientNames(
@@ -1497,6 +1502,7 @@ function AgentWorkspace({
     if (contextSelection.decision_ids.length && !decisionRecipients.length)
       throw new Error("请为参与角色选择可读取创作决策的模型档案，或清空已选决策。");
     if (researchIssue) throw new Error(researchIssue);
+    if (mapIssue) throw new Error(mapIssue);
     if (storyIssue || previewIssue) throw new Error(storyIssue || previewIssue);
     if (contextLoading || !preview || novel.id !== novelId)
       throw new Error("正在核对上下文，请稍候再启动。");
@@ -1518,6 +1524,8 @@ function AgentWorkspace({
         context: { ...contextSelection, anchor_chapter_id: preview.selection.anchor_chapter_id },
         expected_story_snapshot: preview.story_snapshot,
         expected_story_recipients: preview.story_snapshot ? storyRecipients.expected : undefined,
+        expected_map_snapshot: preview.map_snapshot,
+        expected_map_recipients: preview.map_snapshot ? mapRecipients.expected : undefined,
         ...(taskMemories.length ? { task_memories: taskMemories } : {}),
         ...(proposalTool.request ? { tool_request: proposalTool.request } : {}),
         images: images.map((image) => ({ data_url: image.dataUrl })),
@@ -1531,6 +1539,8 @@ function AgentWorkspace({
       checkTaskReceipt(created, taskDrafts);
       checkProposalReceipt(created, novelId, agentTeamId || undefined, proposalTool.request);
       setToolDraft(null);
+      if (contextDraft.world_map) setContextSelection(current => current.world_map === contextDraft.world_map
+        ? { ...current, world_map: null } : current);
       if (taskMemories.length) setTaskDrafts(current => current.filter(draft => !taskDrafts.includes(draft)));
       if (contextDraft.researchChoices.length) setContextSelection(current => ({
         ...current, researchChoices: current.researchChoices.filter(choice => !contextDraft.researchChoices.includes(choice)),
@@ -1545,8 +1555,8 @@ function AgentWorkspace({
           : "Agent 团队已开始工作。",
       );
     } catch (error) {
-      if (taskMemories.length || proposalTool.request || preview.story_snapshot) refreshRecipients();
-      if (preview.story_snapshot || contextSelection.research_documents.length || proposalTool.request) refreshPreview();
+      if (taskMemories.length || proposalTool.request || preview.story_snapshot || preview.map_snapshot) refreshRecipients();
+      if (preview.story_snapshot || preview.map_snapshot || contextSelection.research_documents.length || proposalTool.request) refreshPreview();
       throw error;
     } finally {
       setSubmittingRun(false);
@@ -1601,7 +1611,7 @@ function AgentWorkspace({
   function chooseContextMode(mode: RunContextSelection["mode"]) {
     setContextSelection(current => {
       const anchor = current.anchor_chapter_id || currentAnchor;
-      const chapterIds = mode === "selected" && !current.researchChoices.length
+      const chapterIds = mode === "selected" && !current.researchChoices.length && !current.world_map
         ? current.chapter_ids.length ? current.chapter_ids : anchor ? [anchor] : []
         : current.chapter_ids;
       return { ...current, mode, anchor_chapter_id: anchor, chapter_ids: chapterIds };
@@ -1823,7 +1833,7 @@ function AgentWorkspace({
         <section className="agent-context-manager" aria-label="选择 Agent 创作上下文">
           <div className="agent-context-heading">
             <div><span className="section-kicker">CONTEXT MANAGER</span><h3>本轮参考资料</h3><p>默认选择作品资料和当前章节，各档案按权限取用。</p></div>
-            <span className="agent-context-token-count">{contextLoading ? "正在估算…" : preview ? `约 ${formatNumber(preview.estimated_tokens)} tokens` : "请核对选择"}</span>
+            <span className="agent-context-token-count">{contextEmpty ? "待选资料" : contextLoading ? "正在估算…" : preview ? `约 ${formatNumber(preview.estimated_tokens)} tokens` : "请核对选择"}</span>
           </div>
           <div className="agent-context-mode-grid">
             {[
@@ -1855,11 +1865,13 @@ function AgentWorkspace({
           {contextSelection.mode === "full_book" && <p className="agent-context-hint">此范围会包含所有章节与设定；超过容量时启动会被阻止，并列出超限来源。</p>}
           <StoryContext options={available?.story} recipients={storyRecipients} value={contextSelection} disabled={submittingRun}
             onChange={selection => setContextSelection(current => ({ ...current, ...selection }))} />
+          <MapContext novelId={novelId} recipients={mapRecipients.names} draft={contextDraft} setDraft={setContextSelection}
+            issue={mapIssue || (previewIssue?.includes("地图") ? previewIssue : undefined)} material={mapMaterial} disabled={submittingRun} />
           <DecisionContext novelId={novelId} recipients={decisionRecipients} selected={contextSelection.decision_ids}
             onChange={decision_ids => setContextSelection(current => ({ ...current, decision_ids }))} />
           <ResearchContext key={novelId} novelId={novelId} recipients={researchRecipients} draft={contextDraft} setDraft={setContextSelection}
             issue={researchIssue || (previewIssue?.includes("研究资料") ? previewIssue : undefined)} />
-          <ContextPreview preview={preview} issue={researchIssue || previewIssue || storyIssue} refresh={refreshPreview}
+          <ContextPreview empty={contextEmpty} preview={preview} issue={researchIssue || mapIssue || previewIssue || storyIssue} refresh={refreshPreview}
             reset={() => { setContextSelection(initialRunSelection(null)); setContextEntityQuery(""); }} />
           <AgentProposalTool draft={toolDraft} setDraft={setToolDraft} state={proposalTool} locked={submittingRun} />
         </section>
@@ -1887,7 +1899,7 @@ function AgentWorkspace({
               errorLabel="请检查后重试"
               resetAfter={1800}
               resetKey={`${novelId}:${contextSelection.mode}:${contextSelection.anchor_chapter_id || ""}`}
-              disabled={readingImages || !preview?.can_run || !!storyIssue || !!researchIssue || !!taskIssue || !!proposalTool.issue || submittingRun}
+              disabled={readingImages || !preview?.can_run || !!storyIssue || !!mapIssue || !!researchIssue || !!taskIssue || !!proposalTool.issue || submittingRun}
               onActionError={(error) =>
                 notify(
                   error instanceof Error

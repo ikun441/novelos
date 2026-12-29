@@ -12,14 +12,26 @@ type PreviewState = {
   issue?: string;
 };
 
+export function isEmptySelection(selection: RunContextSelection) {
+  return selection.mode === "selected" && !selection.chapter_ids.length && !selection.entity_ids.length &&
+    !selection.decision_ids.length && !selection.plot_line_ids.length && !selection.time_range &&
+    !selection.research_documents.length && !selection.world_map;
+}
+
 export function useContextPreview(novelId: string, selection: RunContextSelection) {
   const [state, setState] = useState<PreviewState>();
+  const empty = isEmptySelection(selection);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     const path = "/novels/" + encodeURIComponent(novelId);
     async function refresh() {
       try {
+        if (empty) {
+          const available = await api<Directory>(path + "/context-options", { signal });
+          if (!signal.aborted) setState({ novelId, selection, available });
+          return;
+        }
         const result = await api<RunContextOptions>(path + "/context-preview", {
           method: "POST", body: JSON.stringify(selection), signal,
         });
@@ -27,7 +39,7 @@ export function useContextPreview(novelId: string, selection: RunContextSelectio
       } catch (error) {
         if (signal.aborted) return;
         const issue = error instanceof Error ? error.message : "暂时无法读取上下文预览。";
-        const available = await api<Directory>(path + "/context-options", { signal }).catch(() => undefined);
+        const available = empty ? undefined : await api<Directory>(path + "/context-options", { signal }).catch(() => undefined);
         if (!signal.aborted) setState(previous => ({
           novelId, selection, issue, available: available ?? (previous?.novelId === novelId ? previous.available : undefined),
         }));
@@ -35,21 +47,23 @@ export function useContextPreview(novelId: string, selection: RunContextSelectio
     }
     const timer = window.setTimeout(() => void refresh(), 120);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [novelId, selection]);
+  }, [empty, novelId, selection]);
   const sameBook = state?.novelId === novelId ? state : undefined;
   const current = sameBook?.selection === selection ? sameBook : undefined;
-  return { available: sameBook?.available, preview: current?.preview, issue: current?.issue, loading: !current };
+  return { available: sameBook?.available, preview: current?.preview, issue: current?.issue, loading: !current, empty };
 }
 
-export function ContextPreview({ preview, issue, refresh, reset }: {
+export function ContextPreview({ preview, issue, refresh, reset, empty }: {
   preview?: RunContextPreview;
+  empty?: boolean;
   issue?: string;
   refresh: () => void;
   reset: () => void;
 }) {
   const selected = preview?.selected ?? [];
   return <div className="agent-context-preview" aria-live="polite">
-    {issue ? <strong className="agent-context-error" role="alert">{issue}</strong> : !preview ?
+    {issue ? <strong className="agent-context-error" role="alert">{issue}</strong> : empty ?
+      <span>请选择本轮参考资料。上轮的地图和研究资料不会自动附带。</span> : !preview ?
       <span>正在核对作品内资料与上下文容量…</span> : <>
         <div><strong>已选择 {selected.length} 项</strong><span>{formatNumber(preview.chars)} 字符 · 估算 {formatNumber(preview.estimated_tokens)} tokens</span></div>
         <p>各角色只接收获准的资料，以下为权限过滤前的合计。</p>

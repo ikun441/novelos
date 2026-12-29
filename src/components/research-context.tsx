@@ -33,7 +33,7 @@ export function ResearchContext({ novelId, recipients, draft, setDraft, issue }:
   const atLimit = choices.length >= researchLimit;
   const canBrowse = open && !!novelId && (recipients.length > 0 || choices.length > 0);
   const onlySelected = draft.mode === "selected" && !draft.chapter_ids.length && !draft.entity_ids.length &&
-    !draft.decision_ids.length && !draft.plot_line_ids.length && !draft.time_range;
+    !draft.decision_ids.length && !draft.plot_line_ids.length && !draft.time_range && !draft.world_map;
 
   useEffect(() => {
     if (!canBrowse) return;
@@ -99,7 +99,7 @@ export function ResearchContext({ novelId, recipients, draft, setDraft, issue }:
       {issue && <p className="agent-context-error" role="alert">{issue}</p>}
       <div className="research-context-scope">
         {onlySelected ? <span>手动选择 · 不带章节。作品资料仍按权限提供。</span> : <>
-          <span>仅选研究资料会切换到手动选择，清除章节、设定、剧情与决策。作品资料权限及另附图片不变。</span>
+          <span>仅选研究资料会切换到手动选择，清除章节、设定、地图、剧情与决策。作品资料权限及另附图片不变。</span>
           <button type="button" className="planning-secondary" onClick={() => setDraft(onlyResearch)}>仅选研究资料</button>
         </>}
       </div>

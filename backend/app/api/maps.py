@@ -9,6 +9,7 @@ from backend.app.schemas.writing import (
     WorldMapCreate, WorldMapDocument, WorldMapObject, WorldMapRecord, WorldMapSummary, WorldMapUpdate,
     WorldMapRestore, WorldMapVersionRecord, WorldMapVersionSummary,
 )
+from backend.app.services.map_context import map_options
 
 
 def _svg_text(value: str) -> str:
@@ -79,6 +80,13 @@ def maps_router(unit_of_work_factory):
     def list_maps(novel_id: str):
         with unit_of_work_factory() as work:
             return work.maps.list_for_novel(novel_id)
+
+    @router.get("/api/novels/{novel_id}/maps/{map_id}/context-objects")
+    def list_context_objects(novel_id: str, map_id: str, revision: int = Query(ge=1, le=2**53 - 1),
+                             q: str = Query(default="", max_length=120), offset: int = Query(default=0, ge=0, le=100000),
+                             limit: int = Query(default=20, ge=1, le=100)):
+        with unit_of_work_factory() as work:
+            return map_options(work.session, novel_id, map_id, revision, q, offset, limit)
 
     @router.post("/api/novels/{novel_id}/maps", status_code=201, response_model=WorldMapRecord)
     def create_map(novel_id: str, payload: WorldMapCreate):
