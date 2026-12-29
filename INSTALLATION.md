@@ -42,6 +42,12 @@ Windows venv 解释器为 .venv/Scripts/python.exe；上述 shell 命令需替�
 
 `npm run lint` 使用 Next.js 规则检查 src、scripts 和前端构建配置，禁用内联豁免，警告也会使检查失败。后端测试包含数据库迁移、API 集成和临时 SQLite 持久化检查。使用本地模拟模型的结果不能替代外部模型验收。
 
+## 离线 API 验收
+
+安装开发依赖后，可运行 `.venv/bin/python -m backend.acceptance --list` 查看登记范围，再运行 `.venv/bin/python -m backend.acceptance`。它使用临时库与离线模型，不启动端口或读取本机密钥配置；可通过 `--check` 选择子集、`--json-output` 保存到新文件，拒绝覆盖。
+
+报告会明确保留真实模型、浏览器与完整 Phase 未验收标志，不代替上述全量检查。范围、隔离边界、状态码与排错见 [ACCEPTANCE.md](ACCEPTANCE.md)。
+
 ## 模型与数据
 
 设置页可选择 Responses/Chat Completions 请求格式和流式开关。API Key 保存到仓库根目录 `.env.local`，程序将文件限制为当前用户可读写（0600）；不要提交或分享此文件。也可从 shell、IDE 或进程管理器注入 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_FORMAT`，环境变量优先。`.env.example` 只提供默认项参考，scripts/serve.py 不会加载它。`NOVELOS_DATABASE` 默认 backend/data/novelos.sqlite3。空 Key 时的 local analysis 是本地逻辑，不是真实模型响应。

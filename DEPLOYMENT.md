@@ -26,6 +26,12 @@ Provider Key 可通过 `OPENAI_API_KEY` 注入，也可经设置以 0600 权限�
 
 默认 Tiptap 实时写作保留 Markdown 源码/分栏/阅读；共享 `react-markdown` + `remark-gfm` 用于阅读/预览，存储与导出仍用 Markdown。各版本验证结果见 CHANGELOG.md；全量 UI 与 DOCX 需求验收仍未完成。
 
+## 隔离离线验收
+
+开发依赖安装后运行 `.venv/bin/python -m backend.acceptance`，无需关闭现有服务或提供模型密钥。使用临时 SQLite 与本地凭证路径，并阻断 Python 网络/端口操作；登记的 API 旅程在进程内调用，JSON/ZIP 恢复各用空库。报告仅含脱敏计数，`--json-output` 只新建 0600 文件，不覆盖已有文件或符号链接。
+
+该命令不证明真实 Provider、浏览器、部署安全或完整文档验收，不能作为公网开放依据；详见 [ACCEPTANCE.md](ACCEPTANCE.md)。
+
 ## 后续上线门槛
 
 公网或共享部署前须先实现并验收：身份认证、服务端授权和项目隔离、密钥安全存储、限流、完整请求/上传校验、敏感数据日志控制、可恢复任务、备份恢复演练、TLS/reverse proxy 安全配置、迁移策略与受支持平台。安全、导入导出和完整域模型仍未完成；原 36 步编号保留，第 2 步模板使用按最新指示撤销，其余 35 步仍待验收。详见 REQUIREMENTS_TRACEABILITY.md。

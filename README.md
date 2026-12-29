@@ -70,6 +70,10 @@ npm run build
 
 SQLite 数据库默认位于 `backend/data/novelos.sqlite3`，可通过 `NOVELOS_DATABASE` 指定路径。首次启动会创建示例作品；数据库迁移前会在数据库旁的 `backups/` 目录保存快照。
 
+### 离线 API 检查
+
+安装开发依赖后运行 `.venv/bin/python -m backend.acceptance`，可重复检查跨域备份恢复、离线蓝图与提案审批、剧情历史及会话配置。使用临时数据库，不需要模型密钥或停止现有服务；支持选择子集和脱敏 JSON 报告，不代表真实模型、浏览器或完整 Phase 验收完成。命令与范围见 [ACCEPTANCE.md](ACCEPTANCE.md)。
+
 ## 许可证
 
 本项目的原创内容采用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE) 许可。第 2 条明确排除 Anthropic, PBC、其关联方及该条列明的其他主体。第三方组件的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
