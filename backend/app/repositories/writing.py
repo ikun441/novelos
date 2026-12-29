@@ -130,6 +130,7 @@ class AuditRepository:
             "foreshadowing": owner(Foreshadowing),
             "world_map": owner(WorldMap),
             "agent_profile": profile_owner,
+            "agent_project_memory": target,
             "agent_team": owner(AgentTeam),
             "proposal": owner(Proposal),
             "workflow": owner(Workflow),

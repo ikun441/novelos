@@ -1,5 +1,13 @@
 # NovelOS API 规范与现状
 
+## Agent 作品记忆
+
+GET /api/agent-studio/agents/{profile_id}/project-memory?novel_id=… 仅返回指定作品和适用档案的一条记录：novel_id、profile_id、profile_revision、revision、content、enabled、updated_at。未填写时返回空文本、false、revision 0、空时间，不新建记录。GET/PUT 成功响应均为 Cache-Control: no-store，档案列表和普通详情不返回笔记。
+
+同址 PUT 只接受四个必填项：严格整数 profile_revision（≥1）和 revision（首次 0，以后用最新笔记版本）、严格字符串 content（最多 4000 个 Unicode 码点，拒绝 NUL，去首尾空白）、严格布尔 enabled。清空请发送空文本和 false，成功版本加一，不重置为 0。版本过期或并发首写落败返回 409；作品或档案不存在、跨书 404；格式错误或启用空笔记 422；档案停用或缺少 read_project 时启用返回 403，仍允许仅本机保存。
+
+档案停用、撤销 read_project 或改绑 provider_id 会撤销该档案所有作品的已开启授权并逐条递增记忆版本。授权针对档案使用，非特定服务地址；调整同一 Provider 或工作区默认连接前应手动关闭发送。仅固定角色和团队模型协作读取，非自动采集，不改变作品包格式。
+
 ## Agent 本轮会话参考开关
 
 Agent 档案 POST/PUT 与管理详情新增 session_memory_enabled，仅接受严格 JSON 布尔值；创建默认 true，PUT 省略保留当前值，显式 false 关闭。沿用作品范围、revision 条件更新及原子脱敏审计，422/409/跨书失败不部分写入。普通编辑和启停必须保留显式 false。

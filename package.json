@@ -1,6 +1,6 @@
 {
   "name": "novelos",
-  "version": "1.8.11",
+  "version": "1.8.12",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
@@ -22,6 +22,7 @@
     "test:run-progress": "node --test scripts/test-run-progress.mjs",
     "test:agent-avatar": "node --test scripts/test-agent-avatar.mjs",
     "test:agent-profile-draft": "node --test scripts/test-agent-profile-draft.mjs",
+    "test:agent-project-memory": "node --test scripts/test-agent-project-memory.mjs",
     "test:agent-image-access": "node --test scripts/test-agent-image-access.mjs"
   },
   "dependencies": {

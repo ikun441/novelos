@@ -42,6 +42,14 @@ CHECKS: dict[str, CheckDefinition] = {
             "backend.test_agent_memory_preferences.AgentMemoryPreferenceRuntimeTests",
         ),
     },
+    "project-memory": {
+        "title": "作品记忆隔离、授权变更和恢复",
+        "targets": (
+            "backend.test_agent_project_memory.ProjectMemoryMigrationTests",
+            "backend.test_agent_project_memory.ProjectMemoryApiTests",
+            "backend.test_agent_project_memory.ProjectMemoryRuntimeTests",
+        ),
+    },
 }
 
 LIMITATIONS = (

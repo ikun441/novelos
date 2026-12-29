@@ -225,7 +225,7 @@ export default function Page() {
       return;
     if (next === view && (!nextNovelId || nextNovelId === activeNovelId))
       return;
-    if (isPlanningView(view) && planningGuard.current?.() === false) return;
+    if ((isPlanningView(view) || view === "agent") && planningGuard.current?.() === false) return;
     if (nextNovelId) setActiveNovelId(nextNovelId);
     setView(next);
     setShowMobileNav(false);
@@ -533,7 +533,9 @@ export default function Page() {
                 <GlassTabs<AgentHubSection>
                   aria-label="Agent 工作区"
                   value={agentHubSection}
-                  onValueChange={setAgentHubSection}
+                  onValueChange={(next) => {
+                    if (next !== agentHubSection && planningGuard.current?.() !== false) setAgentHubSection(next);
+                  }}
                   options={[
                     { value: "collaboration", label: "协作运行", icon: <Network size={14} /> },
                     { value: "studio", label: "团队工作室", icon: <Bot size={14} /> },
@@ -555,10 +557,11 @@ export default function Page() {
                   ) : (
                     <PlanningPage
                       view="studio"
+                      navigationGuard={planningGuard}
                       novels={data.novels}
                       novelId={agentNovelId}
                       novelTitle={data.novels.find((novel) => novel.id === agentNovelId)?.title || "当前作品"}
-                      onSelectNovel={setAgentNovelId}
+                      onSelectNovel={(id) => { setAgentNovelId(id); setAgentContextChapterId(""); }}
                       onNotify={notify}
                     />
                   )}

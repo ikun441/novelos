@@ -7,6 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import selectinload
 
 from backend.app.models import AgentProfile, AgentProvider, AgentTeam, AgentTeamMember, Chapter, Entity, Novel, Run, Setting, Task, WritingLog
+from backend.app.repositories.agent_project_memory import check_project_memory, freeze_project_memory
 from backend.app.repositories.mutations import affected_rows
 from backend.app.repositories.writing import record_values
 from backend.app.schemas.writing import RunContextSelection
@@ -96,6 +97,7 @@ class RunRepository:
         if include_context_payload:
             result["_context_payload"] = context_data.get("included", [])
             result["_workspace_model_config"] = context_data.get("workspace_model")
+            result["_project_memory_grants"] = context_data.get("project_memory_grants", {})
         result["resumed_as_id"] = self.session.scalar(select(Run.id).where(
             Run.resumed_from_id == run.id
         ))
@@ -311,6 +313,12 @@ class RunRepository:
         ):
             raise HTTPException(403, "图片未发送：所选 Agent 档案均未授权读取本次运行附带的图片。")
         context_data = {"included": context["included"], "preview": context["preview"]}
+        memory_grants = freeze_project_memory(
+            self.session, payload.novel_id, profile_snapshots.values(), context["included"], mode,
+            review_suggestion is not None or character_id is not None,
+        )
+        if memory_grants:
+            context_data["project_memory_grants"] = memory_grants
         if review_suggestion is not None:
             context_data["proposal_review"] = True
             context_data["review_reason"] = review_reason
@@ -481,11 +489,12 @@ class RunRepository:
             raise HTTPException(409, "协作缺少冻结模型配置，请重新创建。")
         try:
             dependencies = team_dependencies(original_view)
+            check_project_memory(self.session, original_view)
             if dependencies:
                 self._check_team_recovery(original_view)
                 validate_team_recovery_state(original_view, dependencies)
         except (KeyError, TypeError, ValueError, AttributeError) as error:
-            raise HTTPException(409, "团队成员、配置或任务依赖快照已失效，请重新创建协作。") from error
+            raise HTTPException(409, "团队成员、配置、作品记忆或任务依赖快照已失效，请重新创建协作。") from error
         selection = (original_view["context"] or {}).get("selection")
         documents = selection.get("research_documents", []) if isinstance(selection, dict) else []
         frozen_research = [
@@ -612,7 +621,9 @@ class RunRepository:
             return False
         current = self.view(run_id, include_context_payload=True)
         try:
-            if current["novel_id"] != frozen["novel_id"] or current["agent_team"] != frozen["agent_team"]:
+            if any(current.get(key) != frozen.get(key) for key in (
+                "novel_id", "agent_team", "mode", "is_proposal_review", "_project_memory_grants",
+            )):
                 raise ValueError("运行授权快照已变化。")
             original_tasks = {task["id"]: task for task in frozen["tasks"]}
             if set(original_tasks) != {task["id"] for task in current["tasks"]}:
@@ -624,6 +635,7 @@ class RunRepository:
             if any(task.agent_profile_snapshot_json is not None and not original_tasks[task.id].get("_agent_profile_config")
                    for task in self.get(run_id).tasks):
                 raise ValueError("任务授权快照无效。")
+            check_project_memory(self.session, current)
             if team_dependencies(current):
                 self._check_team_recovery(current)
             else:

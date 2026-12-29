@@ -56,3 +56,20 @@ class AgentProfile(Base):
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class AgentProjectMemory(Base):
+    __tablename__ = "agent_project_memories"
+    __table_args__ = (
+        CheckConstraint("typeof(content) = 'text' AND length(content) <= 4000 AND instr(content, char(0)) = 0", name="ck_agent_memory_content"),
+        CheckConstraint("enabled IN (0, 1) AND (enabled = 0 OR length(trim(content)) > 0)", name="ck_agent_memory_enabled"),
+        CheckConstraint("typeof(revision) = 'integer' AND revision >= 1", name="ck_agent_memory_revision"),
+        Index("ix_agent_memory_profile", "profile_id"),
+    )
+
+    novel_id: Mapped[str] = mapped_column(Text, ForeignKey("novels.id", ondelete="CASCADE"), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(Text, ForeignKey("agent_profiles.id", ondelete="CASCADE"), primary_key=True)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)

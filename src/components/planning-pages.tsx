@@ -34,6 +34,7 @@ import { CreateButton } from "@/components/create-button";
 import { agentProfileUpdate } from "@/lib/agent-profile-draft";
 import { checkedAgentAvatar, readAgentAvatar } from "@/lib/agent-avatar";
 import { AgentAvatar } from "@/components/agent-avatar";
+import { AgentProjectMemory } from "@/components/agent-project-memory";
 import { AgentTeamManager } from "@/components/agent-team-manager";
 import { BlueprintStudio } from "@/components/blueprint-studio";
 import { InsightsWorkspace } from "@/components/insights-workspace";
@@ -467,7 +468,7 @@ export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelec
       page = <StoryStructurePage {...common} novelId={novelId} guard={guard} />;
       break;
     case "studio":
-      page = <AgentStudioPage {...common} novels={novels} novelId={novelId} />;
+      page = <AgentStudioPage key={novelId} {...common} novels={novels} novelId={novelId} guard={guard} />;
       break;
     case "approvals":
       page = <ApprovalsPage key={novelId} {...common} novelId={novelId} notes={notes} guard={guard} />;
@@ -1355,7 +1356,9 @@ function StoryStructurePage({ novelTitle, novelId, onNotify, guard }: Pick<Plann
   );
 }
 
-function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<PlanningPageProps, "novelTitle" | "novelId" | "novels" | "onNotify">) {
+function AgentStudioPage({ novelTitle, novelId, novels, onNotify, guard }: Pick<PlanningPageProps, "novelTitle" | "novelId" | "novels" | "onNotify"> & {
+  guard: React.RefObject<(() => boolean) | null>;
+}) {
   const [section, setSection] = useState("profiles");
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [providers, setProviders] = useState<AgentProviderOption[]>([]);
@@ -1407,6 +1410,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
   }, [novelId]);
 
   function createDraft() {
+    if (saving || guard.current?.() === false) return;
     setError("");
     setNotice("");
     setDraft({
@@ -1417,6 +1421,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
   }
 
   function editDraft(agent: AgentProfile) {
+    if (guard.current?.() === false) return;
     setError("");
     setNotice("");
     setDraft({
@@ -1453,7 +1458,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
   }
 
   async function saveAvatar(file: File | null) {
-    if (!active || saving || avatarRequest.current) return;
+    if (!active || saving || avatarRequest.current || guard.current?.() === false) return;
     const source = active;
     const book = novelId;
     const controller = new AbortController();
@@ -1481,6 +1486,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
   }
 
   async function toggleAgent(agent: AgentProfile) {
+    if (active?.id === agent.id && guard.current?.() === false) return;
     setSaving(true);
     setError("");
     setNotice("");
@@ -1498,7 +1504,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
   }
 
   async function deleteAgent(agent: AgentProfile) {
-    if (!window.confirm(`确定删除「${agent.name}」配置吗？此操作无法撤销。`)) return;
+    if (guard.current?.() === false || !window.confirm(`删除「${agent.name}」配置及其所有作品记忆？此操作无法撤销。`)) return;
     setSaving(true);
     setError("");
     setNotice("");
@@ -1543,7 +1549,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
   return (
     <div className="planning-page">
       <PageHeading prototype={false} connectedLabel="团队工作室 · 已连接作品" eyebrow="AGENT STUDIO · 团队工作室" title={section === "profiles" ? "维护可复用的 Agent 配置" : "安排团队分工与任务依赖"} description={"管理《" + novelTitle + "》的角色、职责与协作关系。"} action={section === "profiles" && <CreateButton onClick={createDraft}>新增 Agent</CreateButton>} />
-      <GlassTabs<string> aria-label="工作室设置" value={section} onValueChange={setSection} size="sm" className="planning-tabs"
+      <GlassTabs<string> aria-label="工作室设置" value={section} onValueChange={(next) => { if (next !== section && guard.current?.() !== false) setSection(next); }} size="sm" className="planning-tabs"
         options={[{ value: "profiles", label: "Agent 档案" }, { value: "teams", label: "团队管理" }]} />
       {section === "teams" ? <AgentTeamManager novelId={novelId} onNotify={onNotify} /> : <>
       <div className="agent-studio-status"><span><CheckCircle2 size={14} />档案保存至本机数据库</span><span><Shield size={14} />运行时按档案权限过滤上下文</span></div>
@@ -1554,7 +1560,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
           <div className="planning-panel-title"><div><span className="planning-eyebrow">AGENT PROFILES</span><h3>Agent 档案 <small>{agents.filter((agent) => agent.enabled).length} 位启用</small></h3></div></div>
           {loading ? <p className="planning-empty">正在载入 Agent 档案…</p> : agents.length ? agents.map((agent) => (
             <div className="agent-studio-row" key={agent.id}>
-              <button type="button" className={`agent-studio-card ${selectedId === agent.id ? "selected" : ""}`} onClick={() => { setSelectedId(agent.id); setDraft(null); }}>
+              <button type="button" className={`agent-studio-card ${selectedId === agent.id ? "selected" : ""}`} onClick={() => { if (agent.id !== selectedId && guard.current?.() === false) return; setSelectedId(agent.id); setDraft(null); }}>
                 <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} />
                 <span className="agent-studio-card-copy"><strong>{agent.name}</strong><small>{agent.novel_id ? `《${novelTitle}》专属` : "全局共享"} · {agent.description || agent.role}</small></span>
               </button>
@@ -1615,6 +1621,7 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify }: Pick<Plannin
               <div className="agent-role-field"><label>系统指令</label><div className="planning-textarea-like">{active.system_prompt}</div></div>
               {([['work_goal', '工作目标'], ['behavior_constraints', '行为约束'], ['output_format', '输出格式']] as const).map(([field, label]) => <div className="agent-role-field" key={field}><label>{label}</label><div className="planning-textarea-like">{active[field] || "未单独配置 · 沿用系统指令"}</div></div>)}
               <p className="planning-footnote">本轮会话参考：{active.session_memory_enabled ? "接收获准上游产物 · 受全局容量限制" : "已关闭 · 不接收上游产物"}。仅用于固定角色与团队协作。</p>
+              {novelId && <AgentProjectMemory key={`${active.id}:${active.revision}`} novelId={novelId} novelTitle={novelTitle} profileId={active.id} profileRevision={active.revision} canEnable={active.enabled && active.capabilities.includes("read_project")} busy={saving} guard={guard} />}
               <div className="agent-profile-summary-grid"><div><small>所属范围</small><strong>{active.novel_id ? novels.find((novel) => novel.id === active.novel_id)?.title ?? "指定作品" : "全局共享"}</strong></div><div><small>Provider</small><strong>{providers.find((provider) => provider.id === active.provider_id)?.name ?? (active.provider_id ? "Provider 不可用" : "工作区默认")}</strong></div><div><small>模型</small><strong>{active.model || providers.find((provider) => provider.id === active.provider_id)?.model || "使用全局设置"}</strong></div><div><small>读取权限</small><strong>{active.capabilities.length ? active.capabilities.map((capability) => agentCapabilityOptions.find((option) => option.id === capability)?.label ?? capability).join("、") : "默认拒绝 · 未授权作品数据"}</strong></div><div><small>失败策略</small><strong>{{ stop: "停止任务", continue: "继续后续任务", retry: "重试任务" }[active.failure_policy]}</strong></div><div><small>配置版本</small><strong>revision {active.revision}</strong></div><div><small>状态</small><strong>{active.enabled ? "已启用" : "已停用"}</strong></div></div>
               <p className="planning-footnote">新建运行会冻结档案及行为配置；修改配置后，未完成任务会停止并拒收在途结果。已完成成果保留，请核对后新建运行。</p>
             </div> : <p className="planning-empty">选择左侧档案，或新增 Agent 配置开始设置。</p>}

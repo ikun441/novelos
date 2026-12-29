@@ -1,5 +1,11 @@
 # NovelOS 系统架构
 
+## 作者维护的作品记忆
+
+AgentProjectMemory 面板独立于档案表单，通过作品选择器与档案版本切换作用域。GET/PUT 校验回执身份、修订及内容；未确认保存保留草稿，切换工作区、工作室、作品或档案时检查未保存状态。专用 API 经 AgentProfileRepository 管理 0051 表，沿用本机信任边界，不进入 v29 作品包。
+
+固定角色和团队运行入队时由 agent_project_memory.freeze_project_memory 仅在授权范围内固定版本和摘要。派发、重试、收稿、续跑用 check_project_memory 复核；执行器取当前正文作为只读用户参考，衍生产物附带档案身份约束后再筛选和预算。运行与审计不另存笔记原文，不代表模型成果不含引用。其余生成入口不读取本层记忆。
+
 ## Provider 响应完整性
 
 共享 model_provider 将可用文本与协议完成分开判断。流式需 response.completed、Chat finish_reason=stop 或简化服务的 [DONE]；EOF 或 output_text.done 本身不算完成。错误、response.failed/incomplete、非 stop 结束原因、明确未完成状态及坏形状统一拒收；非流式允许兼容服务省略状态，但不能把 null 或已知失败标志当作省略。

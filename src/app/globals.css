@@ -4853,6 +4853,9 @@ html:not(.dark) .character-profile-fields p { color: #63596d; }
 .agent-profile-form { display: grid; gap: 12px; }
 .agent-capability-panel { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--control-edge); border-radius: 12px; background: color-mix(in srgb, var(--control-soft) 55%, transparent); }
 .agent-capability-heading { display: grid; gap: 4px; }
+.agent-project-memory { min-width: 0; overflow-wrap: anywhere; }
+.agent-project-memory .agent-profile-form { grid-template-columns: minmax(0, 1fr); }
+.agent-project-memory textarea { min-height: 96px; resize: vertical; }
 .agent-capability-heading strong { color: var(--control-text); font-size: 10px; }
 .agent-capability-heading p { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.45; }
 .agent-capability-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }

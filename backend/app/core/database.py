@@ -28,6 +28,7 @@ APPLICATION_TABLES = {
     "project_types",
     "audit_events",
     "agent_profiles",
+    "agent_project_memories",
     "agent_providers",
     "agent_teams",
     "agent_team_members",

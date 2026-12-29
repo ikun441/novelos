@@ -2,7 +2,10 @@
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
-from backend.app.schemas.agents import AgentAvatarUpdate, AgentProfileCreate, AgentProfileRecord, AgentProfileUpdate
+from backend.app.schemas.agents import (
+    AgentAvatarUpdate, AgentProfileCreate, AgentProfileRecord, AgentProfileUpdate,
+    AgentProjectMemoryRecord, AgentProjectMemoryUpdate,
+)
 from backend.app.services.profile import normalize_avatar
 
 
@@ -35,6 +38,21 @@ def agent_profiles_router(unit_of_work_factory):
     ):
         with unit_of_work_factory() as work:
             return work.agents.update(profile_id, payload, novel_id)
+
+    @router.get("/{profile_id}/project-memory", response_model=AgentProjectMemoryRecord)
+    def project_memory(profile_id: str, response: Response, novel_id: str = Query(min_length=1, max_length=120)):
+        response.headers["Cache-Control"] = "no-store"
+        with unit_of_work_factory() as work:
+            return work.agents.project_memory(profile_id, novel_id)
+
+    @router.put("/{profile_id}/project-memory", response_model=AgentProjectMemoryRecord)
+    def update_project_memory(
+        profile_id: str, payload: AgentProjectMemoryUpdate, response: Response,
+        novel_id: str = Query(min_length=1, max_length=120),
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        with unit_of_work_factory() as work:
+            return work.agents.update_project_memory(profile_id, novel_id, payload)
 
     @router.put("/{profile_id}/avatar", response_model=AgentProfileRecord)
     def update_avatar(

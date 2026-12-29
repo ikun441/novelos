@@ -1,5 +1,11 @@
 # NovelOS 数据库结构与迁移
 
+## Agent 作品记忆（v1.8.12）
+
+0051_agent_project_memory 接续 0050，新建 agent_project_memories，以 (novel_id, profile_id) 为主键，分别级联引用 novels、agent_profiles；ix_agent_memory_profile 支持按档案撤权。写入触发器限制为本书专属或全局档案。content 为不含 NUL 的文本，最多 4000 字；enabled 默认为 0，开启要求有内容；revision 从 1 递增，updated_at 保存最近写入时间。旧档案不自动创建笔记，重复启动不重置记录，禁止自动降级。
+
+首次写入使用唯一键冲突保护，后续按版本条件更新；同时复核档案版本，修改、清空和记忆审计同事务提交。清空保留空记录防止旧版本覆盖；停用、撤权和改绑 Provider 仅关闭发送并推进相应版本。笔记在本机数据库和整库备份内，不进入 v29 作品包，不构成加密存储。
+
 ## Agent 会话参考偏好（v1.8.9）
 
 0050_agent_session_memory 在 0049 后向 agent_profiles 增加 session_memory_enabled BOOLEAN NOT NULL DEFAULT 1，检查值为 0/1。旧档案回填开启但保留原指令、revision、created_at 与 updated_at；自动 downgrade 禁用，避免丢失作者关闭偏好。启动重复迁移不改数据。

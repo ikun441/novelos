@@ -1,7 +1,7 @@
 """Validated Agent profile configuration contracts."""
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.app.services.agent_capabilities import AGENT_CAPABILITY_CODES, validate_capability_values
 
@@ -79,6 +79,34 @@ class AgentProfileCreate(BaseModel):
 
 class AgentProfileUpdate(AgentProfileCreate):
     revision: int = Field(ge=1, strict=True)
+
+
+class AgentProjectMemoryUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile_revision: int = Field(ge=1, le=2**53 - 1, strict=True)
+    revision: int = Field(ge=0, le=2**53 - 1, strict=True)
+    content: str = Field(max_length=4000, strict=True)
+    enabled: bool = Field(strict=True)
+
+    @field_validator("content")
+    @classmethod
+    def clean_content(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("作品记忆包含无效字符。")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def check_enabled(self):
+        if self.enabled and not self.content:
+            raise ValueError("启用前请填写作品记忆。")
+        return self
+
+
+class AgentProjectMemoryRecord(AgentProjectMemoryUpdate):
+    novel_id: str
+    profile_id: str
+    updated_at: str | None
 
 
 class AgentAvatarUpdate(BaseModel):
