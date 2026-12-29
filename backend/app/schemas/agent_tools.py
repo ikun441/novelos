@@ -8,6 +8,13 @@ Revision = Annotated[int, Field(ge=1, le=2**53 - 1)]
 Identifier = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^\S+$")]
 
 
+class QuoteSource(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    chapter_id: Identifier
+    revision: Revision
+
+
 class RunToolRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
@@ -17,7 +24,15 @@ class RunToolRequest(BaseModel):
     team_revision: Revision | None = None
     chapter_id: Identifier
     target_revision: Revision
+    quote_chapters: tuple[QuoteSource, ...] = Field(default=(), max_length=8, strict=False)
     confirmed: bool
+
+    @field_validator("quote_chapters")
+    @classmethod
+    def validate_sources(cls, value: tuple[QuoteSource, ...]) -> tuple[QuoteSource, ...]:
+        if len({item.chapter_id for item in value}) != len(value):
+            raise ValueError("提案引用章节不可重复。")
+        return value
 
     @field_validator("confirmed")
     @classmethod
@@ -30,7 +45,7 @@ class RunToolRequest(BaseModel):
 class ToolReply(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    @field_validator("*", check_fields=False)
+    @field_validator("title", "reason", "suggested_content", "message", "chapter_id", "excerpt", check_fields=False)
     @classmethod
     def check_text(cls, value: str) -> str:
         if not value.strip() or "\x00" in value:
@@ -39,11 +54,24 @@ class ToolReply(BaseModel):
         return value
 
 
+class ChapterQuote(ToolReply):
+    chapter_id: Identifier
+    excerpt: str = Field(min_length=1, max_length=500, repr=False)
+
+
 class ProposalReply(ToolReply):
     tool: Literal["create_proposal"]
     title: str = Field(min_length=1, max_length=160)
     reason: str = Field(min_length=1, max_length=4000)
     suggested_content: str = Field(min_length=1, max_length=200000, repr=False)
+    chapter_quotes: tuple[ChapterQuote, ...] = Field(default=(), min_length=1, max_length=8, strict=False, repr=False)
+
+    @field_validator("chapter_quotes")
+    @classmethod
+    def unique_quotes(cls, value: tuple[ChapterQuote, ...]) -> tuple[ChapterQuote, ...]:
+        if len(set(value)) != len(value):
+            raise ValueError("不可重复引用同一段原文。")
+        return value
 
 
 class DeclinedReply(ToolReply):

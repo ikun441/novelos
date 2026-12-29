@@ -1473,6 +1473,15 @@ html .agent-image-add[data-glass-host] { height: 27px; min-height: 27px; gap: 5p
 .agent-proposal-tool .task-memory-bar > .proposal-target-select { flex-basis: 224px; max-width: 100%; }
 .agent-proposal-tool .task-memory-row label { line-height: 1.6; color: var(--ink); }
 .agent-proposal-tool .task-memory-row input { flex-shrink: 0; }
+.proposal-quote-scope { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.proposal-quote-scope details { grid-area: 1 / 1; min-width: 0; font-size: 10px; }
+.proposal-quote-scope summary { margin-inline-end: 68px; cursor: pointer; line-height: 26px; font-weight: 600; }
+.proposal-quote-scope summary span { margin-inline-start: 5px; color: var(--muted); font-weight: 500; }
+.proposal-quote-scope .planning-secondary { grid-area: 1 / 1; place-self: start end; padding: 0 8px; min-height: 26px; border-radius: 8px; font-size: 10px; }
+.proposal-quote-scope .agent-context-checklist { grid-template-columns: minmax(0, 1fr); margin-top: 6px; max-height: 140px; padding: 4px; }
+.proposal-quote-scope .agent-context-checklist > label:has(:checked) { background: var(--control-soft); }
+.proposal-quote-scope .agent-context-checklist > label:has(:disabled) { opacity: 0.55; cursor: not-allowed; }
+.proposal-quote-scope :is(summary, input, button):focus-visible { outline: 2px solid var(--control-accent); outline-offset: 1px; }
 .agent-capability-option:has(input:disabled) { opacity: .66; cursor: not-allowed; }
 .run-apply-row.agent-tool-result { flex-wrap: wrap; gap: 8px; }
 .run-apply-row.agent-tool-result p { flex: 1 1 180px; line-height: 1.55; }

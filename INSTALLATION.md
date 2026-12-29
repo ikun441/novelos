@@ -57,7 +57,8 @@ Windows venv 解释器为 .venv/Scripts/python.exe；上述 shell 命令需替�
 ## 数据和排错
 
 - 端口已占用时先确认是否为既有 NovelOS 实例。请不要同时启动第二套指向同一数据库的服务。
-- 缺少 .next/BUILD_ID：执行 npm run build；开发模式不需要生产 build。
+- 生产启动器会核对 .next/BUILD_ID 与 package.json 版本。首次启动、旧版无标记或版本不匹配时会先执行 npm run build，失败时不启动服务。同版本修改源码后仍需手动构建，或使用 --dev。
+- 脚本优先选择项目 .venv 中的解释器，否则使用调用脚本的 Python。若缺少 uvicorn，请用此解释器按上述步骤安装后端依赖。任一服务意外退出会停止另一端，脚本以非零状态退出。
 - 迁移备份在数据库旁的 backups 目录；确保目录可写并妥善保护，备份含旧数据库完整数据。
 - 备份面板支持单作品 JSON 和带 SHA-256 清单的 ZIP，导入先预览、再创建副本，不覆盖原作。导入文件和项目 JSON 上限均为 10 MiB，ZIP 解压总量上限 50 MiB；Markdown/TXT 只交换正文。
 - UI/API 无法连接时检查 2527、8787 两个 loopback 服务及端口占用；Provider 连通性失败时检查 endpoint、model、key 和网络。

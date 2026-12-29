@@ -27,6 +27,35 @@ REQUEST = {"name": "create_proposal", "confirmed": True, "profile_id": "author",
 
 
 class AgentToolContractTests(unittest.TestCase):
+    def test_quote_permission_only_accepts_unique_versioned_chapters(self):
+        source = {"chapter_id": "ref", "revision": 1}
+        grant = RunToolRequest.model_validate(REQUEST | {"quote_chapters": [source]})
+        self.assertEqual(grant.quote_chapters[0].model_dump(), source)
+        self.assertEqual(RunToolRequest.model_validate(REQUEST).quote_chapters, ())
+        for invalid in (None, True, "ref", source, [source, source | {"revision": 2}], [source | {"label": "改名"}],
+                        [source | {"revision": True}], [source | {"revision": 0}], [source | {"chapter_id": " "}],
+                        [source | {"chapter_id": str(index)} for index in range(9)]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
+                RunToolRequest.model_validate(REQUEST | {"quote_chapters": invalid})
+
+    def test_quote_reply_requires_precise_selected_text_and_bounded_fields(self):
+        source = {"chapter_id": "ref", "revision": 1}
+        permit = ToolPermit("run", MOON, "task", RunToolRequest(**REQUEST, quote_chapters=[source]), "scope")
+        chapters = [{"id": "ref", "content": "甲 🌙\n乙" + "词" * 501}, {"id": "other", "content": "甲"}]
+        quote = {"chapter_id": "ref", "excerpt": "甲 🌙\n乙"}
+        valid = json.dumps(REPLY | {"chapter_quotes": [quote]})
+        self.assertEqual(parse_tool_reply(permit, valid, chapters).chapter_quotes[0].excerpt, quote["excerpt"])
+        with self.assertRaises(ValueError):
+            parse_tool_reply(permit, valid, [])
+        for invalid in (None, [], [quote, quote], [quote | {"chapter_id": "other", "excerpt": "甲"}],
+                        [quote | {"label": "伪造"}], [quote | {"revision": 1}], [quote | {"source_type": "note"}],
+                        [quote | {"excerpt": "词" * count} for count in range(1, 10)],
+                        *([quote | {"excerpt": value}] for value in ("", " ", "甲🌙", "词" * 501, True, "\x00"))):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                parse_tool_reply(permit, json.dumps(REPLY | {"chapter_quotes": invalid}), chapters)
+        with self.assertRaises(ValueError):
+            parse_tool_reply(permit, json.dumps({"tool": "none", "message": "不改", "chapter_quotes": [quote]}), chapters)
+
     def test_profile_permission_requires_chapter_access_and_no_other_tools(self):
         profile = {"name": "编辑", "role": "writer", "system_prompt": "审校"}
         self.assertEqual(AgentProfileCreate(**profile).capabilities, [])
@@ -125,6 +154,98 @@ class AgentToolTests(memory_fixture.TaskMemoryFixture):
         with main.unit_of_work() as work:
             return [(item.action, item.details) for item in work.session.scalars(select(AuditEvent))
                     if item.action.startswith("agent_tool.")]
+
+    def quote_case(self):
+        source = self.client.get(f"/api/novels/{MOON}").json()["chapters"][1]
+        grant = {"chapter_id": source["id"], "revision": source["revision"]}
+        args = {"context": {"mode": "selected", "chapter_ids": [self.target, source["id"]]},
+                "tool_request": self.tool(quote_chapters=[grant])}
+        reply = REPLY | {"chapter_quotes": [{"chapter_id": source["id"], "excerpt": source["content"][:15]}]}
+        return source, grant, args, reply
+
+    def update_source(self, source):
+        edited = self.client.patch("/api/chapters/" + source["id"], json={
+            "revision": source["revision"], "title": "原文不变但章节已改版", "content": source["content"],
+        })
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.assertGreater(edited.json()["revision"], source["revision"])
+
+    def test_only_writer_receives_authorized_quote_scope_and_evidence_is_derived(self):
+        source, grant, args, reply = self.quote_case()
+        run, options = self.submit(**args, roles=["writer", "editor"])
+        self.assertEqual(run["agent_tool"]["quote_chapters"], [grant])
+
+        async def model(*arguments):
+            await self.model(*arguments)
+            return json.dumps(reply) if len(self.calls) == 1 else "复核结束"
+
+        saved = self.perform(run, options, model=model)
+        self.assertEqual(self.calls[0][1]["tool_target"]["quote_chapters"], [grant])
+        self.assertNotIn("tool_target", self.calls[1][1])
+        self.assertEqual(saved["agent_tool"]["status"], "created")
+        self.assertEqual(saved["tasks"][0]["output"], REPLY["suggested_content"])
+        proposal, = self.proposals()
+        quote = reply["chapter_quotes"][0]
+        self.assertEqual(proposal["evidence"][2:], [{
+            "source_type": "chapter", "source_id": source["id"], "excerpt": quote["excerpt"],
+            "label": f"第 2 章 · v{source['revision']} · {source['title']}",
+        }])
+        self.assertNotIn(quote["excerpt"], str(saved))
+        self.assertNotIn(quote["excerpt"], str(self.audit()))
+        self.assertNotIn(source["id"], str(self.audit()))
+        self.assertEqual(self.chapter(), self.original)
+
+    def test_quote_authorizations_cannot_expand_context_or_use_stale_versions(self):
+        _, grant, args, _ = self.quote_case()
+        self.refused(403, tool_request=args["tool_request"])
+        for identifier in (self.chapter(SEA)["id"], "unknown"):
+            self.refused(403, tool_request=self.tool(quote_chapters=[grant | {"chapter_id": identifier}]))
+        self.refused(409, context=args["context"], tool_request=self.tool(quote_chapters=[grant | {"revision": 2}]))
+        self.refused(409, tool_request=self.tool(quote_chapters=[{"chapter_id": self.target, "revision": 2}]))
+        self.assertFalse(self.audit())
+
+    def test_unapproved_or_fabricated_quotes_discard_the_entire_model_reply(self):
+        _, grant, args, reply = self.quote_case()
+        for request, quote in ((self.tool(), reply["chapter_quotes"][0]),
+                               (args["tool_request"], {"chapter_id": self.target, "excerpt": self.original["content"][:10]}),
+                               (args["tool_request"], {"chapter_id": grant["chapter_id"], "excerpt": "并无此句"})):
+            model = AsyncMock(return_value=json.dumps(reply | {"chapter_quotes": [quote]}))
+            saved = self.perform(*self.submit(context=args["context"], tool_request=request), "failed", model)
+            self.assertEqual(model.await_count, 1)
+            self.assertEqual(saved["tasks"][0]["output"], "")
+            self.assertEqual(saved["agent_tool"]["status"], "not_executed")
+            self.assertNotIn(quote["excerpt"], str(self.audit()))
+        self.assertFalse(self.proposals())
+
+    def test_changing_quote_revision_before_dispatch_stops_the_run(self):
+        source, _, args, _ = self.quote_case()
+        run, options = self.submit(**args)
+        self.update_source(source)
+        self.perform(run, options, "failed")
+        self.assertFalse(self.calls)
+        self.assertFalse(self.proposals())
+
+    def test_quote_revision_changed_in_flight_discards_reply_even_if_text_matches(self):
+        source, _, args, reply = self.quote_case()
+
+        async def model(*_args):
+            self.update_source(source)
+            return json.dumps(reply)
+
+        result = self.perform(*self.submit(**args), "failed", model)
+        self.assertEqual(result["tasks"][0]["output"], "")
+        self.assertFalse(self.proposals())
+
+    def test_new_verified_chapter_quote_can_reopen_a_rejection_but_not_twice(self):
+        _, _, args, reply = self.quote_case()
+        for request, output in (({}, REPLY), (args, reply)):
+            result = self.perform(*self.submit(**request), model=AsyncMock(return_value=json.dumps(output)))
+            identifier = result["agent_tool"]["proposal_id"]
+            rejected = self.client.post(f"/api/proposals/{identifier}/actions", json={"decision": "reject", "reason": "不采用"})
+            self.assertEqual(rejected.status_code, 200, rejected.text)
+        result = self.perform(*self.submit(**args), model=AsyncMock(return_value=json.dumps(reply)))
+        self.assertEqual(result["agent_tool"]["status"], "conflict")
+        self.assertEqual(len(self.proposals()), 2)
 
     def test_target_revision_visible_in_preview_and_only_approved_proposal_changes_body(self):
         preview = self.client.post(f"/api/novels/{MOON}/context-preview", json=self.request()["context"]).json()

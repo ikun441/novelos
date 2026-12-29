@@ -26,7 +26,7 @@ CHECKS: dict[str, CheckDefinition] = {
         "targets": ("backend.test_project_journey.ProjectJourneyTests",),
     },
     "agent-author-review": {
-        "title": "离线蓝图、授权团队、提案审批与正文恢复",
+        "title": "离线蓝图、授权团队、手动和工具提案、引文审批与双格式恢复",
         "targets": ("backend.test_agent_journey.AgentJourneyTests",),
     },
     "plot-line-history": {
@@ -65,7 +65,7 @@ CHECKS: dict[str, CheckDefinition] = {
         ),
     },
     "agent-proposal-tool": {
-        "title": "写作任务逐次授权、提案提交与作者审批",
+        "title": "写作任务逐次授权、章节引文、提案提交与作者审批",
         "targets": (
             "backend.test_agent_tools.AgentToolContractTests",
             "backend.test_agent_tools.AgentToolTests",

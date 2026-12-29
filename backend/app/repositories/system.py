@@ -740,7 +740,7 @@ class RunRepository:
                 self.session.execute(update(Task).where(
                     Task.id == target["id"], Task.run_id == run_id, Task.status.in_(("queued", "running"))
                 ).values(
-                    status="failed", error=("Agent 授权、团队配置或提案目标已变化，已停止协作；未提交提案，请刷新后重新确认。"
+                    status="failed", error=("Agent 授权、团队配置、提案目标或引用章节已变化，已停止协作；未提交提案，请刷新后重新确认。"
                                             if tool_permit else "Agent 授权或团队配置已变化，已停止协作；在途结果未采用，请核对配置后新建。"),
                     finished_at=self.now(),
                 ).execution_options(synchronize_session=False))

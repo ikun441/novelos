@@ -189,7 +189,7 @@ async def execute_run(
                         if long_term_memory is not None:
                             references["long_term_memory"] = long_term_memory
                         if permit:
-                            references["tool_target"] = permit.target()
+                            references["tool_target"] = permit.model_target()
                         context = json.dumps(references, ensure_ascii=False)
                         profile_name = profile.get("name") or roles[task["role"]]["name"]
                         if profile:
@@ -315,13 +315,13 @@ async def execute_run(
                     return False
                 if permit:
                     try:
-                        tool_reply = parse_tool_reply(permit, output)
+                        tool_reply = parse_tool_reply(permit, output, chapters)
                     except ValueError:
                         work.audit.record("agent_tool.invalid", "task", task["id"], {
                             "novel_id": run["novel_id"], "run_id": run_id, **permit.target(),
                         })
                         changed = work.runs.fail_task(
-                            run_id, task["id"], "模型未返回合规的提案格式，未执行工具。请检查输出要求后重新发起。",
+                            run_id, task["id"], "提案格式或章节引文不符合授权要求，未执行工具。请核对原文后重新发起。",
                             continue_run=failure_policy == "continue",
                         )
                         if changed and failure_policy == "continue":

@@ -81,7 +81,8 @@ AGENTS = {
     "world": ("世界观", ["read_world"], []),
     "planner": ("剧情规划", ["read_story_graph"], []),
     "editor": ("连续性主编", ["read_chapters", "read_world", "read_story_graph"], ["character", "world", "planner"]),
-    "writer": ("执笔", ["read_project", "read_chapters", "read_characters", "read_world", "read_story_graph"], ["editor"]),
+    "writer": ("执笔", ["read_project", "read_chapters", "read_characters", "read_world", "read_story_graph",
+                      "read_world_map", "create_proposal"], ["editor"]),
 }
 OUTPUTS = {
     "character": "人物私密动机：" + PRIVATE,
@@ -145,6 +146,17 @@ class AgentJourneyTests(unittest.TestCase):
             output = BLUEPRINT[stage][1]
         elif "previous_suggestion" in prompt:
             output = REANALYSED
+        elif payload["model"] == "mock-writer" and "tool_target" in prompt:
+            material = json.loads(prompt.split("参考材料：", 1)[1])
+            reference, = material["tool_target"]["quote_chapters"]
+            chapter = next(item["content"] for item in material["selected_sources"]
+                           if item["type"] == "chapter" and item["id"] == reference["chapter_id"])
+            review, = material["previous_agents"]
+            output = json.dumps({
+                "tool": "create_proposal", "title": "修正南门开锁方式", "reason": review["output"],
+                "suggested_content": SUGGESTED,
+                "chapter_quotes": [{"chapter_id": chapter["id"], "excerpt": chapter["content"]}],
+            }, ensure_ascii=False)
         else:
             output = OUTPUTS[payload["model"].removeprefix("mock-")]
         return httpx.Response(200, json={"output_text": output})
@@ -486,18 +498,31 @@ class AgentJourneyTests(unittest.TestCase):
                          [first["id"], second["id"], third["id"]])
         return first, second, third, gate, hero, event
 
-    def run_review(self, first, second, third, gate, hero, event):
+    def run_review(self, first, second, third, gate, hero, event, *, use_tool=False):
         context = {"mode": "adjacent", "anchor_chapter_id": third["id"], "neighbor_count": 1,
                    "entity_ids": [hero["id"], gate["id"]], "time_range": {"axis": "world", "start": 2, "end": 2}}
-        preview = self.request("POST", self.book + "/context-preview", json=context)["preview"]
+        included = [self.novel_id, second["id"], third["id"], gate["id"], hero["id"], event["id"]]
+        if use_tool:
+            chart, = self.get(self.book + "/maps")
+            catalog = self.get(self.book + "/maps/" + chart["id"] + "/context-objects", revision=2)
+            self.assertEqual([item["name"] for item in catalog["items"]], ["南城", "南门岗"])
+            context["world_map"] = {"map_id": chart["id"], "revision": chart["revision"],
+                                    "object_ids": [item["id"] for item in catalog["items"]]}
+            included.append(chart["id"])
+        options = self.request("POST", self.book + "/context-preview", json=context)
+        preview = options["preview"]
         self.assertTrue(preview["can_run"])
         self.assertEqual(preview["selection"]["chapter_ids"], [second["id"], third["id"]])
         guard, = [entity for entity in self.get(self.book)["entities"] if entity["name"] == "沈默"]
         self.assertCountEqual([item["id"] for item in preview["excluded"]], [first["id"], guard["id"]])
-        self.assertCountEqual([item["id"] for item in preview["selected"]],
-                              [self.novel_id, second["id"], third["id"], gate["id"], hero["id"], event["id"]])
+        self.assertCountEqual([item["id"] for item in preview["selected"]], included)
         self.assertNotIn(PRIVATE, json.dumps(preview, ensure_ascii=False))
         payload = {"novel_id": self.novel_id, "prompt": PROMPT, "context": context}
+        writer = self.profiles["writer"]
+        if use_tool:
+            self.assertEqual(preview["map_snapshot"], preview["story_snapshot"])
+            payload.update(expected_map_snapshot=preview["map_snapshot"],
+                           expected_map_recipients={writer["id"]: writer["revision"]})
         start = len(self.calls)
         self.request("POST", "/runs", 404, json={
             "novel_id": self.other["id"], "prompt": PROMPT, "team_id": self.team["id"],
@@ -508,6 +533,15 @@ class AgentJourneyTests(unittest.TestCase):
             "roles": ["world"], "agent_profile_ids": {"world": self.profiles["world"]["id"]},
         })
         self.assertEqual(len(self.calls), start)
+        if use_tool:
+            payload["expected_story_recipients"] = {profile["id"]: profile["revision"]
+                                                    for profile in self.profiles.values()
+                                                    if "read_story_graph" in profile["capabilities"]}
+            payload["tool_request"] = {
+                "name": "create_proposal", "profile_id": writer["id"], "profile_revision": writer["revision"],
+                "team_revision": self.team["revision"], "chapter_id": third["id"], "target_revision": third["revision"],
+                "quote_chapters": [{"chapter_id": second["id"], "revision": second["revision"]}], "confirmed": True,
+            }
         queued = self.create("/runs", team_id=self.team["id"], **payload)
         run = self.wait_completed("/runs/" + queued["id"])
         self.assert_fields(run, mode="model", novel_id=self.novel_id, context=preview)
@@ -529,9 +563,18 @@ class AgentJourneyTests(unittest.TestCase):
             self.assertIn(PROMPT, call["input"][0]["content"])
             self.assertIn(profile["name"] + "核查双门夜信", call["instructions"])
             materials = self.materials(call, role)
-            self.assertCountEqual([source["id"] for source in materials["selected_sources"]],
-                                  [record["id"] for record in allowed[role]])
-            sources = {source["id"]: source["content"] for source in materials["selected_sources"]}
+            maps = [source for source in materials["selected_sources"] if source["type"] == "world_map"]
+            if use_tool and role == "writer":
+                self.assertEqual(maps, [{"type": "world_map", "content": options["available"]["map_selection"]}])
+                self.assertNotIn("入夜封锁", str(maps))
+                self.assertEqual(materials["tool_target"], {key: payload["tool_request"][key]
+                                                           for key in ("name", "chapter_id", "target_revision", "quote_chapters")})
+            else:
+                self.assertNotIn("tool_target", materials)
+                self.assertEqual(maps, [])
+            ordinary = [source for source in materials["selected_sources"] if source["type"] != "world_map"]
+            self.assertCountEqual([source["id"] for source in ordinary], [record["id"] for record in allowed[role]])
+            sources = {source["id"]: source["content"] for source in ordinary}
             if event["id"] in sources:
                 self.assertEqual(sources[event["id"]]["description"], event["description"])
             if gate["id"] in sources:
@@ -583,12 +626,29 @@ class AgentJourneyTests(unittest.TestCase):
         }]})
         self.assertEqual(self.get(self.book + "/proposal-inbox")["total"], 0)
         created = self.create(path, **payload)
+        return self.check_proposal(created["id"], writer, third, evidence)
+
+    def tool_proposal(self, run, second, third):
+        writer = run["tasks"][-1]
+        receipt = run["agent_tool"]
+        self.assert_fields(receipt, status="created", chapter_id=third["id"], task_id=writer["id"], target_revision=2,
+                           quote_chapters=[{"chapter_id": second["id"], "revision": second["revision"]}])
+        self.assertFalse(run["can_resume"])
+        self.request("POST", "/runs/" + run["id"] + "/apply", 409)
+        evidence = [
+            {"source_type": "chapter", "source_id": third["id"], "label": "目标章节", "excerpt": ""},
+            {"source_type": "task", "source_id": writer["id"], "label": "写作任务产物", "excerpt": ""},
+            {"source_type": "chapter", "source_id": second["id"], "label": "第 2 章 · v2 · 第二章 交钥匙", "excerpt": SECOND},
+        ]
+        return self.check_proposal(receipt["proposal_id"], writer, third, evidence)
+
+    def check_proposal(self, proposal_id, writer, third, evidence):
         inbox = self.get(self.book + "/proposal-inbox", status="pending")
         self.assert_fields(inbox, pending_count=1, total=1)
         item, = inbox["items"]
-        self.assert_fields(item, id=created["id"], status="pending", agent_name=source["agent_name"])
+        self.assert_fields(item, id=proposal_id, status="pending", agent_name=self.profiles["writer"]["name"])
         self.assertTrue({"original_content", "suggested_content"}.isdisjoint(item))
-        detail_path = "/proposals/" + created["id"]
+        detail_path = "/proposals/" + proposal_id
         self.request("GET", self.other_book + detail_path, 404)
         detail = self.get(self.book + detail_path)
         self.assert_fields(detail, chapter_id=third["id"], chapter_title=third["title"], task_id=writer["id"],
@@ -642,13 +702,17 @@ class AgentJourneyTests(unittest.TestCase):
                 self.assertEqual(len(matches), 1)
                 self.assertEqual(matches[0]["target_id"], target["id"])
                 self.assert_fields(matches[0]["details"], **metadata)
+        tool_events = [(item["action"], item["target_id"]) for item in events if item["action"].startswith("agent_tool.")]
+        self.assertCountEqual(tool_events, [(action, run["tasks"][-1]["id"])
+                                            for action in ("agent_tool.authorized", "agent_tool.created")]
+                              if "agent_tool" in run else [])
         encoded = json.dumps(events, ensure_ascii=False)
         for private in (OTHER_BOOK, PRIVATE, SECOND, "失踪守卫的识别印记", "林岚用青铜钥匙", "林岚请守卫", REVIEW, APPROVAL, PROMPT,
                         "可以托付家书", "来意仍有疑点", "守卫索回钥匙", "in-memory-placeholder", blueprint["published"]["modules"]["review"]):
             self.assertNotIn(private, encoded)
         self.assertNotIn("run.applied", [event["action"] for event in events])
 
-    def pending_review(self):
+    def pending_review(self, *, use_tool=False):
         blueprint = self.review_blueprint()
         manuscript = self.write_manuscript(blueprint)
         second, third = manuscript[1:3]
@@ -657,9 +721,9 @@ class AgentJourneyTests(unittest.TestCase):
         self.assert_fields(original, source="manual", revision=2, content=ORIGINAL)
         self.assert_fields(outline, revision=1, content="", summary="信使赶到南门，听见鼓声。")
         before = self.get(self.book)
-        run = self.run_review(*manuscript)
+        run = self.run_review(*manuscript, use_tool=use_tool)
         self.assertEqual(self.get(self.book)["chapters"], before["chapters"])
-        proposal = self.submit_proposal(run, second, third)
+        proposal = self.tool_proposal(run, second, third) if use_tool else self.submit_proposal(run, second, third)
         self.assertEqual(self.get(history), [original, outline])
         self.assert_fields(self.get(self.book), chapters=before["chapters"], entities=before["entities"])
         return blueprint, run, proposal, before, original, outline
@@ -688,7 +752,7 @@ class AgentJourneyTests(unittest.TestCase):
         self.assertNotEqual(snapshot["id"], decision["id"])
         self.assert_fields(snapshot, title=decision["title"], author_decision=APPROVAL, suggested_content=SUGGESTED)
         self.assertTrue(all(link["decision_id"] == snapshot["id"] for link in copied["decision_links"]))
-        proof, = [entry for entry in snapshot["evidence"] if entry["source_type"] == "chapter"]
+        proof, = [entry for entry in snapshot["evidence"] if entry["source_type"] == "chapter" and entry["excerpt"]]
         self.assert_fields(proof, source_id=second["id"], excerpt=SECOND)
         entities = {item["name"]: item for item in restored["entities"]}
         hero, guard, gate = entities["林岚"], entities["沈默"], entities["南门"]
@@ -761,7 +825,13 @@ class AgentJourneyTests(unittest.TestCase):
                     self.assertEqual([row[0] for row in connection.execute("SELECT id FROM novels")], [copy_id])
 
     def test_author_reviews_blueprint_then_approves_and_restores_third_chapter(self):
-        blueprint, run, proposal, before, original, outline = self.pending_review()
+        self.approve_and_restore(use_tool=False)
+
+    def test_author_journey_through_actual_proposal_tool_and_cited_chapter(self):
+        self.approve_and_restore(use_tool=True)
+
+    def approve_and_restore(self, *, use_tool):
+        blueprint, run, proposal, before, original, outline = self.pending_review(use_tool=use_tool)
         third = before["chapters"][2]
         history = "/chapters/" + third["id"] + "/history"
         approval = {"decision": "approve", "target_revision": proposal["base_revision"], "reason": APPROVAL}

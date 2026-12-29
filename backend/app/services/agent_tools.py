@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from fastapi import HTTPException
+from sqlalchemy import select
 
 from backend.app.models import Chapter
 from backend.app.schemas.agent_tools import DeclinedReply, ProposalReply, RunToolRequest
@@ -25,7 +26,11 @@ TOOLS = MappingProxyType({
         instructions=(
             '\n本任务的输出仅限单个 JSON 对象，不要代码围栏。以参考材料中 tool_target 指定的章节为唯一目标。'
             '如需修改，返回 {"tool":"create_proposal","title":"标题","reason":"修改依据",'
-            '"suggested_content":"修改后的完整章节正文"}，不是片段或差异。不得输出其他参数。'
+            '"suggested_content":"修改后的完整章节正文"}，不是片段或差异。'
+            '只有 tool_target 含 quote_chapters 时，提案才可额外附加 chapter_quotes 数组，最多 8 条。'
+            '每条格式为 {"chapter_id":"获准章节的 ID","excerpt":"连续原文"}，限 quote_chapters 列出的章节，'
+            '须逐字摘自对应 selected_sources 的章节正文，每条 1–500 字，不重复，不可改写或引用摘要。无引用请省略。'
+            '不得输出其他参数。'
             '如无必要或不能给出完整稿，返回 {"tool":"none","message":"原因"}。'
             '只会创建待作者审阅的提案，不得批准或修改正式内容。此约定优先于其他输出格式。'
         ),
@@ -42,11 +47,17 @@ class ToolPermit:
     scope: str
 
     def metadata(self) -> dict:
-        return {"task_id": self.task_id, **self.request.model_dump()}
+        return {"task_id": self.task_id, **self.request.model_dump(mode="json", exclude_defaults=True)}
 
     def target(self) -> dict:
         return {"name": self.request.name, "chapter_id": self.request.chapter_id,
                 "target_revision": self.request.target_revision}
+
+    def model_target(self) -> dict:
+        target = self.target()
+        if self.request.quote_chapters:
+            target["quote_chapters"] = [item.model_dump() for item in self.request.quote_chapters]
+        return target
 
 
 def _scope(run: dict) -> str:
@@ -62,6 +73,11 @@ def tool_receipt(context: dict, run_status: str) -> dict | None:
     if not isinstance(grant, dict) or grant.get("name") not in ("create_proposal",):
         return None
     receipt = {key: grant.get(key) for key in ("name", "task_id", "chapter_id", "target_revision")}
+    if isinstance(grant.get("quote_chapters"), list):
+        receipt["quote_chapters"] = [
+            {"chapter_id": item.get("chapter_id"), "revision": item.get("revision")}
+            for item in grant["quote_chapters"] if isinstance(item, dict)
+        ]
     result = context.get("tool_result")
     receipt["status"] = "requested" if run_status in ("queued", "running") else "not_executed"
     if run_status == "completed" and isinstance(result, dict):
@@ -85,13 +101,14 @@ def bind_tool(session, run: dict, request: RunToolRequest, available_provider_id
         raise HTTPException(403, "提交提案的档案需要可用的模型密钥。")
     if not policy.required.issubset(profile_capabilities(profile)):
         raise HTTPException(403, "请先授权该档案读取章节并创建待审提案。")
-    if not any(source["type"] == "chapter" and source["id"] == request.chapter_id for source in run["_context_payload"]):
-        raise HTTPException(403, "提案目标必须是本轮已选入参考资料的章节。")
+    selected = {source["id"] for source in run["_context_payload"] if source["type"] == "chapter"}
+    if request.chapter_id not in selected or any(item.chapter_id not in selected for item in request.quote_chapters):
+        raise HTTPException(403, "提案目标与允许引用的章节必须已选入本轮参考资料。")
     permit = ToolPermit(run["id"], run["novel_id"], task["id"], request, _scope(run))
     try:
         check_tool(session, run | {"_tool_request": permit.metadata()}, permit)
     except ValueError as error:
-        raise HTTPException(409, "档案、团队或目标章节已变化，请刷新后重新确认提案范围。") from error
+        raise HTTPException(409, "档案、团队、目标或引用章节已变化，请刷新后重新确认提案范围。") from error
     return permit
 
 
@@ -114,11 +131,18 @@ def check_tool(session, run: dict, permit: ToolPermit | None) -> None:
     if (profile.get("id") != request.profile_id or profile.get("revision") != request.profile_revision
             or not policy.required.issubset(profile_capabilities(profile))):
         raise ValueError("工具所属档案已变化。")
-    chapter = session.get(Chapter, request.chapter_id)
-    if (chapter is None or chapter.novel_id != permit.novel_id or chapter.revision != request.target_revision
-            or not any(source["type"] == "chapter" and source["id"] == chapter.id
-                       and source["content"]["content"] == chapter.content for source in run["_context_payload"])):
-        raise ValueError("提案目标已变化。")
+    selected = {source["id"]: source["content"]["content"] for source in run["_context_payload"]
+                if source["type"] == "chapter"}
+    expected = {item.chapter_id: item.revision for item in request.quote_chapters}
+    if expected.setdefault(request.chapter_id, request.target_revision) != request.target_revision:
+        raise ValueError("提案目标与引用版本冲突。")
+    actual = session.execute(select(Chapter.id, Chapter.revision, Chapter.content).where(
+        Chapter.novel_id == permit.novel_id, Chapter.id.in_(expected.keys()),
+    )).all()
+    if len(actual) != len(expected) or any(
+        expected[row.id] != row.revision or selected.get(row.id) != row.content for row in actual
+    ):
+        raise ValueError("提案目标或引用章节已变化。")
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict:
@@ -128,7 +152,7 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
-def parse_tool_reply(permit: ToolPermit, output: str) -> ProposalReply | DeclinedReply:
+def parse_tool_reply(permit: ToolPermit, output: str, chapters: list[dict] | None = None) -> ProposalReply | DeclinedReply:
     if len(output) > 1_300_000:
         raise ValueError("工具回复过长。")
     try:
@@ -139,7 +163,26 @@ def parse_tool_reply(permit: ToolPermit, output: str) -> ProposalReply | Decline
         return DeclinedReply.model_validate(data)
     if not isinstance(data, dict) or data.get("tool") != permit.request.name:
         raise ValueError("未授权的工具调用。")
-    return ProposalReply.model_validate(data)
+    reply = ProposalReply.model_validate(data)
+    allowed = {item.chapter_id for item in permit.request.quote_chapters}
+    delivered = {item["id"]: item["content"] for item in chapters or [] if item["id"] in allowed}
+    if any(quote.excerpt not in delivered.get(quote.chapter_id, "") for quote in reply.chapter_quotes):
+        raise ValueError("提案引文不在本轮获准引用的原文中。")
+    return reply
+
+
+def _evidence(run: dict, permit: ToolPermit, reply: ProposalReply) -> list[ProposalEvidence]:
+    evidence = [ProposalEvidence(source_type="chapter", source_id=permit.request.chapter_id, label="目标章节"),
+                ProposalEvidence(source_type="task", source_id=permit.task_id, label="写作任务产物")]
+    versions = {item.chapter_id: item.revision for item in permit.request.quote_chapters}
+    chapters = {item["id"]: item["content"] for item in run["_context_payload"]
+                if item["type"] == "chapter" and item["id"] in versions}
+    for quote in reply.chapter_quotes:
+        source = chapters[quote.chapter_id]
+        label = f"第 {source['position'] + 1} 章 · v{versions[quote.chapter_id]} · {source['title']}"
+        evidence.append(ProposalEvidence(source_type="chapter", source_id=quote.chapter_id, label=label[:160],
+                                         excerpt=quote.excerpt))
+    return evidence
 
 
 def finish_tool(work, permit: ToolPermit, reply: ProposalReply | DeclinedReply | None) -> None:
@@ -161,8 +204,7 @@ def finish_tool(work, permit: ToolPermit, reply: ProposalReply | DeclinedReply |
             payload = ProposalCreate(
                 task_id=permit.task_id, target_revision=request.target_revision, title=reply.title,
                 reason=reply.reason, suggested_content=reply.suggested_content,
-                evidence=[ProposalEvidence(source_type="chapter", source_id=chapter.id, label="目标章节"),
-                          ProposalEvidence(source_type="task", source_id=permit.task_id, label="写作任务产物")],
+                evidence=_evidence(view, permit, reply),
             )
             try:
                 with work.session.begin_nested():

@@ -28,13 +28,16 @@
   "profile_revision": 2,
   "chapter_id": "chapter-3",
   "target_revision": 4,
+  "quote_chapters": [{"chapter_id": "chapter-2", "revision": 3}],
   "confirmed": true
 }
 ```
 
 固定角色须指定 writer 及匹配的 agent_profile_ids；团队只允许该团队的 writer 成员。档案须有可用模型、read_chapters 和 create_proposal。目标来自本书上下文选项 available.chapters 的 id、revision，且必须实际入选本轮章节材料。不使用本地模式、人物专项或提案复核。无模型配置 400，作用域或权限不足 403，版本变化 409，格式或选项组合错误 422。刷新后请作者重新确认，不自动重发。
 
-仅目标任务收到 tool_target。允许返回单个 JSON 对象：tool=create_proposal 及非空 title（≤160 字）、reason（≤4000 字）、suggested_content（完整章节，≤200000 字），或 tool=none 及非空 message（≤4000 字）。不接受额外或重复字段。模型不能指定审批状态、目标或证据。这是文本输出约定，不需要 Provider 原生函数调用。
+quote_chapters 可省略或传空数组，默认不允许附原文证据。每次最多选择 8 个互异章节，只能指定本轮已选章节的 chapter_id 与 revision。若包含目标章，版本须与 target_revision 相同。仅获授权的写作任务收到 tool_target；非空引用范围也会原序出现在 agent_tool 回执中。
+
+允许返回单个 JSON 对象：tool=create_proposal 及非空 title（≤160 字）、reason（≤4000 字）、suggested_content（完整章节，≤200000 字），或 tool=none 及非空 message（≤4000 字）。只有前者可以附 chapter_quotes，例如 `[{"chapter_id":"chapter-2","excerpt":"连续原文"}]`。提供时须有 1–8 条，每条 1–500 字，不得重复或改写，必须逐字匹配实际送达的获准章节正文。未授权、伪造或额外字段导致整份工具回复被拒绝。审批、目标及证据标签不可由模型指定，无需 Provider 原生函数调用。
 
 带授权的 run 返回 agent_tool，包含 name、task_id、chapter_id、target_revision 和 status。requested 仅表示已授权；not_executed 未执行；declined 表示无需修改；unchanged 表示与原文相同；conflict 表示建提案时冲突；created 附 proposal_id。回执不追踪后续审批状态，请通过本书提案详情读取。此类 run 不可续跑或整轮采用。已有作者手动提交和逐项审批接口保持不变。
 

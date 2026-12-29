@@ -1,5 +1,9 @@
 # NovelOS 数据库结构与迁移
 
+## 提案引文（v1.8.19）
+
+沿用 0053 和 v29。runs.context_json 内 tool_request.quote_chapters 仅记录本轮允许引用的章节 ID 与修订号，无选择时省略。已验证的引文写入提案证据，作者处理后按已有创作决策规则保存证据快照；作品包恢复时重映射章节 ID，保留标签与原文。运行与原提案不进作品包，工具审计摘要不含引文原文。
+
 ## 手选地图快照（v1.8.18）
 
 沿用迁移 0053 和作品包 v29。档案 capabilities_json 可包含 read_world_map。手选时 runs.context_json 的 preview.selection.world_map 保存地图 ID、修订和有序对象 ID，preview.map_snapshot 绑定本轮选择及实际材料。私有 map_recipients 保存接收档案 ID 到修订号的映射，任务档案快照用 map_recipient 标记接收资格。只读地图材料不复制底图与绑定，不保存模型密钥。无地图的旧运行无需回填。

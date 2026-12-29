@@ -463,6 +463,7 @@ export type Run = {
     task_id: string;
     chapter_id: string;
     target_revision: number;
+    quote_chapters?: ProposalQuoteChapter[];
     status: "requested" | "not_executed" | "declined" | "conflict" | "unchanged" | "created";
     proposal_id?: string;
   };
@@ -577,6 +578,7 @@ export type RunTaskMemory = {
   content?: string;
   long_term?: { revision: number; digest: string };
 } & ({ role: AgentRole; team_revision?: never } | { team_revision: number; role?: never });
+export type ProposalQuoteChapter = { chapter_id: string; revision: number };
 export type RunToolRequest = {
   name: "create_proposal";
   profile_id: string;
@@ -584,6 +586,7 @@ export type RunToolRequest = {
   team_revision?: number;
   chapter_id: string;
   target_revision: number;
+  quote_chapters?: ProposalQuoteChapter[];
   confirmed: true;
 };
 export type RunCreateRequest = {
