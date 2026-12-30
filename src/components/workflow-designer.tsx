@@ -33,12 +33,13 @@ type NodeKind = WorkflowNode["kind"];
 const pendingDrafts = new Map<string, Edit>();
 const icons = {
   agent: Bot, approval: ShieldCheck, condition: GitBranch, parallel: GitFork, merge: GitMerge,
-  search: Search, knowledge: BookOpen, report: FileText, end: CircleStop,
+  search: Search, knowledge: BookOpen, canon: ShieldCheck, report: FileText, end: CircleStop,
 };
 const hints = {
   agent: "向所选 Agent 提交任务提示词。", approval: "等待人工审批，不会写入正文。",
   condition: "只判断直接上游产物。是、否分支需指向不同节点。", parallel: "将任务分发到至少两个下游。",
   merge: "收集至少两个直接上游的产物。", search: "检索本书正文，需要章节读取权限。",
+  canon: "仅检索本书已确认的非人物设定，最多 8 条。检索档案及下游 Agent 均需正式知识读取权限。",
   knowledge: "检索本书非人物设定，需要设定读取权限。", report: "根据上游产物生成报告。", end: "所有路径在此结束，没有下游。",
 };
 
@@ -650,8 +651,8 @@ function NodeInspector({ node, draft, profiles, novelId, names, onSelect, onUpda
   const Icon = icons[kind];
   const incoming = draft.edges.filter(edge => edge.target === id);
   const outgoing = draft.edges.filter(edge => edge.source === id);
-  const needsProfile = kind === "agent" || kind === "search" || kind === "knowledge";
-  const needsKeyword = kind === "search" || kind === "knowledge" || (kind === "condition" && condition !== "nonempty");
+  const needsProfile = kind === "agent" || kind === "search" || kind === "knowledge" || kind === "canon";
+  const needsKeyword = kind === "search" || kind === "knowledge" || kind === "canon" || (kind === "condition" && condition !== "nonempty");
   const selected = profiles.find(profile => profile.id === profile_id);
   const available = profiles.filter(profile => !profileProblem(kind, profile, novelId));
   const problem = needsProfile ? profileProblem(kind, selected, novelId) : "";

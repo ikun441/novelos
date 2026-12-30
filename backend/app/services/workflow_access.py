@@ -4,7 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 
 from backend.app.models import Chapter, Entity, WorkflowTask
-from backend.app.schemas.workflows import WorkflowDraft, WorkflowEdge, validate_workflow
+from backend.app.schemas.workflows import READ_CAPABILITIES, WorkflowDraft, WorkflowEdge, validate_workflow
 from backend.app.services.agent_capabilities import profile_capabilities
 
 
@@ -13,7 +13,7 @@ class SourceConflict(HTTPException):
         super().__init__(409, "检索来源已变化，请取消本次运行，按最新资料重新启动。")
 
 
-READS = {"search": "read_chapters", "knowledge": "read_world"}
+READS = READ_CAPABILITIES
 CONNECTION_FIELDS = ("base_url", "model", "api_format", "streaming")
 
 
@@ -113,9 +113,12 @@ def retrieve(session, novel_id, node):
     )
     if not chapter:
         query = query.where(Entity.kind != "角色")
+    if node.kind == "canon":
+        query = query.where(Entity.status == "已确认")
     query = query.order_by(Chapter.position if chapter else Entity.name, model.id).limit(8)
     rows = session.execute(query).all()
     output = "\n\n".join(
+        f"【正式设定 · {name} · r{revision}】\n{content}" if node.kind == "canon" else
         f"【{name} · {record_id} · r{revision}】\n{content}"
         for record_id, name, revision, content in rows
     )

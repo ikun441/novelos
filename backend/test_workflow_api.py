@@ -508,6 +508,32 @@ class WorkflowRunTests(WorkflowApiCase):
         self.assertNotRegex(json.dumps(finished, ensure_ascii=False), "雾笛乙|雾笛甲角色")
         self.generate.assert_not_called()
 
+    def test_canon_only_returns_confirmed_world_excerpts_from_this_book(self):
+        other = self.new_book("另一本书")
+        for book, kind, status, label in (
+            (self.book, "地点", "已确认", "灯塔"), (self.book, "角色", "已确认", "守卫"),
+            (self.book, "地点", "待确认", "渡口"), (self.book, "地点", "已归档", "遗迹"),
+            (other, "地点", "已确认", "他书"),
+        ):
+            self.request("POST", f"/api/novels/{book}/entities", 201, json={
+                "name": label, "kind": kind, "status": status, "content": "雾笛" + label, "notes": "私有备注",
+            })
+        reader = self.profile(self.book, ["read_knowledge"])
+        lookup = node("lookup", "canon", profile_id=reader["id"], keyword="雾笛")
+        finished = self.wait_for(self.start(self.create(draft(lookup))), "completed")
+        self.assertEqual(tasks_by_id(finished)["lookup"]["output"], "【正式设定 · 灯塔 · r1】\n雾笛灯塔")
+        self.generate.assert_not_called()
+
+    def test_canon_requires_separate_grants_through_report_nodes(self):
+        reader = self.profile(self.book, ["read_knowledge"])
+        world = self.profile(None, ["read_world"])
+        lookup = node("lookup", "canon", profile_id=reader["id"], keyword="雾笛")
+        self.request("POST", self.base, 403, json=draft(lookup | {"profile_id": world["id"]}))
+        self.request("POST", self.base, 403, json=draft(lookup | {"kind": "knowledge"}))
+        writer = node("write", "agent", profile_id=world["id"], prompt=PROMPT)
+        self.start(self.create(draft(lookup, node("summary", "report"), writer)), 403)
+        self.generate.assert_not_called()
+
     def test_execution_rechecks_source_and_downstream_read_permissions(self):
         self.secret.return_value = TEST_KEY
         reader = self.profile(self.book, ["read_chapters"])

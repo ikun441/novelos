@@ -1,6 +1,6 @@
 export const NODE_LABELS = {
   agent: "Agent 任务", approval: "人工审批", condition: "条件判断", parallel: "并行分发",
-  merge: "合并结果", search: "正文检索", knowledge: "设定检索", report: "生成报告", end: "结束",
+  merge: "合并结果", search: "正文检索", knowledge: "设定检索", canon: "正式知识", report: "生成报告", end: "结束",
 } as const;
 export const CONDITION_LABELS = { contains: "包含", not_contains: "不包含", nonempty: "非空" } as const;
 export const BRANCH_LABELS = { always: "始终", yes: "是", no: "否" } as const;
@@ -83,6 +83,7 @@ export function profileProblem(kind: WorkflowNode["kind"], profile: WorkflowProf
   if (!profile || (profile.novel_id !== null && profile.novel_id !== novelId)) return "请选择本书或全局的 Agent 档案";
   if (!profile.enabled) return "档案已停用";
   if (kind === "search" && !profile.capabilities?.includes("read_chapters")) return "缺少章节读取权限";
+  if (kind === "canon" && !profile.capabilities?.includes("read_knowledge")) return "缺少正式知识读取权限";
   if (kind === "knowledge" && !profile.capabilities?.includes("read_world")) return "缺少设定读取权限";
   return "";
 }
@@ -174,12 +175,12 @@ export function checkWorkflow(draft: WorkflowDraft, profiles: WorkflowProfile[],
     if (keyword.length > 200) issue("关键词不能超过 200 字", id);
     if (!Number.isInteger(timeout_seconds) || timeout_seconds < 5 || timeout_seconds > 900) issue("超时应为 5–900 的整数秒", id);
     if (!Number.isInteger(retries) || retries < 0 || retries > 3 || (kind !== "agent" && retries !== 0)) issue("仅 Agent 任务可重试 0–3 次", id);
-    if (kind === "agent" || kind === "search" || kind === "knowledge") {
+    if (kind === "agent" || kind === "search" || kind === "knowledge" || kind === "canon") {
       const problem = profileProblem(kind, profiles.find(profile => profile.id === profile_id), novelId);
       if (problem) issue(problem, id);
     } else if (profile_id !== null) issue("此类节点不能绑定档案", id);
     if (kind === "agent" && !prompt.trim()) issue("请填写任务提示词", id);
-    if ((kind === "search" || kind === "knowledge" || (kind === "condition" && condition !== "nonempty")) && !keyword.trim()) issue("请填写关键词", id);
+    if ((kind === "search" || kind === "knowledge" || kind === "canon" || (kind === "condition" && condition !== "nonempty")) && !keyword.trim()) issue("请填写关键词", id);
     const incoming = edges.filter(edge => edge.target === id);
     const outgoing = edges.filter(edge => edge.source === id);
     if (kind === "condition") {

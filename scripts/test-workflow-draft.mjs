@@ -129,6 +129,15 @@ test("condition requires upstream input, two distinct branches and keywords exce
   assert.match(issues(draft), /不同节点/);
 });
 
+test("正式知识与设定检索分别授权，必须指定关键词", () => {
+  const reader = { ...local, capabilities: ["read_knowledge"] };
+  const lookup = node("lookup", "canon", { profile_id: reader.id, keyword: "雾笛" });
+  assert.equal(issues(single(lookup), [reader]), "");
+  assert.match(issues(single({ ...lookup, keyword: " " }), [reader]), /关键词/);
+  assert.match(issues(single({ ...lookup, profile_id: global.id })), /正式知识/);
+  assert.match(issues(single({ ...lookup, kind: "knowledge" }), [reader]), /设定/);
+});
+
 test("agents and scoped searches enforce role, capability, prompt and retry limits", () => {
   const agent = node("writer", "agent", { prompt: "写概要", profile_id: local.id, retries: 3 });
   assert.equal(issues(single(agent)), "");

@@ -34,14 +34,14 @@ class WorkflowAction(BaseModel):
 
 _NodeId = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")]
 _Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-_READ_CAPABILITIES = {"search": "read_chapters", "knowledge": "read_world"}
+READ_CAPABILITIES = {"search": "read_chapters", "knowledge": "read_world", "canon": "read_knowledge"}
 
 
 class WorkflowNode(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
     id: _NodeId
-    kind: Literal["agent", "approval", "condition", "parallel", "merge", "search", "knowledge", "report", "end"]
+    kind: Literal["agent", "approval", "condition", "parallel", "merge", "search", "knowledge", "canon", "report", "end"]
     title: _Title
     x: float = Field(default=0.0, ge=0, le=8000)
     y: float = Field(default=0.0, ge=0, le=8000)
@@ -54,7 +54,7 @@ class WorkflowNode(BaseModel):
 
     @model_validator(mode="after")
     def validate_settings(self) -> "WorkflowNode":
-        if self.kind == "agent" or self.kind in _READ_CAPABILITIES:
+        if self.kind == "agent" or self.kind in READ_CAPABILITIES:
             if self.profile_id is None:
                 raise ValueError("Agent 和检索节点必须指定 Agent 档案。")
         elif self.profile_id is not None:
@@ -65,7 +65,7 @@ class WorkflowNode(BaseModel):
             raise ValueError("只有 Agent 节点可以设置重试次数。")
         if self.kind == "condition" and self.condition is None:
             raise ValueError("条件节点必须指定判断方式。")
-        if self.kind in _READ_CAPABILITIES or (self.kind == "condition" and self.condition != "nonempty"):
+        if self.kind in READ_CAPABILITIES or (self.kind == "condition" and self.condition != "nonempty"):
             if not self.keyword.strip():
                 raise ValueError("检索和包含判断必须指定关键词。")
         return self
@@ -171,7 +171,7 @@ def validate_workflow(session: Session, novel_id: str, draft: WorkflowDraft) -> 
             continue
         if node.profile_id not in grants:
             raise HTTPException(422, f"节点 {node.id} 必须使用已启用的全局或当前作品 Agent 档案。")
-        required = _READ_CAPABILITIES.get(node.kind)
+        required = READ_CAPABILITIES.get(node.kind)
         if required and required not in grants[node.profile_id]:
             raise HTTPException(403, f"节点 {node.id} 的 Agent 档案缺少 {required} 权限。")
     return order

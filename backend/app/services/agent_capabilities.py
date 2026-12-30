@@ -4,6 +4,7 @@ AGENT_CAPABILITY_CODES = (
     "read_project",
     "read_chapters",
     "read_versions",
+    "read_knowledge",
     "read_characters",
     "read_character_psychology",
     "read_relationships",

@@ -21,7 +21,7 @@ const taskLabels = {
 };
 const kindLabels: Record<string, string> = {
   agent: "智能体", approval: "审批", condition: "条件", parallel: "并行", merge: "合并",
-  search: "正文检索", knowledge: "设定检索", report: "报告", end: "结束",
+  search: "正文检索", knowledge: "设定检索", canon: "正式知识", report: "报告", end: "结束",
 };
 
 type WorkflowRunSummary = {

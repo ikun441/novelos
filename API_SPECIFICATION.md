@@ -1,5 +1,9 @@
 # NovelOS API 规范与现状
 
+## 工作流节点：正式知识
+
+`kind: "canon"` 需要 `profile_id` 和非空 `keyword`，按标题或正文在本书已确认的非人物设定中作字面匹配。按名称及 ID 排序，最多 8 项，每项输出标题、修订号及最多 600 字正文摘录。来源 ID 仅用于内部版本复核。检索档案与所有下游 Agent 均需 `read_knowledge`，缺少授权返回 403。
+
 ## 协作参考：章节历史
 
 `GET /api/novels/{novel_id}/chapters/{chapter_id}/version-options?offset=0&limit=20` 返回当前作品指定章节的旧稿目录。按修订倒序分页（offset 0–100000，limit 1–50），不返回现稿、正文、作者标记或修订说明。
