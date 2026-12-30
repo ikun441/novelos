@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy.exc import IntegrityError as SQLAlchemyIntegrityError
 from sqlalchemy.exc import SQLAlchemyError
+from backend.app.core.keyring_store import KeyringStoreError
 
 logger = logging.getLogger("novelos.errors")
 
@@ -65,6 +66,13 @@ def install_error_handlers(app: FastAPI):
         return _error(
             "database_conflict", "数据冲突，操作未完成。", _request_id(request),
             "数据冲突，操作未完成。", status=409,
+        )
+
+    @app.exception_handler(KeyringStoreError)
+    async def handle_credential_error(request: Request, error: KeyringStoreError):
+        return _error(
+            "credentials_unavailable", "系统密钥库不可用，请检查依赖和访问权限。", _request_id(request),
+            "系统密钥库不可用，请检查依赖和访问权限。", status=503,
         )
 
     @app.exception_handler(sqlite3.Error)

@@ -118,6 +118,7 @@ class OfflineAcceptanceTests(unittest.TestCase):
         original_local_env = secrets.LOCAL_ENV_FILE
         original_connect = socket.socket.connect
         values = {"OPENAI_API_KEY": "private fixture", "NOVELOS_PROVIDER_KEY_TEST": "private fixture", "OPENAI_BASE_URL": "https://unused.invalid"}
+        captured_store = main.SECRET_STORE
         with patch.dict(os.environ, values):
             with self.assertRaisesRegex(RuntimeError, "sentinel"):
                 with acceptance.offline_environment() as root:
@@ -127,6 +128,10 @@ class OfflineAcceptanceTests(unittest.TestCase):
                     self.assertEqual(Path(os.environ["NOVELOS_DATABASE"]).parent, root)
                     self.assertEqual(secrets.LOCAL_ENV_FILE.parent, root)
                     self.assertEqual(secrets.LocalSecretStore().get(), "")
+                    self.assertIs(main.SECRET_STORE, captured_store)
+                    self.assertEqual(captured_store.get(), "")
+                    self.assertEqual(os.environ["NOVELOS_REQUIRE_AUTH"], "0")
+                    self.assertEqual(os.environ["NOVELOS_SECRET_BACKEND"], "file")
                     self.assertFalse(main.DATABASE.exists())
                     self.assertEqual(main.WORKERS, set())
                     raise RuntimeError("sentinel")

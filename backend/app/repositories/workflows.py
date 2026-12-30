@@ -146,19 +146,45 @@ class WorkflowRepository:
         self.log(run, "已保存工作流快照与节点任务。", action="started")
         return run
 
+    def queued_ids(self, limit: int, active: tuple[str, ...], before: str | None = None) -> tuple[str, ...]:
+        query = select(WorkflowRun.id).where(WorkflowRun.status == "queued", WorkflowRun.worker_id.is_(None))
+        if active:
+            query = query.where(WorkflowRun.id.not_in(active))
+        if before is not None:
+            query = query.where(WorkflowRun.updated_at <= before)
+        return tuple(self.session.scalars(query.order_by(WorkflowRun.created_at, WorkflowRun.id).limit(limit)))
+
     def claim(self, run_id):
         token = self.identifier("worker")
         claimed = self.session.execute(update(WorkflowRun).where(
             WorkflowRun.id == run_id, WorkflowRun.status == "queued", WorkflowRun.worker_id.is_(None),
         ).values(worker_id=token, status="running", updated_at=self.now()))
-        return token if affected_rows(claimed) == 1 else None
+        if affected_rows(claimed) != 1:
+            return None
+        if self.session.scalar(select(WorkflowTask.node_id).where(
+            WorkflowTask.run_id == run_id, WorkflowTask.status == "running",
+        )) is not None:
+            self.interrupt(self.session.get(WorkflowRun, run_id))
+            return None
+        return token
 
     def owned(self, run_id, token):
+        if not token:
+            return None
         matched = self.session.execute(update(WorkflowRun).where(
             WorkflowRun.id == run_id, WorkflowRun.worker_id == token,
             WorkflowRun.status.in_(("running", "paused")),
         ).values(updated_at=WorkflowRun.updated_at))
         return self.session.get(WorkflowRun, run_id) if affected_rows(matched) else None
+
+    def timeout(self, run):
+        run.status, run.worker_id = "failed", None
+        message = "工作流本次执行超时，已停止调度。已发出的请求可能仍计费，请确认后重试。"
+        for task in self.tasks(run.id).values():
+            if task.status == "running":
+                task.status, task.error = "failed", message
+                self.log(run, message, task)
+        self.log(run, message, action="timed_out")
 
     def interrupt(self, run):
         run.status = "interrupted"
@@ -170,8 +196,15 @@ class WorkflowRepository:
         self.log(run, "服务中断，已保留完成的节点，请确认后恢复。", action="interrupted")
 
     def interrupt_stale_runs(self):
+        tasks = select(WorkflowTask.node_id).where(WorkflowTask.run_id == WorkflowRun.id)
+        started = tasks.where((WorkflowTask.status != "pending") | (WorkflowTask.attempts > 0)).exists()
+        unfinished = tasks.where(
+            WorkflowTask.status.in_(("running", "failed")) |
+            ((WorkflowTask.status == "pending") & (WorkflowTask.attempts > 0))
+        ).exists()
         for run in self.session.scalars(select(WorkflowRun).where(
-            WorkflowRun.status.in_(("queued", "running")) |
-            ((WorkflowRun.status == "paused") & WorkflowRun.worker_id.is_not(None)),
+            (WorkflowRun.status == "running") |
+            ((WorkflowRun.status == "queued") & (WorkflowRun.worker_id.is_not(None) | started | ~tasks.exists())) |
+            ((WorkflowRun.status == "paused") & (WorkflowRun.worker_id.is_not(None) | unfinished)),
         )).all():
             self.interrupt(run)

@@ -1,5 +1,19 @@
 # NovelOS API 规范与现状
 
+## 本机访问与接口清单
+
+同源 `GET /api/openapi.json` 包含工作区会话和完整业务接口。启用登录保护后，仅所有者可以读取这份清单。FastAPI 原有 `/openapi.json` 在未启用保护的本机模式下仍可用。
+
+| 路径 | 行为 |
+| --- | --- |
+| GET /api/auth/status | 返回 enabled 和当前 user，无会话时 user 为 null |
+| POST /api/auth/login | 传 username、password，JSON 上限 4 KiB。成功后设置 HttpOnly Cookie |
+| POST /api/auth/logout | 撤销当前会话并清理 Cookie |
+| GET /api/auth/library | 仅只读账号，返回获准作品和章节目录 |
+| GET /api/auth/chapter | 仅只读账号，按 novel_id 和 chapter_id 读取获准作品的单章当前正文 |
+
+开启登录后写入必须提供同源 Origin。账号管理只在终端执行。请求受进程内限流，超过限制返回 429 和 Retry-After。认证存储不可用时返回 503，系统密钥库错误使用脱敏的 credentials_unavailable。详见 [认证说明](AUTHENTICATION.md)。
+
 ## 人物事件关联与作品包 v31
 
 - `POST /api/characters/{character_id}/story-events/{event_id}/anchor`：传事件 revision 和二选一的 entity_id 或 new_name。人物必须已是事件的直接参与者；复用同书事件设定或新建，再按版本更新事件引用。新建失败或版本冲突不会留下独立孤立条目。

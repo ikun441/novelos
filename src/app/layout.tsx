@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { WorkspaceAccess } from "@/components/workspace-access";
 import { appearanceInitScript } from "@/lib/appearance";
 import "./globals.css";
 import "./appearance.css";
@@ -22,7 +23,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body>{children}</body>
+      <body><WorkspaceAccess>{children}</WorkspaceAccess></body>
     </html>
   );
 }

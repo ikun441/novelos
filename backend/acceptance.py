@@ -75,6 +75,14 @@ CHECKS: dict[str, CheckDefinition] = {
         "title": "剧情线、节点与事件的分域授权及续跑隔离",
         "targets": ("backend.test_agent_story_access.AgentStoryAccessTests",),
     },
+    "account-access": {
+        "title": "本机工作区认证、按书授权、会话撤销和请求限流",
+        "targets": ("backend.test_authentication",),
+    },
+    "workflow-queue": {
+        "title": "工作流排队、执行时限、重启恢复和中断保护",
+        "targets": ("backend.test_workflow_queue",),
+    },
     "character-workspace": {
         "title": "人物档案、关系、心理、事件关联和历史恢复",
         "targets": ("backend.test_character_workspace.CharacterWorkspaceTests",),
@@ -134,7 +142,8 @@ def offline_environment():
     with ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="novelos-acceptance-")))
         settings = {key: "" for key in os.environ if key.startswith(("OPENAI_", "NOVELOS_PROVIDER_KEY_"))}
-        settings.update({"NOVELOS_DATABASE": str(root / "unused.sqlite3"), "OPENAI_API_KEY": ""})
+        settings.update({"NOVELOS_DATABASE": str(root / "unused.sqlite3"), "OPENAI_API_KEY": "",
+                         "NOVELOS_REQUIRE_AUTH": "0", "NOVELOS_SECRET_BACKEND": "file"})
         stack.enter_context(patch.dict(os.environ, settings))
         for operation in ("connect", "connect_ex", "bind", "listen", "send", "sendall", "sendto"):
             stack.enter_context(patch.object(socket.socket, operation, _guard_inet(getattr(socket.socket, operation))))
@@ -142,6 +151,7 @@ def offline_environment():
         from backend import main
         from backend.app.core import secrets
         stack.enter_context(patch.object(secrets, "LOCAL_ENV_FILE", root / "unused.env"))
+        stack.enter_context(patch.multiple(main.SECRET_STORE, _mode="file", _keyring=None))
         stack.enter_context(patch.multiple(main, DATABASE=root / "unused.sqlite3", WORKERS=set(), REPORT_WORKERS={}))
         yield root
 

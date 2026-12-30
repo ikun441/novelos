@@ -40,6 +40,7 @@ import {
   Zap,
 } from "lucide-react";
 import { GlassActionButton } from "@/components/liquid-glass/glass-action-button";
+import { WorkspaceAccountButton } from "@/components/workspace-access";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
 import { GlassSelect } from "@/components/liquid-glass/glass-select";
 import { CreateButton } from "@/components/create-button";
@@ -458,6 +459,7 @@ export default function Page() {
               {loadError ? "连接异常" : refreshing ? "同步中" : "本地已连接"}
             </span>
             <ThemeToggle />
+            <WorkspaceAccountButton />
             <button
               className="icon-button"
               aria-label="刷新数据"

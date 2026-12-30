@@ -6,6 +6,9 @@ __pycache__/
 *.sqlite3*
 .env*
 !.env.example
+.novelos-credentials.lock
+*.auth/
+.browser-*/
 *.tsbuildinfo
 output/
 .playwright-cli/

@@ -1,5 +1,9 @@
 # NovelOS 数据库结构与迁移
 
+## 本机访问凭据与执行队列
+
+业务迁移保持 0055，作品包保持 v31。启用登录后同目录的独立认证库使用 user_version 1，含 accounts、sessions 和 grants。授权按作品 ID 与创建时间共同校验，认证库不随作品导出。详见 [认证库维护](AUTHENTICATION.md)。工作流复用 workflow_runs、workflow_tasks 和 workflow_logs，按状态及 worker_id 认领，重启处置见 [工作流队列](WORKFLOW_WORKER.md)。
+
 ## 作品包 v31 · 人物及协作结构
 
 数据库迁移保持 0055。人物身份、核心目标与逐项荣格资料沿用档案 JSON，旧内容不要求补写。人物事件关联由已有事件与实体引用承载。

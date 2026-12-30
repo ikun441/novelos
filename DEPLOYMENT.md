@@ -2,9 +2,9 @@
 
 ## 支持形态
 
-NovelOS 仍在开发中，仅支持单用户本机浏览器。`scripts/serve.py` 启动 Next.js（127.0.0.1:2527）和 FastAPI（127.0.0.1:8787）；前端 `/api` 同源转发到后端，构建时可通过 `NOVELOS_API_URL` 指定本机目标。SQLite 默认位于 `backend/data/novelos.sqlite3`，可用 `NOVELOS_DATABASE` 指定其他本机文件。
+NovelOS 仍在开发中，支持本机浏览器、一名所有者和可选的只读账号。`scripts/serve.py` 启动 Next.js（127.0.0.1:2527）和 FastAPI（127.0.0.1:8787）；前端 `/api` 同源转发到后端，构建时可通过 `NOVELOS_API_URL` 指定本机目标。SQLite 默认位于 `backend/data/novelos.sqlite3`，可用 `NOVELOS_DATABASE` 指定其他本机文件。
 
-**不要**将服务绑定公网、开放端口、配置外部反向代理或作为共享服务运行。当前缺少登录、成员 ACL、CSRF/session、完整 Agent 授权与生产 hardened deployment；loopback 是重要边界。
+**不要**将服务绑定公网、开放端口、配置外部反向代理或作为共享服务运行。工作区默认无需登录。启用 [账号和按书授权](AUTHENTICATION.md) 后，建议固定 `NOVELOS_REQUIRE_AUTH=1`，并单独保护业务库旁的认证目录。整个设置仍依赖可信的本机系统账号。
 
 ## 迁移与恢复
 
@@ -19,6 +19,8 @@ v1.3.0 撤下作品模板 UI、新建/修改处理及活动 `/api/project-types`
 恢复演练：在独立目录设置空白 `NOVELOS_DATABASE`，不复制密钥。启动后先预览备份，对照章节、卷、人物、地图、剧情、决策关联及分支修订数量。确认恢复为新副本后，重新打开副本，检查引用、父分支版本和正式稿。预览或校验失败时保留原库及原包，不要手工改版本号重试。
 
 Provider Key 可通过 `OPENAI_API_KEY` 注入，也可经设置以 0600 权限保存到 Git 忽略的仓库根 `.env.local`；不写入 SQLite。启动时会迁移并删除旧数据库中的 Key。保护本机账户及数据库/迁移备份文件权限，不要公开上传数据库、`.env*`、日志或备份。
+
+可选 `NOVELOS_SECRET_BACKEND=keyring`。先阅读 [安装、预演及迁移](CREDENTIALS.md)，仅切换模式不会移动原有凭据。使用系统密钥库时，请保留项目原路径。只允许一个应用进程操作同一个业务库，工作流自动恢复策略见 [工作流队列](WORKFLOW_WORKER.md)。
 
 ## 进程和开发构建
 

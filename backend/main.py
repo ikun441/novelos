@@ -4,13 +4,15 @@ import re
 import uuid
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import HTTPException, Query
 
 from backend import __version__
 from backend.seed import NOTES, NOVELS
+from backend.app.core.auth.access import WorkspaceAccess
+from backend.app.core.auth.openapi import WorkspaceAPI
+from backend.app.core.auth.storage import workspace_database
 from backend.app.core.database import database_connection, upgrade_database
 from backend.app.core.secrets import LocalSecretStore
 from backend.app.core.unit_of_work import UnitOfWork
@@ -50,6 +52,7 @@ from backend.app.api.branches import branches_router
 from backend.app.services.report_runtime import execute_report
 from backend.app.services.blueprint_runtime import execute_blueprint
 from backend.app.services.workflow_runtime import execute_workflow
+from backend.app.workers.workflow_queue import WorkflowQueue
 from backend.app.api.characters import characters_router
 from backend.app.api.maps import maps_router
 from backend.app.api.timelines import timelines_router
@@ -57,7 +60,7 @@ from backend.app.api.foreshadowing import foreshadowing_router
 from backend.app.api.plot import plot_router
 from backend.app.repositories.writing import record_values
 
-DATABASE = Path(os.environ.get("NOVELOS_DATABASE", str(Path(__file__).parent / "data" / "novelos.sqlite3")))
+DATABASE = workspace_database()
 WORKERS: set[asyncio.Task] = set()
 REPORT_WORKERS: dict[str, asyncio.Task] = {}
 SECRET_STORE = LocalSecretStore()
@@ -146,22 +149,32 @@ def schedule_blueprint(run_id):
 
 
 def schedule_workflow(run_id):
-    worker = asyncio.create_task(execute_workflow(run_id, unit_of_work, settings_data, SECRET_STORE, generate_text))
-    WORKERS.add(worker)
-    worker.add_done_callback(WORKERS.discard)
+    queue = getattr(app.state, "workflow_queue", None)
+    if queue is not None:
+        queue.notify()
 
 
 @asynccontextmanager
 async def lifespan(app):
     initialize()
-    yield
-    for task in WORKERS:
-        task.cancel()
-    if WORKERS:
-        await asyncio.gather(*WORKERS, return_exceptions=True)
+    queue = WorkflowQueue(
+        unit_of_work, lambda run_id: execute_workflow(run_id, unit_of_work, settings_data, SECRET_STORE, generate_text),
+    )
+    app.state.workflow_queue = queue
+    queue.start()
+    try:
+        yield
+    finally:
+        app.state.workflow_queue = None
+        workers = tuple(WORKERS)
+        for task in workers:
+            task.cancel()
+        await queue.close()
+        if workers:
+            await asyncio.gather(*workers, return_exceptions=True)
 
 
-app = FastAPI(title="NovelOS API", version=__version__, lifespan=lifespan)
+app = WorkspaceAPI(title="NovelOS API", version=__version__, lifespan=lifespan)
 app.include_router(profile_router(lambda: unit_of_work()))
 app.include_router(characters_router(lambda: unit_of_work()))
 app.include_router(maps_router(lambda: unit_of_work()))
@@ -175,6 +188,7 @@ app.include_router(agent_providers_router(lambda: unit_of_work(), SECRET_STORE, 
 app.include_router(backups_router(lambda: database()))
 install_error_handlers(app)
 app.add_middleware(RequestSizeLimit)
+app.add_middleware(WorkspaceAccess, database=lambda: DATABASE)
 
 
 def settings_data(values):
@@ -184,6 +198,11 @@ def settings_data(values):
         "streaming": values.get("streaming", "true").lower() == "true",
         "daily_goal": int(values.get("daily_goal", 1500)),
     }
+
+
+@app.get("/api/openapi.json", include_in_schema=False)
+def workspace_openapi():
+    return app.openapi()
 
 
 @app.get("/api/health")

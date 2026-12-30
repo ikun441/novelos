@@ -21,6 +21,9 @@
 
 ## 功能
 
+- 本机登录与只读书架。可在终端创建所有者和读者，逐本授权。读者只能查看获准作品的当前正文，含草稿。[账号管理说明](AUTHENTICATION.md)
+- 工作流持久队列。按提交顺序派发，默认同时运行两条流程。中断后已尝试过的请求由作者确认再发。[调度与恢复说明](WORKFLOW_WORKER.md)
+
 - 正文提案工具：在团队工作室为写作档案勾选「章节内容」和「创建正文提案」。协作时指定一章作为目标，可从本轮已选资料中另勾选最多 8 章允许逐字引用。确认后写作任务可提交一份待审新稿或说明无需修改。点击「审阅提案」核对原文、引文出处和差异，逐项审批。批准前正文不变，授权不延续到下一轮。
 
 - 创作决策记录：按作品保存设定前后对照、理由和作者决定，可关联人物、世界设定、章节、剧情节点或提案。替代旧决定会保留历史。章节、人物简介与设定审批自动留档，重新提交曾被否决的相同建议须补充新原文证据。可手选决策摘要提供给获授权的 Agent。
@@ -74,7 +77,7 @@ npm run build
 
 浏览器访问 `http://127.0.0.1:2527`。前端使用 2527 端口，FastAPI 使用 8787 端口，服务绑定本机回环地址。开发模式运行 `.venv/bin/python scripts/serve.py --dev`；按 Ctrl+C 停止服务。Windows 虚拟环境解释器为 `.venv/Scripts/python.exe`。 更新后重新运行启动脚本；如生产构建缺失或版本不符，脚本会先自动重建。
 
-在应用设置中填写 OpenAI 兼容服务的 Base URL、模型名称和 API Key，并选择请求格式与流式选项；环境变量 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL` 和 `OPENAI_API_FORMAT` 可覆盖对应设置。API Key 保存在仓库根目录 `.env.local`，不会写入作品备份。
+在应用设置中填写 OpenAI 兼容服务的 Base URL、模型名称和 API Key，并选择请求格式与流式选项；环境变量 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL` 和 `OPENAI_API_FORMAT` 可覆盖对应设置。默认使用私有文件 `.env.local`，也可切换至[系统密钥库](CREDENTIALS.md)。凭据不会写入作品备份。
 
 SQLite 数据库默认位于 `backend/data/novelos.sqlite3`，可通过 `NOVELOS_DATABASE` 指定路径。首次启动会创建示例作品；数据库迁移前会在数据库旁的 `backups/` 目录保存快照。
 

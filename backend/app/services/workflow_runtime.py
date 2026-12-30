@@ -13,6 +13,8 @@ from backend.app.services.workflow_access import READS, SourceConflict, check_sn
 
 
 MAX_CONCURRENCY = 4
+MAX_DISPATCH_SECONDS = 3600
+CANCEL_GRACE_SECONDS = 0.5
 MAX_OUTPUT = 32000
 logger = logging.getLogger("novelos.workflows")
 
@@ -156,6 +158,27 @@ async def _execute(work_factory, run_id, token, node, content, settings_data, se
     return output, None, []
 
 
+async def _attempt(operation, seconds):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    task = asyncio.create_task(operation)
+    try:
+        async with asyncio.timeout_at(deadline):
+            result = await asyncio.shield(task)
+        if loop.time() >= deadline:
+            raise TimeoutError
+        return result
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await asyncio.wait((task,), timeout=CANCEL_GRACE_SECONDS)
+            finally:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+
 async def _run_node(work_factory, run_id, token, node, content, settings_data, secrets, generate_text, expected):
     for attempt in range(node.retries + 1):
         if attempt:
@@ -172,9 +195,11 @@ async def _run_node(work_factory, run_id, token, node, content, settings_data, s
                 work.workflows.log(run, f"自动重试，第 {task.attempts} 次尝试。", task)
         message = ""
         retryable = False
+        result = None
         try:
-            async with asyncio.timeout(node.timeout_seconds):
-                result = await _execute(work_factory, run_id, token, node, content, settings_data, secrets, generate_text, expected)
+            result = await _attempt(_execute(
+                work_factory, run_id, token, node, content, settings_data, secrets, generate_text, expected,
+            ), node.timeout_seconds)
         except ContextLimit:
             message = "节点输入超过上下文预算。"
         except SourceConflict as error:
@@ -221,45 +246,59 @@ async def _run_node(work_factory, run_id, token, node, content, settings_data, s
         await asyncio.sleep(0.25 * 2**attempt)
 
 
-async def execute_workflow(run_id, work_factory, settings_data, secrets, generate_text):
-    with work_factory() as work:
-        token = work.workflows.claim(run_id)
-        run = work.session.get(WorkflowRun, run_id) if token else None
-        expected = _identity(run) if run else None
-    if not token:
-        return
-    active: set[asyncio.Task[None]] = set()
-    try:
+async def _drain(run_id, token, expected, work_factory, settings_data, secrets, generate_text, active):
+    while True:
+        with work_factory() as work:
+            run = work.workflows.owned(run_id, token)
+            if not run or not _authorized(work, run, expected, settings_data, secrets):
+                return
+            ready = _ready(work, run, MAX_CONCURRENCY - len(active))
+        for node, content in ready:
+            active.add(asyncio.create_task(_run_node(
+                work_factory, run_id, token, node, content, settings_data, secrets, generate_text, expected,
+            )))
+        if not active:
+            return
         while True:
+            done, _ = await asyncio.wait(active, timeout=0.5, return_when=asyncio.FIRST_COMPLETED)
+            if done:
+                for worker in done:
+                    worker.result()
+                    active.remove(worker)
+                break
             with work_factory() as work:
                 run = work.workflows.owned(run_id, token)
                 if not run or not _authorized(work, run, expected, settings_data, secrets):
                     return
-                ready = _ready(work, run, MAX_CONCURRENCY - len(active))
-            for node, content in ready:
-                active.add(asyncio.create_task(_run_node(
-                    work_factory, run_id, token, node, content, settings_data, secrets, generate_text, expected,
-                )))
-            if not active:
-                return
-            while True:
-                done, active = await asyncio.wait(active, timeout=0.5, return_when=asyncio.FIRST_COMPLETED)
-                if done:
-                    for worker in done:
-                        worker.result()
-                    break
-                with work_factory() as work:
-                    run = work.workflows.owned(run_id, token)
-                    if not run or not _authorized(work, run, expected, settings_data, secrets):
-                        return
+
+
+async def execute_workflow(run_id, work_factory, settings_data, secrets, generate_text) -> bool:
+    with work_factory() as work:
+        token = work.workflows.claim(run_id)
+        if not token:
+            return False
+        expected = _identity(work.session.get(WorkflowRun, run_id))
+    active: set[asyncio.Task[None]] = set()
+    timed_out = False
+    try:
+        async with asyncio.timeout(MAX_DISPATCH_SECONDS):
+            await _drain(run_id, token, expected, work_factory, settings_data, secrets, generate_text, active)
+    except TimeoutError:
+        timed_out = True
     except Exception as error:
         logger.error("Workflow interrupted: %s", type(error).__name__)
     finally:
-        for worker in active:
-            worker.cancel()
-        if active:
-            await asyncio.gather(*active, return_exceptions=True)
-        with work_factory() as work:
-            run = work.workflows.owned(run_id, token)
-            if run:
-                work.workflows.interrupt(run)
+        try:
+            with work_factory() as work:
+                run = work.workflows.owned(run_id, token)
+                if run:
+                    if timed_out:
+                        work.workflows.timeout(run)
+                    else:
+                        work.workflows.interrupt(run)
+        finally:
+            for worker in active:
+                worker.cancel()
+            if active:
+                await asyncio.gather(*active, return_exceptions=True)
+    return True

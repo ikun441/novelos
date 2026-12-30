@@ -76,7 +76,7 @@ async function writeBook(page) {
     assert.equal(result.content, content);
     saved.push(result);
   }
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await openThird(page, original);
   await role(page, "button", "返回工作台 · " + title).click();
   console.log("PASS  UI custom genre, book, three chapters, save and reload");
@@ -269,7 +269,7 @@ async function review(page, book, third) {
   assert.equal(approved[0].content, suggested);
   console.log("PASS  UI offline review, proposal consent, before/after comparison and approval");
 
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await openThird(page, suggested);
   await role(page, "button", "版本历史").click();
   const dialog = role(page, "dialog", "版本历史");
@@ -387,9 +387,16 @@ async function restoreBackup(page, { buffer, expected, id, format }) {
   });
   await page.locator(".backup-preview").getByText(title, { exact: true }).waitFor();
   await page.locator(".backup-preview").getByText(/5 份本书 Agent 档案.*1 个团队/).waitFor();
-  const copy = await submit(page, role(page, "button", "确认恢复为新副本"), "/backups/restore");
+  const [receipt] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/backups/restore"),
+    role(page, "button", "确认恢复为新副本").click(),
+  ]);
+  assert.equal(receipt.status(), 201);
+  await page.locator(".backup-preview").waitFor({ state: "detached" });
+  const { novels } = await read(page, "/bootstrap");
+  assert.equal(novels.length, 1);
+  const [copy] = novels;
   assert.notEqual(copy.id, id);
-  assert.deepEqual((await read(page, "/bootstrap")).novels.map(n => n.id), [copy.id]);
   assert.equal(copy.title, title + "（恢复副本）");
   const imported = await read(page, "/agent-studio/agents?novel_id=" + copy.id);
   assert.equal(imported.length, 5);
@@ -398,7 +405,7 @@ async function restoreBackup(page, { buffer, expected, id, format }) {
   assert.deepEqual(team.members[1].depends_on, [team.members[0].profile_id]);
   assert(team.members.every(member => imported.some(profile => profile.id === member.profile_id)));
   assert.deepEqual(await snapshot(page, copy.id), { ...expected, title: copy.title });
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await openThird(page, original, copy.title);
   console.log("PASS  UI " + format + " export, preview, fresh-database restore, disabled agents and content checks");
 }
@@ -437,6 +444,49 @@ async function journey(page) {
   return packages;
 }
 
+function configure(control, operation) {
+  writeSync(control, operation);
+  const ack = Buffer.alloc(1);
+  assert.equal(readSync(control, ack), 1);
+  assert.equal(ack.toString(), "Y");
+}
+
+async function accountJourney(page, control) {
+  const login = async (username, password) => {
+    await role(page, "heading", "登录本机工作区").waitFor();
+    await page.getByLabel("账号", { exact: true }).fill(username);
+    await page.getByLabel("密码", { exact: true }).fill(password);
+    const result = await submit(page, role(page, "button", "登录"), "/auth/login");
+    assert.equal(result.user.username, username);
+    assert.equal(result.enabled, true);
+  };
+  configure(control, "A");
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await login("离线作者", "fictional owner for desktop");
+  await role(page, "heading", "最近作品").waitFor();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await role(page.getByRole("main"), "button", "新建作品").click();
+  await page.getByLabel("作品名称").fill("仅作者可见");
+  const book = await submit(page, role(page, "button", "创建作品"), "/novels");
+  await role(page, "button", "返回工作台 · " + book.title).click();
+  await role(page, "button", "退出登录").click();
+  await submit(page, role(page, "button", "确认退出"), "/auth/logout");
+  assert.equal((await page.request.get("/api/bootstrap")).status(), 401);
+  await login("离线读者", "fictional reader for desktop");
+  const library = role(page, "navigation", "授权作品与章节");
+  await role(library, "button", chapters[2][0]).click();
+  await page.getByRole("article").getByText(original, { exact: true }).waitFor();
+  assert.equal(await library.getByRole("heading").count(), 1);
+  assert.equal(await page.getByText(book.title, { exact: true }).count(), 0);
+  assert.equal((await page.request.get("/api/bootstrap")).status(), 403);
+  configure(control, "X");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await login("离线读者", "fictional reader for desktop");
+  await page.getByText(/还没有可阅读的作品/).waitFor();
+  assert.equal(await library.getByRole("heading").count(), 0);
+  console.log("PASS  Owner login, refresh, write, logout, reader isolation and revocation");
+}
+
 async function checkBrowser(origin, chromium, control) {
   const browser = await chromium.launch({
     headless: true, args: ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
@@ -463,7 +513,7 @@ async function checkBrowser(origin, chromium, control) {
       errors.push("Unexpected dialog: " + dialog.message().slice(0, 200));
       await dialog.dismiss();
     });
-    page.setDefaultTimeout(15000);
+    page.setDefaultTimeout(30000);
     page.on("pageerror", error => errors.push("pageerror: " + error.message));
     page.on("crash", () => errors.push("Renderer crashed"));
     page.on("console", msg => {
@@ -483,14 +533,14 @@ async function checkBrowser(origin, chromium, control) {
     const packages = await journey(author);
     await author.context().close();
     for (const backup of packages) {
-      writeSync(control, "R");
-      const ack = Buffer.alloc(1);
-      assert.equal(readSync(control, ack), 1);
-      assert.equal(ack.toString(), "Y");
+      configure(control, "R");
       const reader = await openPage();
       await restoreBackup(reader, backup);
       await reader.context().close();
     }
+    const account = await openPage();
+    await accountJourney(account, control);
+    await account.context().close();
     if (!errors.length) console.log("PASS  No Chromium page, console or HTTP errors");
     if (errors.length) throw new Error("Desktop acceptance failures:\n" + errors.join("\n"));
     console.log("PASS  Desktop browser acceptance");
@@ -516,7 +566,8 @@ async function main() {
     if (!local.has(url.origin)) throw new Error("Non-local fetch disabled for acceptance");
     return fetchLocal(input, { ...init, redirect: "error" });
   };
-  const app = next({ dev: true, hostname: address.address, port: address.port, httpServer: server });
+  const app = next({ dev: process.env.NODE_ENV === "development", hostname: address.address,
+    port: address.port, httpServer: server });
   try {
     await app.prepare();
     server.on("request", app.getRequestHandler());

@@ -125,10 +125,25 @@ def run(options: argparse.Namespace, work: Path, stack: ExitStack) -> None:
     browser_cache = Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache") / "ms-playwright"
     environment = {
         "HOME": str(work), "TMPDIR": str(work), "PATH": os.defpath + os.pathsep + str(Path(node).parent),
-        "LANG": "en_US.UTF-8", "NEXT_TELEMETRY_DISABLED": "1", "NODE_ENV": "development",
+        "LANG": "en_US.UTF-8", "NEXT_TELEMETRY_DISABLED": "1", "NODE_ENV": "production",
         "NOVELOS_API_URL": f"http://{HOST}:{options.api_port}",
         "PLAYWRIGHT_BROWSERS_PATH": str(options.browsers or browser_cache),
     }
+    if options.dev:
+        environment["NODE_ENV"] = "development"
+    else:
+        build = subprocess.Popen(
+            [node, "node_modules/next/dist/bin/next", "build"], cwd=work, env=environment, start_new_session=True,
+        )
+        try:
+            if build.wait(timeout=240):
+                raise RuntimeError("Isolated Next.js build failed")
+        finally:
+            if build.poll() is None:
+                stop_group(build)
+        routes = json.loads((work / ".next" / "routes-manifest.json").read_text())
+        if environment["NOVELOS_API_URL"] + "/api/" not in json.dumps(routes["rewrites"]):
+            raise RuntimeError("The build does not target the isolated API")
     os.environ.clear()
     os.environ.update(environment, NOVELOS_DATABASE=str(work / "acceptance.sqlite3"),
                       OPENAI_API_KEY="offline-test-only", OPENAI_BASE_URL=MOCK_URL,
@@ -136,6 +151,7 @@ def run(options: argparse.Namespace, work: Path, stack: ExitStack) -> None:
     os.chdir(work)
     sys.path.insert(0, str(work))
     from backend import main
+    from backend.app.core.auth.storage import Accounts
 
     if main.DATABASE != work / "acceptance.sqlite3" or Path(main.__file__).parent != work / "backend":
         raise RuntimeError("Refusing to run outside the disposable workspace")
@@ -174,20 +190,30 @@ def run(options: argparse.Namespace, work: Path, stack: ExitStack) -> None:
         env=environment, pass_fds=(frontend.fileno(), peer.fileno()), start_new_session=True,
     )
     stack.callback(stop_group, child)
+    operations = [b"R", b"R", b"A", b"X"]
     while child.poll() is None:
         if not thread.is_alive() or time.monotonic() >= deadline:
             raise RuntimeError("Lost FastAPI or exceeded seven-minute timeout")
-        if destinations and select.select([control], [], [], 0.1)[0]:
-            if control.recv(1) != b"R" or main.WORKERS:
-                raise RuntimeError("Invalid or premature import request")
-            main.DATABASE = destinations.pop(0)
+        if operations and select.select([control], [], [], 0.1)[0]:
+            operation = control.recv(1)
+            if operation != operations.pop(0) or main.WORKERS:
+                raise RuntimeError("Invalid or premature browser control request")
+            if operation == b"R":
+                main.DATABASE = destinations.pop(0)
+            elif operation == b"A":
+                accounts = Accounts(main.DATABASE)
+                accounts.initialize("离线作者", "fictional owner for desktop")
+                [(novel_id, _title)] = accounts.projects()
+                accounts.set_reader("离线读者", [novel_id], new_password="fictional reader for desktop")
+            elif operation == b"X":
+                Accounts(main.DATABASE).set_reader("离线读者", [])
             control.sendall(b"Y")
-        elif not destinations:
+        elif not operations:
             time.sleep(0.1)
     if child.returncode:
         raise SystemExit(f"Browser acceptance failed (exit {child.returncode})")
-    if destinations:
-        raise SystemExit("Missing empty-database import check")
+    if destinations or operations:
+        raise SystemExit("Missing import or account check")
 
 
 def interrupt(signum: int, _frame: FrameType | None) -> None:
@@ -198,6 +224,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--web-port", type=int, default=13547)
     parser.add_argument("--api-port", type=int, default=18547)
+    parser.add_argument("--dev", action="store_true", help="Use Next.js development mode instead of a fresh build")
     parser.add_argument("--playwright", type=Path, help="Path to an installed Playwright package")
     parser.add_argument("--browsers", type=Path, help="Path to the Playwright browser cache")
     options = parser.parse_args()

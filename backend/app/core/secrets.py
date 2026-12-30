@@ -3,16 +3,78 @@ import hashlib
 import json
 import os
 import re
-import tempfile
 from pathlib import Path
+from typing import Iterator
+
+from .keyring_store import KeyringStore
+from .secret_file import STORE_LOCK, changing_secrets, read_local, replace_local
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 LOCAL_ENV_FILE = PROJECT_ROOT / ".env.local"
 SECRET_NAME = "OPENAI_API_KEY"
+MANAGED_ASSIGNMENT = re.compile(r"^\s*(OPENAI_API_KEY|NOVELOS_PROVIDER_KEY_[A-F0-9]{32})\s*=(.*)")
+
+
+def managed_lines(content: str) -> Iterator[tuple[str, str, str]]:
+    if content.startswith("\ufeff"):
+        yield "\ufeff", "", ""
+    for line in content.removeprefix("\ufeff").splitlines(keepends=True):
+        match = MANAGED_ASSIGNMENT.match(line)
+        if match:
+            yield line, match[1], match[2].strip()
+        else:
+            yield line, "", ""
+
+
+def decode_local(raw: str, *, strict: bool = False) -> str:
+    try:
+        decoded = json.loads(raw)
+    except json.JSONDecodeError:
+        if strict and raw.startswith(('"', "'")):
+            raise ValueError("本地密钥格式无效。") from None
+        decoded = raw
+    return decoded if isinstance(decoded, str) else ""
+
+
+def validate_secret(secret: str) -> str:
+    secret = secret.strip()
+    if not secret or any(c in secret for c in "\r\n\0"):
+        raise ValueError("API Key 格式无效。")
+    return secret
+
+
+def _update_local(path: Path, name: str, secret: str | None) -> None:
+    original = read_local(path, private=False)
+    kept: list[str] = []
+    assignment = f"{name}={json.dumps(secret)}\n" if secret is not None else ""
+    for line, key, _ in managed_lines(original):
+        if key != name:
+            kept.append(line)
+        elif assignment:
+            kept.append(assignment)
+            assignment = ""
+    updated = "".join(kept)
+    if assignment:
+        if updated not in ("", "\ufeff") and not updated.endswith(("\n", "\r")):
+            updated += "\n"
+        updated += assignment
+    if updated != original or secret is not None:
+        replace_local(path, original, updated, private=False)
 
 
 class LocalSecretStore:
+    def __init__(self) -> None:
+        self._mode = os.environ.get("NOVELOS_SECRET_BACKEND", "file").strip().lower()
+        if self._mode not in ("file", "keyring"):
+            raise ValueError("NOVELOS_SECRET_BACKEND 仅支持 file 或 keyring。")
+        self._keyring: KeyringStore | None = None
+
+    def _vault(self) -> KeyringStore:
+        if self._keyring is None:
+            self._keyring = KeyringStore(LOCAL_ENV_FILE.parent)
+        return self._keyring
+
     def get(self) -> str:
         return self.get_for_reference(SECRET_NAME)
 
@@ -30,19 +92,12 @@ class LocalSecretStore:
         environment_secret = os.environ.get(name, "").strip()
         if environment_secret:
             return environment_secret
-        if not LOCAL_ENV_FILE.is_file():
-            return ""
-        if LOCAL_ENV_FILE.stat().st_mode & 0o077:
-            raise PermissionError("本地密钥配置文件权限过于宽松，请限制为当前用户可读写。")
-        for line in LOCAL_ENV_FILE.read_text(encoding="utf-8").splitlines():
-            if not re.match(rf"^\s*{re.escape(name)}\s*=", line):
-                continue
-            value = line.split("=", 1)[1].strip()
-            try:
-                decoded = json.loads(value)
-            except json.JSONDecodeError:
-                decoded = value
-            return decoded if isinstance(decoded, str) else ""
+        with STORE_LOCK:
+            if self._mode == "keyring":
+                return self._vault().read(name) or ""
+            for _, key, raw in managed_lines(read_local(LOCAL_ENV_FILE)):
+                if key == name:
+                    return decode_local(raw)
         return ""
 
     def has_for_reference(self, reference: str) -> bool:
@@ -52,62 +107,22 @@ class LocalSecretStore:
         self.set_for_reference(SECRET_NAME, secret)
 
     def set_for_reference(self, reference: str, secret: str) -> None:
-        secret = secret.strip()
-        if not secret or "\n" in secret or "\r" in secret:
-            raise ValueError("API Key 格式无效。")
         name = self._environment_name(reference)
-
-        LOCAL_ENV_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lines = LOCAL_ENV_FILE.read_text(encoding="utf-8").splitlines() if LOCAL_ENV_FILE.exists() else []
-        assignment = f"{name}={json.dumps(secret)}"
-        replaced = False
-        updated_lines = []
-        for line in lines:
-            if re.match(rf"^\s*{re.escape(name)}\s*=", line):
-                if not replaced:
-                    updated_lines.append(assignment)
-                    replaced = True
+        secret = validate_secret(secret)
+        if self._mode == "file":
+            LOCAL_ENV_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with changing_secrets(LOCAL_ENV_FILE.parent):
+            if self._mode == "keyring":
+                self._vault().write(name, secret)
             else:
-                updated_lines.append(line)
-        if not replaced:
-            updated_lines.append(assignment)
-
-        descriptor, temporary_path = tempfile.mkstemp(
-            prefix=".env.local.", dir=LOCAL_ENV_FILE.parent, text=True
-        )
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-                os.fchmod(output.fileno(), 0o600)
-                output.write("\n".join(updated_lines) + "\n")
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temporary_path, LOCAL_ENV_FILE)
-            os.chmod(LOCAL_ENV_FILE, 0o600)
-        except BaseException:
-            Path(temporary_path).unlink(missing_ok=True)
-            raise
-        os.environ[name] = secret
+                _update_local(LOCAL_ENV_FILE, name, secret)
 
     def delete_for_reference(self, reference: str) -> None:
         name = self._environment_name(reference)
-        os.environ.pop(name, None)
-        if not LOCAL_ENV_FILE.is_file():
+        if self._mode == "file" and not LOCAL_ENV_FILE.parent.is_dir():
             return
-        lines = LOCAL_ENV_FILE.read_text(encoding="utf-8").splitlines()
-        updated = [line for line in lines if not re.match(rf"^\s*{re.escape(name)}\s*=", line)]
-        if updated == lines:
-            return
-        descriptor, temporary_path = tempfile.mkstemp(
-            prefix=".env.local.", dir=LOCAL_ENV_FILE.parent, text=True
-        )
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-                os.fchmod(output.fileno(), 0o600)
-                output.write("\n".join(updated) + ("\n" if updated else ""))
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temporary_path, LOCAL_ENV_FILE)
-            os.chmod(LOCAL_ENV_FILE, 0o600)
-        except BaseException:
-            Path(temporary_path).unlink(missing_ok=True)
-            raise
+        with changing_secrets(LOCAL_ENV_FILE.parent):
+            if self._mode == "keyring":
+                self._vault().delete(name)
+            else:
+                _update_local(LOCAL_ENV_FILE, name, None)

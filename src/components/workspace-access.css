@@ -1,0 +1,103 @@
+.account-stage {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 32px;
+  background: radial-gradient(ellipse at 50% 30%, var(--control-soft), transparent 62%);
+}
+.account-card {
+  width: 358px;
+  padding: 26px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--surface-panel) 87%, transparent);
+  color: var(--control-text);
+  box-shadow: var(--shadow), inset 0 1px 0 rgb(255 255 255 / 10%);
+  backdrop-filter: blur(22px) saturate(120%);
+}
+.account-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.account-card h1, .account-card h2 {
+  margin: 20px 0 16px;
+  font-size: 19px;
+  font-weight: 650;
+}
+.account-card h2 { margin: 0; font-size: 16px; }
+.account-card form, .account-card label { display: grid; gap: 14px; }
+.account-card label { gap: 6px; font-size: 12px; font-weight: 550; }
+.account-card input, .account-dialog code {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  font-size: 14px;
+  font-weight: 400;
+  border-radius: 11px;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+}
+.account-card input:focus-visible, .reading-room button:focus-visible {
+  outline: 2px solid var(--control-edge);
+  outline-offset: 2px;
+}
+.account-card p, .reading-room p {
+  margin: 14px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: color-mix(in srgb, var(--muted) 70%, var(--control-text));
+  overflow-wrap: anywhere;
+}
+.account-card [role="alert"], .reading-room [role="alert"] {
+  margin: 0;
+  color: color-mix(in srgb, #df5548 65%, var(--control-text));
+}
+.account-card > button:last-child { margin-top: 16px; }
+.account-dialog { width: 410px; margin: auto; }
+.account-dialog::backdrop { background: rgb(10 10 10 / 32%); backdrop-filter: blur(5px); }
+.account-dialog code { margin-top: 12px; font-size: 12px; user-select: all; }
+.account-close { position: absolute; right: 14px; top: 14px; }
+.reading-room {
+  display: grid;
+  grid-template-rows: 62px minmax(0, 1fr);
+  height: 100vh;
+  color: var(--control-text);
+}
+.reading-room > header, .reading-room nav > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.reading-room > header { border-bottom: 1px solid var(--line); padding: 0 30px; }
+.reading-room .account-brand, .reading-room nav strong { margin-right: auto; }
+.reading-room main {
+  display: grid;
+  grid-template-columns: 252px minmax(0, 1fr);
+  gap: 24px;
+  padding: 24px;
+  min-height: 0;
+}
+.reading-room nav, .reading-room article {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: linear-gradient(140deg, var(--surface-raised), var(--surface-panel));
+  box-shadow: var(--shadow);
+}
+.reading-room nav { padding: 18px 14px; }
+.reading-room nav h2 { margin: 22px 8px 6px; font-size: 14px; font-weight: 650; }
+.reading-room nav button { font-size: 12px; text-align: left; padding: 6px 9px; border-radius: 8px; }
+.reading-room section button { width: 100%; }
+.reading-room nav button:is(:hover, [aria-current="true"]) { background: var(--control-soft); }
+.reading-room article { padding: 44px; }
+.reading-room article > * { max-width: 680px; margin-inline: auto; }
+.reading-room article h1 { font-size: 23px; font-weight: 650; margin-bottom: 28px; }
+.reading-room article > div { white-space: pre-wrap; line-height: 2; font-size: 17px; }

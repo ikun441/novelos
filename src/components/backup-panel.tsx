@@ -147,6 +147,10 @@ export function BackupPanel({ novels, notify, onRestored }: {
         cache: "no-store",
       });
       if (!response.ok) throw new Error(await responseError(response));
+      const restored = await response.json();
+      if (!restored || typeof restored.id !== "string" || !restored.id) {
+        throw new Error("恢复回执不完整。请先刷新书架确认结果，避免重复导入。");
+      }
       await onRestored();
       notify(preview.agent_profiles || preview.agent_placeholders
         ? "作品已恢复为新副本。导入的 Agent 已禁用，请在 Agent 档案中复核后启用。"
