@@ -20,6 +20,7 @@ export type ProposalComparisonProps = {
   onChange: (next: string) => void;
   disabled: boolean;
   current?: string;
+  limit?: number;
 };
 
 const pageSize = 4;
@@ -151,7 +152,7 @@ function startReview(original: string, suggested: string, value: string) {
   return { original, suggested, diff, selection: proposalSelection(diff, value === original) };
 }
 
-export function ProposalComparison({ original, suggested, value, onChange, disabled, current }: ProposalComparisonProps) {
+export function ProposalComparison({ original, suggested, value, onChange, disabled, current, limit = 200000 }: ProposalComparisonProps) {
   const [review, setReview] = useState(() => startReview(original, suggested, value));
   const [layout, setLayout] = useState<"changes" | "full">("changes");
   const [comparison, setComparison] = useState("proposal");
@@ -188,7 +189,7 @@ export function ProposalComparison({ original, suggested, value, onChange, disab
     return null;
   }
   const editable = !disabled && id === "proposal";
-  const invalid = length > 200000 ? "最终稿超过 200000 字符，提交前请缩短正文。" : !/\S/.test(value) ? "最终稿不能为空，请补充正文后再提交。" : "";
+  const invalid = length > limit ? `最终稿超过 ${limit} 字符，提交前请缩短内容。` : !/\S/.test(value) ? "最终稿不能为空，请补充正文后再提交。" : "";
   const selection = editable && !manual ? review.selection : undefined;
   const choose = (index: number, keep: boolean) => {
     const next = chooseProposalChange(diff, review.selection, value, !editable, index, keep);
@@ -223,7 +224,7 @@ export function ProposalComparison({ original, suggested, value, onChange, disab
       <button type="button" onClick={reset}>放弃手改，恢复逐段稿</button>
     </div>}
     <label className="pc-editor">
-      <span className="pc-row"><strong>最终稿{!editable && "（只读）"}</strong><span>{length} 字符</span></span>
+      <span className="pc-row"><strong>最终稿{!editable && "（只读）"}</strong><span>{length} 字符 · 上限 {limit}</span></span>
       <textarea rows={7} value={value.replace(/\r\n?/g, "\n")} readOnly={!editable} aria-label="提案最终稿全文" aria-describedby={hintId}
         aria-invalid={editable && !!invalid}
         onChange={(event) => { if (editable) onChange(editProposalText(value, event.currentTarget.value)); }} />

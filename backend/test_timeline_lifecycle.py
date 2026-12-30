@@ -170,7 +170,7 @@ class TimelineLifecycleTests(unittest.TestCase):
         birth = self.event("出生", 0, "出生人物")
         action = self.event("行动", -1)
         package = self.get(self.book + "/backup")
-        self.assertEqual(package["version"], 29)
+        self.assertEqual(package["version"], 30)
         for options in ({"json": package}, {"content": build_archive(package), "headers": {"Content-Type": "application/zip"}}):
             with self.subTest(archive="content" in options):
                 restored = self.client.post("/api/backups/restore", **options).raise_for_status().json()

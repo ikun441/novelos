@@ -1,4 +1,4 @@
-"""Suppress rejected chapter suggestions unless verified excerpts add new evidence."""
+"""Suppress rejected suggestions for the same target unless verified excerpts add new evidence."""
 import json
 from unicodedata import category, normalize
 
@@ -25,11 +25,12 @@ def _evidence_text(value: str) -> str:
 
 
 def ensure_new_suggestion(
-    session: Session, novel_id: str, chapter_id: str, suggested_content: str, evidence: list[ProposalEvidence],
+    session: Session, novel_id: str, target_id: str, suggested_content: str, evidence: list[ProposalEvidence],
+    *, target_type: str = "chapter",
 ) -> None:
     statement = select(DecisionRecord.suggested_content, DecisionRecord.evidence_json).join(DecisionLink).where(
         DecisionRecord.novel_id == novel_id, DecisionRecord.status == "rejected",
-        DecisionLink.novel_id == novel_id, DecisionLink.target_type == "chapter", DecisionLink.target_id == chapter_id,
+        DecisionLink.novel_id == novel_id, DecisionLink.target_type == target_type, DecisionLink.target_id == target_id,
     ).execution_options(yield_per=16)
     suggestion = _normalized(suggested_content)
     unseen = {

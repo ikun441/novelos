@@ -157,7 +157,7 @@ def _directory(session, novel_id):
     chapters = session.execute(select(Chapter.id, Chapter.title, Chapter.position, Chapter.status, Chapter.revision).where(
         Chapter.novel_id == novel_id,
     ).order_by(Chapter.position, Chapter.id)).all()
-    entities = session.execute(select(Entity.id, Entity.name, Entity.kind, Entity.status).where(
+    entities = session.execute(select(Entity.id, Entity.name, Entity.kind, Entity.status, Entity.revision).where(
         Entity.novel_id == novel_id,
     ).order_by(Entity.kind, Entity.name, Entity.id)).all()
     return chapters, entities
@@ -313,9 +313,12 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
     candidates.extend(source | {"selected": True} for source in historical)
 
     if review_suggestion is not None:
-        candidates = [item for item in candidates if item["type"] == "chapter" and item["selected"]]
+        candidates = [item for item in candidates if item["type"] in ("chapter", "entity") and item["selected"]]
         if len(candidates) != 1:
-            raise HTTPException(422, "重新分析必须指定唯一目标章节。")
+            raise HTTPException(422, "重新分析必须指定唯一目标。")
+        if candidates[0]["type"] == "entity":
+            entry = candidates[0]["content"]
+            candidates[0]["content"] = {key: entry[key] for key in ("name", "kind", "content")}
         candidates[0]["content"]["previous_suggestion"] = review_suggestion
 
     included = []

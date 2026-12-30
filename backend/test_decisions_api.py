@@ -162,7 +162,7 @@ class DecisionApiTests(unittest.TestCase):
     def test_invalid_input_wrong_target_kinds_and_duplicate_links_leave_no_records(self):
         place = self.request("POST", self.base + "/entities", 201, json={"name": "渡口", "kind": "地点", "content": "河岸"})
         targets = self.request("GET", self.url + "/targets")["items"]
-        self.assertNotIn(place["id"], [target["target_id"] for target in targets])
+        self.assertEqual([target["target_type"] for target in targets if target["target_id"] == place["id"]], ["world"])
         for invalid in (
             {"title": " "}, {"reason": "\t"}, {"author_decision": ""}, {"status": "superseded"}, {"origin": "proposal"},
             {"original_content": " ", "suggested_content": "\n"}, {"suggested_content": "有\x00空字符"}, {"title": 42},

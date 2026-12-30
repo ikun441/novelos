@@ -1,10 +1,19 @@
-"""Request contracts for chapter proposal review."""
+"""Request contracts for proposal review."""
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
-class ProposalEvidence(BaseModel):
+class ProposalInput(BaseModel):
+    @field_validator("*", mode="before")
+    @classmethod
+    def reject_nulls(cls, value):
+        if isinstance(value, str) and "\x00" in value:
+            raise ValueError("提案内容不能包含空字符。")
+        return value
+
+
+class ProposalEvidence(ProposalInput):
     model_config = ConfigDict(extra="forbid")
 
     source_type: Literal["chapter", "entity", "note", "task"]
@@ -21,7 +30,7 @@ class ProposalEvidence(BaseModel):
         return value
 
 
-class ProposalCreate(BaseModel):
+class ProposalCreate(ProposalInput):
     model_config = ConfigDict(extra="forbid")
 
     task_id: str = Field(min_length=1, max_length=120)
@@ -52,7 +61,13 @@ class ProposalCreate(BaseModel):
         return value
 
 
-class ProposalDecision(BaseModel):
+class EntityProposalCreate(ProposalCreate):
+    suggested_content: str = Field(min_length=1, max_length=20000)
+    # The server reserves one evidence slot for the target entry.
+    evidence: list[ProposalEvidence] = Field(default_factory=list, max_length=99)
+
+
+class ProposalDecision(ProposalInput):
     model_config = ConfigDict(extra="forbid")
 
     decision: Literal["approve", "revise", "partial"]
@@ -74,7 +89,7 @@ class ProposalDecision(BaseModel):
         return self
 
 
-class ProposalReanalysisTarget(BaseModel):
+class ProposalReanalysisTarget(ProposalInput):
     model_config = ConfigDict(extra="forbid")
 
     novel_id: str = Field(min_length=1, max_length=120)
@@ -85,7 +100,7 @@ class ProposalReanalysisRequest(ProposalReanalysisTarget):
     reason: str = Field(default="", max_length=4000)
 
 
-class ProposalAction(BaseModel):
+class ProposalAction(ProposalInput):
     model_config = ConfigDict(extra="forbid")
 
     decision: Literal["reject", "reanalyse", "cancel", "supersede"]

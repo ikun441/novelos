@@ -119,3 +119,69 @@ test("receipt must match run, writer task, exact chapter, grant and model mode",
     assert.throws(() => checkProposalReceipt({ ...run, ...diff }, "moon", undefined, request));
   }
 });
+
+const editor = { ...writer, name: "设定校对员", role: "world", capabilities: [
+  "read_characters", "read_character_psychology", "create_character_proposal", "read_world", "create_world_proposal",
+] };
+const person = { id: "keeper", name: "青禾", kind: "角色", selected: true, status: "已确认", revision: 3 };
+const place = { ...person, id: "port", kind: "地点", name: "旧港" };
+const selected = { can_run: true, selected: [...preview.selected, ...[person, place].map(item => ({ type: "entity", id: item.id }))] };
+const personDraft = { writerId: editor.id, entityId: person.id, chapterId: "", name: "create_character_proposal" };
+function entryState(chosen, { editors = [editor], entities = [person, place], source = selected, group } = {}) {
+  return proposalToolState("moon", [writer], group, [chapter], source, chosen, editors, entities);
+}
+const allowed = { ...personDraft, consent: entryState(personDraft).scope };
+
+test("entity proposals use only matching, unarchived, previewed entries and the world task", () => {
+  const state = entryState(allowed);
+  assert.deepEqual(state.entityTargets, [person]);
+  assert.deepEqual(state.request, { name: "create_character_proposal", profile_id: editor.id, profile_revision: 2,
+    entity_id: person.id, target_revision: 3, confirmed: true });
+  assert.equal(state.canQuote, false);
+  const world = { ...personDraft, name: "create_world_proposal", entityId: place.id };
+  assert.deepEqual(entryState(world).entityTargets, [place]);
+  assert.equal(entryState({ ...world, consent: entryState(world).scope }).request.entity_id, place.id);
+  for (const change of [{ status: "已归档" }, { selected: false }, { revision: 4 }, { revision: 0 }, { kind: "地点" }]) {
+    assert.equal(entryState(allowed, { entities: [{ ...person, ...change }] }).request, undefined);
+  }
+  for (const opts of [{ source: preview }, { source: { ...selected, can_run: false } }, { editors: [] },
+    { editors: [{ ...editor, enabled: false }] }, { editors: [{ ...editor, novel_id: "sea" }] }]) {
+    assert.equal(entryState(allowed, opts).request, undefined);
+  }
+  for (const missing of ["read_characters", "read_character_psychology", "create_character_proposal"]) {
+    const reduced = { ...editor, capabilities: editor.capabilities.filter(item => item !== missing) };
+    assert.equal(entryState(allowed, { editors: [reduced] }).request, undefined);
+  }
+});
+
+test("cross-type consent cannot be reused even by one dual-role profile", () => {
+  assert.equal(entryState({ ...allowed, name: "create_world_proposal", entityId: place.id }).request, undefined);
+  assert.equal(entryState({ ...allowed, name: "create_proposal", chapterId: chapter.id }).request, undefined);
+  const opts = { group: { ...team, members: [{ profile_id: editor.id, role: "world" }] } };
+  const chosen = { ...personDraft, consent: entryState(personDraft, opts).scope };
+  assert.equal(entryState(chosen, opts).request.team_revision, 2);
+  assert.equal(entryState(chosen, { group: team }).request, undefined);
+  assert.equal(entryState(chosen, { group: { ...opts.group, revision: 3 } }).request, undefined);
+});
+
+test("entity quotes need chapter read access, exact version and separate confirmation", () => {
+  const quotes = [{ chapter_id: chapter.id, revision: chapter.revision }];
+  const quoting = { ...allowed, quoteChapters: quotes };
+  assert.equal(entryState(quoting).scope, null);
+  const opts = { editors: [{ ...editor, capabilities: [...editor.capabilities, "read_chapters"] }] };
+  assert.equal(entryState(quoting, opts).request, undefined);
+  const next = { ...quoting, consent: entryState(quoting, opts).scope };
+  assert.deepEqual(entryState(next, opts).request.quote_chapters, quotes);
+  assert.equal(entryState(next).request, undefined);
+});
+
+test("receipt checks the exact entry, role, resource type and absence of a chapter target", () => {
+  const req = entryState(allowed).request;
+  const tool = { name: req.name, task_id: task.id, entity_id: person.id, target_revision: 3, status: "requested" };
+  const launched = { ...run, agent_tool: tool, tasks: [{ ...task, role: "world" }] };
+  checkProposalReceipt(launched, "moon", undefined, req);
+  for (const change of [{ chapter_id: chapter.id }, { name: "create_world_proposal" }, { entity_id: place.id }, { entity_id: undefined }]) {
+    assert.throws(() => checkProposalReceipt({ ...launched, agent_tool: { ...tool, ...change } }, "moon", undefined, req));
+  }
+  assert.throws(() => checkProposalReceipt({ ...launched, tasks: [task] }, "moon", undefined, req));
+});

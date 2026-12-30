@@ -15,14 +15,12 @@ class QuoteSource(BaseModel):
     revision: Revision
 
 
-class RunToolRequest(BaseModel):
+class ToolConsent(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    name: Literal["create_proposal"]
     profile_id: Identifier
     profile_revision: Revision
     team_revision: Revision | None = None
-    chapter_id: Identifier
     target_revision: Revision
     quote_chapters: tuple[QuoteSource, ...] = Field(default=(), max_length=8, strict=False)
     confirmed: bool
@@ -40,6 +38,19 @@ class RunToolRequest(BaseModel):
         if not value:
             raise ValueError("请确认本轮工具的使用范围。")
         return value
+
+
+class RunToolRequest(ToolConsent):
+    name: Literal["create_proposal"]
+    chapter_id: Identifier
+
+
+class EntityToolRequest(ToolConsent):
+    name: Literal["create_character_proposal", "create_world_proposal"]
+    entity_id: Identifier
+
+
+ProposalToolRequest = Annotated[RunToolRequest | EntityToolRequest, Field(discriminator="name")]
 
 
 class ToolReply(BaseModel):
@@ -60,7 +71,7 @@ class ChapterQuote(ToolReply):
 
 
 class ProposalReply(ToolReply):
-    tool: Literal["create_proposal"]
+    tool: Literal["create_proposal", "create_character_proposal", "create_world_proposal"]
     title: str = Field(min_length=1, max_length=160)
     reason: str = Field(min_length=1, max_length=4000)
     suggested_content: str = Field(min_length=1, max_length=200000, repr=False)

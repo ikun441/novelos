@@ -1330,7 +1330,10 @@ function AgentWorkspace({
     roles.filter(roleHasModel).map(role => agentProfiles.find(profile => profile.id === agentProfileIds[role]));
   const proposalWriters = agentTeamId ? modelProfiles : roles.includes("writer") && roleHasModel("writer")
     ? [agentProfiles.find(profile => profile.id === agentProfileIds.writer)] : [];
-  const proposalTool = proposalToolState(novelId, proposalWriters, selectedTeam, chapters, preview, toolDraft);
+  const proposalEditors = agentTeamId ? modelProfiles : roles.includes("world") && roleHasModel("world")
+    ? [agentProfiles.find(profile => profile.id === agentProfileIds.world)] : [];
+  const proposalTool = proposalToolState(novelId, proposalWriters, selectedTeam, chapters, preview, toolDraft,
+    proposalEditors, available?.entities);
   const recipients = (capability: string) => modelProfiles.flatMap(profile =>
     profile?.enabled && profile.capabilities.includes(capability) ? [profile.name] : []);
   const decisionRecipients = recipients("read_decisions");

@@ -16,6 +16,7 @@ TARGETS: dict[str, tuple[
     SQLColumnExpression[str] | SQLColumnExpression[int],
 ]] = {
     "character": (Entity, Entity.name, Entity.name),
+    "world": (Entity, Entity.name, Entity.name),
     "chapter": (Chapter, Chapter.title, Chapter.position),
     "plot_node": (StoryPlotNode, StoryPlotNode.title, StoryPlotNode.title),
     "proposal": (Proposal, Proposal.title, Proposal.created_at.desc()),
@@ -43,6 +44,8 @@ class DecisionRepository:
             query = select(model.id, title).where(model.novel_id == novel_id)
             if kind == "character":
                 query = query.where(Entity.kind == "角色")
+            elif kind == "world":
+                query = query.where(Entity.kind != "角色")
             if selected is not None:
                 query = query.where(model.id.in_(selected[kind]))
             items.extend({"target_type": kind, "target_id": row[0], "title": row[1]}
@@ -114,8 +117,12 @@ class DecisionRepository:
 
     def from_proposal(self, proposal):
         values = proposal_decision_values(proposal)
-        self._insert(values, [("proposal", proposal["id"]), ("chapter", proposal["chapter_id"])],
-                     "decision.proposal_recorded")
+        if proposal["entity_id"]:
+            entity = self.session.get(Entity, proposal["entity_id"])
+            target = ("character" if entity.kind == "角色" else "world", entity.id)
+        else:
+            target = ("chapter", proposal["chapter_id"])
+        self._insert(values, [("proposal", proposal["id"]), target], "decision.proposal_recorded")
 
     def create(self, novel_id, payload: DecisionCreate, previous_id=None):
         decision_id = self.identifier("decision")

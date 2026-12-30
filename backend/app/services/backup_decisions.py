@@ -121,6 +121,7 @@ def _check_owners(connection: sqlite3.Connection, novel_id: str, references: dic
 
 def _validate_chains(package: BackupPackage, targets: dict[str, set[tuple[str, str]]]) -> None:
     decisions = {record.id: record for record in package.decision_records}
+    allowed_targets = {"chapter", "character", "world"} if package.version >= 30 else {"chapter"}
     proposals = set()
     for record in decisions.values():
         if record.novel_id != package.novel.id or not (record.original_content.strip() or record.suggested_content.strip()):
@@ -132,8 +133,14 @@ def _validate_chains(package: BackupPackage, targets: dict[str, set[tuple[str, s
             links = targets.get(record.id, set())
             if (record.supersedes_id is not None or record.proposal_id is None or record.proposal_id in proposals
                     or ("proposal", record.proposal_id) not in links or len(links) > 2
-                    or any(kind != "chapter" and identifier != record.proposal_id for kind, identifier in links)):
+                    or any(kind not in allowed_targets and identifier != record.proposal_id for kind, identifier in links)):
                 raise ValueError("invalid proposal provenance")
+            for kind, identifier in links:
+                if kind in ("character", "world") and (
+                    not record.evidence or record.evidence[0].source_type != "entity"
+                    or record.evidence[0].source_id != identifier or record.evidence[0].excerpt
+                ):
+                    raise ValueError("proposal target does not match entity evidence")
             proposals.add(record.proposal_id)
         if record.supersedes_id is not None:
             previous = decisions.get(record.supersedes_id)
@@ -175,6 +182,10 @@ def validate_decisions(
     }
 
     def track(kind: str, identifier: str) -> None:
+        if kind == "world":
+            if package.version < 30 or entities.get(identifier) == "角色":
+                raise ValueError("invalid world decision target")
+            kind = "entity"
         if kind == "character":
             if identifier in entities and entities[identifier] != "角色":
                 raise ValueError("decision target is not a character")

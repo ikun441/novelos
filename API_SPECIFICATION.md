@@ -1,5 +1,12 @@
 # NovelOS API 规范与现状
 
+## 人物与世界设定提案
+
+- `GET /api/novels/{novel_id}/proposal-sources?role=world`：作者可选的本书世界观任务，不含复核任务和绑定一次授权的来源。省略 role 时仍返回 writer 任务。
+- `POST /api/novels/{novel_id}/entities/{entity_id}/proposals`：沿用章节提案的 task_id、target_revision、title、reason、suggested_content、evidence。说明上限 20000 字，手工证据最多 99 条，首条目标证据由服务端生成。不允许覆盖档案或状态字段。
+- `POST /api/runs` 中的 tool_request 也可传 name 为 `create_character_proposal` 或 `create_world_proposal`，用 entity_id 替代 chapter_id，指定 profile_id、profile_revision、target_revision、confirmed: true；团队加 team_revision。可另附 quote_chapters，要求有章节权限。
+- 提案详情 target_type 为 chapter、character 或 world，target_title 为当前名称。实体详情额外返回 entity_kind、archived、category_changed。沿用 decision、actions、reanalyses 和 replacement 路径。过期返回 409，重新比较后可另行发起复核，不自动重试审批。
+
 ## 工作流节点：正式知识
 
 `kind: "canon"` 需要 `profile_id` 和非空 `keyword`，按标题或正文在本书已确认的非人物设定中作字面匹配。按名称及 ID 排序，最多 8 项，每项输出标题、修订号及最多 600 字正文摘录。来源 ID 仅用于内部版本复核。检索档案与所有下游 Agent 均需 `read_knowledge`，缺少授权返回 403。

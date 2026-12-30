@@ -143,7 +143,15 @@ type AgentCapability =
   | "read_decisions"
   | "read_research_documents"
   | "read_images"
-  | "create_proposal";
+  | "create_proposal"
+  | "create_character_proposal"
+  | "create_world_proposal";
+
+const proposalReadAccess: Partial<Record<AgentCapability, AgentCapability>> = {
+  create_proposal: "read_chapters",
+  create_character_proposal: "read_character_psychology",
+  create_world_proposal: "read_world",
+};
 
 const agentCapabilityOptions: { id: AgentCapability; label: string; detail: string }[] = [
   { id: "read_project", label: "作品资料", detail: "标题、题材与简介" },
@@ -151,8 +159,10 @@ const agentCapabilityOptions: { id: AgentCapability; label: string; detail: stri
   { id: "create_proposal", label: "创建正文提案", detail: "需同时读取章节。仅写作任务可用，每轮须指定章节并确认；不授予审批或改稿权" },
   { id: "read_characters", label: "人物基础信息", detail: "人物标识与已选人物知识" },
   { id: "read_character_psychology", label: "人物档案与心理", detail: "档案、荣格八维、八字、OCEAN 与动态状态" },
+  { id: "create_character_proposal", label: "创建人物简介提案", detail: "需读取人物档案与心理。世界观任务可为指定人物建议新简介，其他字段不变" },
   { id: "read_relationships", label: "人物关系", detail: "关系记录与双方认知" },
   { id: "read_world", label: "世界观与地点", detail: "仅限本次运行选中的设定" },
+  { id: "create_world_proposal", label: "创建世界设定提案", detail: "需读取世界观与地点。世界观任务可为一条非人物设定建议新说明" },
   { id: "read_knowledge", label: "正式知识 · 工作流检索", detail: "仅检索本书已确认的非人物设定标题与正文摘录，不含备注或研究资料" },
   { id: "read_world_map", label: "世界地图 · 区域与地点", detail: "只读本轮勾选的区域范围和地点坐标，不含底图、隐藏图层、备注或绑定资料" },
   { id: "read_versions", label: "章节历史 · 指定旧稿", detail: "仅可读取作者本轮明确勾选的历史修订；与读取章节现稿分开授权" },
@@ -1554,7 +1564,10 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify, guard }: Pick<
         if (capability === "read_characters") {
           next.delete("read_character_psychology");
         }
-        if (capability === "read_chapters") next.delete("create_proposal");
+        for (const tool of next) {
+          const required = proposalReadAccess[tool];
+          if (required && !next.has(required)) next.delete(tool);
+        }
       }
       return { ...current, capabilities: [...next].sort() };
     });
@@ -1606,12 +1619,13 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify, guard }: Pick<
                 <p className="planning-footnote">关闭后仍执行原任务，保留依赖顺序；不传入上游文本。不是跨会话、作品或长期记忆开关，其他运行入口沿用各自上下文。</p>
               </section>
               <section className="agent-capability-panel" aria-labelledby="agent-capability-heading">
-                <div className="agent-capability-heading"><strong id="agent-capability-heading">资料与工具权限</strong><p>默认不授权。先选择「章节内容」才可启用提案工具，取消读取会同时撤销该工具。</p></div>
+                <div className="agent-capability-heading"><strong id="agent-capability-heading">资料与工具权限</strong><p>默认不授权。先选择对应的读取权限才可启用提案工具，取消读取会同时撤销该工具。</p></div>
                 <div className="agent-capability-grid">{agentCapabilityOptions.map((option) => {
                   const included = draft.capabilities.includes("read_story_graph") && (option.id === "read_plotlines" || option.id === "read_timeline");
+                  const required = proposalReadAccess[option.id];
                   return <label className="agent-capability-option" key={option.id}>
                     <input type="checkbox" checked={included || draft.capabilities.includes(option.id)}
-                      disabled={included || (option.id === "create_proposal" && !draft.capabilities.includes("read_chapters"))}
+                      disabled={included || (!!required && !draft.capabilities.includes(required))}
                       onChange={(event) => updateCapability(option.id, event.target.checked)} />
                     <span><strong>{option.label}</strong><small>{included ? "已包含在综合权限中。取消综合权限后可单独设置。" : option.detail}</small></span>
                   </label>;
@@ -1653,6 +1667,9 @@ function AgentStudioPage({ novelTitle, novelId, novels, onNotify, guard }: Pick<
   );
 }
 
+const proposalLabels = { chapter: "章节正文", character: "人物简介", world: "世界设定" } as const;
+type ProposalKind = keyof typeof proposalLabels;
+
 function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard, initialProposalId }: Pick<PlanningPageProps, "novelId" | "novelTitle" | "notes" | "onNotify" | "initialProposalId"> & {
   guard: React.RefObject<(() => boolean) | null>;
 }) {
@@ -1678,7 +1695,8 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard, initi
   const [loadedTaskId, setLoadedTaskId] = useState("");
   const [composeDirty, setComposeDirty] = useState(false);
   const sourceReady = !!sourceTaskId && sourceTaskId === loadedTaskId;
-  const [targetChapterId, setTargetChapterId] = useState("");
+  const [proposalKind, setProposalKind] = useState<ProposalKind>("chapter");
+  const [proposalTargetId, setProposalTargetId] = useState("");
   const [chapterRows, setChapterRows] = useState<Chapter[]>([]);
   const [entityRows, setEntityRows] = useState<Entity[]>([]);
   const [evidence, setEvidence] = useState<ProposalEvidence[]>([]);
@@ -1686,6 +1704,16 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard, initi
   const [proposalReason, setProposalReason] = useState("");
   const [proposalContent, setProposalContent] = useState("");
   const [creating, setCreating] = useState(false);
+  const forChapter = proposalKind === "chapter";
+  const contentLimit = forChapter ? 200000 : 20000;
+  const oversized = Array.from(proposalContent).length > contentLimit;
+  const targetOptions = forChapter
+    ? chapterRows.map(chapter => ({ value: chapter.id, label: chapter.title, revision: chapter.revision }))
+    : entityRows.filter(item => item.status !== "已归档" && (item.kind === "角色") === (proposalKind === "character"))
+      .map(item => ({ value: item.id, label: item.kind + " · " + item.name, revision: item.revision }));
+  const selectedTarget = targetOptions.find(item => item.value === proposalTargetId);
+  const canCreate = !creating && !sourceLoading && sourceReady && selectedTarget && !oversized
+    && proposalTitle.trim() && proposalContent.trim();
   const sourceRequest = useRef(0);
   const notifyRef = useRef(onNotify);
   notifyRef.current = onNotify;
@@ -1747,8 +1775,12 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard, initi
     }
     setReload((value) => value + 1);
   }
-  async function openProposalComposer() {
-    if (composeOpen || !canLeaveReview()) return;
+  async function openProposalComposer(kind: ProposalKind = "chapter") {
+    if (creating || (composeOpen ? kind === proposalKind || (composeDirty && !window.confirm("更换提案类型将放弃当前草稿。继续？"))
+      : !canLeaveReview())) return;
+    setProposalKind(kind);
+    setProposalTargetId("");
+    setEvidence([]);
     const requestId = ++sourceRequest.current;
     setComposeDirty(false);
     setLoadedTaskId("");
@@ -1761,14 +1793,14 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard, initi
     setProposalReason("");
     try {
       const [sources, novel] = await Promise.all([
-        api<ProposalSource[]>(`/novels/${novelId}/proposal-sources`),
+        api<ProposalSource[]>(`/novels/${novelId}/proposal-sources?role=${kind === "chapter" ? "writer" : "world"}`),
         api<NovelDetail>(`/novels/${novelId}`),
       ]);
       if (requestId !== sourceRequest.current) return;
       setSourceRows(sources);
       setChapterRows(novel.chapters);
       setEntityRows(novel.entities);
-      setTargetChapterId(novel.chapters.find((chapter) => chapter.status === "写作中")?.id ?? novel.chapters[0]?.id ?? "");
+      if (kind === "chapter") setProposalTargetId(novel.chapters.find((chapter) => chapter.status === "写作中")?.id ?? novel.chapters[0]?.id ?? "");
       if (sources[0]) setSourceTaskId(sources[0].task_id);
     } catch (sourceError) {
       if (requestId === sourceRequest.current) onNotify((sourceError as Error).message);
@@ -1792,7 +1824,7 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard, initi
       if (!task || task.status !== "completed" || !task.output.trim()) {
         throw new Error("该任务产物已不可用，请选择其他任务。");
       }
-      setProposalTitle(`${source.agent_name} · 章节正文建议`);
+      setProposalTitle(`${source.agent_name} · ${proposalLabels[proposalKind]}建议`);
       setProposalContent(task.output);
       setProposalReason(source.prompt);
       setLoadedTaskId(source.task_id);
@@ -1800,21 +1832,21 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard, initi
       if (active) notifyRef.current((sourceError as Error).message);
     });
     return () => { active = false; };
-  }, [composeOpen, sourceRows, sourceTaskId]);
+  }, [composeOpen, sourceRows, sourceTaskId, proposalKind]);
   async function createProposal() {
-    if (creating || !sourceReady || !targetChapterId || !proposalTitle.trim() || !proposalContent.trim()) return;
+    if (!canCreate || !selectedTarget) return;
     setCreating(true);
     try {
-      const created = await api<Proposal>(`/novels/${novelId}/chapters/${targetChapterId}/proposals`, {
+      const created = await api<Proposal>(`/novels/${novelId}/${forChapter ? "chapters" : "entities"}/${encodeURIComponent(selectedTarget.value)}/proposals`, {
         method: "POST", body: JSON.stringify({
           task_id: sourceTaskId,
-          target_revision: chapterRows.find((chapter) => chapter.id === targetChapterId)?.revision,
+          target_revision: selectedTarget.revision,
           title: proposalTitle, reason: proposalReason, suggested_content: proposalContent, evidence,
         }),
       });
       setComposeOpen(false);
       reviewComplete(created.id);
-      onNotify("提案已保存为待审阅项；章节正文尚未修改。");
+      onNotify("提案已进入收件箱，作品内容尚未修改。");
     } catch (createError) { onNotify((createError as Error).message); } finally { setCreating(false); }
   }
   return (
@@ -1844,22 +1876,31 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard, initi
           }} options={[{ value: "pending", label: "待审阅" }, { value: "all", label: "全部提案" }, { value: "approved", label: "已批准" }, { value: "revised", label: "已修改" }, { value: "rejected", label: "已拒绝" }, { value: "superseded", label: "已取代" }, { value: "cancelled", label: "已取消" }]} className="novel-glass-select proposal-filter-select" /></div>}
       </div>
       {composeOpen && <Surface className="proposal-compose">
-        <div className="planning-panel-title"><div><span className="planning-eyebrow">NEW PROPOSAL</span><h3>从已完成的 Agent 正文任务建立提案</h3></div><button className="planning-icon-button" disabled={creating} aria-label="关闭提案创建" onClick={canLeaveReview}><span aria-hidden="true">×</span></button></div>
-        {sourceLoading ? <p className="planning-footnote">正在载入已完成任务…</p> : sourceRows.length === 0 ? <p className="planning-footnote">当前作品没有可用于章节提案的模型正文任务。仅模型模式下已完成的 writer 任务会显示；本地示例不会作为 Agent 提案。</p> : <div className="proposal-compose-grid">
+        <div className="planning-panel-title"><div><span className="planning-eyebrow">NEW PROPOSAL</span><h3>从已完成的 Agent 任务建立提案</h3></div><button className="planning-icon-button" disabled={creating} aria-label="关闭提案创建" onClick={canLeaveReview}><span aria-hidden="true">×</span></button></div>
+        <GlassTabs<ProposalKind> aria-label="提案类型" size="sm" className="workbench-glass-tabs"
+          highlightClassName="workbench-glass-highlight" value={proposalKind} onValueChange={value => void openProposalComposer(value)}
+          options={(Object.keys(proposalLabels) as ProposalKind[]).map(value => ({ value, label: proposalLabels[value] }))} />
+        {sourceLoading ? <p className="planning-footnote">正在载入已完成任务…</p> : sourceRows.length === 0 ?
+          <p className="planning-footnote">当前作品还没有可用的{forChapter ? "写作" : "世界观"}任务。请先在模型协作中完成相应任务。</p>
+          : <div className="proposal-compose-grid">
           <div><GlassSelect label="来源 Agent 任务" className="novel-glass-select" density="compact" value={sourceTaskId} disabled={creating} onValueChange={(value) => {
             if (!value || value === sourceTaskId || (composeDirty && !window.confirm("更换来源将覆盖已编辑的提案。继续？"))) return;
             setComposeDirty(false);
             setLoadedTaskId("");
             setSourceTaskId(value);
           }} options={sourceRows.map((source) => ({ value: source.task_id, label: `${source.agent_name} · ${source.prompt.slice(0, 54)}` }))} /></div>
-          <div><GlassSelect label="目标章节" className="novel-glass-select" density="compact" disabled={creating} value={targetChapterId} onValueChange={(value) => { if (value) { setTargetChapterId(value); setComposeDirty(true); } }} options={chapterRows.map((chapter) => ({ value: chapter.id, label: chapter.title }))} /></div>
+          <div><GlassSelect label={forChapter ? "目标章节" : "目标条目"} className="novel-glass-select" density="compact"
+            disabled={creating || !targetOptions.length} value={proposalTargetId || null} placeholder={targetOptions.length ? "请明确选择目标" : "暂无可用条目"}
+            onValueChange={value => { if (value) { setProposalTargetId(value); setComposeDirty(true); } }}
+            options={targetOptions.map(item => ({ value: item.value, label: item.label + " · v" + item.revision }))} /></div>
           <label className="proposal-compose-wide">提案标题<input value={proposalTitle} disabled={!sourceReady || creating} onChange={(event) => { setComposeDirty(true); setProposalTitle(event.target.value); }} maxLength={160} /></label>
           <label className="proposal-compose-wide">修改原因<textarea value={proposalReason} disabled={!sourceReady || creating} onChange={(event) => { setComposeDirty(true); setProposalReason(event.target.value); }} rows={2} maxLength={4000} /></label>
-          <label className="proposal-compose-wide">建议正文（必须是完整章节正文）<textarea value={proposalContent} disabled={!sourceReady || creating} onChange={(event) => { setComposeDirty(true); setProposalContent(event.target.value); }} rows={8} maxLength={200000} /></label>
-          <ProposalEvidencePicker key={sourceTaskId} novelId={novelId} chapters={chapterRows} entities={entityRows} notes={notes}
+          <label className="proposal-compose-wide">完整建议稿 · {proposalLabels[proposalKind]}<textarea value={proposalContent} disabled={!sourceReady || creating} onChange={(event) => { setComposeDirty(true); setProposalContent(event.target.value); }} rows={8} /></label>
+          {oversized && <p className="proposal-conflict-note proposal-compose-wide" role="alert">建议稿超过 {contentLimit} 字，请缩短后再提交。</p>}
+          <ProposalEvidencePicker limit={forChapter ? 100 : 99} key={sourceTaskId} novelId={novelId} chapters={chapterRows} entities={entityRows} notes={notes}
             disabled={!sourceReady || creating} evidence={evidence} onChange={items => { setEvidence(items); setComposeDirty(true); }} />
-          <p className="proposal-compose-warning proposal-compose-wide">创建只会进入收件箱，不会改动章节。批准时将用此正文替换当前章节；请先确认内容是完整正文，并核对 revision。</p>
-          <div className="proposal-compose-actions proposal-compose-wide"><button className="planning-secondary" disabled={creating} onClick={canLeaveReview}>取消</button><button className="planning-primary" disabled={creating || sourceLoading || !sourceReady || !targetChapterId || !proposalTitle.trim() || !proposalContent.trim()} onClick={() => void createProposal()}>{creating ? "正在保存…" : "加入待审阅"}</button></div>
+          <p className="proposal-compose-warning proposal-compose-wide">创建后进入收件箱，批准时才会替换{proposalLabels[proposalKind]}。{!forChapter && "只更新说明，档案、规则和其他字段保持不变。"}请核对完整内容与目标版本。</p>
+          <div className="proposal-compose-actions proposal-compose-wide"><button className="planning-secondary" disabled={creating} onClick={canLeaveReview}>取消</button><button className="planning-primary" disabled={!canCreate} onClick={() => void createProposal()}>{creating ? "正在保存…" : "加入待审阅"}</button></div>
         </div>}
       </Surface>}
       {tab === "提案收件箱" && !composeOpen && (
@@ -1883,7 +1924,7 @@ function ApprovalsPage({ novelId, novelTitle, notes = [], onNotify, guard, initi
                 label: (
                   <span className="proposal-inbox-option">
                     <span className="proposal-agent-icon"><Sparkles size={15} /></span>
-                  <span className="proposal-inbox-copy"><strong>{item.title}</strong><small>{item.agent_name} · {new Date(item.created_at).toLocaleString("zh-CN")}</small></span>
+                  <span className="proposal-inbox-copy"><strong>{item.title}</strong><small>{{ chapter_body: "正文", character_content: "人物", world_content: "设定" }[item.change_type]} · {item.agent_name} · {new Date(item.created_at).toLocaleString("zh-CN")}</small></span>
                     <span className={"proposal-badge " + item.status}>{({ pending: "待审阅", approved: "已批准", revised: "已修改", rejected: "已拒绝", superseded: "已取代", cancelled: "已取消" }[item.status])}</span>
                   </span>
                 ),

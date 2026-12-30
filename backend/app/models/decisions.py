@@ -54,7 +54,7 @@ class DecisionLink(Base):
         ForeignKeyConstraint(
             ["decision_id", "novel_id"], ["decision_records.id", "decision_records.novel_id"], ondelete="CASCADE",
         ),
-        CheckConstraint("target_type IN ('character','chapter','plot_node','proposal')", name="ck_decision_target"),
+        CheckConstraint("target_type IN ('character','world','chapter','plot_node','proposal')", name="ck_decision_target"),
         Index("ix_decision_link_target", "novel_id", "target_type", "target_id", "decision_id"),
     )
 

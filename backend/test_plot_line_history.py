@@ -253,7 +253,7 @@ class PlotLineHistoryTests(unittest.TestCase):
 
     def test_json_and_zip_roundtrip_remap_deleted_line_and_node_history_ids(self):
         package = self.package_with_history()
-        self.assertEqual((package["version"], len(package["plot_line_versions"])), (29, 3))
+        self.assertEqual((package["version"], len(package["plot_line_versions"])), (30, 3))
         for options in ({"json": package}, {"content": build_archive(package), "headers": {"Content-Type": "application/zip"}}):
             with self.subTest(format="json" if "json" in options else "zip"):
                 preview = self.request("POST", "/api/backups/preview", **options)
@@ -389,7 +389,7 @@ class PlotLineHistoryMigrationTests(unittest.TestCase):
             for _ in range(2):
                 upgrade_database(database)
                 with sqlite3.connect(database) as connection:
-                    self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0053_agent_long_term_memory")
+                    self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0055_legacy_integrity")
                     self.assertEqual(connection.execute("SELECT * FROM story_plot_lines").fetchall(), before)
                     self.assertEqual(connection.execute("SELECT * FROM story_plot_line_versions").fetchall(), [])
                     self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])

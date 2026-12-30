@@ -75,6 +75,25 @@ CHECKS: dict[str, CheckDefinition] = {
         "title": "剧情线、节点与事件的分域授权及续跑隔离",
         "targets": ("backend.test_agent_story_access.AgentStoryAccessTests",),
     },
+    "legacy-integrity": {
+        "title": "旧库外键、地图保护、剧情历史与升级回滚",
+        "targets": ("backend.test_legacy_integrity.LegacyIntegrityTests",),
+    },
+    "entity-proposal-review": {
+        "title": "人物简介与世界设定的提案、复核、审批与双格式恢复",
+        "targets": ("backend.test_entity_proposals.ProposalMigrationTests", "backend.test_entity_proposals.EntityProposalTests"),
+    },
+    "agent-version-access": {
+        "title": "旧稿逐版取材、跨书隔离和改版复核",
+        "targets": ("backend.test_agent_version_access.AgentVersionAccessTests",),
+    },
+    "workflow-canon": {
+        "title": "工作流正式知识检索与下游授权",
+        "targets": (
+            "backend.test_workflow_api.WorkflowRunTests.test_canon_only_returns_confirmed_world_excerpts_from_this_book",
+            "backend.test_workflow_api.WorkflowRunTests.test_canon_requires_separate_grants_through_report_nodes",
+        ),
+    },
     "agent-map-access": {
         "title": "地图按对象取材、修订锁定与接收档案隔离",
         "targets": ("backend.test_agent_map_access.AgentMapAccessTests",),
@@ -85,7 +104,7 @@ LIMITATIONS = (
     "仅覆盖所列自动化 API/SQLite 检查，不是全部后端或前端测试。",
     "模型输出由离线测试替身提供，不证明真实 Provider、模型质量或计费行为。",
     "不包含浏览器交互、视觉、性能、安装部署及所有领域的最终验收。",
-    "只验证章节提案工具，不覆盖其他工具、身份/所有者 ACL 或长期 worker。",
+    "提案检查涵盖章节、人物简介与世界设定，未覆盖全部工具、身份隔离或长期任务。",
     "所选检查通过不表示任一 Phase 或完整文档验收完成。",
 )
 

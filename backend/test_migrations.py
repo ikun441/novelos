@@ -95,7 +95,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count FROM writing_log").fetchone()[0], 127)
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0053_agent_long_term_memory",
+                "0055_legacy_integrity",
             )
             versions = connection.execute(
                 "SELECT revision,title,content,source FROM chapter_versions WHERE chapter_id='legacy-chapter' ORDER BY revision"
@@ -188,7 +188,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0053_agent_long_term_memory",
+                "0055_legacy_integrity",
             )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM novels").fetchone()[0], 1)
         backups = list((self.database_path.parent / "backups").glob("*.pre-migration.*.sqlite3"))
@@ -261,7 +261,7 @@ class DatabaseMigrations(unittest.TestCase):
             self.assertIn("character_id", run_columns)
             run_foreign_keys = {row[3]: row[2] for row in connection.execute("PRAGMA foreign_key_list(runs)")}
             self.assertEqual(run_foreign_keys.get("character_id"), "entities")
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0053_agent_long_term_memory")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0055_legacy_integrity")
         self.assertFalse((self.database_path.parent / "backups").exists())
 
     def test_character_profile_database_upgrades_without_rewriting_existing_data(self):
@@ -300,7 +300,7 @@ class DatabaseMigrations(unittest.TestCase):
             )
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0053_agent_long_term_memory",
+                "0055_legacy_integrity",
             )
 
     def test_run_recovery_migration_repairs_partial_schema_safely(self):
@@ -331,7 +331,7 @@ class DatabaseMigrations(unittest.TestCase):
                 connection.execute("SELECT id,prompt,images_requested,recovery_supported,resumed_from_id FROM runs").fetchone(),
                 ("partial-run", "保留记录", 0, 0, None),
             )
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0053_agent_long_term_memory")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0055_legacy_integrity")
 
     def test_plot_levels_upgrade_preserves_old_nodes_and_repeated_upgrade_keeps_configuration(self):
         self.create_legacy_database()
@@ -367,7 +367,7 @@ class DatabaseMigrations(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "downgrade is disabled"):
             command.downgrade(configuration, "0043_story_search")
         with sqlite3.connect(self.database_path) as connection:
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone(), ("0053_agent_long_term_memory",))
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone(), ("0055_legacy_integrity",))
             self.assertEqual(connection.execute("SELECT * FROM story_plot_nodes").fetchall(), original)
             self.assertEqual(connection.execute(
                 "SELECT novel_id,revision,levels_json,updated_at FROM story_plot_levels"
@@ -407,7 +407,7 @@ class DatabaseMigrations(unittest.TestCase):
         with sqlite3.connect(self.database_path) as connection:
             self.assertEqual(
                 connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                "0053_agent_long_term_memory",
+                "0055_legacy_integrity",
             )
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
@@ -421,7 +421,7 @@ class DatabaseMigrations(unittest.TestCase):
             command.downgrade(configuration, "0001_initial_schema")
 
         with sqlite3.connect(self.database_path) as connection:
-            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0053_agent_long_term_memory")
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], "0055_legacy_integrity")
             columns = {row[1] for row in connection.execute("PRAGMA table_info(entities)")}
             self.assertIn("tags_json", columns)
             self.assertTrue(connection.execute("SELECT 1 FROM sqlite_master WHERE name='entity_versions'").fetchone())

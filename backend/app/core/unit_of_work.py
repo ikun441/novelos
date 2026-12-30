@@ -53,11 +53,11 @@ class UnitOfWork:
         self.providers = AgentProviderRepository(self.session, identifier, now, self.audit)
         self.novels = NovelRepository(self.session, identifier, now, words, self.audit)
         self.chapters = ChapterRepository(self.session, identifier, now, words, self.audit)
+        self.entities = EntityRepository(self.session, identifier, now, self.audit)
         self.proposals = ProposalRepository(
-            self.session, identifier, now, self.audit, self.chapters, self.decisions
+            self.session, identifier, now, self.audit, self.chapters, self.entities, self.decisions
         )
         self.notes = NoteRepository(self.session, identifier, now)
-        self.entities = EntityRepository(self.session, identifier, now, self.audit)
         self.characters = CharacterRepository(self.session, identifier, now, self.audit)
         self.maps = WorldMapRepository(self.session, identifier, now, self.audit)
         self.rule_evidence = WorldRuleEvidenceRepository(

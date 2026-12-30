@@ -1,5 +1,11 @@
 # NovelOS Agent 权限模型
 
+## 仅授权创建一条人物或世界设定提案
+
+世界观任务的 `create_character_proposal` 须同时持有 `read_characters` 和 `read_character_psychology`；`create_world_proposal` 须持有 `read_world`。两者不相互授予，也不从正文提案推导。每次限本书已选、未归档且类别匹配的一个目标。引用章节另需 read_chapters 和本轮逐章确认。
+
+派发、重试、收稿及完成时核对目标、内容、版本和档案。只接受完整说明或明确不改；不能指定其他字段、切换对象或直接写入。复核仅投递当前名称、类别、说明、旧建议与作者要求，不自动携带备注、心理字段或其他条目。复核稿成为新提案后须单独审批。
+
 ## 工作流正式知识
 
 `read_knowledge` 只授权 `canon` 节点及其下游 Agent 使用本书已确认的非人物设定摘录。它不替代 `read_world`，也不开放研究资料、人物档案、历史版本或作者备注。原有 `knowledge` 节点仍需 `read_world`，不自动迁移旧授权。

@@ -16,6 +16,7 @@ from backend.app.services.agent_capabilities import profile_capabilities
 from backend.app.services.agent_team_snapshot import team_dependencies, validate_team_recovery_state
 from backend.app.services.agent_tools import bind_tool, check_tool, tool_receipt
 from backend.app.services.profile import DEFAULT_PROFILE
+from backend.app.services.proposal_reanalysis import check_entity_review
 from backend.app.services.run_context import research_sources, resolve_run_context
 from backend.app.services.map_context import check_map_access, freeze_map_access
 from backend.app.services.version_context import check_version_access, freeze_version_access
@@ -751,6 +752,7 @@ class RunRepository:
             else:
                 self._check_profile_recovery(current)
             check_tool(self.session, current, tool_permit)
+            check_entity_review(self.session, current)
         except (KeyError, TypeError, ValueError, AttributeError):
             target = next((task for task in current["tasks"]
                            if task["status"] in ("queued", "running") and (task_id is None or task["id"] == task_id)), None)

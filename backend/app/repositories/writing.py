@@ -26,6 +26,7 @@ from backend.app.models import (
     CharacterRelationship,
     CharacterState,
     CharacterStateSuggestion,
+    DecisionLink,
     DecisionRecord,
     Entity,
     EntityVersion,
@@ -1556,6 +1557,14 @@ class EntityRepository:
         self.audit.record("worldbuilding.created", "entity", entity.id, {"kind": entity.kind})
         return entity
 
+    def _sync_decision_links(self, entity: Entity, previous_kind: str) -> None:
+        # A change of category does not change the identity of a linked entry.
+        if (previous_kind == "角色") != (entity.kind == "角色"):
+            self.session.execute(update(DecisionLink).where(
+                DecisionLink.novel_id == entity.novel_id, DecisionLink.target_id == entity.id,
+                DecisionLink.target_type == ("character" if previous_kind == "角色" else "world"),
+            ).values(target_type="character" if entity.kind == "角色" else "world"))
+
     def update(self, entity_id: str, payload) -> Entity:
         entity = self.get(entity_id)
         data = payload.model_dump(include=payload.model_fields_set)
@@ -1606,6 +1615,7 @@ class EntityRepository:
                 "rule_revision": next_rule_revision,
             })
             self.session.refresh(entity)
+            self._sync_decision_links(entity, current["kind"])
             self._trim_versions(entity.id)
         self.session.flush()
         return entity
@@ -1677,6 +1687,7 @@ class EntityRepository:
             raise HTTPException(409, "这条设定已在其他窗口更新，请重新加载后再恢复。")
         self.audit.record("worldbuilding.restored", "entity", entity.id, {"source_revision": version.revision})
         self.session.refresh(entity)
+        self._sync_decision_links(entity, current["kind"])
         self._trim_versions(entity.id)
         return entity
 

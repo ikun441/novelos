@@ -19,10 +19,14 @@ AGENT_CAPABILITY_CODES = (
     "read_research_documents",
     "read_images",
     "create_proposal",
+    "create_character_proposal",
+    "create_world_proposal",
 )
 AGENT_CAPABILITY_DEPENDENCIES = {
     "read_character_psychology": "read_characters",
     "create_proposal": "read_chapters",
+    "create_character_proposal": "read_character_psychology",
+    "create_world_proposal": "read_world",
 }
 _CAPABILITY_SET = frozenset(AGENT_CAPABILITY_CODES)
 STORY_SOURCE_CAPABILITIES = {
@@ -31,7 +35,7 @@ STORY_SOURCE_CAPABILITIES = {
 }
 STORY_CONTEXT_TYPES = tuple(STORY_SOURCE_CAPABILITIES)
 _CHARACTER_PRIVATE_FIELDS = (
-    "content", "notes", "character_profile", "jung", "bazi", "ocean",
+    "content", "notes", "character_profile", "jung", "bazi", "ocean", "previous_suggestion",
 )
 _FORESHADOW_CHAPTER_FIELDS = (
     "setup_chapter_id", "setup_chapter", "setup_paragraph", "planned_resolution_chapter_id",

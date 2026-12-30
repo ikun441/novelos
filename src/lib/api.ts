@@ -458,10 +458,8 @@ export type Task = {
 export type Run = {
   id: string;
   novel_id: string;
-  agent_tool?: {
-    name: "create_proposal";
+  agent_tool?: ProposalToolTarget & {
     task_id: string;
-    chapter_id: string;
     target_revision: number;
     quote_chapters?: ProposalQuoteChapter[];
     status: "requested" | "not_executed" | "declined" | "conflict" | "unchanged" | "created";
@@ -493,12 +491,15 @@ export type ProposalEvidence = {
 export type Proposal = {
   id: string;
   novel_id: string;
-  chapter_id: string;
+  chapter_id: string | null;
+  entity_id: string | null;
+  target_title: string;
+  target_type: "chapter" | "character" | "world";
   task_id: string;
   agent_profile_id: string | null;
   agent_name: string;
   title: string;
-  change_type: string;
+  change_type: "chapter_body" | "character_content" | "world_content";
   reason: string;
   original_content: string;
   suggested_content: string;
@@ -525,12 +526,15 @@ export type ProposalSource = {
   finished_at: string | null;
 };
 export type ProposalInbox = {
-  items: Pick<Proposal, "id" | "title" | "agent_name" | "status" | "created_at">[];
+  items: Pick<Proposal, "id" | "change_type" | "title" | "agent_name" | "status" | "created_at">[];
   total: number;
   pending_count: number;
 };
 export type ProposalDetail = Proposal & {
-  chapter_title: string;
+  chapter_title?: string;
+  entity_kind?: string;
+  archived?: boolean;
+  category_changed?: boolean;
   current_content?: string;
   reanalysis?: {
     run_id: string;
@@ -583,12 +587,13 @@ export type RunTaskMemory = {
   long_term?: { revision: number; digest: string };
 } & ({ role: AgentRole; team_revision?: never } | { team_revision: number; role?: never });
 export type ProposalQuoteChapter = { chapter_id: string; revision: number };
-export type RunToolRequest = {
-  name: "create_proposal";
+export type ProposalToolTarget =
+  | { name: "create_proposal"; chapter_id: string; entity_id?: never }
+  | { name: "create_character_proposal" | "create_world_proposal"; entity_id: string; chapter_id?: never };
+export type RunToolRequest = ProposalToolTarget & {
   profile_id: string;
   profile_revision: number;
   team_revision?: number;
-  chapter_id: string;
   target_revision: number;
   quote_chapters?: ProposalQuoteChapter[];
   confirmed: true;
@@ -637,7 +642,7 @@ export type RunContextOptions = {
     story: StoryOptions;
     map_selection?: MapMaterial;
     chapters: Array<{ id: string; title: string; position: number; status: string; selected: boolean; revision: number }>;
-    entities: Array<{ id: string; name: string; kind: string; status: string; selected: boolean }>;
+    entities: Array<{ id: string; name: string; kind: string; status: string; selected: boolean; revision: number }>;
   };
 };
 export type Settings = {

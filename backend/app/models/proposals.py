@@ -1,4 +1,4 @@
-"""Persist reviewable Agent proposals against authored chapters."""
+"""Persist reviewable Agent proposals against authored chapters and entities."""
 from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -16,12 +16,20 @@ class Proposal(Base):
         CheckConstraint("typeof(base_revision) = 'integer' AND base_revision >= 1", name="ck_proposals_base_revision"),
         CheckConstraint("typeof(reanalysis_count) = 'integer' AND reanalysis_count >= 0", name="ck_proposals_reanalysis_count"),
         Index("ix_proposals_novel_status_created", "novel_id", "status", "created_at"),
+        CheckConstraint(
+            "(change_type = 'chapter_body' AND chapter_id IS NOT NULL AND entity_id IS NULL) OR "
+            "(change_type IN ('character_content','world_content') AND entity_id IS NOT NULL "
+            "AND chapter_id IS NULL AND length(original_content) <= 20000 AND length(suggested_content) <= 20000 "
+            "AND (accepted_content IS NULL OR length(accepted_content) <= 20000))", name="ck_proposals_target",
+        ),
+        Index("ix_proposals_entity_status", "entity_id", "status"),
         Index("ix_proposals_chapter_status", "chapter_id", "status"),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     novel_id: Mapped[str] = mapped_column(Text, ForeignKey("novels.id", ondelete="CASCADE"), nullable=False)
-    chapter_id: Mapped[str] = mapped_column(Text, ForeignKey("chapters.id", ondelete="CASCADE"), nullable=False)
+    chapter_id: Mapped[str | None] = mapped_column(Text, ForeignKey("chapters.id", ondelete="CASCADE"))
+    entity_id: Mapped[str | None] = mapped_column(Text, ForeignKey("entities.id", ondelete="CASCADE"))
     task_id: Mapped[str] = mapped_column(Text, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False)
     agent_profile_id: Mapped[str | None] = mapped_column(Text, ForeignKey("agent_profiles.id", ondelete="SET NULL"))
     agent_name: Mapped[str] = mapped_column(Text, nullable=False)

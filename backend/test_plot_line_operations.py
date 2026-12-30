@@ -246,7 +246,7 @@ class PlotLineOperationsTests(unittest.TestCase):
         operation, _ = self.fixture_with_members()
         deleted = self.apply(operation)
         package = self.client.get(f"/api/novels/{self.novel_id}/backup").raise_for_status().json()
-        self.assertEqual(package["version"], 29)
+        self.assertEqual(package["version"], 30)
         for version in package["plot_line_versions"]:
             self.assertNotIn("_deleted_node_versions", json.loads(version["snapshot_json"]))
         restored = self.client.post("/api/backups/restore", json=package).raise_for_status().json()

@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 DecisionOutcome = Literal["accepted", "rejected", "revised"]
 DecisionStatus = Literal[DecisionOutcome, "superseded"]
-TargetType = Literal["character", "chapter", "plot_node", "proposal"]
+TargetType = Literal["character", "world", "chapter", "plot_node", "proposal"]
 
 
 class DecisionInput(BaseModel):

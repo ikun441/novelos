@@ -135,7 +135,7 @@ class BackupResearchVolumeTests(unittest.TestCase):
             "volumes": [{"title": "其他作品分卷", "chapter_ids": [other["last_chapter_id"]]}],
         }).raise_for_status()
         original = self.read(self.base + "/backup")
-        self.assertEqual(original["version"], 29)
+        self.assertEqual(original["version"], 30)
         self.assertEqual(original["volumes"], self.read(self.base + "/volumes")["volumes"])
         self.assertNotIn("其他作品", json.dumps(original, ensure_ascii=False))
         self.assertEqual(original["research_documents"], [{key: value for key, value in source.items() if key != "citations"}])
@@ -147,7 +147,7 @@ class BackupResearchVolumeTests(unittest.TestCase):
                     raw = self.client.get(self.base + "/backup?format=zip").raise_for_status().content
                     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
                         manifest = json.loads(archive.read("manifest.json"))
-                        self.assertEqual(manifest["project_version"], 29)
+                        self.assertEqual(manifest["project_version"], 30)
                         self.assertEqual(len(archive.namelist()), 5)
                         self.assertTrue(all(name in ("manifest.json", "project.json") or name.startswith("chapters/")
                                             for name in archive.namelist()))
@@ -403,7 +403,7 @@ class BackupResearchVolumeTests(unittest.TestCase):
                 self.assertEqual((preview["story_branches"], preview["story_branch_versions"]), (0, 0))
                 restored = self.client.post("/api/backups/restore", **options).raise_for_status().json()
                 result = self.read(f"/api/novels/{restored['id']}/backup")
-                self.assertEqual(result["version"], 29)
+                self.assertEqual(result["version"], 30)
                 self.assertEqual((result["story_branches"], result["story_branch_versions"]), ([], []))
                 self.assertEqual([item["title"] for item in result["volumes"]], ["航路", "空卷"])
                 self.assertEqual(result["research_documents"][0]["content"], source["content"])
@@ -414,7 +414,7 @@ class BackupResearchVolumeTests(unittest.TestCase):
             options = {"content": body.encode(), "headers": {"content-type": media_type}}
             preview = self.client.post("/api/backups/preview", **options).raise_for_status().json()
             self.assert_counts(preview, (0, 0, 0))
-            self.assertEqual((preview["version"], preview["title"], preview["chapters"]), (29, "新书", 1))
+            self.assertEqual((preview["version"], preview["title"], preview["chapters"]), (30, "新书", 1))
             self.assertEqual(preview["plot_line_versions"], 0)
             self.assertEqual((preview["story_branches"], preview["story_branch_versions"]), (0, 0))
             restored = self.client.post("/api/backups/restore", **options).raise_for_status().json()

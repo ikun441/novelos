@@ -12,11 +12,12 @@ type Props = {
   entities: Entity[];
   notes: Note[];
   disabled: boolean;
+  limit?: number;
   evidence: ProposalEvidence[];
   onChange: (items: ProposalEvidence[]) => void;
 };
 
-export function ProposalEvidencePicker({ novelId, chapters, entities, notes, disabled, evidence, onChange }: Props) {
+export function ProposalEvidencePicker({ novelId, chapters, entities, notes, disabled, evidence, onChange, limit = 100 }: Props) {
   const [sourceKey, setSourceKey] = useState("");
   const [error, setError] = useState("");
   const preview = useRef<HTMLTextAreaElement>(null);
@@ -38,7 +39,7 @@ export function ProposalEvidencePicker({ novelId, chapters, entities, notes, dis
 
   function addQuote() {
     const field = preview.current;
-    if (!field || !source || disabled || evidence.length >= 100) return;
+    if (!field || !source || disabled || evidence.length >= limit) return;
     try {
       const { quote } = quoteFromSelection(source.content, field.selectionStart, field.selectionEnd);
       if (!quote.trim()) throw new Error("请选中非空白的原文内容。");
@@ -60,7 +61,7 @@ export function ProposalEvidencePicker({ novelId, chapters, entities, notes, dis
           options={Array.from(sources, ([value, item]) => ({ value, label: item.label }))}
           onValueChange={value => { if (value) { setSourceKey(value); setError(""); } }} />
         <textarea key={selected} ref={preview} readOnly rows={4} value={source?.content ?? ""} aria-label="证据原文" />
-        <div className="proposal-compose-actions"><CreateButton size="sm" disabled={disabled || !source || evidence.length >= 100} onClick={addQuote}>添加选中摘录</CreateButton></div>
+        <div className="proposal-compose-actions"><CreateButton size="sm" disabled={disabled || !source || evidence.length >= limit} onClick={addQuote}>添加选中摘录</CreateButton></div>
         {error && <p role="alert">{error}</p>}
       </> : <p>当前作品暂无可摘录的章节、设定或灵感。</p>}
       {evidence.map((item, index) => <div className="proposal-quote-entry" key={index}>
