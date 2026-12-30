@@ -14,10 +14,14 @@ function validRevision(value: number) {
 }
 
 export function mapRecipientsFor(novelId: string, models: (Profile | undefined)[]) {
+  return contextRecipientsFor(novelId, models, "read_world_map");
+}
+
+export function contextRecipientsFor(novelId: string, models: (Profile | undefined)[], capability: string) {
   const readers = new Map<string, Profile>();
   for (const profile of models) {
     if (novelId && profile?.enabled && validIdentifier(profile.id) && validRevision(profile.revision) &&
-        (profile.novel_id === null || profile.novel_id === novelId) && profile.capabilities.includes("read_world_map")) {
+        (profile.novel_id === null || profile.novel_id === novelId) && profile.capabilities.includes(capability)) {
       readers.set(profile.id, profile);
     }
   }
@@ -88,6 +92,7 @@ export function onlyMap(draft: RunContextDraft): RunContextDraft {
   return draft.world_map ? {
     ...draft, mode: "selected", chapter_ids: [], entity_ids: [], anchor_chapter_id: null, decision_ids: [],
     plot_line_ids: [], include_plot_graph: false, time_range: null, researchChoices: [],
+    ...(draft.chapter_versions?.length ? { chapter_versions: [] } : {}),
   } : draft;
 }
 

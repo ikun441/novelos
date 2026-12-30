@@ -24,6 +24,7 @@ from backend.app.schemas.writing import (
     WorldRuleEvidenceCreate,
 )
 from backend.app.services.editor_assist import ACTION_LABELS, build_assist_prompts, find_selection_offset, parse_assist_response
+from backend.app.services.version_context import version_options
 
 
 def writing_router(unit_of_work_factory, settings_provider=None, text_generator=None):
@@ -213,6 +214,11 @@ def writing_router(unit_of_work_factory, settings_provider=None, text_generator=
             "suggestion": parsed["suggestion"],
             "context_sources": [item["name"] for item in references],
         }
+
+    @router.get("/api/novels/{novel_id}/chapters/{chapter_id}/version-options")
+    def chapter_version_options(novel_id: str, chapter_id: str, offset: int = Query(0, ge=0, le=100000), limit: int = Query(20, ge=1, le=50)):
+        with unit_of_work_factory() as unit_of_work:
+            return version_options(unit_of_work.session, novel_id, chapter_id, offset, limit)
 
     @router.get("/api/chapters/{chapter_id}/history")
     def chapter_history(chapter_id: str):

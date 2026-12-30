@@ -140,6 +140,6 @@ test("仅地图运行清空后展示待选提示，不提交空预览或擅自�
     assert.equal(isEmptySelection({ ...value, ...fields }), false);
   }
   const html = renderToStaticMarkup(React.createElement(ContextPreview, { empty: true }));
-  assert.match(html, /上轮的地图和研究资料不会自动附带/);
+  assert.match(html, /上轮的地图、研究资料与章节历史不会自动附带/);
   assert.doesNotMatch(html, /role="alert"/);
 });

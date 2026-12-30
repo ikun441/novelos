@@ -10,6 +10,7 @@ from backend.app.models import Chapter, DecisionRecord, Entity, Novel, ResearchD
 from backend.app.schemas.research import ResearchDocumentSelection
 from backend.app.services.agent_configuration import configuration_digest
 from backend.app.services.map_context import map_source
+from backend.app.services.version_context import version_sources
 from backend.app.services.story_context import story_candidates, story_options
 from backend.app.models.characters import (
     CharacterAppearance,
@@ -204,12 +205,14 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         raise HTTPException(422, "提案复核不能附加研究资料。")
     if selection.world_map and (review_suggestion is not None or character_id is not None):
         raise HTTPException(422, "地图资料仅适用于普通协作。")
+    if selection.chapter_versions and (review_suggestion is not None or character_id is not None):
+        raise HTTPException(422, "章节历史仅适用于普通协作。")
     research = research_sources(session, novel_id, selection.research_documents) if selection.research_documents else []
     chapters, entities = _directory(session, novel_id)
     chapter_by_id = {chapter.id: chapter for chapter in chapters}
     entity_by_id = {entity.id: entity for entity in entities}
     anchor_id = selection.anchor_chapter_id
-    explicit_sources = selection.has_story_selection or bool(selection.research_documents or selection.world_map)
+    explicit_sources = selection.has_story_selection or bool(selection.research_documents or selection.world_map or selection.chapter_versions)
     if anchor_id is None and not (explicit_sources and selection.mode in ("selected", "full_book")):
         anchor = next((chapter for chapter in reversed(chapters) if chapter.status == "写作中"), chapters[-1] if chapters else None)
         anchor_id = anchor.id if anchor else None
@@ -221,7 +224,7 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         selected_chapters = [chapter_by_id[anchor_id]]
     elif selection.mode == "selected":
         if not (selection.chapter_ids or selection.entity_ids or selection.decision_ids or explicit_sources):
-            raise HTTPException(422, "请至少选择章节、设定、地图、剧情线、时间段、决策或研究资料中的一项。")
+            raise HTTPException(422, "请至少选择章节、章节历史、设定、地图、剧情线、时间段、决策或研究资料中的一项。")
         if any(chapter_id not in chapter_by_id for chapter_id in selection.chapter_ids):
             raise HTTPException(422, "上下文包含不属于当前作品的章节。")
         chapter_ids = set(selection.chapter_ids)
@@ -306,6 +309,8 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
             })
 
     candidates.extend(source | {"selected": True} for source in research)
+    historical = version_sources(session, novel_id, selection.chapter_versions)
+    candidates.extend(source | {"selected": True} for source in historical)
 
     if review_suggestion is not None:
         candidates = [item for item in candidates if item["type"] == "chapter" and item["selected"]]
@@ -362,15 +367,19 @@ def resolve_run_context(session, novel_id, selection, *, for_run=False, characte
         },
     }
     if for_run and not preview["can_run"]:
-        raise HTTPException(413, "所选上下文超过安全容量，请减少章节、设定、剧情、地图、决策或研究资料后再启动。")
+        raise HTTPException(413, "所选上下文超过安全容量，请减少所选资料后再启动。")
     if selection.world_map:
         preview["selection"]["world_map"] = selection.world_map.model_dump()
-    if (selection.has_story_selection or selected_map) and preview["can_run"]:
+    if historical:
+        preview["selection"]["chapter_versions"] = [item.model_dump() for item in selection.chapter_versions]
+    if (selection.has_story_selection or selected_map or historical) and preview["can_run"]:
         digest = configuration_digest([novel_id, preview["selection"], included])
         if selection.has_story_selection:
             preview["story_snapshot"] = digest
         if selected_map:
             preview["map_snapshot"] = digest
+        if historical:
+            preview["version_snapshot"] = digest
     available = {} if for_run else run_context_options(
         session, novel_id, (chapters, entities), selected_chapter_ids, selected_entity_ids,
     )

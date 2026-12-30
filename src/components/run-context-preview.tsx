@@ -15,7 +15,7 @@ type PreviewState = {
 export function isEmptySelection(selection: RunContextSelection) {
   return selection.mode === "selected" && !selection.chapter_ids.length && !selection.entity_ids.length &&
     !selection.decision_ids.length && !selection.plot_line_ids.length && !selection.time_range &&
-    !selection.research_documents.length && !selection.world_map;
+    !selection.research_documents.length && !selection.world_map && !selection.chapter_versions?.length;
 }
 
 export function useContextPreview(novelId: string, selection: RunContextSelection) {
@@ -63,7 +63,7 @@ export function ContextPreview({ preview, issue, refresh, reset, empty }: {
   const selected = preview?.selected ?? [];
   return <div className="agent-context-preview" aria-live="polite">
     {issue ? <strong className="agent-context-error" role="alert">{issue}</strong> : empty ?
-      <span>请选择本轮参考资料。上轮的地图和研究资料不会自动附带。</span> : !preview ?
+      <span>请选择本轮参考资料。上轮的地图、研究资料与章节历史不会自动附带。</span> : !preview ?
       <span>正在核对作品内资料与上下文容量…</span> : <>
         <div><strong>已选择 {selected.length} 项</strong><span>{formatNumber(preview.chars)} 字符 · 估算 {formatNumber(preview.estimated_tokens)} tokens</span></div>
         <p>各角色只接收获准的资料，以下为权限过滤前的合计。</p>

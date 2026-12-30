@@ -561,6 +561,9 @@ export type MapMaterial = { name: string; revision: number; width: number; heigh
 export type MapContextPage = Omit<MapMaterial, "objects"> & {
   novel_id: string; map_id: string; total: number; offset: number; items: Array<MapLocation & { id: string }>;
 };
+export type ChapterVersionSelection = { id: string; chapter_id: string; revision: number };
+export type ChapterVersionOption = ChapterVersionSelection & { title: string; created_at: string };
+export type ChapterVersionOptions = { chapter_id: string; total: number; offset: number; items: ChapterVersionOption[] };
 export type RunContextSelection = StorySelection & {
   mode: RunContextMode;
   anchor_chapter_id: string | null;
@@ -570,6 +573,7 @@ export type RunContextSelection = StorySelection & {
   decision_ids: string[];
   research_documents: ResearchDocumentSelection[];
   world_map?: WorldMapSelection | null;
+  chapter_versions?: ChapterVersionSelection[];
 };
 export type RunTaskMemory = {
   profile_id: string;
@@ -599,6 +603,8 @@ export type RunCreateRequest = {
   expected_story_recipients?: Record<string, number>;
   expected_map_snapshot?: string;
   expected_map_recipients?: Record<string, number>;
+  expected_version_snapshot?: string;
+  expected_version_recipients?: Record<string, number>;
   task_memories?: RunTaskMemory[];
   tool_request?: RunToolRequest;
   images: Array<{ data_url: string }>;
@@ -606,7 +612,7 @@ export type RunCreateRequest = {
   team_parallel?: boolean;
 };
 export type RunContextItem = {
-  type: "project" | "chapter" | "entity" | "character_domain" | "decision" | "research_document" | "plot_line" | "plot_node" | "plot_edge" | "story_event" | "world_map";
+  type: "project" | "chapter" | "chapter_version" | "entity" | "character_domain" | "decision" | "research_document" | "plot_line" | "plot_node" | "plot_edge" | "story_event" | "world_map";
   id: string;
   title: string;
   source: string;
@@ -614,6 +620,7 @@ export type RunContextItem = {
 export type RunContextPreview = {
   story_snapshot?: string;
   map_snapshot?: string;
+  version_snapshot?: string;
   selected: RunContextItem[];
   excluded: Array<RunContextItem & { reason: string }>;
   excluded_count: number;

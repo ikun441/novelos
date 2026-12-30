@@ -718,6 +718,14 @@ class WorldMapSelection(BaseModel):
         return values
 
 
+class ChapterVersionSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    id: ContextIdentifier
+    chapter_id: ContextIdentifier
+    revision: int = Field(ge=1, le=2**53 - 1)
+
+
 class RunContextSelection(StoryContextSelection):
     mode: Literal["current", "selected", "adjacent", "full_book"] = "current"
     anchor_chapter_id: str | None = Field(default=None, max_length=120)
@@ -727,12 +735,16 @@ class RunContextSelection(StoryContextSelection):
     decision_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=30)
     research_documents: list[ResearchDocumentSelection] = Field(default_factory=list, max_length=8, strict=True)
     world_map: WorldMapSelection | None = None
+    chapter_versions: list[ChapterVersionSelection] = Field(default_factory=list, max_length=8, strict=True)
 
     @model_validator(mode="after")
     def validate_explicit_sources(self) -> "RunContextSelection":
         if len({document.id for document in self.research_documents}) != len(self.research_documents):
             raise ValueError("研究资料不能重复选择。")
-        if (self.research_documents or self.world_map) and "mode" not in self.model_fields_set and self.anchor_chapter_id is None:
+        if len({version.id for version in self.chapter_versions}) != len(self.chapter_versions):
+            raise ValueError("章节历史版本不能重复选择。")
+        if ((self.research_documents or self.world_map or self.chapter_versions)
+                and "mode" not in self.model_fields_set and self.anchor_chapter_id is None):
             self.mode = "selected"
         return self
 
@@ -791,6 +803,8 @@ class RunCreate(BaseModel):
     expected_story_recipients: RecipientRevisions | None = None
     expected_map_snapshot: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     expected_map_recipients: RecipientRevisions | None = None
+    expected_version_snapshot: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    expected_version_recipients: RecipientRevisions | None = None
     images: list[RunImage] = Field(default_factory=list, max_length=3)
     task_memories: list[RunTaskMemory] = Field(default_factory=list, max_length=64, strict=True, repr=False)
     tool_request: RunToolRequest | None = None
@@ -819,6 +833,11 @@ class RunCreate(BaseModel):
                 raise ValueError("地图仅用于普通协作，须先核对预览与接收档案。")
         elif self.expected_map_snapshot is not None or self.expected_map_recipients is not None:
             raise ValueError("未选择地图时不能指定地图快照或接收档案。")
+        if self.context.chapter_versions:
+            if self.character_id is not None or not self.expected_version_snapshot or not self.expected_version_recipients:
+                raise ValueError("章节历史仅用于普通协作，须先核对预览与接收档案。")
+        elif self.expected_version_snapshot is not None or self.expected_version_recipients is not None:
+            raise ValueError("未选择章节历史时不能指定其快照或接收档案。")
         if not self.team_id and "team_parallel" in self.model_fields_set:
             raise ValueError("仅使用 Agent 团队时可以指定并行执行选项。")
         if self.tool_request:

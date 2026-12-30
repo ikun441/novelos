@@ -1,5 +1,11 @@
 # NovelOS API 规范与现状
 
+## 协作参考：章节历史
+
+`GET /api/novels/{novel_id}/chapters/{chapter_id}/version-options?offset=0&limit=20` 返回当前作品指定章节的旧稿目录。按修订倒序分页（offset 0–100000，limit 1–50），不返回现稿、正文、作者标记或修订说明。
+
+`POST /api/novels/{novel_id}/context-preview` 的 `chapter_versions` 接受至多 8 个同作品历史修订，每项只接受 `id`、`chapter_id`、`revision`。仅选历史时使用 `mode: "selected"` 且不附锚点或现稿 ID；预览只返回资料元数据。创建普通模型协作需要回传 `expected_version_snapshot` 和有效接收档案的 `expected_version_recipients`（档案 ID 到修订的映射）。未选旧稿时省略两者。其他工作流和角色分析不会自动获得历史取材。
+
 ## 协作参考：世界地图
 
 `GET /api/novels/{novel_id}/maps/{map_id}/context-objects?revision=1&q=&offset=0&limit=20` 需要当前地图修订。按可见图层中已命名的地点或区域过滤，按名称子串匹配后分页。q 最长 120，offset 为 0–100000，limit 为 1–100。返回 novel_id、map_id、name、revision、width、height、total、offset 和 items。每项含选择用 id 及下述对象信息。

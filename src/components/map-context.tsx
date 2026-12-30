@@ -40,7 +40,7 @@ export function MapContext({ novelId, recipients, draft, setDraft, issue, materi
   const result = active && listing?.map === active && listing.search === search ? listing : undefined;
   const page = result?.page;
   const onlySelected = draft.mode === "selected" && !draft.chapter_ids.length && !draft.entity_ids.length &&
-    !draft.decision_ids.length && !draft.plot_line_ids.length && !draft.time_range && !draft.researchChoices.length;
+    !draft.decision_ids.length && !draft.plot_line_ids.length && !draft.time_range && !draft.researchChoices.length && !draft.chapter_versions?.length;
   const base = "/novels/" + encodeURIComponent(novelId) + "/maps";
 
   useEffect(() => {
@@ -122,7 +122,7 @@ export function MapContext({ novelId, recipients, draft, setDraft, issue, materi
       {warning && <p className="agent-context-error" role="alert">{warning}</p>}
       <div className="research-context-scope">
         {onlySelected ? <span>手动选择 · 不带章节。作品资料仍按权限提供。</span> : <>
-          <span>仅选地图将清除章节、设定、剧情、决策与研究资料。作品资料权限及另附图片不变。</span>
+          <span>仅选地图将清除现稿、历史版本和其他手选资料。作品资料权限及另附图片不变。</span>
           <button type="button" className="planning-secondary" disabled={disabled} onClick={() => setDraft(onlyMap)}>仅选地图</button>
         </>}
       </div>

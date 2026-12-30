@@ -622,6 +622,7 @@ class ChapterRepository:
                     )
                     or isinstance(selection, dict) and (
                         selection.get("anchor_chapter_id") == chapter.id
+                        or bool(self._selected_version_ids(selection, chapter.id))
                         or isinstance(selected_chapters, list) and chapter.id in selected_chapters
                     )):
                 run_ids.append(run.id)
@@ -654,6 +655,12 @@ class ChapterRepository:
         if not isinstance(parsed, expected_type):
             raise HTTPException(409, message)
         return parsed
+
+    @staticmethod
+    def _selected_version_ids(selection: dict, chapter_id: str) -> set[str]:
+        selected = selection.get("chapter_versions")
+        return {item["id"] for item in selected if isinstance(item, dict) and item.get("chapter_id") == chapter_id
+                and isinstance(item.get("id"), str)} if isinstance(selected, list) else set()
 
     def _archive_payload(self, chapter: Chapter, references: list[dict]) -> dict:
         chapter_id = chapter.id
@@ -702,6 +709,7 @@ class ChapterRepository:
                 selection = preview.get("selection")
                 if isinstance(selection, dict):
                     has_reference = has_reference or selection.get("anchor_chapter_id") == chapter_id
+                    has_reference = has_reference or bool(self._selected_version_ids(selection, chapter_id))
                     selected_chapters = selection.get("chapter_ids", [])
                     has_reference = has_reference or isinstance(selected_chapters, list) and chapter_id in selected_chapters
             if has_reference:
@@ -904,23 +912,32 @@ class ChapterRepository:
         for run in self.session.scalars(select(Run).where(Run.novel_id == chapter.novel_id)):
             context = self._decode_reference_json(run.context_json, dict, "Agent 执行上下文损坏，无法安全解除。")
             preview = context.get("preview")
+            selection = preview.get("selection") if isinstance(preview, dict) else None
+            version_ids = self._selected_version_ids(selection, chapter.id) if isinstance(selection, dict) else set()
+
+            def references_removed_chapter(item):
+                return isinstance(item, dict) and (
+                    (item.get("type") == "chapter" and item.get("id") == chapter.id)
+                    or (item.get("type") == "chapter_version" and item.get("id") in version_ids)
+                )
+
             changed_context = False
             if isinstance(context.get("included"), list):
-                included = [item for item in context["included"] if not (
-                    isinstance(item, dict) and item.get("type") == "chapter" and item.get("id") == chapter.id
-                )]
+                included = [item for item in context["included"] if not references_removed_chapter(item)]
                 changed_context = changed_context or len(included) != len(context["included"])
                 context["included"] = included
             if isinstance(preview, dict):
                 for key in ("selected", "excluded"):
                     if isinstance(preview.get(key), list):
-                        items = [item for item in preview[key] if not (
-                            isinstance(item, dict) and item.get("type") == "chapter" and item.get("id") == chapter.id
-                        )]
+                        items = [item for item in preview[key] if not references_removed_chapter(item)]
                         changed_context = changed_context or len(items) != len(preview[key])
                         preview[key] = items
                 selection = preview.get("selection")
                 if isinstance(selection, dict):
+                    if version_ids:
+                        selection["chapter_versions"] = [item for item in selection["chapter_versions"]
+                                                         if not isinstance(item, dict) or item.get("id") not in version_ids]
+                        changed_context = True
                     if selection.get("anchor_chapter_id") == chapter.id:
                         selection["anchor_chapter_id"] = None
                         changed_context = True

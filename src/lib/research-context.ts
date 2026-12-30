@@ -44,13 +44,14 @@ export function onlyResearch(draft: RunContextDraft): RunContextDraft {
   return {
     ...draft, mode: "selected", anchor_chapter_id: null, chapter_ids: [], entity_ids: [],
     decision_ids: [], plot_line_ids: [], include_plot_graph: false, time_range: null, world_map: null,
+    ...(draft.chapter_versions?.length ? { chapter_versions: [] } : {}),
   };
 }
 
 export function runContextSelection(novelId: string, draft: RunContextDraft): RunContextSelection {
   const { researchChoices, ...selection } = draft;
   const research_documents = selectionIssue(novelId, researchChoices) ? [] : researchChoices.map(({ id, revision }) => ({ id, revision }));
-  if ((researchChoices.length || selection.world_map) && selection.mode === "selected" && !selection.chapter_ids.length) {
+  if ((researchChoices.length || selection.world_map || selection.chapter_versions?.length) && selection.mode === "selected" && !selection.chapter_ids.length) {
     selection.anchor_chapter_id = null;
   }
   return { ...selection, research_documents };

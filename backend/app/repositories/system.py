@@ -18,6 +18,7 @@ from backend.app.services.agent_tools import bind_tool, check_tool, tool_receipt
 from backend.app.services.profile import DEFAULT_PROFILE
 from backend.app.services.run_context import research_sources, resolve_run_context
 from backend.app.services.map_context import check_map_access, freeze_map_access
+from backend.app.services.version_context import check_version_access, freeze_version_access
 from backend.app.services.story_context import check_story_access, freeze_story_access
 
 
@@ -109,6 +110,7 @@ class RunRepository:
             result["_context_payload"] = context_data.get("included", [])
             result["_story_recipients"] = context_data.get("story_recipients")
             result["_map_recipients"] = context_data.get("map_recipients")
+            result["_version_recipients"] = context_data.get("version_recipients")
             result["_workspace_model_config"] = context_data.get("workspace_model")
             result["_project_memory_grants"] = context_data.get("project_memory_grants", {})
             result["_task_memory_targets"] = context_data.get("task_memory_targets", [])
@@ -334,6 +336,16 @@ class RunRepository:
                 profile_snapshots.values(), available_provider_ids,
                 bool((model_settings or {}).get("api_key")), payload.expected_map_recipients,
             )
+        version_recipients = None
+        if payload.context.chapter_versions:
+            if mode != "model":
+                raise HTTPException(403, "章节历史仅适用于已授权的模型档案。")
+            if context["preview"].get("version_snapshot") != payload.expected_version_snapshot:
+                raise HTTPException(409, "章节历史或所选材料已变化，请重新核对上下文预览。")
+            version_recipients = freeze_version_access(
+                profile_snapshots.values(), available_provider_ids,
+                bool((model_settings or {}).get("api_key")), payload.expected_version_recipients,
+            )
         if payload.context.research_documents:
             for snapshot in profile_snapshots.values():
                 provider_config = snapshot["provider"]
@@ -362,6 +374,8 @@ class RunRepository:
             context_data["story_recipients"] = story_recipients
         if map_recipients is not None:
             context_data["map_recipients"] = map_recipients
+        if version_recipients is not None:
+            context_data["version_recipients"] = version_recipients
         memory_grants = freeze_project_memory(
             self.session, payload.novel_id, profile_snapshots.values(), context["included"], mode,
             review_suggestion is not None or character_id is not None, model_settings,
@@ -571,13 +585,14 @@ class RunRepository:
             check_project_memory(self.session, original_view)
             check_story_access(original_view)
             check_map_access(self.session, original_view, reload_source=True)
+            check_version_access(self.session, original_view)
             if dependencies:
                 self._check_team_recovery(original_view)
                 validate_team_recovery_state(original_view, dependencies)
-            elif any((original_view["context"] or {}).get(key) for key in ("story_snapshot", "map_snapshot")):
+            elif any((original_view["context"] or {}).get(key) for key in ("story_snapshot", "map_snapshot", "version_snapshot")):
                 self._check_profile_recovery(original_view)
         except (KeyError, TypeError, ValueError, AttributeError) as error:
-            raise HTTPException(409, "团队成员、配置、作品记忆、剧情、地图资料或任务依赖快照已失效，请重新创建协作。") from error
+            raise HTTPException(409, "团队成员、配置、作品记忆、所选资料或任务依赖快照已失效，请重新创建协作。") from error
         selection = (original_view["context"] or {}).get("selection")
         documents = selection.get("research_documents", []) if isinstance(selection, dict) else []
         frozen_research = [
@@ -707,7 +722,7 @@ class RunRepository:
             if any(current.get(key) != frozen.get(key) for key in (
                 "novel_id", "agent_team", "mode", "is_proposal_review", "_project_memory_grants", "_workspace_model_config",
                 "task_memory_requested", "_task_memory_targets", "_tool_request", "_tool_result", "_story_recipients",
-                "_map_recipients",
+                "_map_recipients", "_version_recipients",
             )):
                 raise ValueError("运行授权快照已变化。")
             original_tasks = {task["id"]: task for task in frozen["tasks"]}
@@ -727,6 +742,9 @@ class RunRepository:
             if (current["context"] or {}).get("map_snapshot") != (frozen["context"] or {}).get("map_snapshot"):
                 raise ValueError("地图资料快照已变化。")
             check_map_access(self.session, current)
+            if (current["context"] or {}).get("version_snapshot") != (frozen["context"] or {}).get("version_snapshot"):
+                raise ValueError("章节历史快照已变化。")
+            check_version_access(self.session, current)
             check_task_memory(self.session, current, task_memory)
             if team_dependencies(current):
                 self._check_team_recovery(current)

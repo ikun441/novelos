@@ -54,7 +54,9 @@ import { checkProposalReceipt, proposalToolState, toolOutcome, type ToolDraft } 
 import { checkTaskReceipt, taskMemoryProblem, taskMemoryRequest, type TaskDraft, type TaskTarget } from "@/lib/agent-task-memory";
 import { ResearchContext } from "@/components/research-context";
 import { MapContext } from "@/components/map-context";
-import { mapRecipientsFor, mapSelectionProblem } from "@/lib/map-context";
+import { VersionContext } from "@/components/version-context";
+import { contextRecipientsFor, mapRecipientsFor, mapSelectionProblem } from "@/lib/map-context";
+import { versionSelectionProblem } from "@/lib/version-context";
 import { StoryContext } from "@/components/story-context";
 import { ContextPreview, useContextPreview } from "@/components/run-context-preview";
 import { researchSelectionProblem, runContextSelection, type RunContextDraft } from "@/lib/research-context";
@@ -1335,6 +1337,8 @@ function AgentWorkspace({
   const researchRecipients = recipients("read_research_documents");
   const researchIssue = researchSelectionProblem(novelId, contextDraft, researchRecipients, preview);
   const mapRecipients = mapRecipientsFor(novelId, modelProfiles);
+  const versionRecipients = contextRecipientsFor(novelId, modelProfiles, "read_versions");
+  const versionIssue = versionSelectionProblem(contextDraft, versionRecipients.names, preview);
   const mapMaterial = preview && available?.map_selection;
   const mapIssue = mapSelectionProblem(contextDraft, mapRecipients.names, preview, mapMaterial);
   const storyRecipients = storyRecipientsFor(novelId, modelProfiles, contextSelection);
@@ -1503,6 +1507,7 @@ function AgentWorkspace({
       throw new Error("请为参与角色选择可读取创作决策的模型档案，或清空已选决策。");
     if (researchIssue) throw new Error(researchIssue);
     if (mapIssue) throw new Error(mapIssue);
+    if (versionIssue) throw new Error(versionIssue);
     if (storyIssue || previewIssue) throw new Error(storyIssue || previewIssue);
     if (contextLoading || !preview || novel.id !== novelId)
       throw new Error("正在核对上下文，请稍候再启动。");
@@ -1526,6 +1531,8 @@ function AgentWorkspace({
         expected_story_recipients: preview.story_snapshot ? storyRecipients.expected : undefined,
         expected_map_snapshot: preview.map_snapshot,
         expected_map_recipients: preview.map_snapshot ? mapRecipients.expected : undefined,
+        expected_version_snapshot: preview.version_snapshot,
+        expected_version_recipients: preview.version_snapshot ? versionRecipients.expected : undefined,
         ...(taskMemories.length ? { task_memories: taskMemories } : {}),
         ...(proposalTool.request ? { tool_request: proposalTool.request } : {}),
         images: images.map((image) => ({ data_url: image.dataUrl })),
@@ -1541,6 +1548,9 @@ function AgentWorkspace({
       setToolDraft(null);
       if (contextDraft.world_map) setContextSelection(current => current.world_map === contextDraft.world_map
         ? { ...current, world_map: null } : current);
+      if (contextDraft.chapter_versions?.length) setContextSelection(current => ({
+        ...current, chapter_versions: current.chapter_versions?.filter(choice => !contextDraft.chapter_versions?.includes(choice)),
+      }));
       if (taskMemories.length) setTaskDrafts(current => current.filter(draft => !taskDrafts.includes(draft)));
       if (contextDraft.researchChoices.length) setContextSelection(current => ({
         ...current, researchChoices: current.researchChoices.filter(choice => !contextDraft.researchChoices.includes(choice)),
@@ -1555,8 +1565,8 @@ function AgentWorkspace({
           : "Agent 团队已开始工作。",
       );
     } catch (error) {
-      if (taskMemories.length || proposalTool.request || preview.story_snapshot || preview.map_snapshot) refreshRecipients();
-      if (preview.story_snapshot || preview.map_snapshot || contextSelection.research_documents.length || proposalTool.request) refreshPreview();
+      if (taskMemories.length || proposalTool.request || preview.story_snapshot || preview.map_snapshot || preview.version_snapshot) refreshRecipients();
+      if (preview.story_snapshot || preview.map_snapshot || preview.version_snapshot || contextSelection.research_documents.length || proposalTool.request) refreshPreview();
       throw error;
     } finally {
       setSubmittingRun(false);
@@ -1611,7 +1621,7 @@ function AgentWorkspace({
   function chooseContextMode(mode: RunContextSelection["mode"]) {
     setContextSelection(current => {
       const anchor = current.anchor_chapter_id || currentAnchor;
-      const chapterIds = mode === "selected" && !current.researchChoices.length && !current.world_map
+      const chapterIds = mode === "selected" && !current.researchChoices.length && !current.world_map && !current.chapter_versions?.length
         ? current.chapter_ids.length ? current.chapter_ids : anchor ? [anchor] : []
         : current.chapter_ids;
       return { ...current, mode, anchor_chapter_id: anchor, chapter_ids: chapterIds };
@@ -1867,11 +1877,14 @@ function AgentWorkspace({
             onChange={selection => setContextSelection(current => ({ ...current, ...selection }))} />
           <MapContext novelId={novelId} recipients={mapRecipients.names} draft={contextDraft} setDraft={setContextSelection}
             issue={mapIssue || (previewIssue?.includes("地图") ? previewIssue : undefined)} material={mapMaterial} disabled={submittingRun} />
+          <VersionContext key={`versions:${novelId}`} novelId={novelId} chapters={available?.chapters} recipients={versionRecipients.names}
+            draft={contextDraft} setDraft={setContextSelection} preview={preview} disabled={submittingRun}
+            issue={versionIssue || (previewIssue?.includes("历史") ? previewIssue : undefined)} />
           <DecisionContext novelId={novelId} recipients={decisionRecipients} selected={contextSelection.decision_ids}
             onChange={decision_ids => setContextSelection(current => ({ ...current, decision_ids }))} />
-          <ResearchContext key={novelId} novelId={novelId} recipients={researchRecipients} draft={contextDraft} setDraft={setContextSelection}
+          <ResearchContext key={`research:${novelId}`} novelId={novelId} recipients={researchRecipients} draft={contextDraft} setDraft={setContextSelection}
             issue={researchIssue || (previewIssue?.includes("研究资料") ? previewIssue : undefined)} />
-          <ContextPreview empty={contextEmpty} preview={preview} issue={researchIssue || mapIssue || previewIssue || storyIssue} refresh={refreshPreview}
+          <ContextPreview empty={contextEmpty} preview={preview} issue={researchIssue || mapIssue || versionIssue || previewIssue || storyIssue} refresh={refreshPreview}
             reset={() => { setContextSelection(initialRunSelection(null)); setContextEntityQuery(""); }} />
           <AgentProposalTool draft={toolDraft} setDraft={setToolDraft} state={proposalTool} locked={submittingRun} />
         </section>
@@ -1899,7 +1912,7 @@ function AgentWorkspace({
               errorLabel="请检查后重试"
               resetAfter={1800}
               resetKey={`${novelId}:${contextSelection.mode}:${contextSelection.anchor_chapter_id || ""}`}
-              disabled={readingImages || !preview?.can_run || !!storyIssue || !!mapIssue || !!researchIssue || !!taskIssue || !!proposalTool.issue || submittingRun}
+              disabled={readingImages || !preview?.can_run || !!storyIssue || !!mapIssue || !!versionIssue || !!researchIssue || !!taskIssue || !!proposalTool.issue || submittingRun}
               onActionError={(error) =>
                 notify(
                   error instanceof Error
