@@ -158,7 +158,7 @@ class DecisionBackupTests(unittest.TestCase):
                     self.assertNotIn("北堤落锁", response.text)
                     self.assertEqual(counts(connection), before)
 
-    def restore(self, options, expected_counts, version=30):
+    def restore(self, options, expected_counts, version=31):
         with database_connection(self.path) as connection:
             before = counts(connection)
             preview = self.client.post("/api/backups/preview", **options).raise_for_status().json()
@@ -194,7 +194,7 @@ class DecisionBackupTests(unittest.TestCase):
             return package, {"json": package}
         self.assertEqual(response.headers["content-type"], "application/zip")
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
-            self.assertEqual(json.loads(archive.read("manifest.json"))["project_version"], 30)
+            self.assertEqual(json.loads(archive.read("manifest.json"))["project_version"], 31)
             package = json.loads(archive.read("project.json"))
             for name in archive.namelist():
                 if name != "project.json":
@@ -248,7 +248,7 @@ class DecisionBackupTests(unittest.TestCase):
         for backup_format in ("json", "zip"):
             with self.subTest(backup_format=backup_format):
                 package, options = self.download(backup_format)
-                self.assertEqual(package["version"], 30)
+                self.assertEqual(package["version"], 31)
                 for field in ("runs", "tasks", "proposals", "proposal_reanalyses"):
                     self.assertNotIn(field, package)
                 serialized = json.dumps(package, ensure_ascii=False)
@@ -387,7 +387,7 @@ class DecisionBackupTests(unittest.TestCase):
 
     def test_v24_requires_both_arrays_and_rejects_nonempty_downgrades(self):
         package = self.read(self.base + "/backup")
-        self.assertEqual(package["version"], 30)
+        self.assertEqual(package["version"], 31)
         for field in DECISION_FIELDS:
             self.assertEqual(package[field], [])
             missing = {key: value for key, value in package.items() if key != field}
@@ -415,7 +415,7 @@ class DecisionBackupTests(unittest.TestCase):
                 document = legacy | {"version": version}
                 novel_id = self.restore({"json": document}, (0, 0), version)
                 exported = self.read(f"/api/novels/{novel_id}/backup")
-                self.assertEqual(exported["version"], 30)
+                self.assertEqual(exported["version"], 31)
                 self.assertEqual([exported[field] for field in DECISION_FIELDS], [[], []])
                 self.assertIn(CHAPTER_TEXT, [row["content"] for row in exported["chapters"]])
         self.restore({"content": build_archive(legacy | {"version": 23}), "headers": ZIP_HEADERS}, (0, 0), 23)

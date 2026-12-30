@@ -734,7 +734,20 @@ class AgentJourneyTests(unittest.TestCase):
         self.assert_fields(copy, modules=blueprint["modules"], published=blueprint["published"],
                            profiles=dict.fromkeys(BLUEPRINT, ""), run=None)
         self.assertEqual(self.get(book + "/proposals"), [])
-        self.assertEqual(self.get("/agent-studio/teams", novel_id=restored["id"]), [])
+        team, = self.get("/agent-studio/teams", novel_id=restored["id"])
+        self.assert_fields(team, name=self.team["name"], novel_id=restored["id"])
+        member_ids = {old["profile_id"]: new["profile_id"]
+                      for old, new in zip(self.team["members"], team["members"], strict=True)}
+        self.assertEqual(team["leader_profile_id"], member_ids[self.team["leader_profile_id"]])
+        self.assertEqual(team["members"], [member | {
+            "profile_id": member_ids[member["profile_id"]],
+            "depends_on": [member_ids[parent] for parent in member["depends_on"]],
+        } for member in self.team["members"]])
+        profiles = self.get("/agent-studio/agents", novel_id=restored["id"])
+        self.assertCountEqual([member["profile_id"] for member in team["members"]], [p["id"] for p in profiles])
+        for profile in profiles:
+            self.assert_fields(profile, enabled=False, capabilities=[], model=None, provider_id=None,
+                               session_memory_enabled=False)
         first, second, third = restored["chapters"]
         self.assert_outline(book)
         self.assertEqual([first["content"], second["content"], third["content"]], [FIRST, SECOND, ORIGINAL])
@@ -792,7 +805,8 @@ class AgentJourneyTests(unittest.TestCase):
         self.assertEqual(len(source["story_timeline_events"]), 4)
         self.assertEqual(len(source["foreshadowing_links"]), 3)
         seen = package_ids(source)
-        for private in (self.other["id"], proposal["id"], run["id"], "in-memory-placeholder", "profiles_json", "grants_json"):
+        for private in (self.other["id"], proposal["id"], run["id"], "in-memory-placeholder", "profiles_json",
+                        "grants_json", PROVIDER_URL, "system_prompt", "provider_id", "model_params"):
             self.assertNotIn(private.encode(), exports["json"])
         self.lifespan.close()
         for kind, raw in exports.items():

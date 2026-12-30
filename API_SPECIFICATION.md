@@ -1,5 +1,11 @@
 # NovelOS API 规范与现状
 
+## 人物事件关联与作品包 v31
+
+- `POST /api/characters/{character_id}/story-events/{event_id}/anchor`：传事件 revision 和二选一的 entity_id 或 new_name。人物必须已是事件的直接参与者；复用同书事件设定或新建，再按版本更新事件引用。新建失败或版本冲突不会留下独立孤立条目。
+- `GET /api/novels/{novel_id}/backup?format=zip&include_agents=true`：include_agents 仅接受 true（默认）或 false。后者省去协作结构，仍保留其他创作数据。JSON 同样支持。开启时若引用失效、作用域错误或结构中包含可识别的连接信息，会拒绝导出而非替换数据。
+- 预览增加 agent_profiles、agent_placeholders、agent_teams、agent_team_members、agent_name_conflicts、workflows、workflow_nodes 计数。确认导入仅生成新书，不启动任务，导入的所有档案需在新书手动复核和启用。
+
 ## 人物与世界设定提案
 
 - `GET /api/novels/{novel_id}/proposal-sources?role=world`：作者可选的本书世界观任务，不含复核任务和绑定一次授权的来源。省略 role 时仍返回 writer 任务。

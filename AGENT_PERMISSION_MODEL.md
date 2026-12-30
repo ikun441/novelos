@@ -1,5 +1,9 @@
 # NovelOS Agent 权限模型
 
+## 跨作品移植不继承权限
+
+v31 的本书档案只携带名称、岗位、描述和失败策略。全局档案转匿名占位，不读取其私有配置。恢复后档案为禁用状态，清空能力、会话参考、密钥引用、模型、头像和记忆。工作流节点内的作者指令属于作品内容，不是权限。运行仍须在本书重新指定有权限的档案。
+
 ## 仅授权创建一条人物或世界设定提案
 
 世界观任务的 `create_character_proposal` 须同时持有 `read_characters` 和 `read_character_psychology`；`create_world_proposal` 须持有 `read_world`。两者不相互授予，也不从正文提案推导。每次限本书已选、未归档且类别匹配的一个目标。引用章节另需 read_chapters 和本轮逐章确认。

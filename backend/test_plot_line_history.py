@@ -253,7 +253,7 @@ class PlotLineHistoryTests(unittest.TestCase):
 
     def test_json_and_zip_roundtrip_remap_deleted_line_and_node_history_ids(self):
         package = self.package_with_history()
-        self.assertEqual((package["version"], len(package["plot_line_versions"])), (30, 3))
+        self.assertEqual((package["version"], len(package["plot_line_versions"])), (31, 3))
         for options in ({"json": package}, {"content": build_archive(package), "headers": {"Content-Type": "application/zip"}}):
             with self.subTest(format="json" if "json" in options else "zip"):
                 preview = self.request("POST", "/api/backups/preview", **options)

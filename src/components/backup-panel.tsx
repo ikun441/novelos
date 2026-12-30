@@ -27,6 +27,13 @@ type BackupPreview = {
   decision_links: number;
   plot_levels: number;
   blueprints: number;
+  agent_profiles: number;
+  agent_name_conflicts: number;
+  agent_placeholders: number;
+  agent_teams: number;
+  agent_team_members: number;
+  workflows: number;
+  workflow_nodes: number;
   notes: number;
   same_title_count: number;
 };
@@ -50,6 +57,7 @@ export function BackupPanel({ novels, notify, onRestored }: {
 }) {
   const [novelId, setNovelId] = useState(novels[0]?.id || "");
   const [exportFormat, setExportFormat] = useState<ImportFormat>("json");
+  const [includeAgents, setIncludeAgents] = useState(true);
   const [fileName, setFileName] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<BackupPreview | null>(null);
@@ -64,7 +72,9 @@ export function BackupPanel({ novels, notify, onRestored }: {
     try {
       const isText = exportFormat === "markdown" || exportFormat === "txt";
       const endpoint = isText ? "export" : "backup";
-      const response = await fetch(`/api/novels/${encodeURIComponent(novelId)}/${endpoint}?format=${exportFormat}`, { cache: "no-store" });
+      const query = new URLSearchParams({ format: exportFormat });
+      if (!isText) query.set("include_agents", String(includeAgents));
+      const response = await fetch(`/api/novels/${encodeURIComponent(novelId)}/${endpoint}?${query}`, { cache: "no-store" });
       if (!response.ok) throw new Error(await responseError(response));
       const url = URL.createObjectURL(await response.blob());
       const safeTitle = (novels.find(novel => novel.id === novelId)?.title || "NovelOS").replace(/[\/:*?"<>|]/g, "_");
@@ -138,7 +148,9 @@ export function BackupPanel({ novels, notify, onRestored }: {
       });
       if (!response.ok) throw new Error(await responseError(response));
       await onRestored();
-      notify("作品已恢复为书架中的新副本。");
+      notify(preview.agent_profiles || preview.agent_placeholders
+        ? "作品已恢复为新副本。导入的 Agent 已禁用，请在 Agent 档案中复核后启用。"
+        : "作品已恢复为书架中的新副本。");
       setFile(null);
       setFileName("");
       setPreview(null);
@@ -151,9 +163,19 @@ export function BackupPanel({ novels, notify, onRestored }: {
 
   return <div className="backup-panel">
     <section className="backup-section">
-      <div className="backup-section-heading"><Download size={18}/><div><strong>导出作品</strong><p>JSON 和 ZIP 含分卷、章节与历史、人物和世界设定、剧情、节点等级及私有备注和历史、实验分支与修订、灵感、研究资料及引文、创作决策与证据摘录，以及整书蓝图的创意、草稿和正式框架。不含模型配置、Agent 分工与档案、任务、提案原件、报告或工作流。请妥善保管备份。</p></div></div>
+      <div className="backup-section-heading"><Download size={18}/><div><strong>导出作品</strong>
+        {exportFormat === "json" || exportFormat === "zip" ? <>
+          <p>JSON 和 ZIP 作品包 v31 含分卷、章节与历史、人物与世界设定、剧情和私有备注、实验分支与修订、灵感、研究资料及引文、创作决策与证据摘录、整书蓝图。</p>
+          <p>{includeAgents ? "含工作流节点提示词。全局 Agent 仅留匿名占位。分享前请检查文本。" : "仅导出创作资料，不包含 Agent、团队或工作流定义。"}</p>
+          <p>不含头像、系统指令、行为偏好、模型与 API 配置、密钥、权限、记忆、会话、运行记录、提案原件或报告。</p>
+        </> : <p>Markdown 和 TXT 仅导出作品正文。要保留本书设置、团队和工作流，请选择 JSON 或 ZIP。</p>}
+      </div></div>
       <GlassSelect label="选择作品" value={novelId || null} onValueChange={value => setNovelId(value || "")} disabled={!novels.length} options={novels.map(novel => ({ value: novel.id, label: `${novel.title}${novel.archived ? " · 已归档" : ""}` }))} className="novel-glass-select" />
       <GlassSelect label="文件格式" value={exportFormat} onValueChange={value => value && setExportFormat(value as ImportFormat)} options={[{ value: "json", label: "JSON 作品包" }, { value: "zip", label: "ZIP 作品包" }, { value: "markdown", label: "Markdown 正文" }, { value: "txt", label: "TXT 正文" }]} className="novel-glass-select" />
+      {(exportFormat === "json" || exportFormat === "zip") && <label className="backup-agent-toggle">
+        <input type="checkbox" disabled={busy} checked={includeAgents} onChange={event => setIncludeAgents(event.target.checked)} />
+        包含本书 Agent 基本资料、团队分工和工作流
+      </label>}
       <button type="button" className="outline-button" disabled={busy || !novelId} onClick={() => void download()}>{busy ? <Loader2 size={14} className="spin"/> : exportFormat === "zip" ? <FileArchive size={14}/> : exportFormat === "markdown" || exportFormat === "txt" ? <FileText size={14}/> : <FileJson size={14}/>}下载文件</button>
       {!novels.length && <p>创建作品后即可导出。</p>}
     </section>
@@ -173,6 +195,13 @@ export function BackupPanel({ novels, notify, onRestored }: {
         {preview.decision_records > 0 && <span>{preview.decision_records} 条创作决策 · {preview.decision_links} 个关联，原提案和任务仅保留归档引用</span>}
         {preview.plot_levels > 0 && <span>{preview.plot_levels} 个剧情节点等级，保留本书的名称、顺序和样式</span>}
         {preview.blueprints > 0 && <span>{preview.blueprints} 份整书蓝图，保留草稿、审阅结果和正式框架。恢复后需重新分配 Agent 才能生成。</span>}
+        {(preview.agent_profiles > 0 || preview.agent_placeholders > 0) && <>
+          <span>{preview.agent_profiles} 份本书 Agent 档案 · {preview.agent_teams} 个团队 · 成员共 {preview.agent_team_members} 人次</span>
+          {preview.agent_name_conflicts > 0 && <span>包内有 {preview.agent_name_conflicts} 组同名档案。将分别新建档案，保留各自的分工。</span>}
+          {preview.agent_placeholders > 0 && <span>另有 {preview.agent_placeholders} 个全局 Agent 引用将转为本书的匿名占位，请重新分配或配置。</span>}
+          <p>所有导入档案均禁用，不匹配本机同名档案，不授予权限。请在 Agent 档案中填写系统指令，复核模型、权限及分工后再启用。</p>
+        </>}
+        {preview.workflows > 0 && <span>{preview.workflows} 个工作流 · {preview.workflow_nodes} 个节点。仅恢复定义，不自动运行。请先核对节点提示词和档案绑定。</span>}
         {preview.same_title_count > 0 && <p role="status">书架中已有 {preview.same_title_count} 本同名作品；导入仍会创建独立副本。</p>}
         <button type="button" className="outline-button" disabled={busy} onClick={() => void restore()}>{busy ? <Loader2 size={14} className="spin"/> : <ArchiveRestore size={14}/>}确认恢复为新副本</button>
       </div>}

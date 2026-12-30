@@ -409,7 +409,7 @@ class EntityProposalTests(fixture.TaskMemoryFixture):
                 options = {"content": downloaded.content, "headers": {"content-type": "application/" + kind}}
                 with patch.object(main, "DATABASE", path):
                     preview = self.client.post("/api/backups/preview", **options).raise_for_status().json()
-                    self.assertEqual((preview["version"], preview["decision_records"], preview["decision_links"]), (30, 2, 4))
+                    self.assertEqual((preview["version"], preview["decision_records"], preview["decision_links"]), (31, 2, 4))
                     restored = self.client.post("/api/backups/restore", **options).raise_for_status().json()
                     root = "/api/novels/" + restored["id"]
                     copied = self.client.get(root + "/backup").raise_for_status().json()

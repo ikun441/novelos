@@ -77,6 +77,10 @@ def _record(item: BlueprintAdoptionItem) -> EntityCreate | PlotLineCreate:
         raise ValueError("不支持的人物分类。")
     fields = item.fields
     profile = {field: fields[label] for label, field in _PROFILE_FIELDS.items() if label in fields}
+    if "role" in profile:
+        profile["identity"] = profile["role"]
+    if "external_goal" in profile:
+        profile["core_goal"] = profile["external_goal"]
     return EntityCreate(
         name=item.name, kind=item.kind, content=item.content, status="待确认",
         character_profile=CharacterProfile.model_validate(profile),

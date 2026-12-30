@@ -56,6 +56,8 @@ def counts(connection):
 
 
 class BranchBackupTests(unittest.TestCase):
+    template: Path
+
     @classmethod
     def setUpClass(cls):
         directory = tempfile.TemporaryDirectory()
@@ -145,7 +147,7 @@ class BranchBackupTests(unittest.TestCase):
             ])
 
     def database_rows(self, novel_id):
-        result = {}
+        result: dict[str, list[dict]] = {}
         with database_connection(self.path) as connection:
             for table, fields in (("story_branches", ("edges",)), ("story_branch_versions", ("items", "targets"))):
                 rows = connection.execute(f"SELECT * FROM {table} WHERE novel_id=?", (novel_id,))
@@ -170,7 +172,7 @@ class BranchBackupTests(unittest.TestCase):
     def assert_copy(self, original, restored):
         base = f"/api/novels/{restored['id']}"
         result = self.read(base + "/backup")
-        self.assertEqual(result["version"], 30)
+        self.assertEqual(result["version"], 31)
         mapping = {self.novel["id"]: restored["id"]}
         labels = (("chapters", "title"), ("entities", "name"), ("plot_nodes", "title"), ("story_branches", "name"))
         for field, label in labels:
@@ -202,7 +204,12 @@ class BranchBackupTests(unittest.TestCase):
         self.assertCountEqual(result["story_branch_versions"], expected_history)
         with database_connection(self.path) as connection:
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
-            for table in ("analysis_reports", "agent_profiles", "runs"):
+            profile, = connection.execute(
+                "SELECT id,enabled,capabilities_json FROM agent_profiles WHERE novel_id=?", (restored["id"],),
+            )
+            self.assertNotEqual(profile["id"], "test-agent")
+            self.assertEqual((profile["enabled"], profile["capabilities_json"]), (0, "[]"))
+            for table in ("analysis_reports", "runs"):
                 self.assertEqual(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 1)
             for action in ("backup.restored", "backup.exported"):
                 details = json.loads(connection.execute(
@@ -230,14 +237,14 @@ class BranchBackupTests(unittest.TestCase):
         self.assertEqual({row["action"] for row in expected["story_branch_versions"]},
                          {"created", "edited", "merged", "rebased", "forked"})
         official = self.read(self.base), self.read(self.base + "/plot-graph")
-        seen_ids = set()
+        seen_ids: set[str] = set()
         for backup_format in ("json", "zip"):
             with self.subTest(backup_format=backup_format):
                 response = self.client.get(self.base + "/backup", params={"format": backup_format}).raise_for_status()
                 if backup_format == "zip":
                     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
                         manifest = json.loads(archive.read("manifest.json"))
-                        self.assertEqual(manifest["project_version"], 30)
+                        self.assertEqual(manifest["project_version"], 31)
                         package = json.loads(archive.read("project.json"))
                         chapters = [name for name in archive.namelist() if name.startswith("chapters/")]
                         self.assertEqual(len(chapters), len(package["chapters"]))
@@ -250,20 +257,21 @@ class BranchBackupTests(unittest.TestCase):
                 else:
                     package = response.json()
                     options = {"json": package}
-                self.assertEqual(package["version"], 30)
+                self.assertEqual(package["version"], 31)
                 for field in BRANCH_FIELDS:
                     self.assertCountEqual(package[field], expected[field])
                 encoded = json.dumps(package, ensure_ascii=False)
                 for private in (other["id"], foreign["id"], "他书独有分支正文", "禁止打包"):
                     self.assertNotIn(private, encoded)
-                for field in ("analysis_reports", "reports", "agent_profiles", "agent_providers",
+                self.assertEqual([agent["name"] for agent in package["agent_profiles"]], ["测试角色"])
+                for field in ("analysis_reports", "reports", "agent_providers",
                               "settings", "runs", "tasks"):
                     self.assertNotIn(field, package)
                 with database_connection(self.path) as connection:
                     before = counts(connection)
                     preview = self.client.post("/api/backups/preview", **options).raise_for_status().json()
                     self.assertEqual(counts(connection), before)
-                self.assertEqual(preview["version"], 30)
+                self.assertEqual(preview["version"], 31)
                 self.assertEqual((preview["restore_mode"], preview["same_title_count"]), ("new_copy", 2))
                 self.assertEqual((preview["story_branches"], preview["story_branch_versions"]), (2, 6))
                 self.assertNotIn("仅分支可见", json.dumps(preview, ensure_ascii=False))
@@ -419,11 +427,11 @@ class BranchBackupTests(unittest.TestCase):
 
     def test_v23_requires_arrays_and_blocks_downgrade_even_in_repacked_zip(self):
         empty = self.read(self.base + "/backup")
-        self.assertEqual(empty["version"], 30)
+        self.assertEqual(empty["version"], 31)
         for field in BRANCH_FIELDS:
             self.assertEqual(empty[field], [])
             self.assert_invalid({key: value for key, value in empty.items() if key != field})
-            for invalid in (None, {}, "[]"):
+            for invalid in (None, dict[str, str](), "[]"):
                 self.assert_invalid(empty | {field: invalid})
         self.populate()
         package = self.read(self.base + "/backup")
@@ -593,7 +601,7 @@ class BranchBackupTests(unittest.TestCase):
 
     def test_missing_branch_migration_blocks_v23_but_not_v22(self):
         package = self.read(self.base + "/backup")
-        self.assertEqual(package["version"], 30)
+        self.assertEqual(package["version"], 31)
         legacy = {key: value for key, value in package.items() if key not in BRANCH_FIELDS} | {"version": 22}
         with database_connection(self.path) as connection:
             connection.execute("DROP TABLE story_branch_versions")

@@ -5,7 +5,7 @@ import json
 import re
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.models import Chapter, Entity, Novel, Run
@@ -22,8 +22,13 @@ from backend.app.repositories.writing import record_values
 from backend.app.schemas.writing import CharacterStateSuggestionProposal
 
 STATE_SUGGESTION_PATTERN = re.compile(
-    r"```novelos-state-proposal\s*(\{.*?\})\s*```", re.DOTALL
+    r"```novelos?-state-proposal\s*(\{.*?\})\s*```", re.DOTALL
 )
+REFERENCE_KINDS = {
+    "location_entity_id": ("地理", "地点", "区域", "城市", "国家"),
+    "faction_entity_id": ("阵营", "组织", "势力"),
+    "recent_event_entity_id": ("事件", "剧情事件", "剧情节点"),
+}
 
 
 class CharacterRepository:
@@ -45,12 +50,16 @@ class CharacterRepository:
             raise HTTPException(404, "作品不存在，或已被删除。")
         return novel
 
-    def _check_entity(self, novel_id: str, entity_id: str | None) -> None:
+    def _check_entity(
+        self, novel_id: str, entity_id: str | None, field: str | None = None, *, previous: str | None = None,
+    ) -> None:
         if entity_id is None:
             return
         entity = self.session.get(Entity, entity_id)
         if entity is None or entity.novel_id != novel_id:
             raise HTTPException(422, "人物关联的设定必须属于当前作品。")
+        if field and previous != entity_id and entity.kind not in REFERENCE_KINDS[field]:
+            raise HTTPException(422, "关联类型不匹配，请选择" + "、".join(REFERENCE_KINDS[field]) + "。")
 
     def _check_chapter(self, novel_id: str, chapter_id: str | None) -> None:
         if chapter_id is None:
@@ -107,9 +116,9 @@ class CharacterRepository:
             return None
         character = self.get_character(character_id)
         changes = proposal.changes.model_dump(mode="json", exclude_unset=True)
-        for field in ("location_entity_id", "faction_entity_id", "recent_event_entity_id"):
+        for field in REFERENCE_KINDS:
             if field in changes:
-                self._check_entity(character.novel_id, changes[field])
+                self._check_entity(character.novel_id, changes[field], field)
         for field in ("trigger_chapter_id", "next_appearance_chapter_id"):
             if field in changes:
                 self._check_chapter(character.novel_id, changes[field])
@@ -233,8 +242,8 @@ class CharacterRepository:
         revision = current.revision if current else 0
         if revision != payload["revision"]:
             raise HTTPException(409, "人物当前状态已在其他窗口更新，请重新加载后再保存。")
-        for field in ("location_entity_id", "faction_entity_id", "recent_event_entity_id"):
-            self._check_entity(character.novel_id, payload.get(field))
+        for field in REFERENCE_KINDS:
+            self._check_entity(character.novel_id, payload.get(field), field, previous=getattr(current, field, None))
         for field in ("trigger_chapter_id", "next_appearance_chapter_id", "chapter_id"):
             self._check_chapter(character.novel_id, payload.get(field))
         stamp = self.now()
@@ -357,6 +366,13 @@ class CharacterRepository:
             )
         raise HTTPException(422, "不支持恢复此人物领域版本。")
 
+    def _next_restored_revision(self, record_type: str, record_id: str) -> int:
+        latest = self.session.scalar(select(func.max(CharacterDomainVersion.revision)).where(
+            CharacterDomainVersion.record_type == record_type,
+            CharacterDomainVersion.record_id == record_id,
+        ))
+        return (latest or 0) + 1
+
     def list_knowledge(self, character_id: str) -> list[dict]:
         self.get_character(character_id)
         rows = self.session.scalars(select(CharacterKnowledge).where(
@@ -418,7 +434,7 @@ class CharacterRepository:
             raise HTTPException(404, "认知记录版本不存在，或不属于当前人物。")
         self._check_knowledge_refs(character.novel_id, snapshot)
         stamp = self.now()
-        revision = max(int(snapshot.get("revision", 1)) + 1, 1)
+        revision = self._next_restored_revision("knowledge", record_id)
         record = CharacterKnowledge(
             id=record_id,
             character_id=character_id,
@@ -457,7 +473,7 @@ class CharacterRepository:
     def create_appearance(self, character_id: str, payload: dict) -> dict:
         character = self.get_character(character_id)
         self._check_chapter(character.novel_id, payload.get("chapter_id"))
-        self._check_entity(character.novel_id, payload.get("event_entity_id"))
+        self._check_entity(character.novel_id, payload.get("event_entity_id"), "recent_event_entity_id")
         stamp = self.now()
         record = CharacterAppearance(
             id=self.identifier("character-appearance"), character_id=character_id,
@@ -475,7 +491,9 @@ class CharacterRepository:
             raise HTTPException(409, "出场记录已在其他窗口更新，请重新加载后再保存。")
         character = self.get_character(record.character_id)
         self._check_chapter(character.novel_id, payload.get("chapter_id"))
-        self._check_entity(character.novel_id, payload.get("event_entity_id"))
+        self._check_entity(
+            character.novel_id, payload.get("event_entity_id"), "recent_event_entity_id", previous=record.event_entity_id,
+        )
         next_revision = record.revision + 1
         result = self.session.execute(update(CharacterAppearance).where(
             CharacterAppearance.id == item_id, CharacterAppearance.revision == record.revision
@@ -505,9 +523,9 @@ class CharacterRepository:
         if snapshot.get("character_id") != character_id:
             raise HTTPException(404, "出场记录版本不存在，或不属于当前人物。")
         self._check_chapter(character.novel_id, snapshot.get("chapter_id"))
-        self._check_entity(character.novel_id, snapshot.get("event_entity_id"))
+        self._check_entity(character.novel_id, snapshot.get("event_entity_id"), "recent_event_entity_id")
         stamp = self.now()
-        revision = max(int(snapshot.get("revision", 1)) + 1, 1)
+        revision = self._next_restored_revision("appearance", record_id)
         record = CharacterAppearance(
             id=record_id,
             character_id=character_id,
@@ -559,7 +577,7 @@ class CharacterRepository:
         right = self.get_character(payload["right_character_id"])
         if left.novel_id != novel_id or right.novel_id != novel_id:
             raise HTTPException(422, "关系双方必须属于当前作品。")
-        self._check_entity(novel_id, payload.get("event_entity_id"))
+        self._check_entity(novel_id, payload.get("event_entity_id"), "recent_event_entity_id")
         stamp = self.now()
         record = CharacterRelationship(
             id=self.identifier("character-relationship"), novel_id=novel_id,
@@ -576,7 +594,9 @@ class CharacterRepository:
         record = self._relationship(relationship_id)
         if record.revision != payload["revision"]:
             raise HTTPException(409, "人物关系已在其他窗口更新，请重新加载后再保存。")
-        self._check_entity(record.novel_id, payload.get("event_entity_id"))
+        self._check_entity(
+            record.novel_id, payload.get("event_entity_id"), "recent_event_entity_id", previous=record.event_entity_id,
+        )
         next_revision = record.revision + 1
         result = self.session.execute(update(CharacterRelationship).where(
             CharacterRelationship.id == relationship_id, CharacterRelationship.revision == record.revision
@@ -609,9 +629,9 @@ class CharacterRepository:
         right = self.get_character(right_id)
         if left.novel_id != novel_id or right.novel_id != novel_id or left.id == right.id:
             raise HTTPException(422, "人物关系版本的双方必须属于同一作品且不能是同一人物。")
-        self._check_entity(novel_id, snapshot.get("event_entity_id"))
+        self._check_entity(novel_id, snapshot.get("event_entity_id"), "recent_event_entity_id")
         stamp = self.now()
-        revision = max(int(snapshot.get("revision", 1)) + 1, 1)
+        revision = self._next_restored_revision("relationship", record_id)
         record = CharacterRelationship(
             id=record_id,
             novel_id=novel_id,

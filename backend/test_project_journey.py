@@ -568,6 +568,7 @@ class ProjectJourneyTests(unittest.TestCase):
             "world_maps": 1, "world_map_versions": 1, "story_events": 2, "story_timelines": 1,
             "plot_nodes": 4, "plot_lines": 3, "plot_node_lines": 6, "plot_node_references": 8,
             "plot_edges": 4, "plot_node_versions": 5, "plot_edge_versions": 1, "foreshadowings": 1,
+            "agent_profiles": 4, "agent_teams": 1, "agent_placeholders": 0, "workflows": 0,
         }
         with self.application("source"):
             self.assert_database()
@@ -575,7 +576,7 @@ class ProjectJourneyTests(unittest.TestCase):
             root, edge, hero = self.assert_project(novel_id, PROJECT["title"])
             exports = {kind: self.download(novel_id, kind) for kind in ("json", "zip")}
             project = json.loads(exports["json"])
-            self.assert_fields(project, format="novelos-project-backup", version=30)
+            self.assert_fields(project, format="novelos-project-backup", version=31)
             self.assert_fields(project["novel"], id=novel_id, title=PROJECT["title"])
             self.check_archive(exports["zip"], project)
             for excluded in (other_id, OTHER_TITLE, "另一位测绘员", "仅用于离线分工", "profiles_json", "grants_json"):
@@ -595,7 +596,7 @@ class ProjectJourneyTests(unittest.TestCase):
                 self.assert_database()
                 options = {"content": raw, "headers": {"Content-Type": "application/" + kind}}
                 preview = self.request("POST", "/backups/preview", **options)
-                self.assert_fields(preview, **counts, title=PROJECT["title"], version=30, same_title_count=0,
+                self.assert_fields(preview, **counts, title=PROJECT["title"], version=31, same_title_count=0,
                                    same_title_projects=[], restore_mode="new_copy")
                 self.assert_database()
                 restored = self.request("POST", "/backups/restore", 201, **options)
@@ -616,7 +617,14 @@ class ProjectJourneyTests(unittest.TestCase):
                 self.assertTrue(draft["published"]["modules"]["chapters"].startswith("作者分章："))
                 self.request("POST", f"{book}/blueprints/{draft['id']}/generate", 409,
                              json={"revision": draft["revision"], "confirm_run": True})
-                self.assertEqual(self.get("/agent-studio/teams", novel_id=copy_id), [])
+                team, = self.get("/agent-studio/teams", novel_id=copy_id)
+                self.assert_fields(team, name="测绘组", novel_id=copy_id)
+                leader, *members = team["members"]
+                self.assertEqual(leader["profile_id"], team["leader_profile_id"])
+                self.assertEqual([member["depends_on"] for member in members], [[leader["profile_id"]]] * 3)
+                profiles = self.get("/agent-studio/agents", novel_id=copy_id)
+                self.assertCountEqual([member["profile_id"] for member in team["members"]], [p["id"] for p in profiles])
+                self.assertFalse(any(p["enabled"] or p["capabilities"] or p["session_memory_enabled"] for p in profiles))
                 imported, = self.get("/audit-events", novel_id=copy_id)
                 self.assert_fields(imported, action="backup.restored", target_id=copy_id)
                 copy_root, copy_edge, copy_hero = self.assert_project(copy_id, restored["title"])

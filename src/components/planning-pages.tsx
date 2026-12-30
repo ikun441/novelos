@@ -17,7 +17,6 @@ import {
   Layers,
   Lightbulb,
   Map,
-  MoreHorizontal,
   Network,
   RefreshCw,
   Plus,
@@ -50,6 +49,18 @@ import { NovelAudit } from "@/components/novel-audit";
 import { WorkflowDesigner } from "@/components/workflow-designer";
 import { WorkflowRuns } from "@/components/workflow-runs";
 import { CharacterProfilePanel } from "@/components/character-profile-panel";
+import { CharacterStoryPanel, CharacterEventPicker } from "@/components/character-story-panel";
+import { CharacterHistory, StateContext } from "@/components/character-history";
+import {
+  baziPillars, characterError, characterFromEntity, characterPayload, characterSections, characterUpdate, createCharacter,
+  jungFunctions, missingProfileFields, oceanTraits,
+  type Character, type CharacterSection, type CharacterAnalysisReport, type CharacterAppearanceRecord,
+  type CharacterDomainVersion, type CharacterKnowledgeRecord, type CharacterRelationshipRecord,
+  type CharacterStateRecord, type CharacterStateSuggestion, type CharacterStateVariable, type CharacterWorkspaceData,
+  type BaziPillarKey, type ElementKey, type JungFunctionKey, type OceanTraitKey,
+} from "@/lib/character-workspace";
+import { eventKinds, factionKinds, placeKinds, statePresets } from "@/lib/character-story";
+import "./character-workspace.css";
 import { WorldMapPage } from "@/components/world-map-page";
 import { PlotGraphWorkspace } from "@/components/plot-graph-workspace";
 import { StoryTimelineWorkspace } from "@/components/story-timeline-workspace";
@@ -79,43 +90,6 @@ type PlanningPageProps = {
   novelTitle: string;
   onSelectNovel: (novelId: string) => void;
   onNotify: (message: string) => void;
-};
-
-type JungFunctionKey = "Ni" | "Ne" | "Si" | "Se" | "Ti" | "Te" | "Fi" | "Fe";
-type BaziPillarKey = "year" | "month" | "day" | "hour";
-type ElementKey = "木" | "火" | "土" | "金" | "水";
-type OceanTraitKey = "openness" | "conscientiousness" | "extraversion" | "agreeableness" | "neuroticism";
-type CharacterProfile = import("@/lib/api").CharacterProfile;
-
-type Character = {
-  id: string;
-  persisted: boolean;
-  revision: number;
-  updatedAt: string;
-  relationshipCount: number;
-  name: string;
-  role: string;
-  tone: string;
-  detail: string;
-  initials: string;
-  profile: CharacterProfile;
-  bazi: {
-    birthDate: string;
-    birthTime: string;
-    calendar: "公历" | "农历" | "未注明";
-    timeZone: string;
-    pillars: Record<BaziPillarKey, { stem: string; branch: string; tenGod: string }>;
-    elements: Record<ElementKey, string>;
-    notes: string;
-  };
-  jung: {
-    functions: Record<JungFunctionKey, { strength: string; evidence: string }>;
-    preference: string;
-    notes: string;
-  };
-  ocean: {
-    [Key in OceanTraitKey]: { score: string; description: string; behavior: string; evidence: string; chapter_id: string };
-  } & { notes: string };
 };
 
 type AgentModelParameters = {
@@ -211,270 +185,6 @@ type AgentProfileDraft = Omit<AgentProfile, "id" | "avatar_url" | "revision" | "
   revision?: number;
 };
 
-type CharacterStateVariable = { key: string; label: string; value_type: "text" | "number" | "boolean"; value: string };
-type CharacterStateRecord = {
-  location_entity_id: string | null;
-  story_time: string;
-  trigger_chapter_id: string | null;
-  faction_entity_id: string | null;
-  action: string;
-  goal: string;
-  mental_state: string;
-  recent_event_entity_id: string | null;
-  next_appearance_chapter_id: string | null;
-  variables: CharacterStateVariable[];
-  revision: number;
-  updated_at: string | null;
-};
-type CharacterKnowledgeRecord = {
-  id: string;
-  character_id: string;
-  title: string;
-  description: string;
-  awareness: "known" | "unknown" | "suspected";
-  certainty: number;
-  target_type: "entity" | "chapter" | null;
-  target_id: string | null;
-  source_chapter_id: string | null;
-  story_time: string;
-  reason: string;
-  revision: number;
-  created_at: string;
-  updated_at: string;
-};
-type CharacterAppearanceRecord = {
-  id: string;
-  character_id: string;
-  chapter_id: string | null;
-  event_entity_id: string | null;
-  story_time: string;
-  appearance_type: "actual" | "planned";
-  role_in_scene: string;
-  summary: string;
-  revision: number;
-  created_at: string;
-  updated_at: string;
-};
-type CharacterRelationshipRecord = {
-  id: string;
-  novel_id: string;
-  left_character_id: string;
-  right_character_id: string;
-  left_name: string;
-  right_name: string;
-  relation_type: string;
-  strength: number;
-  is_public: boolean;
-  left_perception: string;
-  right_perception: string;
-  start_story_time: string;
-  end_story_time: string;
-  change_reason: string;
-  event_entity_id: string | null;
-  status: "active" | "historical";
-  revision: number;
-  created_at: string;
-  updated_at: string;
-};
-type CharacterDomainVersion = {
-  id: string;
-  record_id: string;
-  record_type: "state" | "knowledge" | "appearance" | "relationship";
-  revision: number;
-  snapshot: Record<string, unknown>;
-  reason: string;
-  created_at: string;
-};
-type CharacterStateSuggestion = {
-  id: string;
-  character_id: string;
-  run_id: string;
-  base_revision: number;
-  changes: Partial<CharacterStateRecord>;
-  reason: string;
-  evidence: string;
-  status: "pending" | "accepted" | "dismissed";
-  applied_revision: number | null;
-  created_at: string;
-  updated_at: string;
-};
-type CharacterWorkspaceData = {
-  state: CharacterStateRecord;
-  state_suggestions?: CharacterStateSuggestion[];
-  knowledge: CharacterKnowledgeRecord[];
-  appearances: CharacterAppearanceRecord[];
-  relationships: CharacterRelationshipRecord[];
-  history: CharacterDomainVersion[];
-  reports: CharacterAnalysisReport[];
-};
-type CharacterAnalysisReport = {
-  id: string;
-  character_id: string | null;
-  mode: "local" | "model";
-  status: string;
-  prompt: string;
-  created_at: string;
-  updated_at: string;
-  tasks: { id: string; role: string; status: string; output: string; error: string | null }[];
-};
-
-const jungFunctions: { key: JungFunctionKey; name: string; description: string }[] = [
-  { key: "Ni", name: "内倾直觉", description: "在内在意象中整合潜在意义与走向。" },
-  { key: "Ne", name: "外倾直觉", description: "从外部线索发散联想，探索多种可能。" },
-  { key: "Si", name: "内倾感觉", description: "依照记忆与细节感受当下的变化。" },
-  { key: "Se", name: "外倾感觉", description: "关注眼前环境，并即时回应具体变化。" },
-  { key: "Ti", name: "内倾思考", description: "以内部逻辑检验概念是否自洽。" },
-  { key: "Te", name: "外倾思考", description: "借助外部标准组织任务与结果。" },
-  { key: "Fi", name: "内倾情感", description: "依据个人价值判断选择与承诺。" },
-  { key: "Fe", name: "外倾情感", description: "留意关系氛围与他人的情绪需要。" },
-];
-
-const baziPillars: { key: BaziPillarKey; label: string }[] = [
-  { key: "year", label: "年柱" },
-  { key: "month", label: "月柱" },
-  { key: "day", label: "日柱" },
-  { key: "hour", label: "时柱" },
-];
-
-const oceanTraits: { key: OceanTraitKey; code: string; name: string; description: string }[] = [
-  { key: "openness", code: "O", name: "开放性", description: "对新经验、想象与变化的接纳方式。" },
-  { key: "conscientiousness", code: "C", name: "尽责性", description: "计划、坚持与自我管理的表现。" },
-  { key: "extraversion", code: "E", name: "外向性", description: "从社交互动与外部刺激中获取能量的倾向。" },
-  { key: "agreeableness", code: "A", name: "宜人性", description: "合作、信任与照顾他人的倾向。" },
-  { key: "neuroticism", code: "N", name: "情绪敏感度", description: "面对压力与不确定性时的情绪反应强度。" },
-];
-
-function emptyOceanProfile(): Character["ocean"] {
-  return {
-    openness: { score: "", description: "", behavior: "", evidence: "", chapter_id: "" },
-    conscientiousness: { score: "", description: "", behavior: "", evidence: "", chapter_id: "" },
-    extraversion: { score: "", description: "", behavior: "", evidence: "", chapter_id: "" },
-    agreeableness: { score: "", description: "", behavior: "", evidence: "", chapter_id: "" },
-    neuroticism: { score: "", description: "", behavior: "", evidence: "", chapter_id: "" },
-    notes: "",
-  };
-}
-
-function emptyCharacterProfile(): CharacterProfile {
-  return { role: "人物", tone: "violet", aliases: [], appearance: "", age: "", gender: "", occupation: "", origin: "", family: "", growth: "", personality: "", arc: "", external_goal: "", core_desire: "", fear: "", secret: "", abilities: "", weaknesses: "", inner_conflict: "", core_contradiction: "", representative_voice: "", known: "", unknown: "", ending: "", notes: "", custom_fields: {} };
-}
-
-function createCharacter(
-  id: string,
-  name: string,
-  role: string,
-  tone: string,
-  detail: string,
-  initials: string,
-): Character {
-  return {
-    id,
-    persisted: false,
-    revision: 1,
-    updatedAt: "",
-    relationshipCount: 0,
-    name,
-    role,
-    tone,
-    detail,
-    initials,
-    profile: { ...emptyCharacterProfile(), role, tone: tone as "violet" | "green" | "sand" | "rose" },
-    bazi: {
-      birthDate: "",
-      birthTime: "",
-      calendar: "未注明",
-      timeZone: "",
-      pillars: {
-        year: { stem: "", branch: "", tenGod: "" },
-        month: { stem: "", branch: "", tenGod: "" },
-        day: { stem: "", branch: "", tenGod: "" },
-        hour: { stem: "", branch: "", tenGod: "" },
-      },
-      elements: { 木: "", 火: "", 土: "", 金: "", 水: "" },
-      notes: "",
-    },
-    jung: {
-      functions: {
-        Ni: { strength: "", evidence: "" },
-        Ne: { strength: "", evidence: "" },
-        Si: { strength: "", evidence: "" },
-        Se: { strength: "", evidence: "" },
-        Ti: { strength: "", evidence: "" },
-        Te: { strength: "", evidence: "" },
-        Fi: { strength: "", evidence: "" },
-        Fe: { strength: "", evidence: "" },
-      },
-      preference: "",
-      notes: "",
-    },
-    ocean: emptyOceanProfile(),
-  };
-}
-
-function characterFromEntity(entity: Entity): Character {
-  const profile = { ...emptyCharacterProfile(), ...entity.character_profile };
-  const jung = entity.jung ?? {
-    functions: Object.fromEntries(jungFunctions.map(({ key }) => [key, { strength: null, evidence: "" }])) as unknown as Character["jung"]["functions"],
-    preference: "", notes: "",
-  };
-  const ocean = entity.ocean;
-  return {
-    id: entity.id, persisted: true, revision: entity.revision, updatedAt: entity.updated_at, relationshipCount: (entity.relationships ?? []).length, name: entity.name, role: profile.role, tone: profile.tone, profile,
-    detail: entity.content, initials: entity.name.slice(0, 1) || "人",
-    bazi: entity.bazi ? {
-      birthDate: entity.bazi.birthDate, birthTime: entity.bazi.birthTime, calendar: entity.bazi.calendar, timeZone: entity.bazi.timeZone,
-      pillars: entity.bazi.pillars, elements: Object.fromEntries((Object.keys(entity.bazi.elements) as ElementKey[]).map((key) => [key, entity.bazi!.elements[key] == null ? "" : String(entity.bazi!.elements[key])])) as Character["bazi"]["elements"], notes: entity.bazi.notes,
-    } : createCharacter("default", "", "", "violet", "", "").bazi,
-    jung: {
-      functions: Object.fromEntries(jungFunctions.map(({ key }) => [key, {
-        strength: jung.functions[key]?.strength == null ? "" : String(jung.functions[key].strength),
-        evidence: jung.functions[key]?.evidence ?? "",
-      }])) as Character["jung"]["functions"],
-      preference: jung.preference, notes: jung.notes,
-    },
-    ocean: {
-      ...Object.fromEntries(oceanTraits.map(({ key }) => [key, {
-        score: ocean?.[key]?.score == null ? "" : String(ocean[key].score),
-        description: ocean?.[key]?.description ?? "",
-        behavior: ocean?.[key]?.behavior ?? "",
-        evidence: ocean?.[key]?.evidence ?? "",
-        chapter_id: ocean?.[key]?.chapter_id ?? "",
-      }])) as Pick<Character["ocean"], OceanTraitKey>,
-      notes: ocean?.notes ?? "",
-    },
-  };
-}
-
-function characterPayload(character: Character) {
-  return {
-    name: character.name, kind: "角色", content: character.detail,
-    character_profile: {
-      ...character.profile, role: character.role, tone: character.tone,
-    },
-    jung: {
-      functions: Object.fromEntries(jungFunctions.map(({ key }) => [key, {
-        strength: character.jung.functions[key].strength === "" ? null : Number(character.jung.functions[key].strength),
-        evidence: character.jung.functions[key].evidence,
-      }])),
-      preference: character.jung.preference, notes: character.jung.notes,
-    },
-    bazi: {
-      ...character.bazi,
-      elements: Object.fromEntries((Object.keys(character.bazi.elements) as ElementKey[]).map((key) => [key, character.bazi.elements[key].trim() === "" ? null : Number(character.bazi.elements[key])])),
-    },
-    ocean: {
-      ...Object.fromEntries(oceanTraits.map(({ key }) => [key, {
-        score: character.ocean[key].score.trim() === "" ? null : Number(character.ocean[key].score),
-        description: character.ocean[key].description,
-        behavior: character.ocean[key].behavior,
-        evidence: character.ocean[key].evidence,
-        chapter_id: character.ocean[key].chapter_id || null,
-      }])),
-      notes: character.ocean.notes,
-    },
-  };
-}
-
 export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelectNovel, onNotify, navigationGuard, onMerged, initialProposalId }: PlanningPageProps) {
   const common = { novelTitle, onNotify };
   const localGuard = useRef<(() => boolean) | null>(null);
@@ -482,7 +192,7 @@ export function PlanningPage({ view, novels, notes, novelId, novelTitle, onSelec
   let page: React.ReactNode;
   switch (view) {
     case "characters":
-      page = <CharactersPage key={novelId} {...common} novelId={novelId} />;
+      page = <CharactersPage key={novelId} {...common} novelId={novelId} guard={guard} />;
       break;
     case "map":
       page = <WorldMapPage key={novelId} {...common} novelId={novelId} />;
@@ -585,12 +295,26 @@ function Surface({ children, className = "" }: { children: React.ReactNode; clas
   return <section className={`planning-surface ${className}`}>{children}</section>;
 }
 
-function CharactersPage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProps, "novelTitle" | "onNotify" | "novelId">) {
+type CharacterGuard = React.RefObject<(() => boolean) | null>;
+
+function useCharacterGuard(guard: CharacterGuard, dirty: boolean, busy: boolean) {
+  useEffect(() => {
+    const canLeave = () => !busy && (!dirty || window.confirm("放弃当前分区未保存的记录？"));
+    guard.current = canLeave;
+    return () => { if (guard.current === canLeave) guard.current = null; };
+  }, [guard, dirty, busy]);
+}
+
+function CharactersPage({ novelTitle, novelId, onNotify, guard }: Pick<PlanningPageProps, "novelTitle" | "onNotify" | "novelId"> & { guard: CharacterGuard }) {
   const [characters, setCharacters] = useState<Character[]>([]);
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [worldEntities, setWorldEntities] = useState<Entity[]>([]);
   const [selectedId, setSelectedId] = useState("");
-  const [tab, setTab] = useState("档案");
+  const [tab, setTab] = useState<CharacterSection>("基础档案");
+  const [model, setModel] = useState<"荣格八维" | "大五人格">("荣格八维");
+  const [analysisFocus, setAnalysisFocus] = useState<"all" | "psychology" | "state_suggestion">("all");
+  const sectionGuard = useRef<(() => boolean) | null>(null);
+  const currentGroup = characterSections.find(group => group.items.some(item => item === tab)) ?? characterSections[0];
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -598,15 +322,56 @@ function CharactersPage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProp
   const [loadError, setLoadError] = useState("");
   const notifyRef = useRef(onNotify);
   const selected = characters.find((character) => character.id === selectedId) ?? characters[0];
-  const visible = characters.filter((character) => `${character.name} ${character.role}`.includes(query));
-  const profileCompletion = selected ? [
-    selected.profile.aliases.length > 0, selected.profile.appearance, selected.profile.age,
-    selected.profile.gender, selected.profile.occupation, selected.profile.origin,
-    selected.profile.family, selected.profile.growth, selected.profile.personality,
-    selected.profile.core_desire, selected.profile.fear, selected.profile.secret,
-    selected.profile.abilities, selected.profile.weaknesses, selected.profile.ending, selected.profile.notes,
-  ].filter(Boolean).length : 0;
-  const missingProfileFields = selected ? Math.max(0, 16 - profileCompletion) + [selected.profile.arc, selected.profile.external_goal, selected.profile.inner_conflict, selected.profile.known, selected.profile.unknown].filter((value) => !value.trim()).length : 0;
+  const visible = characters.filter(({ name, role, profile }) =>
+    [name, role, profile.identity, profile.occupation, ...profile.aliases].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const missingCount = selected ? missingProfileFields(selected) : 0;
+  const source = worldEntities.find(item => item.id === selectedId);
+  const profileDirty = Boolean(editing && selected && (!source || JSON.stringify(selected) !== JSON.stringify(characterFromEntity(source))));
+  const { workspace, loadError: workspaceError, reload } = useCharacterWorkspace(selectedId, Boolean(selected?.persisted), selected?.revision);
+  const currentWorkspace = workspace?.character.id === selectedId ? workspace : null;
+  const runningReport = currentWorkspace?.reports.find(report => ["queued", "running"].includes(report.status));
+  useEffect(() => {
+    if (!runningReport || tab === "Agent 分析报告") return;
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) void reload().catch(() => undefined);
+    }, 2000);
+    return () => { active = false; clearTimeout(timer); };
+  }, [runningReport, tab, reload]);
+  const validation = editing && selected ? characterError(selected, source) : "";
+  const canLeaveCharacter = useCallback(() => !saving && sectionGuard.current?.() !== false
+    && (!profileDirty || window.confirm("放弃此人物未保存的档案修改？")), [profileDirty, saving]);
+  useEffect(() => {
+    guard.current = canLeaveCharacter;
+    return () => { if (guard.current === canLeaveCharacter) guard.current = null; };
+  }, [guard, canLeaveCharacter]);
+  function navigate(next: CharacterSection) {
+    if (next === tab || saving) return;
+    const stateTabs = ["当前剧情状态", "动态心理状态"];
+    const sameState = stateTabs.includes(next) && stateTabs.includes(tab);
+    if (!sameState && sectionGuard.current?.() === false) return;
+    setTab(next);
+  }
+  function discardProfile() {
+    if (source) setCharacters(items => items.map(item => item.id === source.id ? characterFromEntity(source) : item));
+    else {
+      setCharacters(items => items.filter(item => item.id !== selectedId));
+      setSelectedId(characters.find(item => item.id !== selectedId)?.id ?? "");
+    }
+    setEditing(false);
+  }
+  function selectCharacter(id: string) {
+    if (selectedId === id || !canLeaveCharacter()) return;
+    if (editing) discardProfile();
+    setSelectedId(id);
+  }
+  function applySaved(saved: Entity, previousId: string) {
+    setCharacters(items => items.map(item => item.id === previousId ? characterFromEntity(saved) : item));
+    setWorldEntities(items => items.some(item => item.id === saved.id)
+      ? items.map(item => item.id === saved.id ? saved : item) : [...items, saved]);
+    setSelectedId(saved.id);
+    setEditing(false);
+  }
   const lastUpdated = selected?.updatedAt ? new Date(selected.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "尚无保存记录";
 
   useEffect(() => { notifyRef.current = onNotify; }, [onNotify]);
@@ -619,6 +384,7 @@ function CharactersPage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProp
     setChapters([]);
     setWorldEntities([]);
     setSelectedId("");
+    if (!novelId) { setLoading(false); return; }
     void api<NovelDetail>(`/novels/${novelId}`).then((detail) => {
       if (!active) return;
       const loaded = detail.entities.filter((entity) => entity.kind === "角色").map(characterFromEntity);
@@ -673,7 +439,7 @@ function CharactersPage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProp
       : item));
   }
 
-  function updateJungFunction(key: JungFunctionKey, field: "strength" | "evidence", value: string) {
+  function updateJungFunction(key: JungFunctionKey, field: keyof Character["jung"]["functions"][JungFunctionKey], value: string) {
     setEditing(true);
     setCharacters((items) => items.map((item) => item.id === selectedId
       ? { ...item, jung: { ...item.jung, functions: { ...item.jung.functions, [key]: { ...item.jung.functions[key], [field]: value } } } }
@@ -693,6 +459,10 @@ function CharactersPage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProp
   }
 
   function addCharacter() {
+    if (!canLeaveCharacter()) return;
+    if (editing) discardProfile();
+    setQuery("");
+    setTab("基础档案");
     const id = `draft-${Date.now()}`;
     setCharacters((items) => [...items, createCharacter(id, "未命名人物", "待补充身份", "violet", "为这个人物写下第一条设定。", "新")]);
     setSelectedId(id);
@@ -700,34 +470,32 @@ function CharactersPage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProp
   }
 
   async function saveCharacter() {
-    if (!selected) return;
+    if (!selected || saving || validation) return;
     setSaving(true);
     try {
-      const saved = selected.persisted
-        ? await api<Entity>(`/entities/${selected.id}`, { method: "PUT", body: JSON.stringify({ ...characterPayload(selected), revision: selected.revision }) })
+      if (selected.persisted && !source) throw new Error("请先重新读取人物档案。");
+      const saved = source && selected.persisted
+        ? await api<Entity>(`/entities/${selected.id}`, { method: "PUT", body: JSON.stringify(characterUpdate(selected, source)) })
         : await api<Entity>(`/novels/${novelId}/entities`, { method: "POST", body: JSON.stringify(characterPayload(selected)) });
-      const next = characterFromEntity(saved);
-      setCharacters((items) => items.map((item) => item.id === selected.id ? next : item));
-      setSelectedId(next.id);
-      setEditing(false);
+      applySaved(saved, selected.id);
       onNotify("人物档案已保存。");
     } catch (error) {
       onNotify(error instanceof Error ? error.message : "人物档案保存失败。");
     } finally { setSaving(false); }
   }
 
-  async function restoreOcean(ocean: OceanProfile | null) {
-    if (!selected?.persisted || saving || editing) return;
+  async function restoreProfile(fields: Partial<Pick<Entity, "name" | "content" | "character_profile" | "jung" | "bazi" | "ocean">>, label: string) {
+    if (!selected?.persisted || saving || editing || !window.confirm("恢复此版本的" + label + "？当前内容将存入历史。")) return;
     setSaving(true);
     try {
       const saved = await api<Entity>("/entities/" + selected.id, {
         method: "PUT",
-        body: JSON.stringify({ name: selected.name, kind: "角色", content: selected.detail, revision: selected.revision, ocean }),
+        body: JSON.stringify({ name: selected.name, kind: "角色", content: selected.detail, revision: selected.revision, ...fields }),
       });
-      setCharacters((items) => items.map((item) => item.id === saved.id ? characterFromEntity(saved) : item));
-      onNotify("大五人格记录已恢复，其他人物档案保持原值。");
+      applySaved(saved, selected.id);
+      onNotify(label + "已恢复，其他资料保持原值。");
     } catch (error) {
-      onNotify(error instanceof Error ? error.message : "大五人格恢复失败。");
+      onNotify(error instanceof Error ? error.message : label + "恢复失败。");
     } finally { setSaving(false); }
   }
 
@@ -738,18 +506,18 @@ function CharactersPage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProp
         eyebrow="CHARACTER STUDIO · 人物工作台"
         title="让人物有自己的来处与去向"
         description={`《${novelTitle}》的人物档案、心理线索、状态变化与关系视图。`}
-        action={<CreateButton onClick={addCharacter}>新增人物</CreateButton>}
+        action={<CreateButton disabled={!novelId || saving || loading || Boolean(loadError)} onClick={addCharacter}>新增人物</CreateButton>}
       />
       <div className="planning-metrics">
         <Metric label="人物档案" value={`${characters.length} 位`} icon={<Users size={16} />} />
-        <Metric label="已记录关系" value={`${characters.reduce((count, character) => count + character.relationshipCount, 0)} 条`} icon={<Network size={16} />} />
-        <Metric label="待补档案" value={`${missingProfileFields} 项`} icon={<Activity size={16} />} />
+        <Metric label="当前人物关系" value={currentWorkspace ? `${currentWorkspace.relationships.length} 条` : "—"} icon={<Network size={16} />} />
+        <Metric label="待补档案" value={`${missingCount} 项`} icon={<Activity size={16} />} />
         <Metric label="最近更新" value={lastUpdated} icon={<Clock3 size={16} />} />
       </div>
       <div className="character-layout">
         <Surface className="character-roster">
-          <div className="planning-panel-title"><div><span className="planning-eyebrow">CAST</span><h2>人物名册</h2></div><button className="planning-icon-button" aria-label="更多名册选项"><MoreHorizontal size={17} /></button></div>
-          <label className="planning-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索人物或身份" /></label>
+          <div className="planning-panel-title"><div><span className="planning-eyebrow">CAST</span><h2>人物名册</h2></div><span className="planning-chip">{visible.length} 位</span></div>
+          <label className="planning-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="姓名、别名、身份或职业" /></label>
           <div className="character-list">
             {loading ? <div className="planning-empty">正在加载《{novelTitle}》的人物档案…</div> : loadError ? <div className="planning-empty">{loadError}</div> : visible.length === 0 ? <div className="planning-empty">{characters.length ? "没有匹配的人物。" : "这本书还没有人物，新增人物即可开始记录。"}</div> : (
               <GlassTabs<string>
@@ -757,7 +525,7 @@ function CharactersPage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProp
                 orientation="vertical"
                 size="sm"
                 value={visible.some((character) => character.id === selectedId) ? selectedId : null}
-                onValueChange={(id) => { setSelectedId(id); setEditing(false); }}
+                onValueChange={selectCharacter}
                 className="character-roster-glass workbench-glass-tabs"
                 highlightClassName="workbench-glass-highlight"
                 options={visible.map((character) => ({
@@ -775,36 +543,53 @@ function CharactersPage({ novelTitle, novelId, onNotify }: Pick<PlanningPageProp
             <div className={`character-avatar character-avatar-large avatar-${selected.tone}`}>{selected.initials}</div>
             <div className="character-hero-copy">
               <span className="planning-eyebrow">{selected.role}</span>
-              {editing ? <input className="planning-title-input" value={selected.name} onChange={(event) => updateCharacter("name", event.target.value)} aria-label="人物姓名" /> : <h2>{selected.name}</h2>}
-              {editing ? <label className="character-form-field"><span>人物简介</span><textarea rows={3} value={selected.detail} onChange={(event) => updateCharacter("detail", event.target.value)} placeholder="记录人物的核心描述" /></label> : <p>{selected.detail || "尚未填写人物简介。"}</p>}
+              {editing ? <input className="planning-title-input" disabled={saving} maxLength={80} value={selected.name} onChange={(event) => updateCharacter("name", event.target.value)} aria-label="人物姓名" /> : <h2>{selected.name}</h2>}
+              {editing ? <label className="character-form-field"><span>人物简介</span><textarea rows={3} maxLength={20000} disabled={saving} value={selected.detail} onChange={(event) => updateCharacter("detail", event.target.value)} placeholder="记录人物的核心描述" /></label> : <p>{selected.detail || "尚未填写人物简介。"}</p>}
               <div className="character-tags"><span>《{novelTitle}》</span><span>{selected.persisted ? `版本 ${selected.revision}` : "未保存草稿"}</span></div>
             </div>
-            <button className="planning-secondary" disabled={saving} onClick={() => editing ? void saveCharacter() : setEditing(true)}>{editing ? <><Check size={14} />{saving ? "保存中…" : "保存档案"}</> : <><UserRound size={14} />编辑档案</>}</button>
+            {editing && <button className="planning-secondary" disabled={saving} onClick={discardProfile}>取消编辑</button>}
+            <button className="planning-secondary" disabled={saving || Boolean(validation)} onClick={() => editing ? void saveCharacter() : setEditing(true)}>{editing ? <><Check size={14} />{saving ? "保存中…" : "保存档案"}</> : <><UserRound size={14} />编辑档案</>}</button>
           </Surface>
-          <GlassTabs<string> aria-label="人物档案分区" value={tab} onValueChange={setTab} options={[{ value: "档案", label: "档案" }, { value: "荣格八维", label: "荣格八维" }, { value: "大五人格", label: "大五人格" }, { value: "生辰八字", label: "生辰八字" }, { value: "状态", label: "状态时间线" }, { value: "认知与出场", label: "认知与出场" }, { value: "关系", label: "关系网络" }, { value: "Agent报告", label: "Agent 报告" }]} className="planning-tabs" size="sm" />
-          <div key={`${selected.id}-${tab}`} className="workbench-pane-enter">
-          {tab === "档案" && <CharacterProfilePanel key={selected.id} profile={selected.profile} editing={editing} onUpdate={updateProfile} />}
-          {tab === "荣格八维" && (
-            <JungPanel
-              character={selected}
-              onUpdateFunction={updateJungFunction}
-              onUpdateField={updateJung}
-              onRequestAnalysis={() => setTab("Agent报告")}
-            />
-          )}
-          {tab === "大五人格" && <PsychologyPanel key={`character-ocean-${selected.id}`} character={selected} chapters={chapters} editing={editing} saving={saving} onUpdateTrait={updateOceanTrait} onUpdateNotes={updateOceanNotes} onRestore={restoreOcean} />}
-          {tab === "生辰八字" && (
-            <BaziPanel
-              character={selected}
-              onUpdateField={updateBazi}
-              onUpdatePillar={updateBaziPillar}
-              onUpdateElement={updateBaziElement}
-            />
-          )}
-          {tab === "状态" && <CharacterTimeline key={selected.id} characterId={selected.id} enabled={selected.persisted} chapters={chapters} entities={worldEntities} onNotify={onNotify} />}
-          {tab === "认知与出场" && <CharacterKnowledgePanel key={selected.id} characterId={selected.id} enabled={selected.persisted} chapters={chapters} entities={worldEntities} onNotify={onNotify} />}
-          {tab === "关系" && <RelationshipPanel key={selected.id} novelId={novelId} characterId={selected.id} selectedName={selected.name} characters={characters} entities={worldEntities} enabled={selected.persisted} onNotify={onNotify} />}
-          {tab === "Agent报告" && <CharacterReportsPanel key={selected.id} characterId={selected.id} enabled={selected.persisted} onNotify={onNotify} />}
+          {validation && <p role="alert" className="character-state-suggestion-error">{validation}</p>}
+          <GlassTabs<string> aria-label="人物档案分区" value={currentGroup.group} options={characterSections.map(({ group }) => ({ value: group, label: group }))}
+            onValueChange={group => navigate(characterSections.find(item => item.group === group)?.items[0] ?? "基础档案")} className="planning-tabs cast-groups" size="sm" />
+          <GlassTabs<CharacterSection> aria-label={currentGroup.group} value={tab} onValueChange={navigate}
+            options={currentGroup.items.map(item => ({ value: item, label: item }))} className="planning-tabs cast-sections" size="sm" />
+          <div key={selected.id} className="workbench-pane-enter cast-section">
+            <fieldset disabled={saving} className="cast-profile">
+              {(tab === "基础档案" || tab === "外貌与身份" || tab === "人物弧光") &&
+                <CharacterProfilePanel key={tab + String(editing)} section={tab} profile={selected.profile} editing={editing} onUpdate={updateProfile} />}
+              {tab === "心理建模" && <>
+                <GlassTabs<"荣格八维" | "大五人格"> aria-label="心理建模方法" value={model} onValueChange={setModel}
+                  options={["荣格八维", "大五人格"].map(value => ({ value: value as typeof model, label: value }))} className="planning-tabs" size="sm" />
+                {model === "荣格八维" ? <JungPanel character={selected} onUpdateFunction={updateJungFunction} onUpdateField={updateJung}
+                  onRequestAnalysis={() => { setAnalysisFocus("psychology"); navigate("Agent 分析报告"); }} />
+                  : <PsychologyPanel character={selected} chapters={chapters} editing={editing} saving={saving}
+                    onUpdateTrait={updateOceanTrait} onUpdateNotes={updateOceanNotes} onRestore={ocean => restoreProfile({ ocean }, "大五人格")} />}
+                <button className="planning-secondary" onClick={() => navigate("历史修改记录")}>查看心理模型历史</button>
+              </>}
+              {tab === "生辰八字" && <BaziPanel character={selected} onUpdateField={updateBazi} onUpdatePillar={updateBaziPillar} onUpdateElement={updateBaziElement} />}
+            </fieldset>
+            {!["基础档案", "外貌与身份", "人物弧光", "心理建模", "生辰八字"].includes(tab) && (!currentWorkspace ?
+              <Surface><p className="planning-empty">{!selected.persisted ? "请先保存人物档案，再建立关联或查看记录。" : workspaceError || "正在读取人物资料…"}</p>
+                {workspaceError && <button className="planning-secondary" onClick={() => void reload().catch(error => onNotify(error.message))}>重试</button>}
+              </Surface> : <>
+                {(tab === "当前剧情状态" || tab === "动态心理状态") && <CharacterTimeline characterId={selected.id}
+                  workspace={currentWorkspace} reload={reload} guard={sectionGuard} psychology={tab === "动态心理状态"}
+                  chapters={chapters} entities={worldEntities} onNotify={onNotify} navigate={navigate}
+                  requestSuggestion={() => { setAnalysisFocus("state_suggestion"); navigate("Agent 分析报告"); }} />}
+                {(tab === "出场记录" || tab === "人物知识边界") && <CharacterKnowledgePanel key={tab} section={tab}
+                  characterId={selected.id} workspace={currentWorkspace} reload={reload} guard={sectionGuard} chapters={chapters} entities={worldEntities} onNotify={onNotify} />}
+                {tab === "人物关系网络" && <RelationshipPanel novelId={novelId} characterId={selected.id} selectedName={selected.name}
+                  characters={characters} entities={worldEntities} workspace={currentWorkspace} reload={reload} guard={sectionGuard} onNotify={onNotify} />}
+                {tab === "Agent 分析报告" && <CharacterReportsPanel characterId={selected.id} workspace={currentWorkspace} reload={reload}
+                  guard={sectionGuard} initialFocus={analysisFocus} dirty={profileDirty} onNotify={onNotify} />}
+                {(tab === "参与的剧情节点" || tab === "人物时间线" || tab === "相关章节") &&
+                  <CharacterStoryPanel key={tab} workspace={currentWorkspace} chapters={chapters} entities={worldEntities} section={tab} navigate={navigate} onNotify={onNotify}
+                    onAnchor={item => setWorldEntities(values => values.some(entity => entity.id === item.id) ? values : [...values, item])} />}
+                {tab === "历史修改记录" && <CharacterHistory workspace={currentWorkspace} chapters={chapters} entities={worldEntities}
+                  locked={editing || saving} onRestore={restoreProfile} navigate={navigate} />}
+              </>)}
           </div>
         </div> : <Surface className="planning-empty character-empty-state">{loading ? "正在载入人物工作台…" : loadError || "还没有人物档案。新增人物后即可填写档案、荣格八维与生辰八字。"}</Surface>}
       </div>
@@ -819,7 +604,7 @@ function JungPanel({
   onRequestAnalysis,
 }: {
   character: Character;
-  onUpdateFunction: (key: JungFunctionKey, field: "strength" | "evidence", value: string) => void;
+  onUpdateFunction: (key: JungFunctionKey, field: keyof Character["jung"]["functions"][JungFunctionKey], value: string) => void;
   onUpdateField: <Field extends "preference" | "notes">(field: Field, value: Character["jung"][Field]) => void;
   onRequestAnalysis: () => void;
 }) {
@@ -847,10 +632,13 @@ function JungPanel({
                 <span className="jung-strength-input"><input type="number" min="0" max="100" step="1" inputMode="numeric" aria-label={`${key} ${name}创作强度`} placeholder="未填写" value={strength} onChange={(event) => onUpdateFunction(key, "strength", event.target.value)} /><small>/ 100</small></span>
               </label>
               <div className="planning-progress jung-strength-bar"><span style={{ width: `${width}%` }} /></div>
-              <label className="character-form-field">
-                <span>行为证据</span>
-                <textarea aria-label={`${key} ${name}行为证据`} rows={2} placeholder="记录关联情节、对白或动作" value={character.jung.functions[key].evidence} onChange={(event) => onUpdateFunction(key, "evidence", event.target.value)} />
-              </label>
+              {(["description", "preference", "evidence", "notes"] as const).map(field => {
+                const label = { description: "功能描述", preference: "认知偏好", evidence: "行为证据", notes: "作者备注" }[field];
+                return <label className="character-form-field" key={field}><span>{label}</span>
+                  <textarea aria-label={key + " " + name + label} rows={2} maxLength={field === "description" || field === "preference" ? 1000 : 2000}
+                    value={character.jung.functions[key][field]} placeholder={field === "evidence" ? "记录关联情节、对白或动作" : "尚未填写"}
+                    onChange={event => onUpdateFunction(key, field, event.target.value)} /></label>;
+              })}
             </Surface>
           );
         })}
@@ -858,14 +646,14 @@ function JungPanel({
       <div className="jung-notes-grid">
         <Surface>
           <div className="planning-panel-title"><div><span className="planning-eyebrow">AUTHOR MODEL</span><h3>认知偏好与作者备注</h3></div><FileText size={17} /></div>
-          <label className="character-form-field"><span>认知偏好</span><input value={character.jung.preference} onChange={(event) => onUpdateField("preference", event.target.value)} placeholder="例如：倾向先观察整体走向，再核对具体细节" /></label>
-          <label className="character-form-field"><span>作者备注</span><textarea rows={3} value={character.jung.notes} onChange={(event) => onUpdateField("notes", event.target.value)} placeholder="记录人物塑造假设与后续调整方向" /></label>
+          <label className="character-form-field"><span>认知偏好</span><input maxLength={2000} value={character.jung.preference} onChange={(event) => onUpdateField("preference", event.target.value)} placeholder="例如：倾向先观察整体走向，再核对具体细节" /></label>
+          <label className="character-form-field"><span>作者备注</span><textarea rows={3} maxLength={6000} value={character.jung.notes} onChange={(event) => onUpdateField("notes", event.target.value)} placeholder="记录人物塑造假设与后续调整方向" /></label>
         </Surface>
         <Surface className="jung-agent-panel">
           <div className="planning-panel-title"><div><span className="planning-eyebrow">AGENT REVIEW</span><h3>文本分析建议</h3></div><Sparkles size={17} /></div>
           <p>可根据人物对白与行为线索提出八维分析建议，结果需由作者确认后再采用。</p>
           <button className="planning-secondary" onClick={onRequestAnalysis}><Sparkles size={14} />请求 Agent 分析</button>
-          <small>分析、版本记录与提案审批将在后续阶段接入。</small>
+          <small>先保存资料，再到报告区确认生成。仅分析已保存的资料。</small>
         </Surface>
       </div>
     </div>
@@ -880,18 +668,19 @@ function BaziPanel({ character, onUpdateField, onUpdatePillar, onUpdateElement }
 }) {
   return (
     <div className="character-model-page bazi-page">
-      <div className="bazi-notice"><AlertCircle size={16} /><span>传统文化创作资料，与心理模型分开保存。当前原型不自动换算历法或排盘，请按设定手动填写并核对。</span></div>
+      <div className="bazi-notice"><AlertCircle size={16} /><span>传统文化创作资料，与心理模型分开保存。手动记录，不推算历法或排盘。未知时刻与时区可留空。</span></div>
       <Surface>
         <div className="planning-panel-title"><div><span className="planning-eyebrow">BIRTH DETAILS</span><h3>出生信息</h3></div><CalendarDays size={17} /></div>
         <div className="character-field-grid">
-          <label className="character-form-field"><span>出生日期</span><input type="date" value={character.bazi.birthDate} onChange={(event) => onUpdateField("birthDate", event.target.value)} /></label>
+          <label className="character-form-field"><span>出生日期</span><input type={character.bazi.calendar === "公历" ? "date" : "text"} maxLength={10} placeholder="YYYY-MM-DD" value={character.bazi.birthDate} onChange={(event) => onUpdateField("birthDate", event.target.value)} /></label>
           <label className="character-form-field"><span>出生时间</span><input type="time" value={character.bazi.birthTime} onChange={(event) => onUpdateField("birthTime", event.target.value)} /></label>
           <GlassSelect label="历法" value={character.bazi.calendar} onValueChange={value => value && onUpdateField("calendar", value as Character["bazi"]["calendar"])} options={["未注明", "公历", "农历"].map(value => ({ value, label: value }))} className="novel-glass-select character-form-field" />
-          <label className="character-form-field"><span>时区</span><input value={character.bazi.timeZone} onChange={(event) => onUpdateField("timeZone", event.target.value)} placeholder="例如 Asia/Shanghai 或 UTC+08:00" /></label>
+          <label className="character-form-field"><span>时区</span><input maxLength={80} value={character.bazi.timeZone} onChange={(event) => onUpdateField("timeZone", event.target.value)} placeholder="例如 Asia/Shanghai 或 UTC+08:00" /></label>
         </div>
       </Surface>
       <Surface>
         <div className="planning-panel-title"><div><span className="planning-eyebrow">FOUR PILLARS</span><h3>四柱与十神</h3></div><span className="planning-chip">作者手动录入</span></div>
+        <datalist id="cast-ten-gods">{["比肩", "劫财", "食神", "伤官", "偏财", "正财", "七杀", "正官", "偏印", "正印", "日主"].map(value => <option key={value} value={value} />)}</datalist>
         <div className="bazi-pillar-list">
           <div className="bazi-pillar-head"><span>柱位</span><span>天干</span><span>地支</span><span>十神</span></div>
           {baziPillars.map(({ key, label }) => (
@@ -899,7 +688,7 @@ function BaziPanel({ character, onUpdateField, onUpdatePillar, onUpdateElement }
               <strong>{label}</strong>
               <input maxLength={1} aria-label={`${label}天干`} value={character.bazi.pillars[key].stem} onChange={(event) => onUpdatePillar(key, "stem", event.target.value)} placeholder="—" />
               <input maxLength={1} aria-label={`${label}地支`} value={character.bazi.pillars[key].branch} onChange={(event) => onUpdatePillar(key, "branch", event.target.value)} placeholder="—" />
-              <input aria-label={`${label}十神`} value={character.bazi.pillars[key].tenGod} onChange={(event) => onUpdatePillar(key, "tenGod", event.target.value)} placeholder="待填写" />
+              <input list="cast-ten-gods" maxLength={20} aria-label={`${label}十神`} value={character.bazi.pillars[key].tenGod} onChange={(event) => onUpdatePillar(key, "tenGod", event.target.value)} placeholder="待填写" />
             </div>
           ))}
         </div>
@@ -909,14 +698,14 @@ function BaziPanel({ character, onUpdateField, onUpdatePillar, onUpdateElement }
           <div className="planning-panel-title"><div><span className="planning-eyebrow">FIVE ELEMENTS</span><h3>五行记录</h3></div><Globe2 size={17} /></div>
           <div className="bazi-elements-grid">
             {(Object.keys(character.bazi.elements) as ElementKey[]).map((element) => (
-              <label className={`bazi-element-field element-${element}`} key={element}><span>{element}</span><input type="number" min="0" step="1" inputMode="numeric" aria-label={`${element}元素记录`} value={character.bazi.elements[element]} onChange={(event) => onUpdateElement(element, event.target.value)} placeholder="—" /></label>
+              <label className={`bazi-element-field element-${element}`} key={element}><span>{element}</span><input type="number" min="0" max="1000" step="1" inputMode="numeric" aria-label={`${element}元素记录`} value={character.bazi.elements[element]} onChange={(event) => onUpdateElement(element, event.target.value)} placeholder="—" /></label>
             ))}
           </div>
           <small className="character-field-hint">按作者设定记录，不会从出生日期自动推算。</small>
         </Surface>
         <Surface>
           <div className="planning-panel-title"><div><span className="planning-eyebrow">AUTHOR NOTES</span><h3>命理设定备注</h3></div><FileText size={17} /></div>
-          <label className="character-form-field"><span>备注</span><textarea rows={4} value={character.bazi.notes} onChange={(event) => onUpdateField("notes", event.target.value)} placeholder="补充排盘来源、设定依据或故事中的表现" /></label>
+          <label className="character-form-field"><span>备注</span><textarea rows={4} maxLength={6000} value={character.bazi.notes} onChange={(event) => onUpdateField("notes", event.target.value)} placeholder="补充排盘来源、设定依据或故事中的表现" /></label>
         </Surface>
       </div>
     </div>
@@ -968,7 +757,7 @@ function PsychologyPanel({ character, chapters, editing, saving, onUpdateTrait, 
             <label className="character-form-field"><span>人物特征描述</span><textarea aria-label={trait.name + "描述"} rows={2} maxLength={1000} value={record.description} onChange={(event) => onUpdateTrait(trait.key, "description", event.target.value)} placeholder="这个维度如何塑造人物" /></label>
             <label className="character-form-field"><span>行为表现</span><textarea aria-label={trait.name + "行为表现"} rows={2} maxLength={2000} value={record.behavior} onChange={(event) => onUpdateTrait(trait.key, "behavior", event.target.value)} placeholder="人物通常会怎样行动" /></label>
             <label className="character-form-field"><span>具体证据</span><textarea aria-label={trait.name + "证据"} rows={2} maxLength={2000} value={record.evidence} onChange={(event) => onUpdateTrait(trait.key, "evidence", event.target.value)} placeholder="记录具体对白、动作或情节" /></label>
-            <GlassSelect label={trait.name + "关联章节"} value={record.chapter_id || null} placeholder="暂不关联" onValueChange={value => onUpdateTrait(trait.key, "chapter_id", value || "")} options={chapters.map(chapter => ({ value: chapter.id, label: chapter.title }))} className="novel-glass-select character-form-field" />
+            <GlassSelect label={trait.name + "关联章节"} value={record.chapter_id || null} placeholder="暂不关联" onValueChange={value => onUpdateTrait(trait.key, "chapter_id", value || "")} options={[{ value: "", label: "取消关联" }, ...chapters.map(chapter => ({ value: chapter.id, label: chapter.title }))]} className="novel-glass-select character-form-field" />
           </> : <>
             <div className="character-profile-fields">
               <label className="character-form-field"><span>人物特征描述</span><p>{record.description || "尚未记录"}</p></label>
@@ -995,26 +784,38 @@ function PsychologyPanel({ character, chapters, editing, saving, onUpdateTrait, 
   </div>;
 }
 
-function useCharacterWorkspace(characterId: string, enabled: boolean) {
+type DomainProps = {
+  characterId: string;
+  workspace: CharacterWorkspaceData;
+  reload: () => Promise<CharacterWorkspaceData>;
+  guard: CharacterGuard;
+  onNotify: (message: string) => void;
+};
+
+function useCharacterWorkspace(characterId: string, enabled: boolean, revision?: number) {
   const [workspace, setWorkspace] = useState<CharacterWorkspaceData | null>(null);
   const [loadError, setLoadError] = useState("");
+  const serial = useRef(0);
   const reload = useCallback(async () => {
-    const result = await api<CharacterWorkspaceData>(`/characters/${characterId}/workspace`);
-    setWorkspace(result);
-    setLoadError("");
-    return result;
+    const request = ++serial.current;
+    try {
+      const result = await api<CharacterWorkspaceData>(`/characters/${characterId}/workspace`);
+      if (request === serial.current) {
+        setWorkspace(result);
+        setLoadError("");
+      }
+      return result;
+    } catch (error) {
+      if (request === serial.current) setLoadError(error instanceof Error ? error.message : "人物资料加载失败。");
+      throw error;
+    }
   }, [characterId]);
   useEffect(() => {
-    let active = true;
-    setWorkspace(null);
+    setWorkspace(current => enabled && current?.character.id === characterId ? current : null);
     setLoadError("");
-    if (enabled) void api<CharacterWorkspaceData>(`/characters/${characterId}/workspace`).then((result) => {
-      if (active) setWorkspace(result);
-    }).catch((error: unknown) => {
-      if (active) setLoadError(error instanceof Error ? error.message : "人物领域数据加载失败。");
-    });
-    return () => { active = false; };
-  }, [characterId, enabled]);
+    if (enabled) void reload().catch(() => undefined);
+    return () => { serial.current += 1; };
+  }, [characterId, enabled, reload, revision]);
   return { workspace, loadError, reload };
 }
 
@@ -1026,22 +827,21 @@ function CharacterFieldSelect({ label, value, options, onChange, disabled = fals
   return <GlassSelect label={label} value={value} onValueChange={(next) => onChange(next ?? "")} options={options} disabled={disabled} density="compact" className="novel-glass-select character-compact-select" />;
 }
 
-function CharacterTimeline({ characterId, enabled, chapters, entities, onNotify }: {
-  characterId: string; enabled: boolean; chapters: Chapter[]; entities: Entity[]; onNotify: (message: string) => void;
+function CharacterTimeline({ characterId, workspace, reload, guard, chapters, entities, onNotify, psychology, navigate, requestSuggestion }: DomainProps & {
+  chapters: Chapter[]; entities: Entity[]; psychology: boolean; navigate: (section: CharacterSection) => void; requestSuggestion: () => void;
 }) {
-  const { workspace, loadError, reload } = useCharacterWorkspace(characterId, enabled);
-  const [draft, setDraft] = useState<CharacterStateRecord | null>(null);
+  const [draft, setDraft] = useState<CharacterStateRecord>(workspace.state);
   const [stateReason, setStateReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [suggestionBusyId, setSuggestionBusyId] = useState<string | null>(null);
   const [suggestionError, setSuggestionError] = useState("");
   const [showAllHistory, setShowAllHistory] = useState(false);
-  useEffect(() => { if (workspace) setDraft(workspace.state); }, [workspace]);
   const chapterName = (id: string | null) => chapters.find((chapter) => chapter.id === id)?.title ?? "尚未关联";
-  const stateHistory = workspace?.history.filter((item) => item.record_type === "state") ?? [];
+  const stateHistory = workspace.history.filter((item) => item.record_type === "state");
   const pendingSuggestions = workspace?.state_suggestions?.filter((item) => item.status === "pending") ?? [];
-  const dirty = Boolean(draft && workspace && (JSON.stringify(draft) !== JSON.stringify(workspace.state) || stateReason.trim()));
-  const invalidVariables = draft?.variables.some((variable) => !variable.label.trim() || (variable.value_type === "number" && (!variable.value.trim() || !Number.isFinite(Number(variable.value)))));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(workspace.state) || Boolean(stateReason.trim());
+  useCharacterGuard(guard, dirty, saving || Boolean(suggestionBusyId));
+  const invalidVariables = draft.variables.some((variable) => !variable.label.trim() || variable.value.length > 500 || (variable.value_type === "number" && (!variable.value.trim() || !Number.isFinite(Number(variable.value)))));
   function updateVariable(index: number, changes: Partial<CharacterStateVariable>) {
     setDraft((current) => current ? { ...current, variables: current.variables.map((variable, variableIndex) => variableIndex === index ? { ...variable, ...changes } : variable) } : current);
   }
@@ -1050,7 +850,7 @@ function CharacterTimeline({ characterId, enabled, chapters, entities, onNotify 
     setSaving(true);
     try {
       await api<CharacterStateRecord>(`/characters/${characterId}/state`, { method: "PUT", body: JSON.stringify({ location_entity_id: draft.location_entity_id, story_time: draft.story_time, trigger_chapter_id: draft.trigger_chapter_id, faction_entity_id: draft.faction_entity_id, action: draft.action, goal: draft.goal, mental_state: draft.mental_state, recent_event_entity_id: draft.recent_event_entity_id, next_appearance_chapter_id: draft.next_appearance_chapter_id, variables: draft.variables, revision: draft.revision, reason: stateReason }) });
-      await reload();
+      setDraft((await reload()).state);
       setStateReason("");
       onNotify("人物当前状态与时间线已保存。");
     } catch (error) { onNotify(error instanceof Error ? error.message : "人物状态保存失败。"); } finally { setSaving(false); }
@@ -1060,7 +860,7 @@ function CharacterTimeline({ characterId, enabled, chapters, entities, onNotify 
     setSaving(true);
     try {
       await api(`/characters/${characterId}/history/${version.id}/restore`, { method: "POST", body: JSON.stringify({ revision: workspace.state.revision }) });
-      await reload();
+      setDraft((await reload()).state);
       onNotify(`已恢复人物状态第 ${version.revision} 版。`);
     } catch (error) { onNotify(error instanceof Error ? error.message : "人物状态恢复失败。"); } finally { setSaving(false); }
   }
@@ -1070,40 +870,43 @@ function CharacterTimeline({ characterId, enabled, chapters, entities, onNotify 
     setSuggestionError("");
     try {
       await api(`/characters/${characterId}/state-suggestions/${suggestion.id}/${action}`, { method: "POST" });
-      await reload();
+      setDraft((await reload()).state);
     } catch (error) {
       setSuggestionError(error instanceof Error ? error.message : "状态建议处理失败，请重试。");
     } finally {
       setSuggestionBusyId(null);
     }
   }
-  if (!enabled || !workspace || !draft) return <Surface className="character-state-loading"><p className="planning-empty">{!enabled ? "保存人物档案后，即可记录状态与章节时间线。" : loadError || "正在加载人物状态…"}</p></Surface>;
   const links = [
-    { field: "location_entity_id" as const, label: "所在地点", icon: Map, options: entities.filter((entity) => ["地点", "区域", "城市", "国家"].includes(entity.kind)).map((entity) => ({ value: entity.id, label: entity.name })) },
-    { field: "faction_entity_id" as const, label: "所属阵营", icon: Shield, options: entities.filter((entity) => ["阵营", "组织"].includes(entity.kind)).map((entity) => ({ value: entity.id, label: entity.name })) },
-    { field: "recent_event_entity_id" as const, label: "最近事件", icon: Activity, options: entities.filter((entity) => ["事件", "剧情节点"].includes(entity.kind)).map((entity) => ({ value: entity.id, label: entity.name })) },
+    { field: "location_entity_id" as const, label: "所在地点", icon: Map, options: entities.filter((entity) => placeKinds.includes(entity.kind)).map((entity) => ({ value: entity.id, label: entity.name })) },
+    { field: "faction_entity_id" as const, label: "所属阵营", icon: Shield, options: entities.filter((entity) => factionKinds.includes(entity.kind)).map((entity) => ({ value: entity.id, label: entity.name })) },
+    { field: "recent_event_entity_id" as const, label: "最近事件", icon: Activity, options: entities.filter((entity) => eventKinds.includes(entity.kind)).map((entity) => ({ value: entity.id, label: entity.name })) },
     { field: "next_appearance_chapter_id" as const, label: "预计出场", icon: CalendarDays, options: chapters.map((chapter) => ({ value: chapter.id, label: chapter.title })) },
   ];
-  return <div className="character-state-workspace">
+  return <div className="character-state-workspace" data-psychology={psychology || undefined}>
     <Surface className="character-state-editor">
       <div className="planning-panel-title">
-        <div><span className="planning-eyebrow">CURRENT STATE</span><h3>当前剧情状态</h3></div>
+        <div><span className="planning-eyebrow">CURRENT STATE</span><h3>{psychology ? "动态心理状态" : "当前剧情状态"}</h3></div>
         <div className="character-state-save-actions">
           <span className={`character-state-save-status${dirty ? " is-dirty" : ""}`} role="status">{saving ? "正在保存" : dirty ? "有未保存更改" : workspace.state.revision ? `已保存 · v${workspace.state.revision}` : "尚未记录"}</span>
           {dirty && <button className="planning-secondary" disabled={saving} onClick={() => { setDraft(workspace.state); setStateReason(""); }}>撤销更改</button>}
-          <CreateButton size="sm" icon={<Check size={13} />} disabled={saving || !dirty || invalidVariables} onClick={() => void saveState()}>{saving ? "保存中…" : "保存状态"}</CreateButton>
+          <CreateButton size="sm" icon={<Check size={13} />} disabled={saving || Boolean(suggestionBusyId) || !dirty || invalidVariables} onClick={() => void saveState()}>{saving ? "保存中…" : "保存状态"}</CreateButton>
         </div>
       </div>
-      <fieldset className="character-state-fields" disabled={saving}>
-        <div className="character-state-links">{links.map(({ field, label, icon: Icon, options }) => <div className="character-state-link" data-empty={!draft[field] || undefined} key={field}>
+      {!psychology && <StateContext workspace={workspace} draft={draft} navigate={navigate} chapters={chapters} entities={entities} />}
+      <fieldset className="character-state-fields" disabled={saving || Boolean(suggestionBusyId)}>
+        <CharacterEventPicker workspace={workspace} chapters={chapters} entities={entities} disabled={saving}
+          onApply={anchors => setDraft({ ...draft, story_time: anchors.story_time || draft.story_time,
+            trigger_chapter_id: anchors.chapter_id ?? draft.trigger_chapter_id, recent_event_entity_id: anchors.event_entity_id ?? draft.recent_event_entity_id })} />
+        <div className="character-state-links">{links.filter(({ field }) => !psychology || field === "recent_event_entity_id").map(({ field, label, icon: Icon, options }) => <div className="character-state-link" data-empty={!draft[field] || undefined} key={field}>
           <span className="character-state-link-icon"><Icon size={13} /></span>
           <CharacterFieldSelect label={label} value={draft[field] ?? ""} disabled={saving} onChange={(value) => setDraft({ ...draft, [field]: value || null })} options={[{ value: "", label: "尚未关联" }, ...options]} />
         </div>)}</div>
         <div className="character-state-form">
           <label className="character-form-field"><span>故事时间</span><input maxLength={120} value={draft.story_time} onChange={(event) => setDraft({ ...draft, story_time: event.target.value })} placeholder="例如：入夜后，抵达旧港" /></label>
           <CharacterFieldSelect label="触发章节" value={draft.trigger_chapter_id ?? ""} disabled={saving} onChange={(value) => setDraft({ ...draft, trigger_chapter_id: value || null })} options={[{ value: "", label: "未关联章节" }, ...chapters.map((chapter) => ({ value: chapter.id, label: chapter.title }))]} />
-          <label className="character-form-field"><span>当前行动</span><input maxLength={1000} value={draft.action} onChange={(event) => setDraft({ ...draft, action: event.target.value })} placeholder="人物眼下正在做什么" /></label>
-          <label className="character-form-field"><span>当前目标</span><input maxLength={1000} value={draft.goal} onChange={(event) => setDraft({ ...draft, goal: event.target.value })} placeholder="此刻想实现的事情" /></label>
+          {!psychology && <><label className="character-form-field"><span>当前行动</span><input maxLength={1000} value={draft.action} onChange={(event) => setDraft({ ...draft, action: event.target.value })} placeholder="人物眼下正在做什么" /></label>
+          <label className="character-form-field"><span>当前目标</span><input maxLength={1000} value={draft.goal} onChange={(event) => setDraft({ ...draft, goal: event.target.value })} placeholder="此刻想实现的事情" /></label></>}
           <label className="character-form-field"><span>当前心理状态</span><textarea maxLength={2000} rows={2} value={draft.mental_state} onChange={(event) => setDraft({ ...draft, mental_state: event.target.value })} placeholder="描述短期情绪和心理变化" /></label>
           <label className="character-form-field"><span>状态变化原因</span><textarea rows={2} maxLength={1000} value={stateReason} onChange={(event) => setStateReason(event.target.value)} placeholder="本次变化的原因或剧情依据" /></label>
         </div>
@@ -1131,21 +934,29 @@ function CharacterTimeline({ characterId, enabled, chapters, entities, onNotify 
         return <article className="character-state-suggestion-card" key={suggestion.id}>
           <header><div><strong>状态建议</strong><span className={`character-state-suggestion-badge${stale ? " is-stale" : ""}`}>{stale ? `基于 v${suggestion.base_revision} · 当前 v${workspace.state.revision}` : `基于当前 v${suggestion.base_revision}`}</span></div>
             <time dateTime={suggestion.created_at}>{new Date(suggestion.created_at).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time></header>
-          {stale && <p className="character-state-suggestion-stale" role="status">人物状态已在建议生成后更新，请核对内容再决定是否采纳。</p>}
+          {stale && <p className="character-state-suggestion-stale" role="status">人物状态已更新，请忽略此旧建议并重新生成。</p>}
           <dl className="character-state-suggestion-changes">{changedFields.length ? changedFields.map(({ key, label }) => <div key={key}><dt>{label}</dt><dd>{describeValue(key, suggestion.changes[key])}</dd></div>) : <div><dt>建议内容</dt><dd>没有可显示的状态字段变更</dd></div>}</dl>
           {suggestion.reason && <p className="character-state-suggestion-copy"><strong>建议原因</strong>{suggestion.reason}</p>}
           {suggestion.evidence && <p className="character-state-suggestion-copy"><strong>剧情依据</strong>{suggestion.evidence}</p>}
-          <div className="character-state-suggestion-actions"><button className="planning-secondary" disabled={Boolean(suggestionBusyId)} onClick={() => void updateSuggestion(suggestion, "dismiss")}>{suggestionBusyId === suggestion.id ? "处理中…" : "忽略"}</button><CreateButton size="sm" disabled={Boolean(suggestionBusyId)} onClick={() => void updateSuggestion(suggestion, "accept")}>{suggestionBusyId === suggestion.id ? "处理中…" : "采纳建议"}</CreateButton></div>
+          <div className="character-state-suggestion-actions"><button className="planning-secondary" disabled={dirty || saving || Boolean(suggestionBusyId)} onClick={() => void updateSuggestion(suggestion, "dismiss")}>{suggestionBusyId === suggestion.id ? "处理中…" : "忽略"}</button><CreateButton size="sm" disabled={stale || dirty || saving || Boolean(suggestionBusyId)} onClick={() => void updateSuggestion(suggestion, "accept")}>{suggestionBusyId === suggestion.id ? "处理中…" : "采纳建议"}</CreateButton></div>
         </article>;
       })}</div>
       {suggestionError && <p className="character-state-suggestion-error" role="alert">{suggestionError}</p>}
     </Surface>}
-    <div className="character-state-support">
+    <div className="cast-inline">
+      <button className="planning-secondary" disabled={dirty || saving || Boolean(suggestionBusyId)} onClick={requestSuggestion}>请求状态变化建议</button>
+      <small>心理状态与剧情状态保存到同一阶段快照。建议需经作者采纳才会生效。</small>
+    </div>
+    <fieldset disabled={saving || Boolean(suggestionBusyId)} className="character-state-fields character-state-support">
       <Surface className="character-state-variables">
         <div className="planning-panel-title">
           <div><span className="planning-eyebrow">VARIABLES</span><h3>自定义动态状态 <small>{draft.variables.length}</small></h3></div>
           <CreateButton size="sm" icon={<Plus size={13} />} disabled={saving || draft.variables.length >= 100} onClick={() => setDraft({ ...draft, variables: [...draft.variables, { key: "state_" + crypto.randomUUID().slice(0, 12), label: "新状态", value_type: "text", value: "" }] })}>新增状态</CreateButton>
         </div>
+        <div className="cast-presets">{statePresets.map(([key, label]) => <button key={key} className="planning-secondary"
+          disabled={saving || draft.variables.length >= 100 || draft.variables.some(item => item.key === key || item.label === label)}
+          onClick={() => setDraft({ ...draft, variables: [...draft.variables, { key, label, value_type: "number", value: "" }] })}>+ {label}</button>)}</div>
+        {invalidVariables && <p className="planning-footnote" role="alert">请补全状态名称和有效数值。</p>}
         {draft.variables.length ? <div className="character-variable-list">{draft.variables.map((variable, index) => <div className="character-variable-row" key={variable.key}>
           <label className="character-form-field"><span>状态名称</span><input aria-label={`状态 ${index + 1} 名称`} disabled={saving} maxLength={60} value={variable.label} onChange={(event) => updateVariable(index, { label: event.target.value })} placeholder="例如：疲惫程度" /></label>
           <CharacterFieldSelect label="类型" value={variable.value_type} disabled={saving} onChange={(value) => {
@@ -1155,37 +966,38 @@ function CharacterTimeline({ characterId, enabled, chapters, entities, onNotify 
           }} options={[{ value: "text", label: "文本" }, { value: "number", label: "数值" }, { value: "boolean", label: "是 / 否" }]} />
           {variable.value_type === "boolean"
             ? <CharacterFieldSelect label="当前值" value={variable.value} disabled={saving} onChange={(value) => updateVariable(index, { value })} options={[{ value: "true", label: "是" }, { value: "false", label: "否" }]} />
-            : <label className="character-form-field"><span>当前值</span><input aria-label={`${variable.label} 当前值`} disabled={saving} type={variable.value_type === "number" ? "number" : "text"} step={variable.value_type === "number" ? "any" : undefined} maxLength={2000} value={variable.value} onChange={(event) => updateVariable(index, { value: event.target.value })} placeholder={variable.value_type === "number" ? "0" : "填写状态"} /></label>}
+            : <label className="character-form-field"><span>当前值</span><input aria-label={`${variable.label} 当前值`} disabled={saving} type={variable.value_type === "number" ? "number" : "text"} step={variable.value_type === "number" ? "any" : undefined} maxLength={500} value={variable.value} onChange={(event) => updateVariable(index, { value: event.target.value })} placeholder={variable.value_type === "number" ? "0" : "填写状态"} /></label>}
           <button className="planning-icon-button character-variable-remove" disabled={saving} aria-label={`删除状态：${variable.label}`} onClick={() => setDraft({ ...draft, variables: draft.variables.filter((item) => item.key !== variable.key) })}><Trash2 size={13} /></button>
         </div>)}</div> : <div className="character-state-empty"><Layers size={18} /><div><strong>还没有自定义状态</strong><p>按需记录情绪、体力或其他会随剧情变化的数值。</p></div></div>}
       </Surface>
       <Surface className="character-state-history">
         <div className="planning-panel-title"><div><span className="planning-eyebrow">PLOT TIMELINE</span><h3>状态变化与剧情时间线</h3></div><span className="character-state-count">{stateHistory.length} 条记录</span></div>
         {stateHistory.length ? <ol className="character-state-timeline-list">{(showAllHistory ? stateHistory : stateHistory.slice(0, 4)).map((item) => <li key={item.id}>
-          <div className="character-state-history-heading"><strong>{item.snapshot.story_time as string || `状态第 ${item.revision} 版`}</strong><button className="planning-secondary" aria-label={`恢复人物状态第 ${item.revision} 版`} disabled={saving || item.revision === workspace.state.revision} onClick={() => void restoreState(item)}>{item.revision === workspace.state.revision ? "当前版本" : "恢复"}</button></div>
+          <div className="character-state-history-heading"><strong>{item.snapshot.story_time as string || `状态第 ${item.revision} 版`}</strong><button className="planning-secondary" aria-label={`恢复人物状态第 ${item.revision} 版`} disabled={dirty || saving || Boolean(suggestionBusyId) || item.revision === workspace.state.revision} onClick={() => void restoreState(item)}>{item.revision === workspace.state.revision ? "当前版本" : "恢复"}</button></div>
           <p className="character-state-history-description">{item.snapshot.action as string || item.snapshot.mental_state as string || "记录了一次人物状态变化"}</p>
+          {Array.isArray(item.snapshot.variables) && <small>{item.snapshot.variables.map(variable => [variable.label, variable.value].join(" · ")).join("，")}</small>}
           {item.reason && <p className="character-state-history-reason">{item.reason}</p>}
           <div className="character-state-history-meta"><span>{item.snapshot.trigger_chapter_id ? chapterName(item.snapshot.trigger_chapter_id as string) : "手动记录"}</span><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time><span>v{item.revision}</span></div>
         </li>)}</ol> : <div className="character-state-empty"><Clock3 size={18} /><div><strong>尚无状态变化记录</strong><p>保存状态后，在这里查看剧情时间与历史版本。</p></div></div>}
         {stateHistory.length > 4 && <button className="planning-text-button character-state-history-more" onClick={() => setShowAllHistory(!showAllHistory)}>{showAllHistory ? "收起历史记录" : `查看全部 ${stateHistory.length} 条记录`}<ChevronDown size={12} style={{ rotate: showAllHistory ? "180deg" : "0deg" }} /></button>}
       </Surface>
-    </div>
+    </fieldset>
   </div>;
 }
 
 type CharacterKnowledgeDraft = Omit<CharacterKnowledgeRecord, "id" | "character_id" | "revision" | "created_at" | "updated_at">;
 type CharacterAppearanceDraft = Omit<CharacterAppearanceRecord, "id" | "character_id" | "revision" | "created_at" | "updated_at">;
 
-function CharacterKnowledgePanel({ characterId, enabled, chapters, entities, onNotify }: {
-  characterId: string; enabled: boolean; chapters: Chapter[]; entities: Entity[]; onNotify: (message: string) => void;
+function CharacterKnowledgePanel({ characterId, workspace, reload, guard, chapters, entities, onNotify, section }: DomainProps & {
+  chapters: Chapter[]; entities: Entity[]; section: "人物知识边界" | "出场记录";
 }) {
-  const { workspace, loadError, reload } = useCharacterWorkspace(characterId, enabled);
-  const [section, setSection] = useState("认知边界");
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [knowledgeDraft, setKnowledgeDraft] = useState<CharacterKnowledgeDraft | null>(null);
   const [appearanceDraft, setAppearanceDraft] = useState<CharacterAppearanceDraft | null>(null);
   const [knowledgeEditingId, setKnowledgeEditingId] = useState<string | null>(null);
   const [appearanceEditingId, setAppearanceEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  useCharacterGuard(guard, Boolean(knowledgeDraft || appearanceDraft), saving);
   const entityOptions = entities.map((entity) => ({ value: entity.id, label: `${entity.name} · ${entity.kind}` }));
   const chapterOptions = chapters.map((chapter) => ({ value: chapter.id, label: chapter.title }));
   async function saveKnowledge() {
@@ -1194,7 +1006,7 @@ function CharacterKnowledgePanel({ characterId, enabled, chapters, entities, onN
     try {
       const body = { ...knowledgeDraft, title: knowledgeDraft.title.trim(), revision: workspace?.knowledge.find((item) => item.id === knowledgeEditingId)?.revision };
       if (knowledgeEditingId) await api(`/character-knowledge/${knowledgeEditingId}`, { method: "PUT", body: JSON.stringify(body) });
-      else await api(`/characters/${characterId}/knowledge`, { method: "POST", body: JSON.stringify(knowledgeDraft) });
+      else await api(`/characters/${characterId}/knowledge`, { method: "POST", body: JSON.stringify(body) });
       setKnowledgeDraft(null); setKnowledgeEditingId(null); await reload(); onNotify("人物认知边界已保存。");
     } catch (error) { onNotify(error instanceof Error ? error.message : "人物认知保存失败。"); } finally { setSaving(false); }
   }
@@ -1221,28 +1033,36 @@ function CharacterKnowledgePanel({ characterId, enabled, chapters, entities, onN
     try { await api(`/characters/${characterId}/history/${version.id}/restore`, { method: "POST", body: JSON.stringify({ revision }) }); await reload(); onNotify("人物领域记录已恢复为历史版本。"); }
     catch (error) { onNotify(error instanceof Error ? error.message : "历史记录恢复失败。"); } finally { setSaving(false); }
   }
-  if (!enabled) return <Surface className="character-domain-panel"><p className="planning-empty">保存人物档案后，即可建立认知、出场和剧情节点记录。</p></Surface>;
-  if (!workspace) return <Surface className="character-domain-panel"><p className="planning-empty">{loadError || "正在加载认知与出场记录…"}</p></Surface>;
+  const sectionHistory = workspace.history.filter(item => item.record_type === (section === "人物知识边界" ? "knowledge" : "appearance"));
   return <Surface className="character-domain-panel">
-    <div className="planning-panel-title"><div><span className="planning-eyebrow">KNOWLEDGE & APPEARANCES</span><h3>认知边界与人物时间线</h3></div></div>
-    <GlassTabs<string> aria-label="人物认知和出场记录" value={section} onValueChange={(value) => { setSection(value); setKnowledgeDraft(null); setAppearanceDraft(null); }} options={[{ value: "认知边界", label: "认知边界" }, { value: "出场与剧情节点", label: "出场与剧情节点" }, { value: "修改历史", label: "修改历史" }]} className="planning-tabs character-domain-tabs" size="sm" />
-    {section === "认知边界" && <div className="character-domain-section"><div className="character-domain-section-heading"><div><span className="planning-eyebrow">KNOWN · UNKNOWN · SUSPECTED</span><h4>人物掌握的信息</h4></div><CreateButton size="sm" onClick={() => { setKnowledgeEditingId(null); setKnowledgeDraft({ title: "", description: "", awareness: "known", certainty: 100, target_type: null, target_id: null, source_chapter_id: null, story_time: "", reason: "" }); }}>新增认知</CreateButton></div>
-      {workspace.knowledge.length ? <div className="character-record-list">{workspace.knowledge.map((item) => <article className="character-record-card" key={item.id}><div><span className={`character-record-badge awareness-${item.awareness}`}>{characterKnowledgeLabels[item.awareness]}</span><strong>{item.title}</strong><small>{item.target_id ? `关联：${item.target_type === "chapter" ? chapters.find((chapter) => chapter.id === item.target_id)?.title ?? "章节" : entities.find((entity) => entity.id === item.target_id)?.name ?? "设定"}` : item.story_time || "未关联具体设定"}</small></div><p>{item.description || item.reason || "尚未补充认知细节。"}</p><div className="character-record-actions"><button className="planning-secondary" disabled={saving} onClick={() => { setKnowledgeEditingId(item.id); setKnowledgeDraft({ title: item.title, description: item.description, awareness: item.awareness, certainty: item.certainty, target_type: item.target_type, target_id: item.target_id, source_chapter_id: item.source_chapter_id, story_time: item.story_time, reason: item.reason }); }}>编辑</button><button className="planning-secondary" disabled={saving} onClick={() => void removeRecord("knowledge", item.id, item.revision)}><Trash2 size={13} />删除</button></div></article>)}</div> : <p className="planning-empty">这里将列出人物已知、未知和怀疑的线索。</p>}
+    <div className="planning-panel-title"><div><span className="planning-eyebrow">CHARACTER RECORDS</span><h3>{section}</h3></div>
+      <button className="planning-secondary" disabled={Boolean(knowledgeDraft || appearanceDraft) || saving} onClick={() => setHistoryOpen(!historyOpen)}>
+        {historyOpen ? "返回记录" : "修改历史 · " + sectionHistory.length}
+      </button>
+    </div>
+    {!historyOpen && section === "人物知识边界" && <div className="character-domain-section"><div className="character-domain-section-heading"><div><span className="planning-eyebrow">KNOWN · UNKNOWN · SUSPECTED</span><h4>人物掌握的信息</h4></div><CreateButton size="sm" disabled={saving || Boolean(knowledgeDraft || appearanceDraft)} onClick={() => { setKnowledgeEditingId(null); setKnowledgeDraft({ title: "", description: "", awareness: "known", certainty: 100, target_type: null, target_id: null, source_chapter_id: null, story_time: "", reason: "" }); }}>新增认知</CreateButton></div>
+      {workspace.knowledge.length ? <div className="character-record-list">{workspace.knowledge.map((item) => <article className="character-record-card" key={item.id}><div><span className={`character-record-badge awareness-${item.awareness}`}>{characterKnowledgeLabels[item.awareness]}</span><strong>{item.title}</strong><small>{item.target_id ? `关联：${item.target_type === "chapter" ? chapters.find((chapter) => chapter.id === item.target_id)?.title ?? "章节" : entities.find((entity) => entity.id === item.target_id)?.name ?? "设定"}` : item.story_time || "未关联具体设定"}</small></div><p>{[item.description, item.reason, item.story_time, "确信 " + item.certainty + "%", chapters.find(ch => ch.id === item.source_chapter_id)?.title].filter(Boolean).join(" · ")}</p><div className="character-record-actions"><button className="planning-secondary" disabled={saving || Boolean(knowledgeDraft || appearanceDraft)} onClick={() => { setKnowledgeEditingId(item.id); setKnowledgeDraft({ title: item.title, description: item.description, awareness: item.awareness, certainty: item.certainty, target_type: item.target_type, target_id: item.target_id, source_chapter_id: item.source_chapter_id, story_time: item.story_time, reason: item.reason }); }}>编辑</button><button className="planning-secondary" disabled={saving || Boolean(knowledgeDraft || appearanceDraft)} onClick={() => void removeRecord("knowledge", item.id, item.revision)}><Trash2 size={13} />删除</button></div></article>)}</div> : <p className="planning-empty">这里将列出人物已知、未知和怀疑的线索。</p>}
       {knowledgeDraft && <div className="character-domain-edit-form"><label className="character-form-field"><span>线索或事实</span><input maxLength={160} value={knowledgeDraft.title} onChange={(event) => setKnowledgeDraft({ ...knowledgeDraft, title: event.target.value })} placeholder="例如：信封来自旧港" /></label><label className="character-form-field"><span>认知描述</span><textarea maxLength={3000} rows={2} value={knowledgeDraft.description} onChange={(event) => setKnowledgeDraft({ ...knowledgeDraft, description: event.target.value })} placeholder="人物如何理解、误解或怀疑这条信息" /></label><CharacterFieldSelect label="认知状态" value={knowledgeDraft.awareness} onChange={(value) => setKnowledgeDraft({ ...knowledgeDraft, awareness: value as CharacterKnowledgeRecord["awareness"] })} options={Object.entries(characterKnowledgeLabels).map(([value, label]) => ({ value, label }))} /><label className="character-form-field"><span>确信程度 · {knowledgeDraft.certainty}</span><input type="range" min={0} max={100} value={knowledgeDraft.certainty} onChange={(event) => setKnowledgeDraft({ ...knowledgeDraft, certainty: Number(event.target.value) })} /></label><CharacterFieldSelect label="关联设定类型" value={knowledgeDraft.target_type ?? ""} onChange={(value) => setKnowledgeDraft({ ...knowledgeDraft, target_type: value as "entity" | "chapter" || null, target_id: null })} options={[{ value: "", label: "不关联设定" }, { value: "entity", label: "世界观或人物" }, { value: "chapter", label: "章节" }]} />{knowledgeDraft.target_type && <CharacterFieldSelect label="关联目标" value={knowledgeDraft.target_id ?? ""} onChange={(value) => setKnowledgeDraft({ ...knowledgeDraft, target_id: value || null })} options={[{ value: "", label: "选择关联目标" }, ...(knowledgeDraft.target_type === "chapter" ? chapterOptions : entityOptions)]} />}<CharacterFieldSelect label="信息来源章节" value={knowledgeDraft.source_chapter_id ?? ""} onChange={(value) => setKnowledgeDraft({ ...knowledgeDraft, source_chapter_id: value || null })} options={[{ value: "", label: "未指定来源章节" }, ...chapterOptions]} /><label className="character-form-field"><span>故事时间</span><input maxLength={120} value={knowledgeDraft.story_time} onChange={(event) => setKnowledgeDraft({ ...knowledgeDraft, story_time: event.target.value })} placeholder="信息被获知或隐瞒的时间" /></label><label className="character-form-field"><span>获知原因与线索</span><textarea maxLength={1000} rows={2} value={knowledgeDraft.reason} onChange={(event) => setKnowledgeDraft({ ...knowledgeDraft, reason: event.target.value })} placeholder="描述事件缘由或信息边界" /></label><div className="character-domain-edit-actions"><button className="planning-secondary" disabled={saving} onClick={() => { setKnowledgeDraft(null); setKnowledgeEditingId(null); }}>取消</button><CreateButton size="sm" disabled={saving || !knowledgeDraft.title.trim() || Boolean(knowledgeDraft.target_type && !knowledgeDraft.target_id)} onClick={() => void saveKnowledge()}>{saving ? "保存中…" : "保存认知"}</CreateButton></div></div>}
     </div>}
-    {section === "出场与剧情节点" && <div className="character-domain-section"><div className="character-domain-section-heading"><div><span className="planning-eyebrow">SCENES & STORY EVENTS</span><h4>出场、参与事件与计划</h4></div><CreateButton size="sm" onClick={() => { setAppearanceEditingId(null); setAppearanceDraft({ chapter_id: null, event_entity_id: null, story_time: "", appearance_type: "actual", role_in_scene: "", summary: "" }); }}>新增出场</CreateButton></div>
-      {workspace.appearances.length ? <div className="character-record-list">{workspace.appearances.map((item) => <article className="character-record-card" key={item.id}><div><span className={`character-record-badge appearance-${item.appearance_type}`}>{item.appearance_type === "planned" ? "计划" : "已出场"}</span><strong>{(chapters.find((chapter) => chapter.id === item.chapter_id)?.title ?? item.story_time) || "未标注时间"}</strong><small>{item.event_entity_id ? entities.find((entity) => entity.id === item.event_entity_id)?.name ?? "剧情事件" : item.role_in_scene || "人物出场"}</small></div><p>{item.summary || "尚未添加场景摘要。"}</p><div className="character-record-actions"><button className="planning-secondary" disabled={saving} onClick={() => { setAppearanceEditingId(item.id); setAppearanceDraft({ chapter_id: item.chapter_id, event_entity_id: item.event_entity_id, story_time: item.story_time, appearance_type: item.appearance_type, role_in_scene: item.role_in_scene, summary: item.summary }); }}>编辑</button><button className="planning-secondary" disabled={saving} onClick={() => void removeRecord("appearance", item.id, item.revision)}><Trash2 size={13} />删除</button></div></article>)}</div> : <p className="planning-empty">还没有人物出场或剧情节点记录。</p>}
-      {appearanceDraft && <div className="character-domain-edit-form"><CharacterFieldSelect label="记录类型" value={appearanceDraft.appearance_type} onChange={(value) => setAppearanceDraft({ ...appearanceDraft, appearance_type: value as CharacterAppearanceRecord["appearance_type"] })} options={[{ value: "actual", label: "已发生的出场" }, { value: "planned", label: "计划中的出场" }]} /><CharacterFieldSelect label="关联章节" value={appearanceDraft.chapter_id ?? ""} onChange={(value) => setAppearanceDraft({ ...appearanceDraft, chapter_id: value || null })} options={[{ value: "", label: "以故事时间作为锚点" }, ...chapterOptions]} /><CharacterFieldSelect label="关联剧情事件" value={appearanceDraft.event_entity_id ?? ""} onChange={(value) => setAppearanceDraft({ ...appearanceDraft, event_entity_id: value || null })} options={[{ value: "", label: "暂不关联事件" }, ...entities.filter((entity) => ["事件", "剧情节点"].includes(entity.kind)).map((entity) => ({ value: entity.id, label: entity.name }))]} /><label className="character-form-field"><span>故事时间</span><input maxLength={120} value={appearanceDraft.story_time} onChange={(event) => setAppearanceDraft({ ...appearanceDraft, story_time: event.target.value })} placeholder="若未选章节，请填写故事时间" /></label><label className="character-form-field"><span>场景身份</span><input maxLength={300} value={appearanceDraft.role_in_scene} onChange={(event) => setAppearanceDraft({ ...appearanceDraft, role_in_scene: event.target.value })} placeholder="如：视角、POV 或其他场景身份" /></label><label className="character-form-field"><span>场景与剧情摘要</span><textarea maxLength={3000} rows={3} value={appearanceDraft.summary} onChange={(event) => setAppearanceDraft({ ...appearanceDraft, summary: event.target.value })} placeholder="记录出场内容或计划节点" /></label><div className="character-domain-edit-actions"><button className="planning-secondary" disabled={saving} onClick={() => { setAppearanceDraft(null); setAppearanceEditingId(null); }}>取消</button><CreateButton size="sm" disabled={saving || (!appearanceDraft.chapter_id && !appearanceDraft.story_time.trim())} onClick={() => void saveAppearance()}>{saving ? "保存中…" : "保存出场"}</CreateButton></div></div>}
+    {!historyOpen && section === "出场记录" && <div className="character-domain-section"><div className="character-domain-section-heading"><div><span className="planning-eyebrow">SCENES & STORY EVENTS</span><h4>出场、参与事件与计划</h4></div><CreateButton size="sm" disabled={saving || Boolean(knowledgeDraft || appearanceDraft)} onClick={() => { setAppearanceEditingId(null); setAppearanceDraft({ chapter_id: null, event_entity_id: null, story_time: "", appearance_type: "actual", role_in_scene: "", summary: "" }); }}>新增出场</CreateButton></div>
+      {workspace.appearances.length ? <div className="character-record-list">{workspace.appearances.map((item) => <article className="character-record-card" key={item.id}><div><span className={`character-record-badge appearance-${item.appearance_type}`}>{item.appearance_type === "planned" ? "计划" : "已出场"}</span><strong>{(chapters.find((chapter) => chapter.id === item.chapter_id)?.title ?? item.story_time) || "未标注时间"}</strong><small>{item.event_entity_id ? entities.find((entity) => entity.id === item.event_entity_id)?.name ?? "剧情事件" : item.role_in_scene || "人物出场"}</small></div><p>{[item.chapter_id && item.story_time, item.event_entity_id && item.role_in_scene, item.summary].filter(Boolean).join(" · ") || "尚未添加场景摘要。"}</p><div className="character-record-actions"><button className="planning-secondary" disabled={saving || Boolean(knowledgeDraft || appearanceDraft)} onClick={() => { setAppearanceEditingId(item.id); setAppearanceDraft({ chapter_id: item.chapter_id, event_entity_id: item.event_entity_id, story_time: item.story_time, appearance_type: item.appearance_type, role_in_scene: item.role_in_scene, summary: item.summary }); }}>编辑</button><button className="planning-secondary" disabled={saving || Boolean(knowledgeDraft || appearanceDraft)} onClick={() => void removeRecord("appearance", item.id, item.revision)}><Trash2 size={13} />删除</button></div></article>)}</div> : <p className="planning-empty">还没有人物出场或剧情节点记录。</p>}
+      {appearanceDraft && <div className="character-domain-edit-form">
+        <CharacterEventPicker workspace={workspace} chapters={chapters} entities={entities} disabled={saving}
+          onApply={anchors => setAppearanceDraft({ ...appearanceDraft, story_time: anchors.story_time || appearanceDraft.story_time,
+            chapter_id: anchors.chapter_id ?? appearanceDraft.chapter_id, event_entity_id: anchors.event_entity_id ?? appearanceDraft.event_entity_id })} />
+        <CharacterFieldSelect label="记录类型" value={appearanceDraft.appearance_type} onChange={(value) => setAppearanceDraft({ ...appearanceDraft, appearance_type: value as CharacterAppearanceRecord["appearance_type"] })} options={[{ value: "actual", label: "已发生的出场" }, { value: "planned", label: "计划中的出场" }]} /><CharacterFieldSelect label="关联章节" value={appearanceDraft.chapter_id ?? ""} onChange={(value) => setAppearanceDraft({ ...appearanceDraft, chapter_id: value || null })} options={[{ value: "", label: "以故事时间作为锚点" }, ...chapterOptions]} /><CharacterFieldSelect label="关联剧情事件" value={appearanceDraft.event_entity_id ?? ""} onChange={(value) => setAppearanceDraft({ ...appearanceDraft, event_entity_id: value || null })} options={[{ value: "", label: "暂不关联事件" }, ...entities.filter((entity) => eventKinds.includes(entity.kind)).map((entity) => ({ value: entity.id, label: entity.name }))]} /><label className="character-form-field"><span>故事时间</span><input maxLength={120} value={appearanceDraft.story_time} onChange={(event) => setAppearanceDraft({ ...appearanceDraft, story_time: event.target.value })} placeholder="若未选章节，请填写故事时间" /></label><label className="character-form-field"><span>场景身份</span><input maxLength={300} value={appearanceDraft.role_in_scene} onChange={(event) => setAppearanceDraft({ ...appearanceDraft, role_in_scene: event.target.value })} placeholder="如：视角、POV 或其他场景身份" /></label><label className="character-form-field"><span>场景与剧情摘要</span><textarea maxLength={3000} rows={3} value={appearanceDraft.summary} onChange={(event) => setAppearanceDraft({ ...appearanceDraft, summary: event.target.value })} placeholder="记录出场内容或计划节点" /></label><div className="character-domain-edit-actions"><button className="planning-secondary" disabled={saving} onClick={() => { setAppearanceDraft(null); setAppearanceEditingId(null); }}>取消</button><CreateButton size="sm" disabled={saving || (!appearanceDraft.chapter_id && !appearanceDraft.story_time.trim())} onClick={() => void saveAppearance()}>{saving ? "保存中…" : "保存出场"}</CreateButton></div></div>}
     </div>}
-    {section === "修改历史" && <div className="character-record-list">{workspace.history.filter((item) => item.record_type === "knowledge" || item.record_type === "appearance").map((item) => <article className="character-record-card" key={item.id}><div><strong>{item.record_type === "knowledge" ? `认知记录 · ${item.snapshot.title as string}` : `出场记录 · ${item.snapshot.role_in_scene as string || "剧情节点"}`}</strong><small>第 {item.revision} 版 · {new Date(item.created_at).toLocaleString()} · {item.reason || "作者修改"}</small></div><p>{item.record_type === "knowledge" ? item.snapshot.description as string || item.snapshot.reason as string : item.snapshot.summary as string}</p><button className="planning-secondary" disabled={saving || (item.record_type === "knowledge" ? workspace.knowledge.find((record) => record.id === item.record_id)?.revision === item.revision : workspace.appearances.find((record) => record.id === item.record_id)?.revision === item.revision)} onClick={() => void restoreRecord(item)}>恢复此版本</button></article>)}{workspace.history.every((item) => item.record_type !== "knowledge" && item.record_type !== "appearance") && <p className="planning-empty">新增或修改认知与出场记录后，历史版本会显示在这里。</p>}</div>}
+    {historyOpen && <div className="character-record-list">{sectionHistory.map((item) => <article className="character-record-card" key={item.id}><div><strong>{item.record_type === "knowledge" ? `认知记录 · ${item.snapshot.title as string}` : `出场记录 · ${item.snapshot.role_in_scene as string || "剧情节点"}`}</strong><small>第 {item.revision} 版 · {new Date(item.created_at).toLocaleString()} · {item.reason || "作者修改"}</small></div><p>{item.record_type === "knowledge" ? item.snapshot.description as string || item.snapshot.reason as string : item.snapshot.summary as string}</p><button className="planning-secondary" disabled={saving || (item.record_type === "knowledge" ? workspace.knowledge.find((record) => record.id === item.record_id)?.revision === item.revision : workspace.appearances.find((record) => record.id === item.record_id)?.revision === item.revision)} onClick={() => void restoreRecord(item)}>恢复此版本</button></article>)}{!sectionHistory.length && <p className="planning-empty">新增或修改认知与出场记录后，历史版本会显示在这里。</p>}</div>}
   </Surface>;
 }
 
-function CharacterReportsPanel({ characterId, enabled, onNotify }: { characterId: string; enabled: boolean; onNotify: (message: string) => void }) {
-  const { workspace, loadError, reload } = useCharacterWorkspace(characterId, enabled);
-  const [focus, setFocus] = useState<"all" | "profile" | "psychology" | "continuity" | "state_suggestion">("all");
-  const [activeRunId, setActiveRunId] = useState("");
+function CharacterReportsPanel({ characterId, workspace, reload, guard, initialFocus, dirty, onNotify }: DomainProps & {
+  initialFocus: "all" | "psychology" | "state_suggestion"; dirty: boolean;
+}) {
+  const [focus, setFocus] = useState<"all" | "profile" | "psychology" | "continuity" | "state_suggestion">(initialFocus);
+  const [activeRunId, setActiveRunId] = useState(() => workspace.reports.find(report => ["queued", "running"].includes(report.status))?.id ?? "");
   const [starting, setStarting] = useState(false);
+  useCharacterGuard(guard, false, starting);
   const notifyRef = useRef(onNotify);
   useEffect(() => { notifyRef.current = onNotify; }, [onNotify]);
 
@@ -1289,12 +1109,11 @@ function CharacterReportsPanel({ characterId, enabled, onNotify }: { characterId
     } finally { setStarting(false); }
   }
 
-  if (!enabled) return <Surface className="character-domain-panel"><p className="planning-empty">保存人物档案后，即可生成可追溯的人物分析报告。</p></Surface>;
-  if (!workspace) return <Surface className="character-domain-panel"><p className="planning-empty">{loadError || "正在加载人物分析报告…"}</p></Surface>;
   const reports = workspace.reports;
   return <Surface className="character-domain-panel character-reports-panel">
-    <div className="planning-panel-title"><div><span className="planning-eyebrow">CHARACTER ANALYSIS · REPORT HISTORY</span><h3>人物分析报告</h3></div><CreateButton size="sm" icon={<Sparkles size={14} />} disabled={starting || Boolean(activeRunId)} onClick={() => void requestAnalysis()}>{activeRunId ? "分析中…" : starting ? "正在启动…" : focus === "state_suggestion" ? "生成状态建议" : "生成分析报告"}</CreateButton></div>
-    <div className="character-report-controls"><CharacterFieldSelect label="分析范围" value={focus} onChange={(value) => setFocus(value as typeof focus)} options={[{ value: "all", label: "完整人物资料" }, { value: "profile", label: "档案与人物弧光" }, { value: "psychology", label: "心理模型与状态" }, { value: "continuity", label: "剧情连续性" }, { value: "state_suggestion", label: "提出人物状态建议" }]} disabled={Boolean(activeRunId) || starting} /><p className="planning-footnote">选择“提出人物状态建议”将把分析结果保存为待确认建议；其他范围继续生成报告历史。Agent 不会直接修改人物数据。</p></div>
+    <div className="planning-panel-title"><div><span className="planning-eyebrow">CHARACTER ANALYSIS · REPORT HISTORY</span><h3>人物分析报告</h3></div><CreateButton size="sm" icon={<Sparkles size={14} />} disabled={dirty || starting || Boolean(activeRunId)} onClick={() => void requestAnalysis()}>{activeRunId ? "分析中…" : starting ? "正在启动…" : focus === "state_suggestion" ? "生成状态建议" : "生成分析报告"}</CreateButton></div>
+    {dirty && <p role="status" className="planning-footnote">请先保存人物档案，分析只读取已保存的资料。</p>}
+    <div className="character-report-controls"><CharacterFieldSelect label="分析范围" value={focus} onChange={(value) => setFocus(value as typeof focus)} options={[{ value: "all", label: "完整人物资料" }, { value: "profile", label: "档案与人物弧光" }, { value: "psychology", label: "心理模型与状态" }, { value: "continuity", label: "剧情连续性" }, { value: "state_suggestion", label: "提出人物状态建议" }]} disabled={Boolean(activeRunId) || starting} /><p className="planning-footnote">范围控制分析重点。启用模型时，已保存的人物档案、心理与动态资料会发送给配置的分析模型。状态建议须经作者确认。</p></div>
     {reports.length ? <div className="character-report-list">{reports.map((report) => {
       const output = report.tasks.map((task) => task.output).filter(Boolean).join("\n\n");
       const statusLabel = report.status === "completed" ? "已完成" : report.status === "failed" ? "失败" : report.status === "cancelled" ? "已取消" : report.status === "interrupted" ? "已中断" : "生成中";
@@ -1303,8 +1122,10 @@ function CharacterReportsPanel({ characterId, enabled, onNotify }: { characterId
   </Surface>;
 }
 
-function RelationshipPanel({ novelId, characterId, selectedName, characters, entities, enabled, onNotify }: { novelId: string; characterId: string; selectedName: string; characters: Character[]; entities: Entity[]; enabled: boolean; onNotify: (message: string) => void }) {
-  const { workspace, loadError, reload } = useCharacterWorkspace(characterId, enabled);
+function RelationshipPanel({ novelId, characterId, selectedName, characters, entities, workspace, reload, guard, onNotify }: DomainProps & {
+  novelId: string; selectedName: string; characters: Character[]; entities: Entity[];
+}) {
+  const [page, setPage] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [targetId, setTargetId] = useState("");
   const [relationType, setRelationType] = useState("朋友");
@@ -1318,11 +1139,19 @@ function RelationshipPanel({ novelId, characterId, selectedName, characters, ent
   const [eventEntityId, setEventEntityId] = useState("");
   const [status, setStatus] = useState<"active" | "historical">("active");
   const [saving, setSaving] = useState(false);
+  useCharacterGuard(guard, Boolean(editingId || targetId), saving);
   const charactersById = useMemo(() => new globalThis.Map(characters.map((character) => [character.id, character])), [characters]);
   const eligible = characters.filter((character) => character.persisted && character.id !== characterId);
   const relationships = workspace?.relationships ?? [];
   const connectedIds = Array.from(new Set(relationships.map((item) => item.left_character_id === characterId ? item.right_character_id : item.left_character_id))).filter((id) => charactersById.has(id));
-  const nodes = [characterId, ...connectedIds];
+  const pages = Math.max(1, Math.ceil(connectedIds.length / 8));
+  const currentPage = Math.min(page, pages - 1);
+  const nodes = [characterId, ...connectedIds.slice(currentPage * 8, currentPage * 8 + 8)];
+  const editorOpen = Boolean(editingId || targetId);
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (editorOpen) editor.current?.scrollIntoView({ block: "nearest" });
+  }, [editorOpen, editingId]);
   function resetEditor() { setEditingId(null); setTargetId(""); setRelationType("朋友"); setStrength(50); setIsPublic(true); setLeftPerception(""); setRightPerception(""); setStartStoryTime(""); setEndStoryTime(""); setChangeReason(""); setEventEntityId(""); setStatus("active"); }
   function editRelationship(item: CharacterRelationshipRecord) {
     const target = item.left_character_id === characterId ? item.right_character_id : item.left_character_id;
@@ -1350,15 +1179,19 @@ function RelationshipPanel({ novelId, characterId, selectedName, characters, ent
     setSaving(true); try { await api(`/characters/${characterId}/history/${version.id}/restore`, { method: "POST", body: JSON.stringify({ revision: current?.revision ?? 0 }) }); await reload(); onNotify("已恢复关系记录第 " + version.revision + " 版。"); }
     catch (error) { onNotify(error instanceof Error ? error.message : "关系历史恢复失败。"); } finally { setSaving(false); }
   }
-  if (!enabled) return <Surface className="relationship-panel character-domain-panel"><p className="planning-empty">保存至少两个人物档案后，即可建立可追溯的关系网络。</p></Surface>;
-  if (!workspace) return <Surface className="relationship-panel character-domain-panel"><p className="planning-empty">{loadError || "正在加载人物关系…"}</p></Surface>;
-  const position = (index: number) => { const angle = -Math.PI / 2 + ((index - 1) * Math.PI * 2) / Math.max(connectedIds.length, 1); return { x: 50 + Math.cos(angle) * 37, y: 50 + Math.sin(angle) * 38 }; };
-  return <Surface className="relationship-panel character-domain-panel"><div className="planning-panel-title"><div><span className="planning-eyebrow">RELATIONSHIP MAP · HISTORY</span><h3>关系网络与双方认知</h3></div><CreateButton size="sm" disabled={!eligible.length} onClick={() => { resetEditor(); setTargetId(eligible[0]?.id ?? ""); }}>建立关系</CreateButton></div>
-    <div className="relationship-canvas character-relationship-graph"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`${selectedName}的人物关系图`}>{relationships.filter((item) => nodes.includes(item.left_character_id) && nodes.includes(item.right_character_id)).map((item) => { const first = item.left_character_id === characterId ? { x: 50, y: 50 } : position(nodes.indexOf(item.left_character_id)); const second = item.right_character_id === characterId ? { x: 50, y: 50 } : position(nodes.indexOf(item.right_character_id)); return <line key={item.id} x1={first.x} y1={first.y} x2={second.x} y2={second.y} className={item.status === "historical" ? "character-relationship-edge historical" : "character-relationship-edge"} />; })}</svg>{nodes.map((id, index) => { const character = charactersById.get(id); const at = index === 0 ? { x: 50, y: 50 } : position(index); return <button key={id} className={`character-graph-node${index === 0 ? " is-current" : ""}`} style={{ left: `${at.x}%`, top: `${at.y}%` }} onClick={() => { const relationship = relationships.find((item) => item.left_character_id === id || item.right_character_id === id); if (id === characterId) resetEditor(); else if (relationship) editRelationship(relationship); }} title={character?.name ?? selectedName}><span>{character?.initials ?? selectedName.slice(0, 1)}</span><strong>{character?.name ?? selectedName}</strong></button>; })}{!connectedIds.length && <p className="relationship-graph-empty">添加人物关系后，将在这里展示真实关系网络。</p>}</div>
+  const position = (index: number) => { const angle = -Math.PI / 2 + ((index - 1) * Math.PI * 2) / Math.max(nodes.length - 1, 1); return { x: 50 + Math.cos(angle) * 37, y: 50 + Math.sin(angle) * 38 }; };
+  return <Surface className="relationship-panel character-domain-panel"><div className="planning-panel-title"><div><span className="planning-eyebrow">RELATIONSHIP MAP · HISTORY</span><h3>关系网络与双方认知</h3></div><CreateButton size="sm" disabled={saving || editorOpen || !eligible.length} onClick={() => { resetEditor(); setTargetId(eligible[0]?.id ?? ""); }}>建立关系</CreateButton></div>
+    {pages > 1 && <div className="cast-inline">
+      <button className="planning-secondary" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>上一组</button>
+      <small>{currentPage + 1} / {pages} · {connectedIds.length} 位关联人物</small>
+      <button className="planning-secondary" disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>下一组</button>
+    </div>}
+    <div className="relationship-canvas character-relationship-graph"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`${selectedName}的人物关系图`}>{relationships.filter((item) => nodes.includes(item.left_character_id) && nodes.includes(item.right_character_id)).map((item) => { const first = item.left_character_id === characterId ? { x: 50, y: 50 } : position(nodes.indexOf(item.left_character_id)); const second = item.right_character_id === characterId ? { x: 50, y: 50 } : position(nodes.indexOf(item.right_character_id)); return <line key={item.id} x1={first.x} y1={first.y} x2={second.x} y2={second.y} className={item.status === "historical" ? "character-relationship-edge historical" : "character-relationship-edge"} />; })}</svg>{nodes.map((id, index) => { const character = charactersById.get(id); const at = index === 0 ? { x: 50, y: 50 } : position(index); return <button key={id} disabled={saving || editorOpen} className={`character-graph-node${index === 0 ? " is-current" : ""}${id === targetId ? " is-linked" : ""}`} style={{ left: `${at.x}%`, top: `${at.y}%` }} onClick={() => { const relationship = relationships.find((item) => item.left_character_id === id || item.right_character_id === id); if (id === characterId) { if (eligible.length) setTargetId(eligible[0].id); } else if (relationship) editRelationship(relationship); }} title={character?.name ?? selectedName}><span>{character?.initials ?? selectedName.slice(0, 1)}</span><strong>{character?.name ?? selectedName}</strong></button>; })}{!connectedIds.length && <p className="relationship-graph-empty">添加人物关系后，将在这里展示真实关系网络。</p>}</div>
     {eligible.length === 0 && <p className="planning-empty">请先新增并保存另一位人物，再建立关系。</p>}
-    {relationships.length > 0 && <div className="character-record-list character-relationship-list">{relationships.map((item) => { const currentIsLeft = item.left_character_id === characterId; const otherName = currentIsLeft ? item.right_name : item.left_name; const ownView = currentIsLeft ? item.left_perception : item.right_perception; const otherView = currentIsLeft ? item.right_perception : item.left_perception; return <article className="character-record-card relationship-record" key={item.id}><div><span className={`character-record-badge appearance-${item.status === "active" ? "actual" : "planned"}`}>{item.status === "active" ? "当前" : "已结束"}</span><strong>{item.relation_type} · {otherName}</strong><small>关系强度 {item.strength} / 100 · {item.is_public ? "公开关系" : "隐藏关系"} · {item.start_story_time || "未标注起始时间"}{item.end_story_time ? ` → ${item.end_story_time}` : ""}</small></div><p><b>{selectedName}的认知：</b>{ownView || "尚未记录"}<br /><b>{otherName}的认知：</b>{otherView || "尚未记录"}</p>{item.change_reason && <p><b>变化原因：</b>{item.change_reason}</p>}<div className="character-record-actions"><button className="planning-secondary" disabled={saving} onClick={() => editRelationship(item)}>编辑</button><button className="planning-secondary" disabled={saving} onClick={() => void removeRelationship(item)}><Trash2 size={13} />删除</button></div></article>; })}</div>}
-    {editingId || targetId ? <div className="character-domain-edit-form character-relationship-form"><CharacterFieldSelect label="关系另一方" value={targetId} disabled={Boolean(editingId)} onChange={setTargetId} options={[{ value: "", label: "选择人物" }, ...eligible.map((item) => ({ value: item.id, label: item.name }))]} /><label className="character-form-field"><span>关系类型</span><input maxLength={60} value={relationType} onChange={(event) => setRelationType(event.target.value)} placeholder="亲属、朋友、恋人、敌对或自定义" /></label><CharacterFieldSelect label="关系状态" value={status} onChange={(value) => { setStatus(value as "active" | "historical"); if (value === "active") setEndStoryTime(""); }} options={[{ value: "active", label: "当前关系" }, { value: "historical", label: "已结束关系" }]} /><label className="character-form-field"><span>关系强度 · {strength}</span><input type="range" min={0} max={100} value={strength} onChange={(event) => setStrength(Number(event.target.value))} /></label><label className="character-form-field"><span>起始时间</span><input maxLength={120} value={startStoryTime} onChange={(event) => setStartStoryTime(event.target.value)} placeholder="关系开始的故事时间" /></label>{status === "historical" && <label className="character-form-field"><span>结束时间</span><input maxLength={120} value={endStoryTime} onChange={(event) => setEndStoryTime(event.target.value)} placeholder="关系结束的故事时间" /></label>}<label className="character-form-field"><span>{selectedName}的关系认知</span><textarea maxLength={1000} rows={2} value={leftPerception} onChange={(event) => setLeftPerception(event.target.value)} placeholder="当前人物如何理解这段关系" /></label><label className="character-form-field"><span>{charactersById.get(targetId)?.name ?? "对方"}的关系认知</span><textarea maxLength={1000} rows={2} value={rightPerception} onChange={(event) => setRightPerception(event.target.value)} placeholder="允许与另一方的判断不同" /></label><label className="character-form-field"><span>关系变化原因</span><textarea maxLength={1500} rows={2} value={changeReason} onChange={(event) => setChangeReason(event.target.value)} placeholder="说明关系变化的剧情原因" /></label><CharacterFieldSelect label="关联剧情事件" value={eventEntityId} onChange={setEventEntityId} options={[{ value: "", label: "暂不关联事件" }, ...entities.filter((entity) => ["事件", "剧情节点"].includes(entity.kind)).map((entity) => ({ value: entity.id, label: entity.name }))]} /><label className="character-relationship-public"><input type="checkbox" checked={isPublic} onChange={(event) => setIsPublic(event.target.checked)} />在故事中公开这段关系</label><div className="character-domain-edit-actions"><button className="planning-secondary" disabled={saving} onClick={resetEditor}>取消</button><CreateButton size="sm" disabled={saving || !targetId || !relationType.trim() || (status === "historical" && !endStoryTime.trim())} onClick={() => void saveRelationship()}>{saving ? "保存中…" : editingId ? "保存修改" : "保存关系"}</CreateButton></div></div> : null}
-    <div className="character-domain-section-heading"><div><span className="planning-eyebrow">RELATIONSHIP HISTORY</span><h4>关系变化记录</h4></div></div>{workspace.history.filter((item) => item.record_type === "relationship").map((item) => <article className="character-history-row" key={item.id}><div><strong>{item.snapshot.relation_type as string} · 第 {item.revision} 版</strong><small>{new Date(item.created_at).toLocaleString()} · {item.reason || item.snapshot.change_reason as string || "关系记录更新"}</small></div><button className="planning-secondary" disabled={saving || relationships.find((entry) => entry.id === item.record_id)?.revision === item.revision} onClick={() => void restoreRelationship(item)}>恢复此版本</button></article>)}{relationships.length === 0 && <div className="relationship-legend"><span><i className="legend-violet" />当前关系</span><span><i className="legend-sand" />双方认知</span><span><i className="legend-green" />关系历史</span></div>}
+    {relationships.length > 0 && <div className="character-record-list character-relationship-list">{relationships.map((item) => { const currentIsLeft = item.left_character_id === characterId; const otherName = currentIsLeft ? item.right_name : item.left_name; const ownView = currentIsLeft ? item.left_perception : item.right_perception; const otherView = currentIsLeft ? item.right_perception : item.left_perception; return <article className="character-record-card relationship-record" key={item.id}><div><span className={`character-record-badge appearance-${item.status === "active" ? "actual" : "planned"}`}>{item.status === "active" ? "当前" : "已结束"}</span><strong>{item.relation_type} · {otherName}</strong><small>关系强度 {item.strength} / 100 · {item.is_public ? "公开关系" : "隐藏关系"} · {item.start_story_time || "未标注起始时间"}{item.end_story_time ? ` → ${item.end_story_time}` : ""}</small></div><p><b>{selectedName}的认知：</b>{ownView || "尚未记录"}<br /><b>{otherName}的认知：</b>{otherView || "尚未记录"}</p>{item.event_entity_id && <p>关联事件 · {entities.find(row => row.id === item.event_entity_id)?.name ?? "事件已移除"}</p>}{item.change_reason && <p><b>变化原因：</b>{item.change_reason}</p>}<div className="character-record-actions"><button className="planning-secondary" disabled={saving || editorOpen} onClick={() => editRelationship(item)}>编辑</button><button className="planning-secondary" disabled={saving || editorOpen} onClick={() => void removeRelationship(item)}><Trash2 size={13} />删除</button></div></article>; })}</div>}
+    {editorOpen ? <div ref={editor} className="character-domain-edit-form character-relationship-form"><CharacterFieldSelect label="关系另一方" value={targetId} disabled={Boolean(editingId)} onChange={setTargetId} options={[{ value: "", label: "选择人物" }, ...eligible.map((item) => ({ value: item.id, label: item.name }))]} /><label className="character-form-field"><span>关系类型</span><datalist id="cast-relationship-types">{["血缘关系", "亲属关系", "朋友", "恋人", "师徒", "上下级", "敌对", "利益关系", "隐藏关系"].map(value => <option value={value} key={value} />)}</datalist><input list="cast-relationship-types" maxLength={60} value={relationType} onChange={(event) => setRelationType(event.target.value)} placeholder="亲属、朋友、恋人、敌对或自定义" /></label><CharacterFieldSelect label="关系状态" value={status} onChange={(value) => { setStatus(value as "active" | "historical"); if (value === "active") setEndStoryTime(""); }} options={[{ value: "active", label: "当前关系" }, { value: "historical", label: "已结束关系" }]} /><label className="character-form-field"><span>关系强度 · {strength}</span><input type="range" min={0} max={100} value={strength} onChange={(event) => setStrength(Number(event.target.value))} /></label><label className="character-form-field"><span>起始时间</span><input maxLength={120} value={startStoryTime} onChange={(event) => setStartStoryTime(event.target.value)} placeholder="关系开始的故事时间" /></label>{status === "historical" && <label className="character-form-field"><span>结束时间</span><input maxLength={120} value={endStoryTime} onChange={(event) => setEndStoryTime(event.target.value)} placeholder="关系结束的故事时间" /></label>}<label className="character-form-field"><span>{selectedName}的关系认知</span><textarea maxLength={1000} rows={2} value={leftPerception} onChange={(event) => setLeftPerception(event.target.value)} placeholder="当前人物如何理解这段关系" /></label><label className="character-form-field"><span>{charactersById.get(targetId)?.name ?? "对方"}的关系认知</span><textarea maxLength={1000} rows={2} value={rightPerception} onChange={(event) => setRightPerception(event.target.value)} placeholder="允许与另一方的判断不同" /></label><label className="character-form-field"><span>关系变化原因</span><textarea maxLength={1500} rows={2} value={changeReason} onChange={(event) => setChangeReason(event.target.value)} placeholder="说明关系变化的剧情原因" /></label><CharacterFieldSelect label="关联剧情事件" value={eventEntityId} onChange={setEventEntityId} options={[{ value: "", label: "暂不关联事件" }, ...entities.filter((entity) => eventKinds.includes(entity.kind)).map((entity) => ({ value: entity.id, label: entity.name }))]} /><label className="character-relationship-public"><input type="checkbox" checked={isPublic} onChange={(event) => setIsPublic(event.target.checked)} />在故事中公开这段关系</label><div className="character-domain-edit-actions"><button className="planning-secondary" disabled={saving} onClick={resetEditor}>取消</button><CreateButton size="sm" disabled={saving || !targetId || !relationType.trim() || (status === "historical" && !endStoryTime.trim())} onClick={() => void saveRelationship()}>{saving ? "保存中…" : editingId ? "保存修改" : "保存关系"}</CreateButton></div></div> : null}
+    <div className="character-domain-section-heading"><div><span className="planning-eyebrow">RELATIONSHIP HISTORY</span><h4>关系变化记录</h4></div></div>{workspace.history.filter((item) => item.record_type === "relationship").map((item) => <article className="character-history-row" key={item.id}><div><strong>{item.snapshot.relation_type as string} · {charactersById.get((item.snapshot.left_character_id === characterId ? item.snapshot.right_character_id : item.snapshot.left_character_id) as string)?.name ?? "已移除人物"} · 第 {item.revision} 版</strong>
+      <small>{[item.snapshot.left_perception, item.snapshot.right_perception, item.snapshot.start_story_time, item.snapshot.end_story_time].filter(Boolean).join(" · ")}</small><small>{new Date(item.created_at).toLocaleString()} · {item.reason || item.snapshot.change_reason as string || "关系记录更新"}</small></div><button className="planning-secondary" disabled={saving || editorOpen || relationships.find((entry) => entry.id === item.record_id)?.revision === item.revision} onClick={() => void restoreRelationship(item)}>恢复此版本</button></article>)}{relationships.length === 0 && <div className="relationship-legend"><span><i className="legend-violet" />当前关系</span><span><i className="legend-sand" />双方认知</span><span><i className="legend-green" />关系历史</span></div>}
   </Surface>;
 }
 

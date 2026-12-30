@@ -279,9 +279,9 @@ def local_analysis(role, novel, chapters, entities, prompt, character_domains=No
         jung = character.get("jung") or {}
         ocean = character.get("ocean") or {}
         profile_fields = [
-            ("身份", profile.get("role")), ("外貌", profile.get("appearance")),
+            ("身份", profile.get("identity") or profile.get("role")), ("外貌", profile.get("appearance")),
             ("出身", profile.get("origin")), ("成长经历", profile.get("growth")),
-            ("核心目标", profile.get("external_goal")), ("核心欲望", profile.get("core_desire")),
+            ("核心目标", profile.get("core_goal") or profile.get("external_goal")), ("核心欲望", profile.get("core_desire")),
             ("恐惧", profile.get("fear")), ("人物弧光", profile.get("arc")),
             ("结局", profile.get("ending")),
         ]

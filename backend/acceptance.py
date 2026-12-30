@@ -75,6 +75,14 @@ CHECKS: dict[str, CheckDefinition] = {
         "title": "剧情线、节点与事件的分域授权及续跑隔离",
         "targets": ("backend.test_agent_story_access.AgentStoryAccessTests",),
     },
+    "character-workspace": {
+        "title": "人物档案、关系、心理、事件关联和历史恢复",
+        "targets": ("backend.test_character_workspace.CharacterWorkspaceTests",),
+    },
+    "agent-portability": {
+        "title": "Agent、团队和工作流备份与禁用恢复",
+        "targets": ("backend.test_backup_agents.AgentBackupTests",),
+    },
     "legacy-integrity": {
         "title": "旧库外键、地图保护、剧情历史与升级回滚",
         "targets": ("backend.test_legacy_integrity.LegacyIntegrityTests",),

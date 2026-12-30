@@ -87,6 +87,8 @@ export type Entity = {
   updated_at: string;
 };
 export type CharacterProfile = {
+  identity?: string;
+  core_goal?: string;
   aliases: string[];
   appearance: string;
   age: string;
@@ -114,7 +116,13 @@ export type CharacterProfile = {
   notes: string;
   custom_fields: Record<string, string>;
 };
-export type JungFunctionRecord = { strength: number | null; evidence: string };
+export type JungFunctionRecord = {
+  strength: number | null;
+  description?: string;
+  preference?: string;
+  evidence: string;
+  notes?: string;
+};
 export type JungProfile = {
   functions: Record<"Ni" | "Ne" | "Si" | "Se" | "Ti" | "Te" | "Fi" | "Fe", JungFunctionRecord>;
   preference: string;

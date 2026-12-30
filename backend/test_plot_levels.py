@@ -175,7 +175,7 @@ class PlotLevelApiTests(unittest.TestCase):
 
     def test_configuration_survives_both_backup_formats_without_sharing_state(self):
         empty = self.request("GET", self.book + "/backup")
-        self.assertEqual(empty["version"], 30)
+        self.assertEqual(empty["version"], 31)
         self.assertIsNone(empty["plot_levels"])
         self.assertEqual(self.request("POST", "/api/backups/preview", json=empty)["plot_levels"], 0)
         self.request("POST", self.book + "/plot-nodes", 201, json={"title": "旧堤", "level": "D"})
@@ -193,7 +193,7 @@ class PlotLevelApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 options = {"content": response.content, "headers": {"content-type": response.headers["content-type"]}}
                 preview = self.request("POST", "/api/backups/preview", **options)
-                self.assertEqual((preview["version"], preview["plot_levels"]), (30, 5))
+                self.assertEqual((preview["version"], preview["plot_levels"]), (31, 5))
                 other = self.request("POST", "/api/backups/restore", 201, **options)["id"]
                 root = f"/api/novels/{other}"
                 expected = source | {"novel_id": other}

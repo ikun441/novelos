@@ -88,7 +88,7 @@ class ForeshadowPlotLinksTests(unittest.TestCase):
     def test_json_and_zip_restore_into_separate_empty_databases_remap_plot_links(self):
         self.clue()
         package = self.request("GET", self.book + "/backup")
-        self.assertEqual(package["version"], 30)
+        self.assertEqual(package["version"], 31)
         with tempfile.TemporaryDirectory() as directory:
             options_list = ({"json": package}, {"content": build_archive(package), "headers": {"Content-Type": "application/zip"}})
             for index, options in enumerate(options_list):

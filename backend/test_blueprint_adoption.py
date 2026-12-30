@@ -182,6 +182,8 @@ class BlueprintAdoptionTests(unittest.TestCase):
         for label, field in (("身份", "role"), ("职业", "occupation"), ("核心目标", "external_goal"),
                              ("恐惧", "fear"), ("人物弧光", "arc")):
             self.assertEqual(person["character_profile"][field], fields[label])
+        self.assertEqual(person["character_profile"]["identity"], fields["身份"])
+        self.assertEqual(person["character_profile"]["core_goal"], fields["核心目标"])
         self.assertEqual(person["jung"]["notes"], fields["荣格八维"])
         self.assertEqual(person["ocean"]["notes"], fields["大五人格"])
         self.assertEqual(lines[0]["description"], plot_body)

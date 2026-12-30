@@ -193,7 +193,9 @@ class BlueprintApiTests(unittest.TestCase):
         package = self.client.get(f"/api/novels/{self.novel}/backup").json()
         portable, = package["blueprints"]
         self.assertEqual(portable, {key: value for key, value in source.items() if key not in ("run", "profiles")})
-        for excluded in (self.editor, self.writer, source["run"]["id"], "内部创作指令", "local-test-only", "grants_json"):
+        self.assertNotIn(self.writer, json.dumps(portable))
+        self.assertEqual([profile["id"] for profile in package["agent_profiles"]], [self.writer])
+        for excluded in (self.editor, source["run"]["id"], "内部创作指令", "local-test-only", "grants_json"):
             self.assertNotIn(excluded, json.dumps(package, ensure_ascii=False))
         preview = self.post("/api/backups/preview", package)
         self.assertEqual(preview["blueprints"], 1)
@@ -256,7 +258,8 @@ class BlueprintApiTests(unittest.TestCase):
                 restore_backup(connection, package)
             self.assertFalse(connection.execute("SELECT 1 FROM audit_events WHERE action='backup.restored'").fetchall())
         self.assertEqual(record_counts(), before)
-        legacy = without | {"version": 26}
+        legacy = {key: value for key, value in without.items()
+                  if key not in ("agent_profiles", "agent_teams", "agent_placeholders", "workflows")} | {"version": 26}
         self.assertEqual(self.post("/api/backups/preview", legacy)["blueprints"], 0)
         copy = self.post("/api/backups/restore", legacy, 201)
         self.assertEqual(self.client.get(f"/api/novels/{copy['id']}/blueprints").json(), [])

@@ -154,7 +154,7 @@ class TimelineLocationsTests(unittest.TestCase):
         with main.unit_of_work() as work:
             self.assertEqual(list(work.session.scalars(select(AuditEvent.id))), before)
         package = self.api.get(self.api.book + "/backup")
-        self.assertEqual(package["version"], 30)
+        self.assertEqual(package["version"], 31)
         for options in ({"json": package}, {"content": build_archive(package), "headers": {"Content-Type": "application/zip"}}):
             with self.subTest(archive="content" in options):
                 restored = self.api.client.post("/api/backups/restore", **options).raise_for_status().json()

@@ -8,7 +8,7 @@ import math
 import re
 import warnings
 from PIL import Image, UnidentifiedImageError
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
 from backend.app.schemas.agent_tools import EntityToolRequest, ProposalToolRequest
 from backend.app.schemas.research import ResearchDocumentSelection
@@ -230,6 +230,7 @@ class CharacterProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     role: str = Field(default="人物", min_length=1, max_length=80)
+    identity: str = Field(default="", max_length=1000, exclude_if=lambda value: not value)
     tone: Literal["violet", "green", "sand", "rose"] = "violet"
     aliases: list[str] = Field(default_factory=list, max_length=50)
     appearance: str = Field(default="", max_length=2000)
@@ -241,6 +242,7 @@ class CharacterProfile(BaseModel):
     growth: str = Field(default="", max_length=3000)
     personality: str = Field(default="", max_length=2000)
     arc: str = Field(default="", max_length=2000)
+    core_goal: str = Field(default="", max_length=1000, exclude_if=lambda value: not value)
     external_goal: str = Field(default="", max_length=1000)
     core_desire: str = Field(default="", max_length=1000)
     fear: str = Field(default="", max_length=1000)
@@ -276,7 +278,10 @@ class JungFunction(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     strength: int | None = Field(default=None, ge=0, le=100, strict=True)
+    description: str = Field(default="", max_length=1000, exclude_if=lambda value: not value)
+    preference: str = Field(default="", max_length=1000, exclude_if=lambda value: not value)
     evidence: str = Field(default="", max_length=2000)
+    notes: str = Field(default="", max_length=2000, exclude_if=lambda value: not value)
 
 
 class JungFunctions(BaseModel):
@@ -389,6 +394,15 @@ class BaziProfile(BaseModel):
         return self
 
 
+def _check_character_birth_record(record: BaziProfile) -> BaziProfile:
+    if record.calendar == "农历" and record.birthDate.endswith("-31"):
+        raise ValueError("农历日期不能超过三十日。")
+    return record
+
+
+CharacterBirthInput = Annotated[BaziProfile, AfterValidator(_check_character_birth_record)]
+
+
 class EntityCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -403,7 +417,7 @@ class EntityCreate(BaseModel):
     rule: WorldRuleDefinition | None = None
     character_profile: CharacterProfile | None = None
     jung: JungProfile | None = None
-    bazi: BaziProfile | None = None
+    bazi: CharacterBirthInput | None = None
     ocean: OceanProfile | None = None
 
     @field_validator("name", "kind")
@@ -447,7 +461,7 @@ class EntityUpdate(BaseModel):
     rule: WorldRuleDefinition | None = None
     character_profile: CharacterProfile | None = None
     jung: JungProfile | None = None
-    bazi: BaziProfile | None = None
+    bazi: CharacterBirthInput | None = None
     ocean: OceanProfile | None = None
     revision: int | None = Field(default=None, ge=1)
 
@@ -512,9 +526,21 @@ class CharacterStateUpdate(BaseModel):
     chapter_id: str | None = Field(default=None, max_length=120)
     event_entity_id: str | None = Field(default=None, max_length=120)
 
+    @model_validator(mode="after")
+    def normalize_state_references(self):
+        for primary, alias in (("trigger_chapter_id", "chapter_id"), ("recent_event_entity_id", "event_entity_id")):
+            current, alternate = getattr(self, primary), getattr(self, alias)
+            if alternate is not None and current is not None and current != alternate:
+                raise ValueError("同一次状态变化不能指定两个不同的触发章节或事件。")
+            if alternate is not None:
+                setattr(self, primary, alternate)
+        return self
+
     @field_validator("variables")
     @classmethod
     def unique_state_variables(cls, values: list[CharacterStateVariable]):
+        if any(not item.label.strip() for item in values):
+            raise ValueError("状态名称不能为空。")
         keys = [item.key for item in values]
         if len(keys) != len(set(keys)):
             raise ValueError("人物状态变量键不能重复。")
@@ -566,6 +592,12 @@ class CharacterStateSuggestionProposal(BaseModel):
             raise ValueError("状态建议需要填写变化原因和剧情依据。")
         return value
 
+    @model_validator(mode="after")
+    def validate_variable_names(self):
+        if any(not item.label.strip() for item in self.changes.variables or []):
+            raise ValueError("状态名称不能为空。")
+        return self
+
 
 class CharacterKnowledgeInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -615,7 +647,7 @@ class CharacterAppearanceInput(BaseModel):
 
     @model_validator(mode="after")
     def require_appearance_anchor(self):
-        if not self.chapter_id and not self.story_time:
+        if not self.chapter_id and not self.story_time.strip():
             raise ValueError("出场记录需要关联章节或填写故事时间。")
         return self
 
@@ -676,6 +708,20 @@ class CharacterRelationshipUpdate(CharacterRelationshipInput):
 
 class CharacterDomainRestoreRequest(BaseModel):
     revision: int = Field(ge=0)
+
+
+class CharacterEventAnchor(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    revision: int = Field(ge=1, strict=True)
+    entity_id: str | None = Field(default=None, min_length=1, max_length=120)
+    new_name: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def choose_one_anchor(self):
+        if bool(self.entity_id) == bool(self.new_name):
+            raise ValueError("请选择一条现有事件设定，或填写新的事件设定名称。")
+        return self
 
 
 class SettingsPatch(BaseModel):

@@ -202,6 +202,8 @@ html .agent-start-action > span:first-of-type { flex-shrink: 0; }
 .backup-section-heading strong { font-size: 13px; color: var(--ink); font-weight: 600; }
 .backup-section-heading p { font-size: 11px; line-height: 1.8; color: var(--muted); margin-top: 5px; }
 .backup-section > label { display: grid; gap: 7px; font-size: 11px; color: var(--muted); }
+.backup-section > .backup-agent-toggle { display: flex; align-items: center; cursor: pointer; color: var(--ink); }
+.backup-agent-toggle input { width: 14px; height: 14px; accent-color: var(--control-accent); }
 .backup-section select { border-radius: 10px; border: 1px solid var(--line); background: var(--surface-panel); padding: 10px; color: var(--ink); font: inherit; }
 .backup-section > a { justify-content: center; }
 .backup-upload { display: grid; place-items: center; gap: 9px; border: 1px dashed var(--line); padding: 22px; border-radius: 12px; transition: border-color 160ms ease; }

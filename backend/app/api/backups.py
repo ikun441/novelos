@@ -6,6 +6,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
+from backend.app.services.backup_agents import agent_counts
 from backend.app.services.backups import (
     MAX_BACKUP_BYTES,
     _validated_package,
@@ -20,10 +21,13 @@ def backups_router(database_factory):
     router = APIRouter(tags=["Backups"])
 
     @router.get("/api/novels/{novel_id}/backup")
-    def download_project_backup(novel_id: str, format: Literal["json", "zip"] = Query(default="json")):
+    def download_project_backup(
+        novel_id: str, format: Literal["json", "zip"] = Query(default="json"),
+        include_agents: Literal["true", "false"] = Query(default="true"),
+    ):
         with database_factory() as connection:
             connection.execute("BEGIN")
-            document = build_backup(connection, novel_id)
+            document = build_backup(connection, novel_id, include_agents=include_agents == "true")
         if format == "zip":
             content = build_archive(document)
             filename = quote(f"novel-backup-{novel_id}.novelos.zip", safe="")
@@ -69,6 +73,7 @@ def backups_router(database_factory):
             "decision_records": len(package.decision_records),
             "decision_links": len(package.decision_links),
             "blueprints": len(package.blueprints),
+            **agent_counts(package),
             "plot_levels": len(package.plot_levels.levels) if package.plot_levels else 0,
             "chapter_versions": len(package.chapter_versions),
             "chapter_archives": len(package.chapter_archives),

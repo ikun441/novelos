@@ -21,6 +21,10 @@ from backend.app.schemas.writing import (
     BaziProfile, CharacterProfile, CharacterStateSuggestionChanges, JungProfile, OceanProfile, WorldMapDocument,
 )
 from backend.app.schemas.plot import PlotCondition, PlotLevelsRecord, PlotLineSnapshot, PlotNodeNotes
+from backend.app.services.backup_agents import (
+    AGENT_FIELDS, AGENT_TABLES, BackupAgentPlaceholder, BackupAgentProfile, BackupAgentTeam, BackupWorkflow,
+    agent_counts, read_agents, restore_agents, validate_agents,
+)
 from backend.app.services.backup_blueprints import (
     BackupBlueprint, read_blueprints, restore_blueprints, validate_blueprints,
 )
@@ -38,7 +42,7 @@ from backend.app.services.backup_research_volumes import (
 from backend.app.services.legacy_project_types import validate_legacy_custom_fields
 
 BACKUP_FORMAT = "novelos-project-backup"
-BACKUP_VERSION = 30
+BACKUP_VERSION = 31
 MAX_BACKUP_BYTES = 10 * 1024 * 1024
 MAX_ARCHIVE_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 20_002
@@ -629,6 +633,10 @@ class BackupPackage(StrictModel):
     decision_links: list[BackupDecisionLink] = Field(default_factory=list, max_length=500_000)
     plot_levels: BackupPlotLevels | None = None
     blueprints: list[BackupBlueprint] = Field(default_factory=list, max_length=10_000)
+    agent_profiles: list[BackupAgentProfile] = Field(default_factory=list, max_length=10_000)
+    agent_placeholders: list[BackupAgentPlaceholder] = Field(default_factory=list, max_length=10_000)
+    agent_teams: list[BackupAgentTeam] = Field(default_factory=list, max_length=10_000)
+    workflows: list[BackupWorkflow] = Field(default_factory=list, max_length=10_000)
 
     @model_validator(mode="after")
     def validate_version_fields(self):
@@ -660,6 +668,11 @@ class BackupPackage(StrictModel):
             raise ValueError("missing plot line history")
         if self.version < 29 and self.plot_line_versions:
             raise ValueError("plot line history exceeds declared version")
+        if self.version >= 31:
+            if not AGENT_FIELDS.issubset(self.model_fields_set):
+                raise ValueError("incomplete agent backup")
+        elif self.agent_profiles or self.agent_placeholders or self.agent_teams or self.workflows:
+            raise ValueError("agent data exceeds declared version")
         for node in self.plot_nodes:
             node.validate_stored_notes(required=self.version >= 26, legacy=self.version < 26)
         return self
@@ -700,7 +713,7 @@ def _json_array(value, message):
     return parsed
 
 
-def build_backup(connection, novel_id):
+def build_backup(connection, novel_id, *, include_agents=True):
     """Export only restorable projects; cross-novel relations return 409.
 
     Relation fields may target this novel or an entity owned by it. Backups do not
@@ -787,6 +800,8 @@ def build_backup(connection, novel_id):
         raise HTTPException(503, "剧情等级迁移尚未完成，暂时无法完整备份。")
     if not _table_exists(connection, "book_blueprints"):
         raise HTTPException(503, "整书蓝图迁移尚未完成，暂时无法完整备份。")
+    if any(not _table_exists(connection, table) for table in AGENT_TABLES):
+        raise HTTPException(503, "Agent 或工作流迁移尚未完成，暂时无法完整备份。")
     plot_levels = None
     config = connection.execute(
         "SELECT novel_id,revision,levels_json,updated_at FROM story_plot_levels WHERE novel_id=?", (novel_id,),
@@ -1155,6 +1170,8 @@ def build_backup(connection, novel_id):
         **read_decisions(connection, novel_id, MAX_BACKUP_BYTES, _unique_json_object),
         "plot_levels": plot_levels,
         "blueprints": read_blueprints(connection, novel_id),
+        **(read_agents(connection, novel_id, MAX_BACKUP_BYTES, _unique_json_object)
+           if include_agents else {field: [] for field in sorted(AGENT_FIELDS)}),
     }
     try:
         package, _, _, _ = _validated_package(data, export_connection=connection)
@@ -1188,6 +1205,7 @@ def build_backup(connection, novel_id):
         "decision_records": len(package.decision_records),
         "decision_links": len(package.decision_links),
         "blueprints": len(package.blueprints),
+        **agent_counts(package),
         "plot_levels": len(package.plot_levels.levels) if package.plot_levels else 0,
         "character_records": len(character_states) + len(character_knowledge) + len(character_appearances) + len(character_relationships),
     })
@@ -2174,6 +2192,10 @@ def _validated_package(document, *, export_connection=None):
         ids.extend(item.id for item in package.story_branches)
         ids.extend(item.id for item in package.decision_records)
         ids.extend(item.id for item in package.blueprints)
+        ids.extend(item.id for item in package.agent_profiles)
+        ids.extend(item.id for item in package.agent_placeholders)
+        ids.extend(item.id for item in package.agent_teams)
+        ids.extend(item.id for item in package.workflows)
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate record id")
         record_types = _history_target_types(package, ids)
@@ -2186,6 +2208,7 @@ def _validated_package(document, *, export_connection=None):
         if package.decision_records or package.decision_links:
             validate_decisions(package, record_types, export_connection)
         validate_blueprints(package.blueprints, source_id)
+        validate_agents(package)
         if package.novel.custom_fields and type_data is None:
             raise ValueError("missing project type schema")
         clean_custom_fields = {}
@@ -2281,6 +2304,8 @@ def restore_backup(connection, document):
         raise HTTPException(503, "剧情等级迁移尚未完成，暂时无法恢复此备份。")
     if package.version >= 27 and not _table_exists(connection, "book_blueprints"):
         raise HTTPException(503, "整书蓝图迁移尚未完成，暂时无法恢复此备份。")
+    if package.version >= 31 and any(not _table_exists(connection, table) for table in AGENT_TABLES):
+        raise HTTPException(503, "Agent 或工作流迁移尚未完成，暂时无法恢复此备份。")
     if (package.version >= 26 or package.plot_nodes or package.plot_node_versions) and not (
         PlotNodeNotes.model_fields.keys() <= _columns(connection, "story_plot_nodes")
     ):
@@ -2762,6 +2787,7 @@ def restore_backup(connection, document):
         if package.decision_records:
             restore_decisions(connection, package, novel_id, id_map)
         restore_blueprints(connection, package.blueprints, novel_id, id_map)
+        restore_agents(connection, package, novel_id, stamp, _new_id)
         if package.plot_levels:
             config = package.plot_levels
             connection.execute(
@@ -2798,6 +2824,7 @@ def restore_backup(connection, document):
             "decision_records": len(package.decision_records),
             "decision_links": len(package.decision_links),
             "blueprints": len(package.blueprints),
+            **agent_counts(package),
             "plot_levels": len(package.plot_levels.levels) if package.plot_levels else 0,
             "character_records": len(package.character_states) + len(package.character_knowledge)
             + len(package.character_appearances) + len(package.character_relationships),
@@ -2819,7 +2846,7 @@ def parse_backup_document(raw_body):
             object_pairs_hook=_unique_json_object,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError("invalid constant")),
         )
-    except (UnicodeDecodeError, ValueError, TypeError) as error:
+    except (UnicodeDecodeError, ValueError, TypeError, RecursionError) as error:
         raise HTTPException(422, "请求必须是有效的 JSON 备份包。") from error
     return document
 
@@ -3025,6 +3052,7 @@ def _text_import_package(raw_body, format_name):
         "decision_records": [], "decision_links": [],
         "plot_levels": None,
         "blueprints": [],
+        "agent_profiles": [], "agent_placeholders": [], "agent_teams": [], "workflows": [],
         "plot_line_versions": [],
     }
 
